@@ -135,6 +135,149 @@ fn fixture_wired(
   }
 }
 
+#[tokio::test]
+async fn public_models_consumer_lifetime_crosses_runtime_privacy_and_admission() {
+  tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    use crate::admission::{
+      AdmissionHandle, AdmissionRegistry, AdmissionRequest, LocalAdmission, QueuedNotice,
+    };
+    use crate::durable::admission_gate::{wrap_models_with_admission, AdmissionGate};
+    use crate::durable::observe::semantic_edges::{
+      wrap_stream_fn, SemanticEdgeIdentity, SemanticEdgeRecorder,
+    };
+
+    let fixture = fixture_set(
+      false,
+      "shared-1",
+      &serde_json::json!({
+        "providerMaxInFlight": { "faux-a": 1 },
+        "providerMaxQueued": 0,
+      }),
+    );
+    let models = create_pi_models(CreateModelsOptions::default());
+    let (started, mut requests) = tokio::sync::mpsc::channel(1);
+    let mut provider = fixture.faux_a.provider.clone();
+    provider.stream = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      started
+        .try_send((options.stream.request.signal.unwrap(), stream.clone()))
+        .expect("one provider start is observed at a time");
+      stream
+    });
+    models.set_provider(provider);
+    let settings = Arc::clone(&fixture.runtime.inner.deps.settings);
+    let limits = Arc::clone(&settings);
+    let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(
+      Arc::new(AdmissionRegistry::default()),
+      move || limits.manager().get_admission_limits(),
+    )));
+    let held = admission
+      .acquire(AdmissionRequest {
+        provider_id: "faux-a".to_owned(),
+        priority: eukhe_types::daemon::AdmissionPriority::Interactive,
+        on_queued: QueuedNotice::new(|| {}),
+      })
+      .await
+      .unwrap();
+    let (states, mut state) = tokio::sync::watch::channel(None);
+    let on_state: crate::durable::admission_gate::AdmissionStateSink = Arc::new(move |current| {
+      let _ = states.send_replace(current);
+    });
+    wrap_models_with_admission(
+      &models,
+      &AdmissionGate::new(admission, settings, Some(on_state)),
+    );
+    let mut provider = (*models.get_provider("faux-a").unwrap()).clone();
+    provider.stream = wrapped_stream(
+      &fixture.runtime.inner,
+      provider.stream,
+      |options| &options.stream.request,
+      false,
+    );
+    let restore = eukhe_ai::privacy::TokenMap::default();
+    let inner = provider.stream;
+    provider.stream = Arc::new(move |model, context, options| {
+      restore.restore_stream(inner(model, context, options))
+    });
+    let recorder = Arc::new(SemanticEdgeRecorder::open(SemanticEdgeIdentity {
+      session_id: "lifetime".to_owned(),
+      ledger_path: None,
+      parent_session_id: None,
+      spawned_by_request_id: None,
+    }));
+    provider.stream = wrap_stream_fn(recorder, provider.stream);
+    models.set_provider(provider);
+    let model = fixture.faux_a.get_model();
+    let request = || {
+      models.stream(
+        &model,
+        PiContext {
+          messages: Vec::new(),
+          ..Default::default()
+        },
+        ProviderStreamOptions::default().into(),
+      )
+    };
+    let first = request();
+    let events = first.events();
+    drop(first);
+    drop(
+      state
+        .wait_for(|current| {
+          *current == Some(eukhe_types::daemon::agent_roster::ModelAdmission::Queued)
+        })
+        .await
+        .unwrap(),
+    );
+    assert!(matches!(
+      requests.try_recv(),
+      Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert_eq!(fixture.runtime.model_moves(), Vec::<ModelMove>::new());
+    assert_eq!(
+      fixture.runtime.account_switches(),
+      Vec::<AccountSwitch>::new()
+    );
+    drop(held);
+    let (aborted, _parked) = requests.recv().await.unwrap();
+    let next = request();
+    let remaining = next.clone();
+    drop(next);
+    drop(events);
+    aborted.cancelled().await;
+    let (signal, sink) = requests.recv().await.unwrap();
+    assert!(
+      !signal.aborted(),
+      "the remaining clone still owns the second request"
+    );
+    sink.push(AssistantMessageEvent::Done {
+      reason: DoneReason::Stop,
+      message: faux_assistant_message("second", FauxAssistantMessageOptions::default()),
+    });
+    assert_eq!(remaining.into_result().await.stop_reason, StopReason::Stop);
+    let result = request().into_result();
+    let (signal, sink) = requests.recv().await.unwrap();
+    assert!(
+      !signal.aborted(),
+      "an unpolled result future retains its request"
+    );
+    sink.end(Some(faux_assistant_message(
+      "result-only",
+      FauxAssistantMessageOptions::default(),
+    )));
+    assert_eq!(result.await.stop_reason, StopReason::Stop);
+    assert!(
+      matches!(
+        requests.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+      ),
+      "consumer cancellation must not dispatch a retry or backup"
+    );
+  })
+  .await
+  .expect("the public stream releases admission through every forwarding boundary");
+}
+
 fn fixture(text_only: bool) -> Fixture {
   fixture_with(text_only, "shared-1")
 }
@@ -166,6 +309,51 @@ fn error_step(text: &str) -> FauxResponseStep {
   message.stop_reason = StopReason::Error;
   message.error_message = Some(text.to_owned());
   message.into()
+}
+
+#[tokio::test]
+async fn legacy_admission_saturation_never_switches_a_model_or_account() {
+  let fixture = fixture_set(
+    false,
+    "shared-1",
+    &serde_json::json!({ "model": { "backups": ["faux-b/shared-1"] } }),
+  );
+  let mut capacity = faux_assistant_message("", FauxAssistantMessageOptions::default());
+  capacity.stop_reason = StopReason::Error;
+  capacity.error_message = Some(
+    "provider admission queue is full for faux-a: 0 requests already wait (providerMaxQueued)"
+      .to_owned(),
+  );
+  capacity.diagnostics = Some(vec![eukhe_types::pi_ai::AssistantMessageDiagnostic {
+    kind: eukhe_types::pi_ai::DiagnosticKind::parse(
+      crate::admission::ADMISSION_CAPACITY_DIAGNOSTIC,
+    ),
+    error: None,
+    details: None,
+  }]);
+  fixture.faux_a.set_responses(vec![capacity.into()]);
+  let response = drive(&fixture.models, &fixture.faux_a.get_model(), Vec::new()).await;
+  assert_eq!(response.stop_reason, StopReason::Error);
+  assert!(crate::admission::is_admission_capacity_failure(&response));
+  assert_eq!(fixture.runtime.model_moves(), Vec::<ModelMove>::new());
+  assert_eq!(
+    fixture.runtime.account_switches(),
+    Vec::<AccountSwitch>::new()
+  );
+  assert!(fixture
+    .runtime
+    .inner
+    .backup_serving
+    .lock()
+    .unwrap()
+    .is_empty());
+  assert!(fixture
+    .runtime
+    .inner
+    .parked_models
+    .lock()
+    .unwrap()
+    .is_empty());
 }
 
 /// A faux step that answers with the text of the last user message it

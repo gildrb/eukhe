@@ -17,8 +17,8 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::agents_view_forest::{
-  ancestor_session_ids, build_rows, compute_rollups, has_session_children, resolve_scope,
-  resolve_selection, scope_ancestors, AgentsViewRow, RowKind, ScopeRoot, SelectionKey,
+  ancestor_session_ids, build_rows, compute_rollups, resolve_scope, resolve_selection,
+  scope_ancestors, AgentsViewRow, RowKind, ScopeRoot, SelectionKey,
 };
 use crate::agents_view_state::truncate_text;
 use crate::agents_view_state::{
@@ -38,6 +38,7 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{pad_line, str_width};
 use crate::Line;
 use eukhe_client::daemon_client::{CommandFailed, DaemonClient, DaemonClientEvent};
+mod action_targets;
 mod data_input;
 
 mod open_incident;
@@ -286,6 +287,7 @@ enum UiInput {
     error: SavedCatalogError,
   },
   Action(ActionUpdate),
+  IncidentsLoaded(Result<Box<crate::incident_notices::IncidentNoticeState>, String>),
   /// A heartbeat-catalog fetch landed (TS `refreshHeartbeats`'s apply):
   /// rows re-render their `@` counts.
   HeartbeatsLoaded {
@@ -403,6 +405,11 @@ struct AgentsViewMode {
   roster: Vec<Value>,
   saved: Vec<Value>,
   rows: Vec<AgentsViewRow>,
+  action_targets: action_targets::ActionTargets,
+  /// Compact return metadata from the same authoritative reconcile as
+  /// `rows`; Left/Escape never re-merge the catalog on the input thread.
+  scope_return: Option<OpenedRow>,
+  return_chat: Option<OpenedRow>,
   selected: usize,
   query: String,
   /// The status line (TS `statusMessage` + `statusMessageTone` + the
@@ -518,6 +525,8 @@ struct AgentsViewMode {
   /// windowed log entries, the consumed log offset, dismissal horizons,
   /// and the collapsed notice line.
   incident_notice_state: crate::incident_notices::IncidentNoticeState,
+  /// A single background poll owns the next incident read.
+  incident_refreshing: bool,
   /// A failed saved-catalog fetch wants re-arming on the query's next
   /// change (the loop owns the client, so the mode records the intent).
   saved_query_rearm: bool,
@@ -643,6 +652,9 @@ impl AgentsViewMode {
       roster: Vec::new(),
       saved: Vec::new(),
       rows: Vec::new(),
+      action_targets: action_targets::ActionTargets::default(),
+      scope_return: None,
+      return_chat: None,
       selected: 0,
       query,
       status,
@@ -676,6 +688,7 @@ impl AgentsViewMode {
       saved_stream: Vec::new(),
       saved_catalog_loaded: false,
       incident_notice_state,
+      incident_refreshing: false,
       heartbeats: Vec::new(),
     }
   }
@@ -913,10 +926,6 @@ async fn run_agents_view_surface(
   mode.saved = saved_sessions;
   mode.saved_catalog_loaded = saved_catalog_loaded;
   mode.rebuild_rows();
-  // TS `start()`'s `this.refreshIncidentNotices()`: the notice from the
-  // log's bounded tail paints on the FIRST frame, before the 30s
-  // interval's first tick.
-  mode.refresh_incident_notices();
 
   let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiInput>();
   // A panic anywhere between the mount below and the deliberate
@@ -935,7 +944,9 @@ async fn run_agents_view_surface(
   // mounts (TS `applySessionList(this.rosterStore.summaries(), true)`
   // before its first `requestRender`): the saved-catalog fetch below
   // applies as an input when it lands instead of holding the frame.
+  mode.incident_refreshing = true;
   renderer.draw(&mut mode)?;
+  open_incident::spawn_incident_refresh(&mut mode, ui_tx.clone());
   // The saved catalog feeds the Inactive section (cwd + sessionDir
   // scope). TS `armSavedSearchFetch` runs the scan while the view is
   // already interactive, so a large catalog never delays the first
@@ -977,12 +988,9 @@ async fn run_agents_view_surface(
   }
   let mut pending = VecDeque::new();
   let mut last_pulse = tokio::time::Instant::now();
-  // TS `setInterval(refreshIncidentNotices, INCIDENT_NOTICE_POLL_INTERVAL_MS)`:
-  // the re-read of appended agent.jsonl bytes, re-derived and re-rendered
-  // only when the collapsed line changed (`.unref()` -- it never keeps the
-  // app alive; here the deadline simply stops firing with the loop).
-  let mut incident_poll_at = tokio::time::Instant::now()
-    + Duration::from_millis(crate::incident_notices::INCIDENT_NOTICE_POLL_INTERVAL_MS);
+  // No timer runs while a poll is in flight. Its landing schedules the
+  // next read; a slow filesystem never creates a backlog of polling jobs.
+  let mut incident_poll_at = None;
   // The saved-catalog stream's open batch window: the first buffered row
   // arms it, the flush closes it (TS `refreshSavedSessions`'s
   // `savedCatalogReconcileTimer`).
@@ -1133,6 +1141,16 @@ async fn run_agents_view_surface(
           });
         }
         UiInput::Action(update) => mode.apply_action(update),
+        UiInput::IncidentsLoaded(result) => {
+          if mode.apply_incident_refresh(result) {
+            open_incident::spawn_incident_refresh(&mut mode, ui_tx.clone());
+          } else {
+            incident_poll_at = Some(
+              tokio::time::Instant::now()
+                + Duration::from_millis(crate::incident_notices::INCIDENT_NOTICE_POLL_INTERVAL_MS),
+            );
+          }
+        }
         // The saved-catalog scan landed (TS `armSavedSearchFetch`
         // applying its result): the Inactive section builds now.
         UiInput::SavedLoaded { sessions } => {
@@ -1283,7 +1301,7 @@ async fn run_agents_view_surface(
               // The incident-notice poll's wake-up: the deadline drain
               // below the select does the refresh, so the arm only ends
               // the wait (the pulse arm's shape).
-              () = tokio::time::sleep_until(incident_poll_at) => {}
+              () = wait_until(incident_poll_at) => {}
               // The render barrier's deadline: an armed hold whose
               // needle never lands still pops here -- the plan proceeds
               // and the assertion then reports the actual frame -- so a
@@ -1306,10 +1324,10 @@ async fn run_agents_view_surface(
     // and a due incident poll behind a busy input stream (the TS
     // interval fires between turns regardless).
     redraw |= advance_running_pulse(&mut mode, &mut last_pulse, tokio::time::Instant::now());
-    if tokio::time::Instant::now() >= incident_poll_at {
-      incident_poll_at = tokio::time::Instant::now()
-        + Duration::from_millis(crate::incident_notices::INCIDENT_NOTICE_POLL_INTERVAL_MS);
-      redraw |= mode.refresh_incident_notices();
+    if incident_poll_at.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+      incident_poll_at = None;
+      open_incident::spawn_incident_refresh(&mut mode, ui_tx.clone());
+      redraw = true;
     }
     if redraw {
       renderer.draw(&mut mode)?;
@@ -1386,8 +1404,14 @@ async fn run_agents_view_surface(
     .into_iter()
     .chain(std::iter::from_fn(|| ui_rx.try_recv().ok()))
   {
-    if let UiInput::Action(update) = input {
-      mode.apply_action(update);
+    match input {
+      UiInput::Action(update) => mode.apply_action(update),
+      UiInput::IncidentsLoaded(result) => {
+        // Carry the latest consumed window across the handoff and retire
+        // its predecessor off-thread, just like a live delivery.
+        mode.apply_incident_refresh(result);
+      }
+      _ => {}
     }
   }
   // The force-quit deadline arms only after the drain: the drain
@@ -1466,6 +1490,7 @@ fn is_daemon_answer(input: &UiInput) -> bool {
       | UiInput::SavedFailed { .. }
       | UiInput::Action(_)
       | UiInput::HeartbeatsLoaded { .. }
+      | UiInput::IncidentsLoaded(_)
   )
 }
 

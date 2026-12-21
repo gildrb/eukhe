@@ -51,8 +51,9 @@ impl Worker {
     self.ready_session()?;
     let summary = {
       let core = self.bound_core();
-      self.summary_locked(&core)
-    };
+      self.summary_snapshot_locked(&core)
+    }
+    .finish();
     let heartbeats: Vec<Value> = self
       .scheduled
       .store()

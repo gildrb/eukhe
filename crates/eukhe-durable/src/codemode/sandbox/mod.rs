@@ -84,9 +84,31 @@ pub struct CodemodeSandbox {
 struct SandboxInner {
   options: CodemodeSandboxOptions,
   fingerprint: String,
+  prelude: Prelude,
+  compatible_fingerprint: Option<String>,
   closed: AtomicBool,
   running: Mutex<Vec<Weak<RunControl>>>,
 }
+
+#[derive(Clone)]
+pub(super) enum Prelude {
+  Original,
+  StoreBoundaryV1(Arc<str>),
+}
+
+impl Prelude {
+  fn source(&self) -> &str {
+    match self {
+      Self::Original => vm::PRELUDE_SOURCE,
+      Self::StoreBoundaryV1(source) => source,
+    }
+  }
+}
+
+/// The immutable prelude no longer exposes the v1 store-delta boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("The v1 store replay boundary does not match this sandbox prelude")]
+pub struct CodemodeStoreReplayError;
 
 impl std::fmt::Debug for CodemodeSandbox {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -289,25 +311,67 @@ impl CodemodeRunHandle {
   }
 }
 
+fn sandbox_fingerprint(options: CodemodeSandboxOptions, prelude: &str) -> String {
+  format!(
+    "{ENGINE}, glue {}, deterministic {DETERMINISTIC_VERSION}, stack {MAX_STACK_BYTES}, heap {}",
+    fnv1a(&[vm::HOST_SOURCE, prelude]),
+    options
+      .memory_limit_bytes
+      .map_or_else(|| "none".to_owned(), |limit| limit.to_string()),
+  )
+}
+
 impl CodemodeSandbox {
   /// A sandbox with `options`.
   #[must_use]
   pub fn new(options: CodemodeSandboxOptions) -> Self {
-    let fingerprint = format!(
-      "{ENGINE}, glue {}, deterministic {DETERMINISTIC_VERSION}, stack {MAX_STACK_BYTES}, heap {}",
-      fnv1a(&[vm::HOST_SOURCE, vm::PRELUDE_SOURCE]),
-      options
-        .memory_limit_bytes
-        .map_or_else(|| "none".to_owned(), |limit| limit.to_string()),
-    );
+    Self::using_prelude(options, Prelude::Original)
+  }
+
+  fn using_prelude(options: CodemodeSandboxOptions, prelude: Prelude) -> Self {
+    let fingerprint = sandbox_fingerprint(options, prelude.source());
+    let compatible_fingerprint = match &prelude {
+      Prelude::Original => None,
+      Prelude::StoreBoundaryV1(_) => Some(sandbox_fingerprint(options, vm::PRELUDE_SOURCE)),
+    };
     Self {
       inner: Arc::new(SandboxInner {
         options,
         fingerprint,
+        prelude,
+        compatible_fingerprint,
         closed: AtomicBool::new(false),
         running: Mutex::new(Vec::new()),
       }),
     }
+  }
+
+  /// A fresh sandbox with the versioned store-delta completion boundary.
+  /// The boundary drops pending writes but retains script-visible values.
+  /// Default sandboxes and their fingerprints remain unchanged. This
+  /// additive opt-in accepts only its exact original-source fingerprint.
+  ///
+  /// # Errors
+  ///
+  /// The static prelude does not contain exactly one insertion boundary.
+  pub fn with_store_replay_boundary_v1(&self) -> Result<Self, CodemodeStoreReplayError> {
+    const AT: &str = "\tfunction serializeWrites() {";
+    let (before, after) = vm::PRELUDE_SOURCE
+      .split_once(AT)
+      .ok_or(CodemodeStoreReplayError)?;
+    if after.contains(AT) {
+      return Err(CodemodeStoreReplayError);
+    }
+    let source = format!("{before}{}{AT}{after}", vm::STORE_BOUNDARY_V1_SOURCE);
+    Ok(Self::using_prelude(
+      self.inner.options,
+      Prelude::StoreBoundaryV1(Arc::from(source)),
+    ))
+  }
+
+  pub(crate) fn accepts_fingerprint(&self, recorded: &str, observed: &str) -> bool {
+    observed == self.fingerprint()
+      && (recorded == observed || self.inner.compatible_fingerprint.as_deref() == Some(recorded))
   }
 
   /// The fingerprint every VM of this sandbox reports: what a replay must
@@ -366,6 +430,7 @@ impl CodemodeSandbox {
       started_at: options.started_at,
       seed: options.seed,
       fingerprint: self.inner.fingerprint.clone(),
+      prelude: self.inner.prelude.clone(),
     };
     let (post, messages) = async_mpsc::unbounded_channel();
     let (commands, received) = mpsc::channel();

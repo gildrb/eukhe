@@ -147,7 +147,10 @@ impl super::SessionUi {
           page.set_error(None);
           page.apply_runs(runs.clone());
         }
-        self.workflow_lane.runs = runs;
+        if self.workflow_lane.runs != runs {
+          self.workflow_lane.runs = runs;
+          self.update_subagent_summary(view);
+        }
       }
       Err(error) => {
         if let Some(page) = view.workflow_view.as_mut() {
@@ -155,7 +158,6 @@ impl super::SessionUi {
         }
       }
     }
-    self.sync_activity_dock(view);
     self.dirty = true;
   }
 }

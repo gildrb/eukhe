@@ -5,23 +5,19 @@
 //! Each session keeps a LOCAL crown in its `eukhe.rlm.tree` conversation
 //! document: the root is the session itself (its scope), then its two
 //! split children and its help leaves; a child's own subtree lives in the
-//! child's session. The bounds passed to the core are local
-//! ([`plan::bounds`]): the depth left below the session, and its node
-//! allowance less what it gave its split children beyond their first
-//! node, with credit for retained terminal help records. Every event goes
-//! through the core's `step`; Rust maps paths to units ([`plan::refine`],
-//! [`plan::mask`]) and keeps the crown between calls.
+//! child's session. Bounds passed to the core cover the current crown
+//! and the requested structure ([`plan::bounds`]), with no inherited
+//! node quota. Every event goes through the core's `step`; Rust maps
+//! paths to units ([`plan::refine`], [`plan::mask`]) and keeps the crown
+//! between calls.
 
 mod plan;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
-
 use eukhe_bend::rules::agent_tree::{
-  self, Bounds, Crown, CrownEvent, Dir, Event, HelpOutcome, Lim, Node, Patch, Refusal, Scope,
-  Status,
+  self, Crown, CrownEvent, Dir, Event, HelpOutcome, Lim, Node, Patch, Refusal, Scope, Status,
 };
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json};
@@ -35,20 +31,19 @@ use serde::{Deserialize, Serialize};
 use crate::durable::autonomous::read_doc;
 use crate::durable::deps::{SessionRole, SessionShape};
 use crate::durable::{v1_doc, Checkpoint};
-pub(crate) use plan::{child_limits, dimension, hold, mask, paths, spent, unit_path, MAX_NODES};
+pub(crate) use plan::{child_limits, dimension, hold, mask, paths, spent, unit_path};
 
 /// The text a spawn of a session outside the agent tree reads.
 pub(crate) const OUTSIDE_TREE: &str =
   "this session is outside the agent tree: only a tree node splits or asks a help leaf";
 
-/// The place of the tree's root: the whole workspace, the full allowance.
+/// The place of the tree's root: the whole workspace.
 #[must_use]
 pub fn root_place() -> TreePlace {
   TreePlace {
     role: TreeRole::Root,
     scope: vec![String::new()],
     path: String::new(),
-    allowance: MAX_NODES,
     deadline: None,
   }
 }
@@ -63,20 +58,6 @@ pub(crate) fn place_of(role: &SessionRole, shape: SessionShape) -> Option<TreePl
     (None, SessionShape::Single) if role.is_root() => Some(root_place()),
     (None, SessionShape::Single | SessionShape::Main) => None,
   }
-}
-
-/// What a node may still add below itself before its first split, from
-/// its place: the levels and the agents (help leaves included). `None`:
-/// a help leaf, or a node whose split the core refuses for depth or
-/// nodes. A session's prompt states it ([`crate::prompts`]).
-#[must_use]
-pub(crate) fn split_room(place: &TreePlace) -> Option<(u64, u64)> {
-  let depth = u64::try_from(place.path.len()).unwrap_or(u64::MAX);
-  let bounds = plan::bounds(depth, place.allowance, 0, Lim::Unlimited);
-  // A split adds two nodes below the node itself.
-  let agents = bounds.max_nodes.saturating_sub(1);
-  (place.role != TreeRole::Help && bounds.max_depth > 0 && agents >= 2)
-    .then_some((bounds.max_depth, agents))
 }
 
 /// Where a spawned child sits in its parent's local crown.
@@ -107,7 +88,6 @@ pub(crate) struct Half {
   /// The paths of the units it owns.
   pub(crate) scope: Vec<String>,
   pub(crate) mask: Scope,
-  pub(crate) allowance: u64,
   pub(crate) limit: Lim,
   pub(crate) deadline: Lim,
 }
@@ -136,10 +116,6 @@ pub(crate) struct SplitRequest {
 pub(crate) struct Facts {
   /// The paths the session itself writes now.
   pub(crate) write_scope: Vec<String>,
-  /// The session's depth below the root.
-  pub(crate) depth: u64,
-  /// The nodes it may still hold.
-  pub(crate) remaining: u64,
   /// What it may still spend or give.
   pub(crate) free: Lim,
   pub(crate) deadline: Lim,
@@ -152,12 +128,6 @@ pub(crate) struct Local {
   /// Unit paths; index = position in every scope and patch.
   pub(crate) units: Vec<String>,
   crown: Crown,
-  /// The session's depth below the tree's root.
-  pub(crate) depth: u64,
-  /// The nodes the session may hold, itself included.
-  pub(crate) allowance: u64,
-  /// The nodes given to its split children beyond their first.
-  pub(crate) given: u64,
   /// The budget dimension the crown's amounts count; `None`: unlimited.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) dimension: Option<BudgetDimension>,
@@ -172,10 +142,6 @@ pub(crate) struct Local {
   /// The sides already run again once.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   redone: Vec<Dir>,
-  /// Nodes lent to crowns its spawner keeps itself (a workflow's
-  /// batches), by key; they count in `given` until returned.
-  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-  lent: BTreeMap<String, u64>,
 }
 
 /// The `eukhe.rlm.tree` document.
@@ -274,15 +240,11 @@ impl Local {
     Self {
       units,
       crown,
-      depth: u64::try_from(place.path.len()).unwrap_or(u64::MAX),
-      allowance: place.allowance,
-      given: 0,
       dimension,
       left: None,
       right: None,
       helps: Vec::new(),
       redone: Vec::new(),
-      lent: BTreeMap::new(),
     }
   }
 
@@ -296,31 +258,12 @@ impl Local {
     Self {
       crown,
       units,
-      depth: self.depth,
-      allowance: self.allowance,
-      given: self.given,
       dimension: self.dimension,
       left: self.left,
       right: self.right,
       helps: self.helps.clone(),
       redone: self.redone.clone(),
-      lent: self.lent.clone(),
     }
-  }
-
-  /// The bounds the core decides this crown's events under.
-  #[must_use]
-  pub(crate) fn bounds(&self) -> Bounds {
-    let mut bounds = plan::bounds(
-      self.depth,
-      self.allowance,
-      self.given,
-      self.crown.tree.info().deadline,
-    );
-    // The core counts every retained help record. Credit terminal history
-    // so its physical bound enforces the unchanged live-node allowance.
-    bounds.max_nodes += plan::terminal_help_count(&self.crown);
-    bounds
   }
 
   /// The core's decision on `event`.
@@ -329,7 +272,7 @@ impl Local {
   ///
   /// The core's refusal; the crown stays.
   pub(crate) fn step(&self, event: &CrownEvent) -> Result<Self, Refusal> {
-    agent_tree::step(self.bounds(), &self.crown, event)
+    agent_tree::step(plan::bounds(&self.crown, event), &self.crown, event)
       .map(|crown| self.with_crown(crown, self.units.clone()))
   }
 
@@ -348,18 +291,15 @@ impl Local {
     };
     Facts {
       write_scope: paths(&self.units, own),
-      depth: self.depth,
-      remaining: self.remaining(),
       free: self.free(),
       deadline: self.crown.tree.info().deadline,
     }
   }
 
   /// Admit the split `request`: the named paths become units, the core
-  /// decides the split, and each child gets its share of the
-  /// allowance. `worst_request`: one worst-case model request in the
-  /// crown's dimension (the default hold is two of them, or a tenth of
-  /// the room).
+  /// decides the split and each child's budget. `worst_request`: one
+  /// worst-case model request in the crown's dimension (the default hold
+  /// is two of them, or a tenth of the room).
   ///
   /// # Errors
   ///
@@ -384,22 +324,15 @@ impl Local {
     let hold = request
       .hold
       .unwrap_or_else(|| plan::hold(self.free(), worst_request));
-    let size = plan::size(&crown);
-    let split = agent_tree::step(
-      self.bounds(),
-      &crown,
-      &CrownEvent::Tree(Event::Split {
-        at: Vec::new(),
-        own: own_mask,
-        left: left_mask.clone(),
-        right: right_mask.clone(),
-        hold,
-      }),
-    )?;
-    // Outstanding lends already reserve their share of this allowance.
-    let available = self.allowance.saturating_sub(self.given);
-    let (left_allowance, right_allowance) = plan::child_allowances(available, size);
-    let half = |dir: Dir, mask: Scope, allowance: u64| {
+    let event = CrownEvent::Tree(Event::Split {
+      at: Vec::new(),
+      own: own_mask,
+      left: left_mask.clone(),
+      right: right_mask.clone(),
+      hold,
+    });
+    let split = agent_tree::step(plan::bounds(&crown, &event), &crown, &event)?;
+    let half = |dir: Dir, mask: Scope| {
       let info = split
         .tree
         .at(&[dir])
@@ -407,22 +340,15 @@ impl Local {
       Half {
         scope: paths(&units, &mask),
         mask,
-        allowance,
         limit: info.limit,
         deadline: info.deadline,
       }
     };
     let halves = Halves {
-      left: half(Dir::Left, left_mask, left_allowance),
-      right: half(Dir::Right, right_mask, right_allowance),
+      left: half(Dir::Left, left_mask),
+      right: half(Dir::Right, right_mask),
     };
-    Ok((
-      Self {
-        given: self.given + (left_allowance - 1) + (right_allowance - 1),
-        ..self.with_crown(split, units)
-      },
-      halves,
-    ))
+    Ok((self.with_crown(split, units), halves))
   }
 
   /// Admit a help leaf with limit `amount`; answers its index.
@@ -555,43 +481,6 @@ impl Local {
       .map(|(_, task)| *task);
     let tasks = sides.chain(helps).collect();
     (next, tasks)
-  }
-
-  /// The nodes the session may still hold.
-  #[must_use]
-  pub(crate) fn remaining(&self) -> u64 {
-    self
-      .allowance
-      .saturating_sub(self.given)
-      .saturating_sub(plan::size(&self.crown))
-  }
-
-  /// Lend `nodes` under `key` to a crown kept outside this one (once per
-  /// key).
-  ///
-  /// # Errors
-  ///
-  /// `TooMany` when they exceed what the session may still hold.
-  pub(crate) fn lend(&self, key: &str, nodes: u64) -> Result<Self, Refusal> {
-    if self.lent.contains_key(key) {
-      return Ok(self.clone());
-    }
-    if nodes > self.remaining() {
-      return Err(Refusal::TooMany);
-    }
-    let mut next = self.clone();
-    next.lent.insert(key.to_owned(), nodes);
-    next.given += nodes;
-    Ok(next)
-  }
-
-  /// The nodes lent under `key` come back (once).
-  #[must_use]
-  pub(crate) fn take_back(&self, key: &str) -> Self {
-    let mut next = self.clone();
-    let nodes = next.lent.remove(key).unwrap_or(0);
-    next.given = self.given.saturating_sub(nodes);
-    next
   }
 
   /// The deadline of a child of this crown, as its place names it.

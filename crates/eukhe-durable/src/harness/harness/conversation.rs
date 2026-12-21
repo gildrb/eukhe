@@ -11,7 +11,7 @@ use futures::{Future, FutureExt};
 use super::{Core, CreateOptions, CreateTarget};
 use crate::entries::RESET_ENTRY;
 use crate::harness::agent::configure;
-use crate::harness::context::read_context;
+use crate::harness::context::{context_bounds, read_context, ContextBounds};
 use crate::harness::live::run::{create_compaction, timestamp, CompactionInput};
 use crate::harness::registry::{RosterChange, RosterFixed};
 use crate::harness::scheduler::{
@@ -98,6 +98,36 @@ impl std::fmt::Debug for Conversation {
       .debug_struct("Conversation")
       .field("id", &self.id)
       .finish_non_exhaustive()
+  }
+}
+
+/// A committed context's cheap head/tail capture. Derivation is deferred until
+/// [`CapturedContext::view`], and reuses the scheduler's retained context range.
+#[derive(Clone, Debug)]
+pub struct CapturedContext {
+  conversation: Conversation,
+  bounds: Option<ContextBounds>,
+}
+
+impl CapturedContext {
+  /// The head marker of this capture, without scanning its active entries.
+  #[must_use]
+  pub fn head(&self) -> Option<EntryId> {
+    self
+      .bounds
+      .as_ref()
+      .and_then(|bounds| bounds.head.as_ref().map(|head| head.id))
+  }
+
+  /// Derive only entries within this capture, sharing the existing retained
+  /// range when its head matches. Later entries cannot affect the result.
+  #[must_use]
+  pub fn view(&self, cx: &Context) -> BoxFuture<'static, SessionResult<ContextView>> {
+    self.conversation.core.tasks.read_captured_context(
+      self.conversation.id,
+      self.bounds.clone(),
+      cx,
+    )
   }
 }
 
@@ -265,6 +295,24 @@ impl Conversation {
     options: ContextOptions,
   ) -> BoxFuture<'static, SessionResult<ContextView>> {
     read_context(&self.core.session, self.id, cx, options.at)
+  }
+
+  /// Capture the current context's head and tail on the Session line without
+  /// materializing its active transcript. The read is enqueued at this call.
+  #[must_use]
+  pub fn capture_context(
+    &self,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<CapturedContext>> {
+    let bounds = context_bounds(&self.core.session, self.id, cx, None);
+    let conversation = self.clone();
+    async move {
+      Ok(CapturedContext {
+        conversation,
+        bounds: bounds.await?,
+      })
+    }
+    .boxed()
   }
 
   /// Fork-aware history of this conversation, newest first unless

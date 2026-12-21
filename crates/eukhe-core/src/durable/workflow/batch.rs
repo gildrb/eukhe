@@ -16,8 +16,6 @@ use eukhe_bend::rules::agent_tree::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The tree's depth bound.
-const MAX_DEPTH: u64 = 3;
 /// The time a child's deadline keeps before its parent's (ms), under a
 /// deadline.
 const MARGIN_MS: u64 = 120_000;
@@ -30,10 +28,6 @@ pub(crate) struct Room {
   /// the batch's root is its left child.
   #[serde(default)]
   pub(crate) path: String,
-  /// The root's depth: the session's depth + 1.
-  pub(crate) depth: u64,
-  /// The nodes the batch may hold, its root included.
-  pub(crate) allowance: u64,
   /// The batch's limit; `None`: unlimited.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) limit: Option<Limit>,
@@ -42,12 +36,50 @@ pub(crate) struct Room {
   pub(crate) deadline: Option<u64>,
 }
 
-/// A limit in the tree's budget dimension: the `budget` key of a spawn
-/// (`tokens`, `cost_usd`, ...) and the amount.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A limit in the tree's budget dimension. Cost uses microdollars and
+/// time uses milliseconds; count dimensions use whole units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Limit {
   pub(crate) key: String,
+  #[serde(rename = "ledgerAmount")]
   pub(crate) amount: u64,
+}
+
+impl<'de> Deserialize<'de> for Limit {
+  fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+  where
+    D: serde::Deserializer<'de>,
+  {
+    // Older batches stored whole dollars/seconds. Normalize at their
+    // versioned storage boundary, never by changing a child's allocation.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+      Ledger {
+        key: String,
+        #[serde(rename = "ledgerAmount")]
+        amount: u64,
+      },
+      Legacy {
+        key: String,
+        amount: u64,
+      },
+    }
+    match Stored::deserialize(deserializer)? {
+      Stored::Ledger { key, amount } => Ok(Self { key, amount }),
+      Stored::Legacy { key, amount } => {
+        let scale = match key.as_str() {
+          "cost_usd" => 1_000_000,
+          "time_s" => 1_000,
+          _ => 1,
+        };
+        let amount = amount.checked_mul(scale).ok_or_else(|| {
+          <D::Error as serde::de::Error>::custom("legacy workflow budget exceeds ledger precision")
+        })?;
+        Ok(Self { key, amount })
+      }
+    }
+  }
 }
 
 /// One writing agent of a batch: its leaf.
@@ -105,48 +137,25 @@ pub(crate) enum BatchRefusal {
   NoScope,
   #[error("agent(prompt, opts): scope paths are relative paths inside the workspace, not {path}")]
   BadPath { path: String },
-  #[error(
-        "{agents} writing agents started together need {needed} levels below their root; {left} remain here (at most {most} writing agents at once)"
-    )]
-  TooDeep {
-    agents: usize,
-    needed: u64,
-    left: u64,
-    most: u64,
-  },
   #[error("{path} lies outside this session's scope ({scope})")]
   OutsideSession { path: String, scope: String },
   #[error("{path} belongs to a running writing batch of this workflow (agents {ordinals})")]
   Busy { path: String, ordinals: String },
   #[error("the writing agents started together must name disjoint files")]
   Overlap,
-  #[error("the agent tree has no node free for a writing agent")]
+  #[error("the budget has no room for a writing agent")]
   NoRoom,
   #[error("{}", .0.text())]
   Core(Refusal),
 }
 
 /// The bounds a batch's crown is decided under.
-fn bounds(room: &Room) -> Bounds {
+fn bounds(batch: &Batch) -> Bounds {
   Bounds {
-    max_depth: MAX_DEPTH.saturating_sub(room.depth),
-    max_nodes: room.allowance,
-    margin: room.deadline.map_or(0, |_| MARGIN_MS),
+    max_depth: levels(batch.leaves.len()),
+    max_nodes: super::tree::nodes(batch.leaves.len()),
+    margin: batch.room.deadline.map_or(0, |_| MARGIN_MS),
   }
-}
-
-/// The leaves a balanced tree holds within `levels` below its root.
-fn leaves_within(levels: u64) -> u64 {
-  1_u64
-    .checked_shl(u32::try_from(levels).unwrap_or(u32::MAX))
-    .unwrap_or(u64::MAX)
-}
-
-/// The most writing agents one batch holds when its root sits at `depth`
-/// with `allowance` nodes: the leaves the depth bound allows, with every
-/// node (`2n - 1`) within the allowance.
-pub(crate) fn width(depth: u64, allowance: u64) -> u64 {
-  leaves_within(MAX_DEPTH.saturating_sub(depth)).min(allowance.saturating_add(1) / 2)
 }
 
 fn lim(value: Option<u64>) -> Lim {
@@ -404,15 +413,14 @@ pub(crate) fn plan(
 pub(crate) enum Wave {
   /// The group's first agents, as one batch; the rest start later.
   Batch(Batch),
-  /// The room holds no writing agent until a running batch settles.
+  /// No writing slot or budget is available until another agent settles.
   Full,
 }
 
 /// The next wave of the writing group `agents` (ordinal and scope, in
-/// call order) in `room`: the longest first run of agents one batch holds
-/// (the depth bound, the nodes, the budget's splits). The whole group is
-/// checked first, so a later wave meets no refusal this one could have
-/// named.
+/// call order) in `room`: the longest first run within the available
+/// concurrency slots and budget. Validate the whole group first so later
+/// waves cannot hide permanent scope refusals.
 ///
 /// # Errors
 ///
@@ -424,18 +432,15 @@ pub(crate) fn wave(
   session: &[String],
   running: &[&Batch],
   agents: &[(u32, Vec<String>)],
+  slots: usize,
 ) -> Result<Wave, BatchRefusal> {
   let scopes = checked(session, running, agents)?;
-  let most = usize::try_from(width(room.depth, room.allowance))
-    .unwrap_or(usize::MAX)
-    .min(agents.len());
+  let most = slots.min(agents.len());
   for count in (1..=most).rev() {
     let batch = laid_out(room.clone(), &agents[..count], &scopes[..count]);
     match admitted(&batch) {
       Ok(_) => return Ok(Wave::Batch(batch)),
-      Err(
-        BatchRefusal::TooDeep { .. } | BatchRefusal::Core(Refusal::TooMany | Refusal::NoBudget),
-      ) => {}
+      Err(BatchRefusal::Core(Refusal::NoBudget)) => {}
       Err(
         refusal @ (BatchRefusal::NoScope
         | BatchRefusal::BadPath { .. }
@@ -448,6 +453,7 @@ pub(crate) fn wave(
           | Refusal::NotRunning
           | Refusal::NotLeaf
           | Refusal::TooDeep
+          | Refusal::TooMany
           | Refusal::BadScopes
           | Refusal::Unsettled
           | Refusal::NotRedoable,
@@ -472,25 +478,30 @@ fn admitted(batch: &Batch) -> Result<Crown, BatchRefusal> {
     lim(batch.room.limit.as_ref().map(|limit| limit.amount)),
     lim(batch.room.deadline),
   );
-  let bounds = bounds(&batch.room);
+  let bounds = bounds(batch);
+  if batch.room.limit.is_some() {
+    // Even a single leaf needs one ledger unit. Probe feasibility without
+    // charging it; the child's budget gate accounts for actual spending.
+    tree(
+      bounds,
+      &root,
+      Event::Spend {
+        at: Vec::new(),
+        amount: 1,
+      },
+    )
+    .map_err(BatchRefusal::Core)?;
+  }
   splits(&[], &masks, units)
     .into_iter()
     .try_fold(root, |crown, event| tree(bounds, &crown, event))
     .map_err(|refusal| match refusal {
       Refusal::BadScopes => BatchRefusal::Overlap,
-      Refusal::TooDeep => {
-        let left = bounds.max_depth;
-        BatchRefusal::TooDeep {
-          agents: batch.leaves.len(),
-          needed: levels(batch.leaves.len()),
-          left,
-          most: leaves_within(left),
-        }
-      }
       Refusal::NoNode
       | Refusal::NotRunning
       | Refusal::NotLeaf
       | Refusal::TooMany
+      | Refusal::TooDeep
       | Refusal::NoBudget
       | Refusal::Unsettled
       | Refusal::NotRedoable => BatchRefusal::Core(refusal),
@@ -557,7 +568,7 @@ fn integrate(bounds: Bounds, crown: Crown, leaf: &[Dir], units: usize) -> Result
 /// The core refuses the plan or an end (a record this code did not
 /// write).
 pub(crate) fn crown(batch: &Batch) -> Result<Crown, BatchRefusal> {
-  let bounds = bounds(&batch.room);
+  let bounds = bounds(batch);
   let units = batch.units.len();
   let mut crown = admitted(batch)?;
   for end in &batch.ends {

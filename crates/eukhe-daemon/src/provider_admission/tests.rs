@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eukhe_core::admission::{
-  AdmissionError, AdmissionHandle, AdmissionRejected, AdmissionRequest, AdmissionSnapshot,
-  ProviderAdmission, QueuedNotice,
+  AdmissionError, AdmissionHandle, AdmissionRequest, AdmissionSnapshot, ProviderAdmission,
+  QueuedNotice,
 };
 use eukhe_types::daemon::AdmissionPriority::{self, Background, Interactive};
 use eukhe_types::platform::transport::TransportStream;
@@ -222,27 +222,134 @@ async fn a_dead_workers_slot_and_queue_place_are_reclaimed() {
 }
 
 #[tokio::test]
-async fn a_full_queue_fails_at_once() {
-  let harness = harness(
-    &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 0 }),
-    &["a", "b"],
-  )
-  .await;
-  let notices = Arc::new(AtomicUsize::new(0));
-  let _held = harness
-    .worker("a")
-    .acquire(request(&notices))
-    .await
-    .expect("a free slot");
-  let rejected = harness.worker("b").acquire(request(&notices)).await;
-  assert_eq!(
-    rejected.err(),
-    Some(AdmissionError::QueueFull(AdmissionRejected {
-      provider_id: "p".to_owned(),
-      queue_limit: 0,
-    }))
-  );
-  harness.settles_at(1, 0).await;
+async fn a_full_zero_queue_backpressures_on_the_existing_connection() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let harness = harness(
+      &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 0 }),
+      &["a", "b"],
+    )
+    .await;
+    let notices = Arc::new(AtomicUsize::new(0));
+    let held = harness
+      .worker("a")
+      .acquire(request(&notices))
+      .await
+      .unwrap();
+    let worker = harness.worker("b");
+    let (request, queued) = watched(Interactive);
+    let waiting = tokio::spawn(async move { worker.acquire(request).await });
+    queued.await.unwrap();
+    assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
+    drop(held);
+    let permit = waiting.await.unwrap().unwrap();
+    assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
+    drop(permit);
+  })
+  .await
+  .expect("saturation waits for release without a terminal queue-limit answer");
+}
+
+#[tokio::test]
+async fn disconnecting_an_outer_offer_does_not_block_the_next_worker() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let harness = harness(
+      &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 0 }),
+      &["a", "b", "c"],
+    )
+    .await;
+    let notices = Arc::new(AtomicUsize::new(0));
+    let held = harness
+      .worker("a")
+      .acquire(request(&notices))
+      .await
+      .unwrap();
+    let (request_b, queued_b) = watched(Interactive);
+    let b = harness.worker("b");
+    let abandoned = tokio::spawn(async move { b.acquire(request_b).await });
+    queued_b.await.unwrap();
+    let (request_c, queued_c) = watched(Interactive);
+    let c = harness.worker("c");
+    let survivor = tokio::spawn(async move { c.acquire(request_c).await });
+    queued_c.await.unwrap();
+    abandoned.abort();
+    assert!(matches!(abandoned.await, Err(error) if error.is_cancelled()));
+    drop(held);
+    drop(survivor.await.unwrap().unwrap());
+  })
+  .await
+  .expect("disconnect removes an overflow offer and leaves no admitted ticket");
+}
+
+#[tokio::test]
+async fn zero_queue_overflow_foreground_precedes_an_already_waiting_background_request() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let harness = harness(
+      &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 0 }),
+      &["a", "b", "background"],
+    )
+    .await;
+    let notices = Arc::new(AtomicUsize::new(0));
+    let held = harness
+      .worker("a")
+      .acquire(request(&notices))
+      .await
+      .unwrap();
+    let (background_request, background_queued) = watched(Background);
+    let background_worker = harness.worker("background");
+    let mut background =
+      tokio::spawn(async move { background_worker.acquire(background_request).await });
+    background_queued.await.unwrap();
+    let (foreground_request, foreground_queued) = watched(Interactive);
+    let foreground_worker = harness.worker("b");
+    let foreground =
+      tokio::spawn(async move { foreground_worker.acquire(foreground_request).await });
+    foreground_queued.await.unwrap();
+    drop(held);
+    let foreground = foreground.await.unwrap().unwrap();
+    assert!((&mut background).now_or_never().is_none());
+    assert_eq!(harness.snapshot().active, 1);
+    assert_eq!(harness.snapshot().background_active, 0);
+    drop(foreground);
+    let background = background.await.unwrap().unwrap();
+    assert!(background.preempted().now_or_never().is_none());
+  })
+  .await
+  .expect("pre-ticket foreground ownership blocks background collection");
+}
+
+#[tokio::test]
+async fn disconnect_after_a_grant_releases_capacity_to_the_surviving_offer() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let harness = harness(
+      &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 1 }),
+      &["a", "b", "c"],
+    )
+    .await;
+    let notices = Arc::new(AtomicUsize::new(0));
+    let held = harness
+      .worker("a")
+      .acquire(request(&notices))
+      .await
+      .unwrap();
+    let (request_b, queued_b) = watched(Interactive);
+    let b = harness.worker("b");
+    let granted_then_dropped = tokio::spawn(async move { b.acquire(request_b).await });
+    queued_b.await.unwrap();
+    let (request_c, queued_c) = watched(Interactive);
+    let c = harness.worker("c");
+    let survivor = tokio::spawn(async move { c.acquire(request_c).await });
+    queued_c.await.unwrap();
+    assert_eq!(harness.snapshot(), classes(1, 1, 0, 0));
+    drop(held);
+    granted_then_dropped.abort();
+    match granted_then_dropped.await {
+      Ok(result) => drop(result.unwrap()),
+      Err(cancelled) => assert!(cancelled.is_cancelled()),
+    }
+    drop(survivor.await.unwrap().unwrap());
+  })
+  .await
+  .expect("an unclaimed socket grant never leaks a slot");
 }
 
 #[tokio::test]
@@ -263,7 +370,7 @@ async fn an_unknown_worker_is_refused() {
 #[tokio::test]
 async fn a_raised_limit_applies_without_a_restart() {
   let harness = harness(
-    &json!({ "providerMaxInFlight": { "p": 1 } }),
+    &json!({ "providerMaxInFlight": { "p": 1 }, "providerMaxQueued": 0 }),
     &["a", "b", "c"],
   )
   .await;
@@ -274,9 +381,10 @@ async fn a_raised_limit_applies_without_a_restart() {
     .await
     .expect("a free slot");
   let b = harness.worker("b");
-  let waiter_notices = Arc::clone(&notices);
-  let waiting = tokio::spawn(async move { b.acquire(request(&waiter_notices)).await });
-  harness.settles_at(1, 1).await;
+  let (waiting_request, queued) = watched(Interactive);
+  let waiting = tokio::spawn(async move { b.acquire(waiting_request).await });
+  queued.await.unwrap();
+  assert_eq!(harness.snapshot(), classes(1, 0, 0, 0));
   std::fs::write(
     harness.dir.path().join("agent").join("settings.json"),
     json!({ "providerMaxInFlight": { "p": 10 } }).to_string(),

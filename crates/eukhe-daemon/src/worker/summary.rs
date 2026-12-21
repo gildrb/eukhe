@@ -6,13 +6,18 @@
 use std::time::Duration;
 
 use super::durable_host::bridge::{QueuedMode, ShownView};
+#[cfg(test)]
 use super::durable_host::wire_messages::entry_wire_message;
+use super::durable_host::wire_messages::{
+  entry_has_wire_message, entry_model_message, entry_wire_timestamp, wire_message_counts,
+};
 use super::lifecycle::active_lifecycle;
 use super::{
   create_daemon_event_meta, lock_core, AgentConnectionState, Arc, DaemonOutbound,
   DaemonSessionClosedReason, EventPump, Map, Mutex, OutboundFrame, Result, SessionActionSnapshot,
   SessionCore, SessionSlot, Value, Worker,
 };
+#[cfg(test)]
 use crate::types::{message_role, MessageRole};
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -32,6 +37,144 @@ use serde_json::json;
 
 use crate::session_usage::SessionUsageSummary;
 use eukhe_types::daemon::SessionSummary;
+
+/// Immutable records captured with the event sequence. The translator owns
+/// invalidation; readers can finish the expensive projection without core.
+#[derive(Debug)]
+pub(crate) struct SummaryHistory {
+  entries: Vec<Arc<eukhe_durable::types::EntryRecord>>,
+  derived: std::sync::OnceLock<HistorySummary>,
+  counts: std::sync::OnceLock<HistoryCounts>,
+  context: std::sync::OnceLock<eukhe_durable::harness::types::ContextView>,
+}
+
+#[derive(Debug)]
+struct HistoryCounts {
+  counts: eukhe_core::session::window::WindowStats,
+  compaction_count: u32,
+}
+
+#[derive(Debug)]
+struct HistorySummary {
+  first_message: Option<String>,
+  last_timestamp_ms: Option<u64>,
+  notes: NoteCandidates,
+}
+
+impl SummaryHistory {
+  pub(crate) fn new(entries: Vec<Arc<eukhe_durable::types::EntryRecord>>) -> Self {
+    Self {
+      entries,
+      derived: std::sync::OnceLock::new(),
+      counts: std::sync::OnceLock::new(),
+      context: std::sync::OnceLock::new(),
+    }
+  }
+
+  fn derived(&self) -> &HistorySummary {
+    self.derived.get_or_init(|| {
+      let entries = self.entries.iter().map(AsRef::as_ref);
+      HistorySummary {
+        first_message: first_user_text(entries.clone()),
+        last_timestamp_ms: entries
+          .clone()
+          .rev()
+          .find_map(entry_wire_timestamp)
+          .filter(|timestamp| *timestamp > 0),
+        notes: history_note_candidates(entries),
+      }
+    })
+  }
+
+  fn counts(&self) -> &HistoryCounts {
+    self.counts.get_or_init(|| HistoryCounts {
+      counts: wire_message_counts(self.entries.iter().map(AsRef::as_ref)),
+      compaction_count: u32::try_from(
+        self
+          .entries
+          .iter()
+          .filter(|entry| entry.kind == COMPACTION_ENTRY.kind())
+          .count(),
+      )
+      .unwrap_or(u32::MAX),
+    })
+  }
+
+  pub(crate) fn context_usage(&self, meter: &crate::state_getters::ContextMeter) -> Value {
+    let view = self
+      .context
+      .get_or_init(|| eukhe_durable::harness::derive_view(&self.entries));
+    crate::state_getters::context_usage(view, meter)
+  }
+
+  pub(crate) fn message_counts(&self) -> eukhe_core::session::window::WindowStats {
+    self.counts().counts.clone()
+  }
+}
+
+pub(crate) struct SummarySnapshot {
+  summary: SessionSummary,
+  history: Option<Arc<SummaryHistory>>,
+  model: Option<Model>,
+  runtime_kind: super::session_core::RuntimeKind,
+  progress: Option<TimedNote>,
+}
+
+impl SummarySnapshot {
+  pub(crate) fn finish(mut self) -> SessionSummary {
+    if let Some(history) = &self.history {
+      let derived = history.derived();
+      self.summary.message_count =
+        u32::try_from(history.counts().counts.total_messages).unwrap_or(u32::MAX);
+      self
+        .summary
+        .first_message
+        .clone_from(&derived.first_message);
+      self.summary.last_activity_at = derived
+        .last_timestamp_ms
+        .map(crate::util::iso_from_unix_ms)
+        .or_else(|| self.summary.created.clone());
+      self
+        .summary
+        .modified
+        .clone_from(&self.summary.last_activity_at);
+      self.summary.note = roster_note_with_progress(&derived.notes, self.progress.as_ref());
+      self.summary.context_usage = self
+        .model
+        .as_ref()
+        .and_then(crate::state_getters::ContextMeter::of_model)
+        .map(|meter| history.context_usage(&meter));
+    }
+    active_lifecycle(
+      self.runtime_kind,
+      self.summary.message_count == 0,
+      self.summary.is_streaming,
+    )
+    .clone_into(&mut self.summary.lifecycle);
+    self.summary
+  }
+
+  pub(crate) fn finish_connection(self, state: &mut AgentConnectionState) -> SessionSummary {
+    state.compaction_count = self
+      .history
+      .as_ref()
+      .map_or(0, |history| history.counts().compaction_count);
+    let summary = self.finish();
+    state.message_count = summary.message_count;
+    state.context_usage.clone_from(&summary.context_usage);
+    summary
+  }
+
+  pub(crate) fn model(&self) -> Option<&Model> {
+    self.model.as_ref()
+  }
+}
+
+pub(crate) struct ConnectionSettings {
+  steering_mode: String,
+  follow_up_mode: String,
+  auto_compaction_enabled: bool,
+}
 
 /// TS `sessionUsageSummaryFrom` over the shown conversation's own spend
 /// (`pi.usage`: its entries, summarization attempts, and tool results):
@@ -127,13 +270,14 @@ fn available_service_tiers(model: Option<&Model>) -> Vec<String> {
 }
 
 impl Worker {
-  pub(crate) fn summary_locked(&self, core: &SessionCore) -> SessionSummary {
-    let mut summary = session_summary(
+  pub(crate) fn summary_snapshot_locked(&self, core: &SessionCore) -> SummarySnapshot {
+    let mut snapshot = summary_snapshot(
       core,
       shown_model(core, &self.session).as_ref(),
       self.user_bash.is_running(),
       quota_park(&self.session),
     );
+    let summary = &mut snapshot.summary;
     // The worker's roster-delta counter at snapshot time and the
     // process instance that read it: the supervisor's pull gate orders
     // this summary against in-flight deltas.
@@ -146,7 +290,7 @@ impl Worker {
       (!self.config.worker_instance_id.is_empty()).then(|| self.config.worker_instance_id.clone());
     summary.model_fallback_message = model_moves(&self.session);
     summary.accounts = pinned_accounts(&self.session);
-    summary
+    snapshot
   }
 
   /// Publish `summary` as this session's own summary (the kernel
@@ -163,20 +307,13 @@ impl Worker {
     self.roster_pushes.push();
   }
 
-  pub(crate) fn connection_state_locked(&self, core: &SessionCore) -> AgentConnectionState {
+  pub(crate) fn connection_state_base_locked(
+    &self,
+    core: &SessionCore,
+    settings: &ConnectionSettings,
+    model: Option<&Model>,
+  ) -> AgentConnectionState {
     let mirror = core.view.as_ref().map(|view| view.translator.mirror());
-    let settings = self.session_settings(core);
-    let catalog = shown_model(core, &self.session);
-    let model = catalog.as_ref();
-    // TS `createAgentConnectionState` carries `contextUsage:
-    // session.getContextUsage()` in every attach snapshot, so the
-    // client's first frame reads the tray's context usage off the
-    // snapshot instead of blocking on a `get_session_stats`
-    // round-trip. The same mirror count `get_session_stats` serves:
-    // `None` without a model context window.
-    let context_usage = mirror
-      .zip(model.and_then(crate::state_getters::ContextMeter::of_model))
-      .map(|(mirror, meter)| crate::state_getters::mirror_context_usage(&mirror.entries, &meter));
     AgentConnectionState {
       is_streaming: core.is_busy(),
       is_compacting: core.is_compacting(),
@@ -195,8 +332,8 @@ impl Worker {
       retry_attempt: mirror
         .and_then(|mirror| mirror.retry.as_ref())
         .map_or(0, |retry| u32::try_from(retry.attempt).unwrap_or(u32::MAX)),
-      steering_mode: queue_mode_setting(settings.get_steering_mode()),
-      follow_up_mode: queue_mode_setting(settings.get_follow_up_mode()),
+      steering_mode: settings.steering_mode.clone(),
+      follow_up_mode: settings.follow_up_mode.clone(),
       session_file: core.session_file(),
       session_id: core.session_id.clone(),
       session_name: core.session_name.clone(),
@@ -208,17 +345,10 @@ impl Worker {
       leaf_id: mirror
         .and_then(|mirror| mirror.entries.last())
         .map(|entry| entry.id.to_string()),
-      auto_compaction_enabled: settings.get_compaction_enabled(),
-      message_count: message_count(core),
+      auto_compaction_enabled: settings.auto_compaction_enabled,
+      message_count: 0,
       session_actions: session_snapshot(core),
-      compaction_count: mirror.map_or(0, |mirror| {
-        let count = mirror
-          .entries
-          .iter()
-          .filter(|entry| entry.kind == COMPACTION_ENTRY.kind())
-          .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
-      }),
+      compaction_count: 0,
       unknown_effects: core
         .view
         .as_ref()
@@ -239,7 +369,7 @@ impl Worker {
         .map_or(Value::Null, |view| view.acceptance.clone()),
       scoped_models: core.scoped_models.to_vec(),
       active_tool_names: Vec::new(),
-      context_usage,
+      context_usage: None,
       kernel_unavailable: self
         .session
         .get()
@@ -251,16 +381,46 @@ impl Worker {
   /// The settings the connection state reads: the hosted session's
   /// (reloaded when settings.json changes — the same values the Harness
   /// reads per use), else the session cwd's over this worker's agent dir.
-  fn session_settings(&self, core: &SessionCore) -> Arc<eukhe_core::settings::SettingsManager> {
-    self.session.get().map_or_else(
+  pub(crate) fn connection_settings(&self) -> ConnectionSettings {
+    let cwd = lock_core(&self.core).cwd.clone();
+    let settings = self.session.get().map_or_else(
       || {
         Arc::new(eukhe_core::settings::SettingsManager::create(
-          &core.cwd,
+          &cwd,
           &self.config.agent_dir,
         ))
       },
       |hosted| hosted.deps().settings.manager(),
-    )
+    );
+    ConnectionSettings {
+      steering_mode: queue_mode_setting(settings.get_steering_mode()),
+      follow_up_mode: queue_mode_setting(settings.get_follow_up_mode()),
+      auto_compaction_enabled: settings.get_compaction_enabled(),
+    }
+  }
+
+  pub(crate) fn connection_state(&self) -> AgentConnectionState {
+    let settings = self.connection_settings();
+    let (mut state, history, model) = {
+      let core = lock_core(&self.core);
+      let model = shown_model(&core, &self.session);
+      let state = self.connection_state_base_locked(&core, &settings, model.as_ref());
+      let history = core
+        .view
+        .as_ref()
+        .map(|view| view.translator.summary_history());
+      (state, history, model)
+    };
+    if let Some(history) = history {
+      let counts = history.counts();
+      state.message_count = u32::try_from(counts.counts.total_messages).unwrap_or(u32::MAX);
+      state.compaction_count = counts.compaction_count;
+      state.context_usage = model
+        .as_ref()
+        .and_then(crate::state_getters::ContextMeter::of_model)
+        .map(|meter| history.context_usage(&meter));
+    }
+    state
   }
 
   /// Record the revival evidence through the worker's journal.
@@ -491,15 +651,16 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   let waiting_on = read_waiting_on(&context.session).await;
   // A pull may race this push, but both read the counter with their core
   // snapshot held: an equal-counter pull was captured after this push.
-  let command = {
+  let (snapshot, sequence_value) = {
     let mut core = lock_core(&context.core);
     core.note_waiting_on(waiting_on);
-    let mut summary = session_summary(
+    let mut snapshot = summary_snapshot(
       &core,
       shown_model(&core, &context.session).as_ref(),
       context.user_bash.is_running(),
       quota_park(&context.session),
     );
+    let summary = &mut snapshot.summary;
     summary.model_fallback_message = model_moves(&context.session);
     summary.accounts = pinned_accounts(&context.session);
     // The embedded counter is the pre-stamp value: every sequence
@@ -509,19 +670,19 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
         .roster_delta_sequence
         .load(std::sync::atomic::Ordering::SeqCst),
     );
-    let summary = serde_json::to_value(&summary).unwrap_or(Value::Null);
     let sequence_value = context
       .roster_delta_sequence
       .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
       + 1;
-    json!({
-        "type": "worker_roster_delta",
-        "workerToken": context.worker_token,
-        "summary": summary,
-        "sequence": sequence_value,
-        "workerInstanceId": context.worker_instance_id,
-    })
+    (snapshot, sequence_value)
   };
+  let command = json!({
+      "type": "worker_roster_delta",
+      "workerToken": context.worker_token,
+      "summary": snapshot.finish(),
+      "sequence": sequence_value,
+      "workerInstanceId": context.worker_instance_id,
+  });
   if let Err(error) = context
     .roster_link
     .request(command, Duration::from_secs(10))
@@ -532,6 +693,7 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
 }
 
 /// Messages the transcript shows (attach `messages` rows).
+#[cfg(test)]
 fn message_count(core: &SessionCore) -> u32 {
   let count = core.view.as_ref().map_or(0, |view| {
     view
@@ -548,16 +710,95 @@ fn message_count(core: &SessionCore) -> u32 {
 /// The first user message's text (summary `firstMessage`); the engine's
 /// own inputs (hidden custom messages on the wire) are not the user's.
 pub(super) fn first_message(view: &ShownView) -> Option<String> {
-  view
-    .translator
-    .mirror()
-    .entries
-    .iter()
+  first_user_text(view.translator.mirror().entries.iter().map(AsRef::as_ref))
+}
+
+fn user_text(content: &eukhe_types::pi_ai::UserContent) -> String {
+  use eukhe_types::pi_ai::{UserContent, UserContentBlock};
+  match content {
+    UserContent::Text(text) => text.clone(),
+    UserContent::Blocks(blocks) => crate::types::join_parts(
+      blocks.iter().filter_map(|block| match block {
+        UserContentBlock::Text(text) => Some(text.text.as_ref()),
+        UserContentBlock::Image(_) => None,
+      }),
+      ' ',
+    )
+    .unwrap_or_default(),
+  }
+}
+
+fn first_user_text<'a>(
+  entries: impl Iterator<Item = &'a eukhe_durable::types::EntryRecord>,
+) -> Option<String> {
+  entries
     .filter(|entry| entry.kind == USER_ENTRY.kind())
-    .map(AsRef::as_ref)
-    .filter_map(entry_wire_message)
-    .find(|message| message_role(message) == Some(MessageRole::User))
-    .map(|message| crate::types::message_text(&message))
+    .filter(|entry| eukhe_core::durable::hidden_input(entry).is_none())
+    .find_map(|entry| match entry_model_message(entry) {
+      Some(Message::User(message)) => Some(user_text(&message.content)),
+      _ => None,
+    })
+}
+
+fn history_note_candidates<'a>(
+  entries: impl DoubleEndedIterator<Item = &'a eukhe_durable::types::EntryRecord> + Clone,
+) -> NoteCandidates {
+  use eukhe_core::durable::CUSTOM_ENTRY;
+  use eukhe_durable::entries::TOOL_RESULT_ENTRY;
+  let task = entries.clone().find_map(|entry| {
+    let text = if entry.kind == CUSTOM_ENTRY.kind() {
+      if !entry_has_wire_message(entry) {
+        return None;
+      }
+      let data = entry.data.as_ref()?;
+      if data.get("customType")?.as_str()? != "agent_message" {
+        return None;
+      }
+      data.get("details")?.get("message")?.as_str()?.to_owned()
+    } else if (entry.kind == USER_ENTRY.kind() || entry.kind == TOOL_RESULT_ENTRY.kind())
+      && eukhe_core::durable::hidden_input(entry).is_none()
+    {
+      let Message::User(message) = entry_model_message(entry)? else {
+        return None;
+      };
+      user_text(&message.content)
+    } else {
+      return None;
+    };
+    (!text.trim().is_empty()).then_some(text)
+  });
+  let report = entries.rev().find_map(|entry| {
+    if entry.kind != ASSISTANT_ENTRY.kind()
+      && entry.kind != USER_ENTRY.kind()
+      && entry.kind != TOOL_RESULT_ENTRY.kind()
+    {
+      return None;
+    }
+    let message = entry_model_message(entry)?.as_assistant()?;
+    let stopped = message.stop_reason == StopReason::Stop
+      || (entry.kind == ASSISTANT_ENTRY.kind()
+        && matches!(
+          message.stop_reason,
+          StopReason::Pending | StopReason::Deferred
+        ));
+    if !stopped {
+      return None;
+    }
+    let text = crate::types::join_parts(
+      message.content.iter().filter_map(|block| match block {
+        eukhe_types::pi_ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
+        eukhe_types::pi_ai::AssistantContentBlock::Thinking(_)
+        | eukhe_types::pi_ai::AssistantContentBlock::ToolCall(_) => None,
+      }),
+      ' ',
+    )
+    .unwrap_or_default();
+    (!text.trim().is_empty()).then_some(TimedNote {
+      text,
+      at_ms: message.timestamp,
+    })
+  });
+  NoteCandidates { task, report }
 }
 
 /// One timed roster-note candidate: its text and when it was written (ms).
@@ -567,8 +808,8 @@ pub(crate) struct TimedNote {
   pub(crate) at_ms: u64,
 }
 
-/// The candidates of the roster `note`: the task the session was given,
-/// its latest final report, and its latest accepted progress note.
+/// Historical task/report candidates. Live progress stays on the core and
+/// overlays these candidates at snapshot time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NoteCandidates {
   /// The first user message, or the first agent message the session
@@ -577,10 +818,10 @@ pub(crate) struct NoteCandidates {
   /// The last assistant message that stopped (`stopReason: stop`) with
   /// text.
   pub(crate) report: Option<TimedNote>,
-  /// The latest accepted `rlm.progress.note`.
-  pub(crate) progress: Option<TimedNote>,
 }
 
+// Independent pre-optimization wire projection for complete-summary equivalence.
+#[cfg(test)]
 /// The task text one wire message carries: a user message's text, or an
 /// `agent_message` row's `details.message`.
 fn task_text(message: &Value) -> Option<String> {
@@ -602,6 +843,7 @@ fn task_text(message: &Value) -> Option<String> {
   (!text.trim().is_empty()).then_some(text)
 }
 
+#[cfg(test)]
 /// The final report one wire message carries: an assistant message that
 /// stopped with text, timed by its timestamp.
 fn report_note(message: &Value) -> Option<TimedNote> {
@@ -617,24 +859,45 @@ fn report_note(message: &Value) -> Option<TimedNote> {
   })
 }
 
+#[cfg(test)]
 /// The task and report candidates of a transcript's wire messages (the
 /// progress candidate lives on the core).
-pub(crate) fn note_candidates<I>(messages: I) -> NoteCandidates
+fn note_candidates<I>(messages: I) -> NoteCandidates
 where
   I: DoubleEndedIterator<Item = Value> + Clone,
 {
   NoteCandidates {
     task: messages.clone().find_map(|message| task_text(&message)),
     report: messages.rev().find_map(|message| report_note(&message)),
-    progress: None,
   }
 }
 
-/// The roster `note`: the first non-empty line of the newer of the report
-/// and the progress note, else of the task, whitespace-collapsed and
-/// capped at 160 chars.
-pub(crate) fn roster_note(candidates: &NoteCandidates) -> Option<String> {
-  let latest = match (&candidates.report, &candidates.progress) {
+/// Independent original note selection for the wire-history equivalence oracle.
+#[cfg(test)]
+fn reference_roster_note(
+  candidates: &NoteCandidates,
+  progress: Option<&TimedNote>,
+) -> Option<String> {
+  let latest = match (candidates.report.as_ref(), progress) {
+    (Some(report), Some(progress)) if report.at_ms > progress.at_ms => Some(report),
+    (_, Some(progress)) => Some(progress),
+    (Some(report), None) => Some(report),
+    (None, None) => None,
+  };
+  let text = latest
+    .map(|note| note.text.as_str())
+    .or(candidates.task.as_deref())?;
+  text
+    .lines()
+    .find(|line| !line.trim().is_empty())
+    .map(crate::rlm_child_model::compact_rlm_text)
+}
+
+fn roster_note_with_progress(
+  candidates: &NoteCandidates,
+  progress: Option<&TimedNote>,
+) -> Option<String> {
+  let latest = match (candidates.report.as_ref(), progress) {
     (Some(report), Some(progress)) if report.at_ms > progress.at_ms => Some(report),
     (_, Some(progress)) => Some(progress),
     (Some(report), None) => Some(report),
@@ -650,6 +913,7 @@ pub(crate) fn roster_note(candidates: &NoteCandidates) -> Option<String> {
 }
 
 /// The newest message timestamp (ms) of the shown conversation.
+#[cfg(test)]
 fn last_timestamp_ms(view: &ShownView) -> Option<u64> {
   view
     .translator
@@ -708,25 +972,21 @@ fn tree_status(working: bool, last: Option<&AssistantMessage>) -> TreeStatus {
   }
 }
 
-fn session_summary(
+fn summary_snapshot(
   core: &SessionCore,
   model: Option<&Model>,
   bash_running: bool,
   quota_park: Option<QuotaPark>,
-) -> SessionSummary {
+) -> SummarySnapshot {
   let streaming = core.is_busy();
   let compacting = core.is_compacting();
   let waiting_on = core.waiting_on.as_ref();
   let has_running_subagents = waiting_on.is_some_and(|waiting| waiting.subagents > 0);
   let working = streaming || compacting || waiting_on.is_some();
   let active = working || queued_inputs(core) > 0;
-  let messages = message_count(core);
   let view = core.view.as_ref();
   let mirror = view.map(|view| view.translator.mirror());
-  let last_activity_at = view
-    .and_then(last_timestamp_ms)
-    .map(crate::util::iso_from_unix_ms)
-    .or_else(|| core.created_at.clone());
+  let last_activity_at = core.created_at.clone();
   // The pinned agents block's live fields: the running tool, the retry
   // wait, and the context use (the attach snapshot's count).
   let current_tool = mirror
@@ -743,12 +1003,9 @@ fn session_summary(
       retry_at: crate::util::iso_from_unix_ms(retry.retry_at_ms),
       error: retry.error.clone(),
     });
-  let context_usage = mirror
-    .zip(model.and_then(crate::state_getters::ContextMeter::of_model))
-    .map(|(mirror, meter)| crate::state_getters::mirror_context_usage(&mirror.entries, &meter));
-  SessionSummary {
+  let summary = SessionSummary {
     id: core.active_session_id.clone(),
-    lifecycle: active_lifecycle(core.runtime_kind, messages == 0, streaming).to_string(),
+    lifecycle: String::new(),
     activity: if working { "working" } else { "idle" }.to_string(),
     is_session_active: active,
     has_registered_cron_job: Some(false),
@@ -767,25 +1024,19 @@ fn session_summary(
     is_running_tools: streaming && current_tool.is_some(),
     current_tool,
     retry,
-    context_usage,
+    context_usage: None,
     is_bash_running: Some(bash_running),
     has_running_subagents,
     waiting_on: core.waiting_on.clone(),
     left: None,
     admission: core.model_admission,
     attached_clients: u32::try_from(core.attached_client_ids.len()).unwrap_or(u32::MAX),
-    message_count: messages,
+    message_count: 0,
     session_actions: session_snapshot(core),
     created: core.created_at.clone(),
     modified: last_activity_at,
-    first_message: view.and_then(first_message),
-    note: view.and_then(|view| {
-      let entries = view.translator.mirror().entries.iter().map(AsRef::as_ref);
-      roster_note(&NoteCandidates {
-        progress: core.progress_note.clone(),
-        ..note_candidates(entries.filter_map(entry_wire_message))
-      })
-    }),
+    first_message: None,
+    note: None,
     parent_session_path: core.parent_session_path.clone(),
     parent_active_session_id: core.parent_active_session_id.clone(),
     parent_session_id: core.parent_session_id.clone(),
@@ -816,7 +1067,24 @@ fn session_summary(
       .map(|view| view.workers.clone())
       .filter(|workers| !workers.is_empty()),
     is_paused: view.is_some_and(|view| view.paused),
+  };
+  SummarySnapshot {
+    summary,
+    history: view.map(|view| view.translator.summary_history()),
+    model: model.cloned(),
+    runtime_kind: core.runtime_kind,
+    progress: core.progress_note.clone(),
   }
+}
+
+#[cfg(test)]
+fn session_summary(
+  core: &SessionCore,
+  model: Option<&Model>,
+  bash_running: bool,
+  quota_park: Option<QuotaPark>,
+) -> SessionSummary {
+  summary_snapshot(core, model, bash_running, quota_park).finish()
 }
 
 /// The queue snapshot for one core (TS `sessionActions`): the queued
@@ -1043,26 +1311,47 @@ pub(super) mod tests {
   /// report (tool-use turns and empty text never count).
   #[test]
   fn note_candidates_read_the_task_and_the_last_report() {
-    let messages = vec![
-      json!({ "role": "custom", "customType": "agent_message",
-                    "details": { "message": "  map the parser\nthen report" } }),
-      json!({ "role": "user", "content": "later user text" }),
-      json!({ "role": "assistant", "stopReason": "stop", "timestamp": 10,
-                    "content": [{ "type": "text", "text": "first report" }] }),
-      json!({ "role": "assistant", "stopReason": "toolUse", "timestamp": 20,
-                    "content": [{ "type": "text", "text": "calling a tool" }] }),
-      json!({ "role": "assistant", "stopReason": "stop", "timestamp": 30,
-                    "content": [{ "type": "text", "text": "  " }] }),
+    use super::history_tests::{assistant, entry};
+    let entries = [
+      entry(
+        1,
+        "eukhe.custom",
+        None,
+        Some(json!({
+          "customType": "agent_message", "display": false,
+          "details": { "message": "  map the parser\nthen report" },
+        })),
+      ),
+      entry(
+        2,
+        "pi.user",
+        Some(json!({
+          "role": "user", "content": "later user text", "timestamp": 1,
+        })),
+        None,
+      ),
+      entry(
+        3,
+        "pi.assistant",
+        Some(assistant("first report", "stop", 10)),
+        None,
+      ),
+      entry(
+        4,
+        "pi.assistant",
+        Some(assistant("calling a tool", "toolUse", 20)),
+        None,
+      ),
+      entry(5, "pi.assistant", Some(assistant("  ", "stop", 30)), None),
     ];
     assert_eq!(
-      note_candidates(messages.into_iter()),
+      history_note_candidates(entries.iter().map(AsRef::as_ref)),
       NoteCandidates {
         task: Some("  map the parser\nthen report".to_string()),
         report: Some(TimedNote {
           text: "first report".to_string(),
           at_ms: 10,
         }),
-        progress: None,
       }
     );
   }
@@ -1080,32 +1369,36 @@ pub(super) mod tests {
       at_ms: 20,
     };
     let task = Some("map the parser".to_string());
-    let notes = [
-      roster_note(&NoteCandidates {
-        task: task.clone(),
-        report: Some(report.clone()),
-        progress: Some(progress.clone()),
-      }),
-      roster_note(&NoteCandidates {
-        task: task.clone(),
-        report: Some(TimedNote {
-          at_ms: 10,
-          ..report
-        }),
-        progress: Some(progress),
-      }),
-      roster_note(&NoteCandidates {
-        task,
-        report: None,
-        progress: None,
-      }),
-      roster_note(&NoteCandidates {
-        task: Some("x".repeat(400)),
-        report: None,
-        progress: None,
-      }),
-      roster_note(&NoteCandidates::default()),
+    let candidates = [
+      (
+        NoteCandidates {
+          task: task.clone(),
+          report: Some(report.clone()),
+        },
+        Some(progress.clone()),
+      ),
+      (
+        NoteCandidates {
+          task: task.clone(),
+          report: Some(TimedNote {
+            at_ms: 10,
+            ..report
+          }),
+        },
+        Some(progress),
+      ),
+      (NoteCandidates { task, report: None }, None),
+      (
+        NoteCandidates {
+          task: Some("x".repeat(400)),
+          report: None,
+        },
+        None,
+      ),
+      (NoteCandidates::default(), None),
     ];
+    let notes = candidates
+      .map(|(candidates, progress)| roster_note_with_progress(&candidates, progress.as_ref()));
     assert_eq!(
       notes,
       [
@@ -1118,3 +1411,7 @@ pub(super) mod tests {
     );
   }
 }
+
+#[cfg(test)]
+#[path = "summary/history_tests.rs"]
+mod history_tests;

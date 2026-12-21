@@ -1025,3 +1025,242 @@ async fn drops_a_conversation_s_context_read_once_idle_with_zero_retention() {
   assert_eq!(*lock(&rows), rows_of(&[("first", 22), ("second", 22)]));
   setup.harness.close(context()).await.unwrap();
 }
+
+#[tokio::test]
+async fn captured_context_probes_only_bounds_and_reuses_the_existing_range() {
+  let setup = counting_setup(CountingOptions {
+    settings: Some(HarnessSettings {
+      context_retention_ms: Some(60_000.0),
+      ..HarnessSettings::default()
+    }),
+    ..CountingOptions::default()
+  })
+  .await;
+  let root = setup.root.id();
+  setup
+    .root
+    .commit(
+      move |tx| async move {
+        for index in 21..256 {
+          tx.append_entry(root, message(user(&format!("row {index}"))))
+            .await?;
+        }
+        Ok(())
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  let before = setup.storage.rows();
+  let captured = setup.root.capture_context(context()).await.unwrap();
+  assert_eq!(
+    setup.storage.rows() - before,
+    1,
+    "capture must not scan the active range"
+  );
+  assert_eq!(captured.head(), None);
+  let first = captured.view(context()).await.unwrap();
+  assert_eq!(setup.storage.rows() - before, 257);
+  for _ in 0..8 {
+    let before = setup.storage.rows();
+    let next = setup.root.capture_context(context()).await.unwrap();
+    assert_eq!(next.view(context()).await.unwrap(), first);
+    assert_eq!(
+      setup.storage.rows() - before,
+      1,
+      "an unchanged range only probes its tail"
+    );
+  }
+  assert_eq!(
+    first,
+    setup
+      .root
+      .context(context(), ContextOptions::default())
+      .await
+      .unwrap()
+  );
+  setup.harness.close(context()).await.unwrap();
+}
+
+async fn replace_context_message(
+  conversation: &Conversation,
+  target: EntryId,
+  replacement: Message,
+) -> EntryRecord {
+  let conversation_id = conversation.id();
+  conversation
+    .commit(
+      move |tx| async move {
+        tx.append_entry(
+          conversation_id,
+          EntryDraft {
+            edits: Some(vec![ContextEdit {
+              target,
+              action: ContextEditAction::Replace {
+                messages: vec![replacement],
+              },
+            }]),
+            ..EntryDraft::new("edit")
+          },
+        )
+        .await
+      },
+      context(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn captured_context_keeps_its_bounds_across_appends_equal_length_edits_and_heads() {
+  let setup = counting_setup(CountingOptions {
+    settings: Some(HarnessSettings {
+      context_retention_ms: Some(60_000.0),
+      ..HarnessSettings::default()
+    }),
+    ..CountingOptions::default()
+  })
+  .await;
+  let root = setup.root.id();
+  let state = setup
+    .root
+    .commit(
+      move |tx| async move { tx.append_entry(root, message(user("state A"))).await },
+      context(),
+    )
+    .await
+    .unwrap();
+  let original = setup
+    .root
+    .context(context(), ContextOptions::default())
+    .await
+    .unwrap();
+  // Enqueue the capture, but do not poll it until newer data is committed.
+  let pending = setup.root.capture_context(context());
+  let delayed = setup.root.capture_context(context());
+  let edited = replace_context_message(&setup.root, state.id, user("state B").into()).await;
+  let captured = pending.await.unwrap();
+  assert_eq!(captured.head(), None);
+  assert_eq!(captured.view(context()).await.unwrap(), original);
+  let changed = setup.root.capture_context(context()).await.unwrap();
+  let before = setup.storage.rows();
+  let changed_view = changed.view(context()).await.unwrap();
+  assert_eq!(
+    setup.storage.rows() - before,
+    1,
+    "only the appended edit is scanned"
+  );
+  assert_eq!(changed_view.messages.len(), original.messages.len());
+  assert_ne!(changed_view.messages, original.messages);
+  let state_index = changed_view
+    .entries
+    .iter()
+    .position(|entry| entry.id == state.id)
+    .unwrap();
+  assert_eq!(
+    described(&changed_view.contributions[state_index]),
+    ["user:state B"]
+  );
+  assert_eq!(
+    changed_view,
+    setup
+      .root
+      .context(
+        context(),
+        ContextOptions {
+          at: Some(edited.id)
+        }
+      )
+      .await
+      .unwrap()
+  );
+  let head = setup
+    .root
+    .commit(
+      move |tx| async move {
+        tx.append_entry(
+          root,
+          EntryDraft {
+            head: Some(EntryHead::SelfEntry),
+            model: Some(vec![user("fresh").into()]),
+            ..EntryDraft::new("reset")
+          },
+        )
+        .await?;
+        tx.append_entry(root, message(user("later state"))).await
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  let latest = setup.root.capture_context(context()).await.unwrap();
+  assert!(latest.head().is_some_and(|id| id < head.id));
+  assert_eq!(
+    described(&latest.view(context()).await.unwrap().messages),
+    ["user:fresh", "user:later state"]
+  );
+  assert_eq!(captured.view(context()).await.unwrap(), original);
+  assert_eq!(changed.view(context()).await.unwrap(), changed_view);
+  // This capture was never polled or derived before the append, edit and reset.
+  let delayed = delayed.await.unwrap();
+  assert_eq!(delayed.head(), None);
+  assert_eq!(delayed.view(context()).await.unwrap(), original);
+  setup.harness.close(context()).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_empty_context_capture_does_not_read_later_entries() {
+  let setup = counting_setup(CountingOptions::default()).await;
+  let conversation = setup
+    .harness
+    .create_conversation(
+      ConversationCreateOptions::new(ConversationOwnership::Ownerless),
+      context(),
+    )
+    .await
+    .unwrap();
+  let captured = conversation.capture_context(context());
+  let id = conversation.id();
+  let first = conversation
+    .commit(
+      move |tx| async move {
+        tx.append_entry(
+          id,
+          EntryDraft {
+            head: Some(EntryHead::SelfEntry),
+            model: Some(vec![user("later").into()]),
+            ..EntryDraft::new("reset")
+          },
+        )
+        .await
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  let captured = captured.await.unwrap();
+  assert_eq!(captured.head(), None);
+  let before = setup.storage.rows();
+  let view = captured.view(context()).await.unwrap();
+  assert_eq!(
+    (
+      view.entries.len(),
+      view.contributions.len(),
+      view.messages.len()
+    ),
+    (0, 0, 0),
+    "an empty capture has no raw entries, contributions, or model messages"
+  );
+  assert_eq!(
+    setup.storage.rows(),
+    before,
+    "an empty captured range needs no scan"
+  );
+  let latest = conversation.capture_context(context()).await.unwrap();
+  assert_eq!(latest.head(), Some(first.id));
+  assert_eq!(
+    described(&latest.view(context()).await.unwrap().messages),
+    ["user:later"]
+  );
+  setup.harness.close(context()).await.unwrap();
+}

@@ -195,7 +195,7 @@ a `[job-settled]` message.";
 /// The bounded output of one script and its decoders, one per step's
 /// stream (a chunk may end inside a character).
 struct Shown {
-  bounded: BoundedOutput,
+  written: u64,
   decoders: HashMap<(u64, Stream), Utf8Decoder>,
 }
 
@@ -206,6 +206,7 @@ struct Shown {
 /// run); once it detached, the bytes count on the job instead, which
 /// starts with the bytes written before ([`JobSpec::written`]).
 struct Transcript {
+  bounded: BoundedOutput,
   shown: Mutex<Shown>,
   job: OnceLock<Job>,
   /// The call whose progress the output is; `None` for a transcript
@@ -216,8 +217,9 @@ struct Transcript {
 impl Transcript {
   fn new(bounded: BoundedOutput, call: Option<Arc<dyn ToolExecutionApi>>) -> Self {
     Self {
+      bounded,
       shown: Mutex::new(Shown {
-        bounded,
+        written: 0,
         decoders: HashMap::new(),
       }),
       job: OnceLock::new(),
@@ -230,22 +232,22 @@ impl Transcript {
   }
 
   /// Append `text`; a part starts on its own line.
-  fn push(&self, text: &str, part: bool) {
+  async fn push(&self, text: &str, part: bool) {
     if text.is_empty() {
       return;
     }
-    let mut shown = self.shown();
-    let before = shown.bounded.bytes();
     if part {
-      shown.bounded.push_part(text);
+      self.bounded.push_part(text).await;
     } else {
-      shown.bounded.push(text);
+      self.bounded.push(text).await;
     }
-    let written = shown.bounded.bytes() - before;
-    // Read under the lock the job starts under: every byte counts
-    // once, in the job's start or here.
-    let job = self.job.get().cloned();
-    drop(shown);
+    let (written, job) = {
+      let mut shown = self.shown();
+      let total = self.bounded.bytes();
+      let written = total - shown.written;
+      shown.written = total;
+      (written, self.job.get().cloned())
+    };
     match (job, &self.call) {
       (Some(job), _) => job.record(JobEvent::Output(written)),
       // Progress only: the result carries the whole transcript. A
@@ -259,27 +261,27 @@ impl Transcript {
   }
 
   /// The output so far and its `output_bounded` diagnostic.
-  fn projection(&self) -> (String, Option<ToolDiagnostic>) {
-    self.shown().bounded.projection()
+  async fn projection(&self) -> (String, Option<ToolDiagnostic>) {
+    self.bounded.projection().await
   }
 }
 
 impl Sink for Transcript {
-  fn begin(&self, _step: u64, command: &str) {
-    self.push(&format!("$ {command}\n"), true);
+  async fn begin(&self, _step: u64, command: &str) {
+    self.push(&format!("$ {command}\n"), true).await;
   }
 
-  fn output(&self, step: u64, stream: Stream, bytes: &[u8]) {
+  async fn output(&self, step: u64, stream: Stream, bytes: &[u8]) {
     let text = self
       .shown()
       .decoders
       .entry((step, stream))
       .or_default()
       .decode_chunk(bytes);
-    self.push(&text, false);
+    self.push(&text, false).await;
   }
 
-  fn end(&self, step: u64, status: i32) {
+  async fn end(&self, step: u64, status: i32) {
     let rest: String = {
       let mut shown = self.shown();
       [Stream::Stdout, Stream::Stderr]
@@ -288,9 +290,11 @@ impl Sink for Transcript {
         .map(|mut decoder| decoder.finish())
         .collect()
     };
-    self.push(&rest, false);
+    self.push(&rest, false).await;
     if status != 0 {
-      self.push(&format!("[step {step} exited {status}]\n"), true);
+      self
+        .push(&format!("[step {step} exited {status}]\n"), true)
+        .await;
     }
   }
 }
@@ -358,7 +362,9 @@ async fn execute(
   if names_git(script) {
     if let Some(workspace) = ChildWorkspace::of_tree(&cwd) {
       if let Err(error) = workspace.git_view().await {
-        transcript.push(&format!("[no git view of this copy: {error:#}]\n"), true);
+        transcript
+          .push(&format!("[no git view of this copy: {error:#}]\n"), true)
+          .await;
       }
     }
   }
@@ -425,7 +431,7 @@ async fn execute(
           record,
           JobSpec {
             truncation: api.truncation(),
-            written: shown.bounded.bytes(),
+            written: shown.written,
             kill: {
               let task = running.abort_handle();
               Box::new(move |_| task.abort())
@@ -435,14 +441,18 @@ async fn execute(
         let _ = transcript.job.set(job.clone());
         job
       };
-      let (partial, bounded) = transcript.projection();
+      let partial_transcript = Arc::clone(&transcript);
+      let (snapshot_done, snapshot_ready) = tokio::sync::oneshot::channel::<()>();
       let sink = deps.job_settled.clone();
       let settled_id = id.clone();
       tokio::spawn(async move {
         let _hold = hold;
+        // Own the run and its job while the caller flushes its partial
+        // snapshot. A cancelled caller still releases this gate.
+        let _ = snapshot_ready.await;
         let (status, event) = match running.await {
           Ok(ran) => {
-            let code = settle(&ran, &transcript).unwrap_or(1);
+            let code = settle(&ran, &transcript).await.unwrap_or(1);
             let status = if code == 0 {
               CellStatus::Ok
             } else {
@@ -451,26 +461,32 @@ async fn execute(
             (status, JobEvent::Exited(i64::from(code)))
           }
           Err(error) if error.is_cancelled() => {
-            transcript.push("[killed: the job's kill stopped the script]\n", true);
+            transcript
+              .push("[killed: the job's kill stopped the script]\n", true)
+              .await;
             (CellStatus::Killed, JobEvent::Killed)
           }
           Err(error) => {
-            transcript.push(&format!("[the script's task failed: {error}]\n"), true);
+            transcript
+              .push(&format!("[the script's task failed: {error}]\n"), true)
+              .await;
             (CellStatus::Error, JobEvent::Exited(1))
           }
         };
         // Each irreversible step was recorded at its own end.
-        transcript.push(
-          &super::ran_effects::tool_notes(&call_steps.recorded()),
-          true,
-        );
+        transcript
+          .push(
+            &super::ran_effects::tool_notes(&call_steps.recorded()),
+            true,
+          )
+          .await;
         if let Some(drift) = before
           .drift(&TreeStamp::take(&workspace).await)
           .text("the job")
         {
-          transcript.push(&format!("[{drift}]\n"), true);
+          transcript.push(&format!("[{drift}]\n"), true).await;
         }
-        let (text, bounded) = transcript.projection();
+        let (text, bounded) = transcript.projection().await;
         let output = with_diagnostics(text, bounded.as_slice());
         tracing::debug!(job = %settled_id, status = status.label(), "detached script settled");
         // The result goes to a watching wait or the notice before
@@ -478,17 +494,21 @@ async fn execute(
         job.settle(JobResult { status, output }, sink.as_ref());
         job.record(event);
       });
+      let (partial, bounded) = partial_transcript.projection().await;
+      let _ = snapshot_done.send(());
       return Ok(detached_result(&id, budget, partial, bounded));
     }
   };
   // The script ran; its result is not durable yet.
   kill_point(EffectKind::Tool.name(), "ran");
-  let refused = settle(&ran, &transcript).is_none();
-  transcript.push(
-    &super::ran_effects::tool_notes(&call_steps.recorded()),
-    true,
-  );
-  let (text, bounded) = transcript.projection();
+  let refused = settle(&ran, &transcript).await.is_none();
+  transcript
+    .push(
+      &super::ran_effects::tool_notes(&call_steps.recorded()),
+      true,
+    )
+    .await;
+  let (text, bounded) = transcript.projection().await;
   let steps: Vec<serde_json::Value> = ran
     .steps
     .iter()
@@ -542,7 +562,7 @@ async fn execute(
 
 /// Record a refusal in the transcript. Only a step that ran has an exit
 /// code; a nonzero exit is not a tool refusal.
-fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
+async fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
   let message = match &ran.end {
         End::Finished { status } | End::Exited { status } => return Some(*status),
         End::Refused {
@@ -566,7 +586,7 @@ fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
             "[stopped before step {step}: the pipeline and later steps did not run: {reason}]\n"
         ),
     };
-  transcript.push(&message, true);
+  transcript.push(&message, true).await;
   None
 }
 

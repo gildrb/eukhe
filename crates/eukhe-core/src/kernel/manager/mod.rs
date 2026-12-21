@@ -6,6 +6,7 @@
 //! Ported from `core/kernel/repl-manager.ts`.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -170,6 +171,106 @@ enum LaneReply {
   Unreachable(anyhow::Error),
   Stopped,
   TimedOut,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("lane request deadline expired before the frame was committed")]
+struct LaneAdmissionExpired;
+
+/// Decode the optional runtime budget once; malformed/missing values retain
+/// the runtime's existing validation and defaults.
+struct LaneFrame {
+  frame: Value,
+  timeout: Option<Duration>,
+}
+
+impl LaneFrame {
+  fn new(frame: Value) -> Self {
+    let timeout = frame
+      .get("timeout_ms")
+      .and_then(Value::as_u64)
+      .filter(|ms| *ms > 0)
+      .map(Duration::from_millis);
+    Self { frame, timeout }
+  }
+
+  /// The wire budget starts at the host call, not after stdin admission.
+  fn after_admission(mut self, elapsed: Duration) -> anyhow::Result<String> {
+    if let Some(timeout) = self.timeout {
+      let remaining = timeout
+        .checked_sub(elapsed)
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or(LaneAdmissionExpired)?;
+      self.frame["timeout_ms"] = json!(remaining.as_secs_f64() * 1_000.0);
+    }
+    let mut line = self.frame.to_string();
+    line.push('\n');
+    Ok(line)
+  }
+}
+
+/// The settle margin is for replies, never permission to deliver a stale
+/// side effect. Dropping an in-progress write invalidates its transport.
+async fn commit_lane_frame(
+  deadline: Option<tokio::time::Sleep>,
+  write: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+  match deadline {
+    Some(deadline) => tokio::select! {
+      biased;
+      () = deadline => Err(LaneAdmissionExpired.into()),
+      result = write => result,
+    },
+    None => write.await,
+  }
+}
+
+/// Registration lifetime follows the requesting future, including cancellation.
+struct LaneWaiter<'a> {
+  inner: &'a Inner,
+  id: String,
+}
+
+impl<'a> LaneWaiter<'a> {
+  fn enroll(inner: &'a Inner) -> (Self, oneshot::Receiver<Value>) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    lock(&inner.guarded).lane_waiters.insert(id.clone(), tx);
+    (Self { inner, id }, rx)
+  }
+
+  async fn settle(
+    self,
+    deadline: tokio::time::Sleep,
+    write: impl Future<Output = anyhow::Result<()>>,
+    rx: oneshot::Receiver<Value>,
+  ) -> LaneReply {
+    let operation = async {
+      if let Err(error) = write.await {
+        return if error.is::<LaneAdmissionExpired>() {
+          LaneReply::TimedOut
+        } else {
+          LaneReply::Unreachable(error)
+        };
+      }
+      match rx.await {
+        Ok(fields) if reply_succeeded(&fields) => LaneReply::Success(fields),
+        Ok(fields) => LaneReply::Failed(fields),
+        Err(_) => LaneReply::Stopped,
+      }
+    };
+    tokio::select! {
+      biased;
+      () = deadline => LaneReply::TimedOut,
+      reply = operation => reply,
+    }
+  }
+}
+
+impl Drop for LaneWaiter<'_> {
+  fn drop(&mut self) {
+    lock(&self.inner.guarded).lane_waiters.remove(&self.id);
+  }
 }
 
 impl LaneReply {
@@ -569,29 +670,19 @@ impl Inner {
     self.cleanup_resources(Signal::Kill);
   }
 
-  /// Register before writing (even an immediate reply has a waiter).
-  /// The bound starts only after the write; done and teardown remove the
-  /// waiter themselves. Only a failed write or a timeout leaves it here.
+  /// Register before writing (even an immediate reply has a waiter). One
+  /// absolute deadline covers stdin admission, the frame write and its reply.
   async fn lane_request(&self, bound_ms: u64, frame: impl FnOnce(&str) -> Value) -> LaneReply {
-    let id = uuid::Uuid::new_v4().to_string();
-    let (tx, rx) = oneshot::channel();
-    lock(&self.guarded).lane_waiters.insert(id.clone(), tx);
-    let reply = match self.write_line(&frame(&id)).await {
-      Err(error) => LaneReply::Unreachable(error),
-      Ok(()) => match tokio::time::timeout(Duration::from_millis(bound_ms), rx).await {
-        Ok(Ok(fields)) => {
-          return if reply_succeeded(&fields) {
-            LaneReply::Success(fields)
-          } else {
-            LaneReply::Failed(fields)
-          };
-        }
-        Ok(Err(_)) => return LaneReply::Stopped,
-        Err(_) => LaneReply::TimedOut,
-      },
-    };
-    lock(&self.guarded).lane_waiters.remove(&id);
-    reply
+    let started = tokio::time::Instant::now();
+    let deadline = tokio::time::sleep(Duration::from_millis(bound_ms));
+    let (waiter, rx) = LaneWaiter::enroll(self);
+    let frame = LaneFrame::new(frame(&waiter.id));
+    let write_deadline = frame
+      .timeout
+      .map(|timeout| tokio::time::sleep(timeout.saturating_sub(started.elapsed())));
+    let write = self.write_line_with(|| frame.after_admission(started.elapsed()));
+    let write = commit_lane_frame(write_deadline, write);
+    waiter.settle(deadline, write, rx).await
   }
 
   /// Fire the embedding's background-work settlement notice (TS

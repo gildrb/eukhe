@@ -14,7 +14,8 @@ use eukhe_types::daemon::StreamingBehavior;
 
 use super::{AgentView, ChatEntry, SessionUi, SubmitBehavior};
 use crate::agent_delivery::{
-  deliver_agent_message, resume_config_for, steer_when_streaming, AgentDelivery, DeliveryError,
+  deliver_agent_message, delivery_summary, prepare_agent_delivery, steer_when_streaming,
+  AgentDelivery, DeliveryError,
 };
 use crate::swarm_block::{
   agent_name, family_members, mention_items, resolve_agent, roster_lines, AgentLookup, SwarmRow,
@@ -121,7 +122,7 @@ impl SessionUi {
     let root_name = self.family_root_name();
     let members = family_members(&self.roster, &identity);
     let (name, summary) = match resolve_agent(&members, &root_name, token) {
-      AgentLookup::Found(entry) => (agent_name(entry), entry["summary"].clone()),
+      AgentLookup::Found(entry) => (agent_name(entry), delivery_summary(&entry["summary"])),
       AgentLookup::Ambiguous(paths) => {
         let choices = paths
           .iter()
@@ -164,8 +165,8 @@ impl SessionUi {
       SubmitBehavior::FollowUp => Some(StreamingBehavior::FollowUp),
       SubmitBehavior::Steer => steer_when_streaming(&summary),
     };
-    let (resume_config, cwd_notice) =
-      resume_config_for(&self.create_options().create_config(), &self.cwd, &summary);
+    let resume_config = self.create_options().create_config();
+    let fallback_cwd = self.cwd.clone();
     view.push_entry(ChatEntry::Swarm(Box::new(SwarmRow::Sent {
       to: name.clone(),
       text: message.to_string(),
@@ -185,9 +186,12 @@ impl SessionUi {
     };
     let draft = text.to_string();
     tokio::spawn(async move {
-      let result = deliver_agent_message(&client, delivery, || {})
-        .await
-        .map(|resumed| resumed.and(cwd_notice));
+      let result = match prepare_agent_delivery(delivery, fallback_cwd).await {
+        Ok(prepared) => deliver_agent_message(&client, prepared.delivery, || {})
+          .await
+          .map(|resumed| resumed.and(prepared.cwd_notice)),
+        Err(error) => Err(error),
+      };
       let _ = notes.send(AgentsUpdate::Message(AgentMessageOutcome {
         active_session_id,
         target: name,

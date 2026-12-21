@@ -757,6 +757,88 @@ async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
 }
 
 #[tokio::test]
+async fn oauth_relay_follows_public_consumers_without_reissuing_a_parked_request() {
+  tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+    use eukhe_types::pi_ai::{AssistantMessageEvent, Partial};
+    use futures::StreamExt as _;
+
+    let credentials = Arc::new(InMemoryCredentialStore::new());
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let sends = Arc::new(AtomicUsize::new(0));
+    let models = create_models(CreateModelsOptions {
+      credentials: Some(credentials.clone()),
+      ..CreateModelsOptions::default()
+    });
+    let mut provider = test_provider(TestProvider {
+      id: "p1".into(),
+      auth: Some(ProviderAuth {
+        api_key: None,
+        oauth: Some(counting_refresh(&refreshes).arc()),
+      }),
+      ..TestProvider::default()
+    });
+    let (started, mut requests) = tokio::sync::mpsc::channel(1);
+    let count = Arc::clone(&sends);
+    provider.stream_simple = Arc::new(move |model, _, options| {
+      count.fetch_add(1, Ordering::SeqCst);
+      let stream = AssistantMessageEventStream::new();
+      let partial = Partial::new(common::done_message(model, ""));
+      stream.push(AssistantMessageEvent::Start {
+        partial: partial.clone(),
+      });
+      stream.push(AssistantMessageEvent::TextStart {
+        content_index: 0,
+        partial,
+      });
+      started
+        .try_send((options.stream.request.signal.unwrap(), stream.downgrade()))
+        .expect("one provider start is observed at a time");
+      stream
+    });
+    models.set_provider(provider);
+    store(
+      credentials.as_ref(),
+      "p1",
+      oauth("valid-token", "r", now_f64() + 60.0 * 60_000.0),
+    )
+    .await;
+    let model = test_model("p1", "model-a");
+    let stream = models.stream_simple(&model, context(), SimpleStreamOptions::default().into());
+    let remaining = stream.clone();
+    let mut events = stream.events();
+    drop(stream);
+    let (signal, source) = requests.recv().await.unwrap();
+    assert!(matches!(
+      events.next().await,
+      Some(AssistantMessageEvent::Start { .. })
+    ));
+    assert!(matches!(
+      events.next().await,
+      Some(AssistantMessageEvent::TextStart { .. })
+    ));
+    drop(events);
+    assert!(!signal.aborted());
+    assert!(!source.is_closed());
+    drop(remaining);
+    signal.cancelled().await;
+    source.closed().await;
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    let result = models
+      .stream_simple(&model, context(), SimpleStreamOptions::default().into())
+      .into_result();
+    let (_, source) = requests.recv().await.unwrap();
+    source.end(Some(common::done_message(&model, "done")));
+    assert_eq!(result.await.stop_reason, StopReason::Stop);
+    source.closed().await;
+    assert_eq!(sends.load(Ordering::SeqCst), 2);
+    assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+  })
+  .await
+  .expect("OAuth buffering releases its source only after the last public consumer leaves");
+}
+
+#[tokio::test]
 async fn honors_a_callers_longer_oauth_minimum_validity() {
   let credentials = Arc::new(InMemoryCredentialStore::new());
   let refreshes = Arc::new(AtomicUsize::new(0));

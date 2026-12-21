@@ -315,8 +315,7 @@ async def split(
   half non-empty. ``hold``: budget this agent keeps for itself; default: two
   worst-case requests or a tenth of what it may spend, whichever is more. Each
   child gets half of the rest; what a child leaves unspent returns when it settles.
-  The tree is at most 3 levels deep and 15 agents in all. A refused split names
-  its first failing check and starts nothing.
+  A refused split names its first failing check and starts nothing.
 
   While children run, work on ``own``; integrate each result as it arrives
   (its report comes as a message), run the check, report.

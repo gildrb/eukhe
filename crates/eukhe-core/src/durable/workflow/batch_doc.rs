@@ -1,6 +1,6 @@
 //! The `eukhe.workflow.batches` conversation document: every writing
 //! batch of the conversation's workflow and factory runs, keyed by its
-//! lend key (`<owner>:<first agent>`). Running batches hold their files:
+//! batch key (`<owner>:<first agent>`). Running batches hold their files:
 //! a new batch takes only paths none of them holds.
 
 use eukhe_bend::rules::agent_tree::Patch;
@@ -35,7 +35,7 @@ pub(crate) async fn tx_batches(tx: &Tx, conversation_id: ConversationId) -> Sess
   Ok(from_json(&doc.value()?)?)
 }
 
-/// Drop batch `key` inside a commit (its nodes could not be lent).
+/// Drop a genuinely unstarted batch inside a commit.
 pub(crate) async fn tx_remove_batch(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -101,8 +101,15 @@ impl Batches {
     &self,
     facts: &Facts,
     agents: &[(u32, Vec<String>)],
+    slots: usize,
   ) -> Result<Wave, BatchRefusal> {
-    wave(&facts.room, &facts.write_scope, &self.running(), agents)
+    wave(
+      &facts.room,
+      &facts.write_scope,
+      &self.running(),
+      agents,
+      slots,
+    )
   }
 }
 

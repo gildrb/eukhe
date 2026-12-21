@@ -1,7 +1,6 @@
 //! A node's place in the agent tree: the runtime metadata a tree node's
 //! session carries from its spawn (`treeRole`, `treeScope`, `treePath`,
-//! `treeAllowance`, `treeDeadline`), and the node's status its roster row
-//! shows.
+//! `treeDeadline`), and the node's status its roster row shows.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +32,6 @@ pub struct TreePlace {
   /// help leaf: its node's path.
   #[serde(rename = "treePath")]
   pub path: String,
-  /// The nodes the node may hold, itself included.
-  #[serde(rename = "treeAllowance")]
-  pub allowance: u64,
   /// The node's deadline (Unix ms); `None`: unlimited.
   #[serde(
     rename = "treeDeadline",
@@ -202,7 +198,6 @@ mod tests {
         role: TreeRole::Left,
         scope: vec!["crates/eukhe-tui".to_string(), "docs".to_string()],
         path: "L".to_string(),
-        allowance: 7,
         deadline: None,
       }
     );

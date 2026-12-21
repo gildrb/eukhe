@@ -23,18 +23,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};
 use eukhe_ai::models::Models;
-use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+use eukhe_ai::utils::event_stream::{
+  AssistantMessageEventStream, StreamCancellation, WeakAssistantMessageEventStream,
+};
 use eukhe_ai::utils::stream_idle::StreamClock;
-use eukhe_chord::context::AbortSignal;
 use eukhe_types::daemon::agent_roster::ModelAdmission;
 use eukhe_types::daemon::AdmissionPriority;
 use eukhe_types::pi_ai::{
-  AssistantMessage, AssistantMessageEvent, ErrorReason, Model, StopReason, TranscriptContext, Usage,
+  AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, DiagnosticKind, ErrorReason,
+  Model, StopReason, TranscriptContext, Usage,
 };
-use futures::StreamExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 
 use super::settings::EukheSettings;
-use crate::admission::{AdmissionHandle, AdmissionRequest, QueuedNotice};
+use crate::admission::{
+  AdmissionError, AdmissionHandle, AdmissionRequest, QueuedNotice, ADMISSION_CAPACITY_DIAGNOSTIC,
+};
 
 /// Receives the session's admission state whenever it changes (`None`: no
 /// request waits for or holds a slot). Called synchronously in change
@@ -128,6 +132,50 @@ impl Drop for Tracked {
   }
 }
 
+fn abort_stream(sink: &WeakAssistantMessageEventStream, model: &Model) {
+  if let Some(sink) = sink.upgrade() {
+    sink.push(AssistantMessageEvent::Error {
+      reason: ErrorReason::Aborted,
+      error: failure(model, StopReason::Aborted, "Request was aborted".to_owned()),
+    });
+    sink.end(None);
+  }
+}
+
+/// No strong output handle may cross an await here: ownership belongs to the
+/// caller's handles, iterators and result futures, never to this forwarding task.
+async fn forward(
+  inner: AssistantMessageEventStream,
+  sink: &WeakAssistantMessageEventStream,
+  cancellation: &StreamCancellation,
+  model: &Model,
+) {
+  let mut events = inner.events();
+  let closed = sink.closed();
+  let aborted = cancellation.signal().cancelled();
+  tokio::pin!(closed, aborted);
+  loop {
+    let event = tokio::select! {
+      biased;
+      () = &mut closed => return,
+      _ = &mut aborted => {
+        abort_stream(sink, model);
+        return;
+      }
+      event = events.next() => event,
+    };
+    let Some(sink) = sink.upgrade() else {
+      return;
+    };
+    if let Some(event) = event {
+      sink.push(event);
+    } else {
+      sink.end(inner.result().now_or_never());
+      return;
+    }
+  }
+}
+
 /// The admission gate of one session.
 pub(crate) struct AdmissionGate {
   admission: AdmissionHandle,
@@ -163,8 +211,8 @@ impl AdmissionGate {
       .is_some()
   }
 
-  /// The stream of one gated request: a slot first (abortable through
-  /// `signal`), then `start`'s stream forwarded while the slot is held.
+  /// The stream of one gated request: an abortable slot acquisition, then
+  /// `start`'s stream forwarded until completion, abort or the last consumer drops.
   /// The stream's idle `clock` is held while the request waits for its
   /// slot: a queue is not a stall (H6.3). Must be called inside a tokio
   /// runtime (the provider contract runs every request on one).
@@ -173,12 +221,12 @@ impl AdmissionGate {
     provider_id: &str,
     model: &Model,
     context: &TranscriptContext,
-    signal: Option<AbortSignal>,
+    cancellation: StreamCancellation,
     clock: Option<StreamClock>,
     start: impl FnOnce(&Model, &TranscriptContext) -> AssistantMessageEventStream + Send + 'static,
   ) -> AssistantMessageEventStream {
     let outer = AssistantMessageEventStream::new();
-    let sink = outer.clone();
+    let sink = outer.downgrade();
     let gate = Arc::clone(self);
     let provider_id = provider_id.to_owned();
     let model = model.clone();
@@ -191,50 +239,45 @@ impl AdmissionGate {
         priority: AdmissionPriority::Interactive,
         on_queued: tracked.queued_notice(),
       });
-      let acquired = match &signal {
-        Some(signal) => {
-          let aborted = signal.cancellation_token();
-          tokio::select! {
-              biased;
-              () = aborted.cancelled() => None,
-              acquired = acquire => Some(acquired),
-          }
-        }
-        None => Some(acquire.await),
+      let acquired = tokio::select! {
+        biased;
+        () = sink.closed() => return,
+        _ = cancellation.signal().cancelled() => None,
+        acquired = acquire => Some(acquired),
       };
       drop(queued);
       let permit = match acquired {
         None => {
-          let message = failure(
-            &model,
-            StopReason::Aborted,
-            "Request was aborted".to_owned(),
-          );
-          sink.push(AssistantMessageEvent::Error {
-            reason: ErrorReason::Aborted,
-            error: message,
-          });
-          sink.end(None);
+          abort_stream(&sink, &model);
           return;
         }
         Some(Err(error)) => {
-          let message = failure(&model, StopReason::Error, error.to_string());
-          sink.push(AssistantMessageEvent::Error {
-            reason: ErrorReason::Error,
-            error: message,
-          });
-          sink.end(None);
+          if let Some(sink) = sink.upgrade() {
+            let mut message = failure(&model, StopReason::Error, error.to_string());
+            if matches!(error, AdmissionError::QueueFull(_)) {
+              message.diagnostics = Some(vec![AssistantMessageDiagnostic {
+                kind: DiagnosticKind::parse(ADMISSION_CAPACITY_DIAGNOSTIC),
+                error: None,
+                details: None,
+              }]);
+            }
+            sink.push(AssistantMessageEvent::Error {
+              reason: ErrorReason::Error,
+              error: message,
+            });
+            sink.end(None);
+          }
           return;
         }
         Some(Ok(permit)) => permit,
       };
+      if sink.upgrade().is_none() {
+        return;
+      }
       tracked.generating();
       let inner = start(&model, &context);
-      let mut events = inner.events();
-      while let Some(event) = events.next().await {
-        sink.push(event);
-      }
-      sink.end(None);
+      forward(inner, &sink, &cancellation, &model).await;
+      drop(cancellation);
       drop(permit);
       drop(tracked);
     });
@@ -250,12 +293,15 @@ impl AdmissionGate {
   fn alongside(
     self: &Arc<Self>,
     provider_id: &str,
+    model: &Model,
     inner: AssistantMessageEventStream,
+    cancellation: StreamCancellation,
   ) -> AssistantMessageEventStream {
     let outer = AssistantMessageEventStream::new();
-    let sink = outer.clone();
+    let sink = outer.downgrade();
     let gate = Arc::clone(self);
     let provider_id = provider_id.to_owned();
+    let model = model.clone();
     tokio::spawn(async move {
       let tracked = Tracked::new(&gate.tracker);
       tracked.generating();
@@ -264,11 +310,8 @@ impl AdmissionGate {
         priority: AdmissionPriority::Interactive,
         on_queued: tracked.queued_notice(),
       }));
-      let mut events = inner.events();
-      while let Some(event) = events.next().await {
-        sink.push(event);
-      }
-      sink.end(None);
+      forward(inner, &sink, &cancellation, &model).await;
+      drop(cancellation);
       slot.abort();
       match slot.await {
         Ok(Ok(permit)) => drop(permit),
@@ -331,18 +374,24 @@ pub(crate) fn wrap_models_with_admission(models: &Models, gate: &Arc<AdmissionGa
 }
 
 fn gate_stream_fn(gate: Arc<AdmissionGate>, provider_id: String, inner: StreamFn) -> StreamFn {
-  Arc::new(move |model, context, options| {
+  Arc::new(move |model, context, mut options| {
+    let cancellation = StreamCancellation::new(options.stream.request.signal.take());
+    options.stream.request.signal = Some(cancellation.signal().clone());
     if !gate.limited(&provider_id) {
-      return gate.alongside(&provider_id, inner(model, context, options));
+      return gate.alongside(
+        &provider_id,
+        model,
+        inner(model, context, options),
+        cancellation,
+      );
     }
-    let signal = options.stream.request.signal.clone();
     let clock = options.stream.request.stream_clock.clone();
     let inner = Arc::clone(&inner);
     gate.admitted(
       &provider_id,
       model,
       context,
-      signal,
+      cancellation,
       clock,
       move |model, context| inner(model, context, options),
     )
@@ -354,18 +403,24 @@ fn gate_stream_simple_fn(
   provider_id: String,
   inner: StreamSimpleFn,
 ) -> StreamSimpleFn {
-  Arc::new(move |model, context, options| {
+  Arc::new(move |model, context, mut options| {
+    let cancellation = StreamCancellation::new(options.stream.request.signal.take());
+    options.stream.request.signal = Some(cancellation.signal().clone());
     if !gate.limited(&provider_id) {
-      return gate.alongside(&provider_id, inner(model, context, options));
+      return gate.alongside(
+        &provider_id,
+        model,
+        inner(model, context, options),
+        cancellation,
+      );
     }
-    let signal = options.stream.request.signal.clone();
     let clock = options.stream.request.stream_clock.clone();
     let inner = Arc::clone(&inner);
     gate.admitted(
       &provider_id,
       model,
       context,
-      signal,
+      cancellation,
       clock,
       move |model, context| inner(model, context, options),
     )

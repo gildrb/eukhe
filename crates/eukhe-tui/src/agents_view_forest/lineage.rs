@@ -47,7 +47,7 @@ impl Hierarchy {
 /// TS `buildUnifiedSessionIndex`: aliases resolve in catalog order (last
 /// writer wins). Try daemon keys first, then the saved parent path. A
 /// self-reference stops lookup without creating an edge.
-fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
+pub(crate) fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
   let by_key = alias_indices(records);
   records
     .iter()

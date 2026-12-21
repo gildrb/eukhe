@@ -1,9 +1,8 @@
 //! The dispatch surface: command routing, the getters, the queue and abort
 //! family, and the session close (`kill`, `rename`).
 
-use crate::session_stats::{count_row, totals};
+use crate::session_stats::totals;
 use anyhow::Context;
-use eukhe_core::session::window::WindowStats;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -430,9 +429,12 @@ impl Worker {
     self.ready()?;
     let waiting_on = super::summary::read_waiting_on(&self.session).await;
     let left = super::summary::read_left(&self.session).await;
-    let mut core = lock_core(&self.core);
-    core.note_waiting_on(waiting_on);
-    let mut summary = self.summary_locked(&core);
+    let snapshot = {
+      let mut core = lock_core(&self.core);
+      core.note_waiting_on(waiting_on);
+      self.summary_snapshot_locked(&core)
+    };
+    let mut summary = snapshot.finish();
     summary.left = left;
     Ok(Some(serde_json::to_value(&summary).unwrap_or(Value::Null)))
   }
@@ -458,42 +460,37 @@ impl Worker {
   /// cumulative usage (`pi.usage`), and the tray's context usage.
   fn handle_get_session_stats(&self) -> CommandResult {
     self.ready()?;
-    let core = lock_core(&self.core);
-    let view = core
-      .view
-      .as_ref()
-      .ok_or_else(|| anyhow::Error::msg(INITIALIZING))?;
-    let mirror = view.translator.mirror();
-    // Rows supply roles only. The ledger includes tools and summaries.
-    let mut counts = mirror
-      .entries
-      .iter()
-      .map(Arc::as_ref)
-      .filter_map(entry_wire_message)
-      .fold(WindowStats::default(), |counts, row| {
-        count_row(counts, &row).0
-      });
-    for usage in mirror
-      .usage
-      .models
-      .values()
-      .chain(mirror.usage.tools.values())
-    {
+    let (history, usage, catalog, path, session_id) = {
+      let core = lock_core(&self.core);
+      let view = core
+        .view
+        .as_ref()
+        .ok_or_else(|| anyhow::Error::msg(INITIALIZING))?;
+      (
+        view.translator.summary_history(),
+        view.translator.mirror().usage.clone(),
+        super::shown_model(&core, &self.session),
+        core.session_dir.clone(),
+        core.session_id.clone(),
+      )
+    };
+    let mut counts = history.message_counts();
+    for usage in usage.models.values().chain(usage.tools.values()) {
       counts.input = counts.input.saturating_add(usage.input);
       counts.output = counts.output.saturating_add(usage.output);
       counts.cache_read = counts.cache_read.saturating_add(usage.cache_read);
       counts.cache_write = counts.cache_write.saturating_add(usage.cache_write);
       counts.cost += usage.cost.total;
     }
-    let mut stats = totals(core.session_dir.as_deref(), &core.session_id, &counts);
+    let mut stats = totals(path.as_deref(), &session_id, &counts);
     // The tray's context usage, the count the attach snapshot carries;
     // omitted without a model context window (TS sessions without a
     // model).
-    if let Some(meter) = super::shown_model(&core, &self.session)
+    if let Some(meter) = catalog
       .as_ref()
       .and_then(crate::state_getters::ContextMeter::of_model)
     {
-      stats["contextUsage"] = crate::state_getters::mirror_context_usage(&mirror.entries, &meter);
+      stats["contextUsage"] = history.context_usage(&meter);
     }
     Ok(Some(stats))
   }
@@ -741,8 +738,9 @@ impl Worker {
     let summary = {
       let mut core = lock_core(&self.core);
       core.session_name = Some(name.to_string());
-      self.summary_locked(&core)
-    };
+      self.summary_snapshot_locked(&core)
+    }
+    .finish();
     self.publish_own_summary(&summary);
     // Every attached client re-reads the name.
     self.emit_worker_event(SessionEvent::SessionInfoChanged {

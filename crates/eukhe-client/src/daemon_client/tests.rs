@@ -181,6 +181,8 @@ async fn request_timeout_reports_socket() {
     .to_string()
     .contains(socket.display().to_string().as_str()));
   // A transport failure is never a rejection.
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+  client.close();
   assert!(!is_daemon_rejection(&error));
 }
 
@@ -415,6 +417,113 @@ fn fail_pending_resolves_a_transport_failure_not_a_refusal() {
   let error = rx.blocking_recv().unwrap().unwrap_err();
   assert!(!is_daemon_rejection(&error));
   assert_eq!(error.to_string(), "the daemon connection closed");
+}
+
+#[tokio::test]
+async fn dropping_a_superseded_request_preserves_the_new_request_with_its_id() {
+  let shared = Shared::default();
+  let id = "daemon_reused";
+  let old = PendingRequest {
+    shared: &shared,
+    id,
+    reply: shared.register(id.to_string()),
+  };
+  let current = PendingRequest {
+    shared: &shared,
+    id,
+    reply: shared.register(id.to_string()),
+  };
+  drop(old);
+  shared.resolve(id, br#"{"type":"response","id":"daemon_reused","command":"list","success":true,"data":{"ok":true}}"#);
+  let response = current
+    .wait(1_000, "mock.sock", "daemon", "closed")
+    .await
+    .unwrap();
+  assert_eq!(response.data, Some(json!({ "ok": true })));
+}
+
+#[tokio::test]
+async fn close_cancels_pending_and_sends_eof_with_client_clones_alive() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let socket = dir.path().join("d.sock");
+  let listener = UnixListener::bind(&socket).unwrap();
+  let (received_tx, received_rx) = oneshot::channel();
+  let peer = tokio::spawn(async move {
+    let (reader, _writer) = greet(&listener).await.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    assert!(lines.next_line().await.unwrap().is_some());
+    received_tx.send(()).unwrap();
+    assert!(
+      lines.next_line().await.unwrap().is_none(),
+      "close must send EOF, not an empty line"
+    );
+  });
+  let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
+  let clone = client.clone();
+  let request = tokio::spawn({
+    let client = client.clone();
+    async move { client.request(list_command()).await }
+  });
+  received_rx.await.unwrap();
+  client.close();
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let error = request.await.unwrap().unwrap_err();
+    assert!(is_daemon_unreachable(&error), "{error}");
+    peer.await.unwrap();
+    assert!(events.recv().await.is_none());
+    assert!(clone.request(list_command()).await.is_err());
+  })
+  .await
+  .expect("close terminates both pumps without waiting for clones or request deadlines");
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn dropping_a_request_releases_its_pending_slot_without_closing_the_connection() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let socket = dir.path().join("d.sock");
+  let listener = UnixListener::bind(&socket).unwrap();
+  let (received_tx, received_rx) = oneshot::channel();
+  let (release_tx, release_rx) = oneshot::channel();
+  let peer = tokio::spawn(async move {
+    let (reader, mut writer) = greet(&listener).await.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let first: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    received_tx.send(()).unwrap();
+    release_rx.await.unwrap();
+    // A canceled request can still execute. Its late response must not
+    // resolve the next request or cause that command to be replayed.
+    let second: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    for envelope in [first, second] {
+      let response = json!({
+        "type": "response",
+        "id": envelope["id"],
+        "command": "list",
+        "success": true,
+        "data": envelope["id"],
+      });
+      writer
+        .write_all(format!("{response}\n").as_bytes())
+        .await
+        .unwrap();
+    }
+    assert!(lines.next_line().await.unwrap().is_none());
+  });
+  let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
+  let request = tokio::spawn({
+    let client = client.clone();
+    async move { client.request(list_command()).await }
+  });
+  received_rx.await.unwrap();
+  request.abort();
+  assert!(request.await.unwrap_err().is_cancelled());
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+  assert!(!client.connection.is_closed());
+  release_tx.send(()).unwrap();
+  let response = client.request(list_command()).await.unwrap();
+  assert_eq!(response.data, Some(json!("daemon_2")));
+  client.close();
+  peer.await.unwrap();
 }
 
 /// A scripted worker socket for the direct-link tests: hello frame,
@@ -675,9 +784,17 @@ async fn spawn_held_worker(
     .write_all(&response(auth_id, "peer_auth", claim))
     .await
     .unwrap();
-  let command = reader.read_frame().await.unwrap().expect("command");
+  let Some(command) = reader.read_frame().await.unwrap() else {
+    return;
+  };
   received.send(()).unwrap();
-  release.await.unwrap();
+  if release.await.is_err() {
+    assert!(
+      reader.read_frame().await.unwrap().is_none(),
+      "closed client must send EOF"
+    );
+    return;
+  }
   let command_id = command.header["requestId"].as_str().unwrap();
   let command_type = command.header["commandType"].as_str().unwrap();
   writer
@@ -686,6 +803,160 @@ async fn spawn_held_worker(
     .unwrap();
   // Hold the link open until the client closes it.
   let _ = reader.read_frame().await;
+}
+
+fn worker_ticket(socket: &Path) -> eukhe_types::daemon::DaemonPeerTransportTicket {
+  eukhe_types::daemon::DaemonPeerTransportTicket {
+    purpose: "session_client".to_string(),
+    socket_path: socket.to_string_lossy().to_string(),
+    socket_identity: eukhe_types::platform::socket_identity(socket).unwrap(),
+    worker_instance_id: "inst-1".to_string(),
+    active_session_id: "s2".to_string(),
+    grant_id: "grant-s2".to_string(),
+    token: "t".to_string(),
+    expires_at: "2999-01-01T00:00:00.000Z".to_string(),
+  }
+}
+
+fn state_command() -> DaemonCommand {
+  DaemonCommand::GetState {
+    id: None,
+    active_session_id: "s2".to_string(),
+    rest: Map::default(),
+  }
+}
+
+#[tokio::test]
+async fn direct_close_cancels_pending_and_sends_eof_with_link_and_client_clones_alive() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let socket = dir.path().join("d.sock");
+  let listener = UnixListener::bind(&socket).unwrap();
+  let supervisor = tokio::spawn(spawn_mock_daemon(listener));
+  let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
+  let worker_socket = dir.path().join("worker.sock");
+  let worker_listener = UnixListener::bind(&worker_socket).unwrap();
+  let (received_tx, received_rx) = oneshot::channel();
+  let (release_tx, release_rx) = oneshot::channel();
+  let worker = tokio::spawn(spawn_held_worker(worker_listener, received_tx, release_rx));
+  let link = connect_direct(
+    worker_ticket(&worker_socket),
+    Arc::clone(&client.shared),
+    client.direct.event_sender().unwrap(),
+  )
+  .await
+  .unwrap();
+  client.direct.set_link(Some(link));
+  let retained_link = client.direct.live_link().unwrap();
+  let clone = client.clone();
+  let request = tokio::spawn({
+    let client = client.clone();
+    async move { client.request(state_command()).await }
+  });
+  received_rx.await.unwrap();
+  client.drop_direct();
+  drop(release_tx);
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let error = request.await.unwrap().unwrap_err();
+    assert!(is_daemon_unreachable(&error), "{error}");
+    worker.await.unwrap();
+  })
+  .await
+  .expect("direct close terminates unanswered requests and the socket");
+  assert!(!retained_link.is_alive());
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+  // Session teardown does not cancel the still-live supervisor transport.
+  assert!(clone.request(list_command()).await.unwrap().success);
+  client.close();
+  tokio::time::timeout(Duration::from_secs(1), async {
+    supervisor.await.unwrap();
+    assert!(
+      events.recv().await.is_none(),
+      "intentional close must not emit DirectLinkLost"
+    );
+  })
+  .await
+  .unwrap();
+}
+
+#[tokio::test]
+async fn client_close_rejects_a_late_direct_upgrade_and_closes_its_socket() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let socket = dir.path().join("d.sock");
+  let listener = UnixListener::bind(&socket).unwrap();
+  let supervisor = tokio::spawn(spawn_mock_daemon(listener));
+  let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
+  let worker_socket = dir.path().join("worker.sock");
+  let worker_listener = UnixListener::bind(&worker_socket).unwrap();
+  let (received_tx, received_rx) = oneshot::channel();
+  let (_release_tx, release_rx) = oneshot::channel();
+  let worker = tokio::spawn(spawn_held_worker(worker_listener, received_tx, release_rx));
+  let link = connect_direct(
+    worker_ticket(&worker_socket),
+    Arc::clone(&client.shared),
+    client.direct.event_sender().unwrap(),
+  )
+  .await
+  .unwrap();
+  client.close();
+  assert!(!client.direct.set_link(Some(link)));
+  assert_eq!(client.direct_session_id(), None);
+  tokio::time::timeout(Duration::from_secs(1), async {
+    worker.await.unwrap();
+    assert!(
+      received_rx.await.is_err(),
+      "late upgrade must not send a command"
+    );
+    supervisor.await.unwrap();
+    assert!(events.recv().await.is_none());
+  })
+  .await
+  .expect("a rejected upgrade must close its authenticated socket");
+}
+
+#[tokio::test]
+async fn direct_request_cancellation_and_deadline_release_pending_without_replay() {
+  let dir = tempfile::TempDir::new().unwrap();
+  let socket = dir.path().join("d.sock");
+  let listener = UnixListener::bind(&socket).unwrap();
+  let supervisor = tokio::spawn(spawn_mock_daemon(listener));
+  let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
+  let worker_socket = dir.path().join("worker.sock");
+  let worker_listener = UnixListener::bind(&worker_socket).unwrap();
+  let (received_tx, received_rx) = oneshot::channel();
+  let (release_tx, release_rx) = oneshot::channel();
+  let worker = tokio::spawn(spawn_held_worker(worker_listener, received_tx, release_rx));
+  let link = connect_direct(
+    worker_ticket(&worker_socket),
+    Arc::clone(&client.shared),
+    client.direct.event_sender().unwrap(),
+  )
+  .await
+  .unwrap();
+  client.direct.set_link(Some(link));
+  let request = tokio::spawn({
+    let client = client.clone();
+    async move { client.request(state_command()).await }
+  });
+  received_rx.await.unwrap();
+  request.abort();
+  assert!(request.await.unwrap_err().is_cancelled());
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+  assert_eq!(client.direct_session_id().as_deref(), Some("s2"));
+  // Nothing answers either command. Expiring one response budget must
+  // neither retain its registration nor replay it through the supervisor.
+  let error = client
+    .request_with_timeout(state_command(), 10)
+    .await
+    .unwrap_err();
+  assert!(
+    error.to_string().contains("Timed out after 10ms"),
+    "{error}"
+  );
+  assert!(client.shared.pending.lock().unwrap().is_empty());
+  release_tx.send(()).unwrap();
+  worker.await.unwrap();
+  client.close();
+  supervisor.await.unwrap();
 }
 
 /// A `/switch` replaces the direct link, and on a loaded box the replaced
@@ -756,6 +1027,9 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
   // The replaced worker's socket closes. Dropped without the switch's
   // close mark, its reader reports the loss right after its sweep: the
   // observable point the sweep is done.
+  let replaced = Arc::new(replaced);
+  // A stale request's failed-send fallback must not close the new link.
+  client.direct.drop_link(&replaced);
   drop(replaced);
   let lost = tokio::time::timeout(Duration::from_secs(5), replaced_events.recv())
     .await

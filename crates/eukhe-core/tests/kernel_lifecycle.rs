@@ -640,15 +640,19 @@ async fn execute_then_abort(
   let on_stream: eukhe_core::kernel::shared::StreamCallback = {
     let started = std::sync::Arc::clone(&started);
     let stdout = std::sync::Arc::clone(&stdout);
-    std::sync::Arc::new(move |chunk: &str, stream| {
-      if stream != StreamName::Stdout {
-        return;
-      }
-      let mut text = stdout.lock().expect("stdout lock");
-      text.push_str(chunk);
-      if text.contains('\n') {
-        started.notify_one();
-      }
+    std::sync::Arc::new(move |chunk: String, stream| {
+      let started = std::sync::Arc::clone(&started);
+      let stdout = std::sync::Arc::clone(&stdout);
+      Box::pin(async move {
+        if stream != StreamName::Stdout {
+          return;
+        }
+        let mut text = stdout.lock().expect("stdout lock");
+        text.push_str(&chunk);
+        if text.contains('\n') {
+          started.notify_one();
+        }
+      })
     })
   };
   let run = manager.execute(

@@ -9,8 +9,10 @@ use eukhe_chord::context::Context;
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-use super::Inner;
-use crate::harness::context::{read_context_from, ContextRange};
+use super::{Inner, TaskScheduler};
+use crate::harness::context::{
+  context_bounds, read_context_from_bounds, ContextBounds, ContextRange,
+};
 use crate::harness::types::ContextView;
 use crate::session::SessionResult;
 use crate::types::{ConversationId, EntryId};
@@ -29,6 +31,19 @@ pub(crate) struct KeptContext {
 pub(crate) struct Expiry {
   pub(super) at: f64,
   pub(super) timer: tokio::task::JoinHandle<()>,
+}
+
+impl TaskScheduler {
+  pub(crate) fn read_captured_context(
+    &self,
+    conversation_id: ConversationId,
+    bounds: Option<ContextBounds>,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<ContextView>> {
+    self
+      .inner
+      .read_captured_context(conversation_id, bounds, cx, || false)
+  }
 }
 
 impl Inner {
@@ -118,13 +133,31 @@ impl Inner {
     let inner = Arc::clone(self);
     let cx = cx.clone();
     async move {
+      let bounds = context_bounds(&inner.session, conversation_id, &cx, at).await?;
+      inner
+        .read_captured_context(conversation_id, bounds, &cx, ended)
+        .await
+    }
+    .boxed()
+  }
+
+  fn read_captured_context(
+    self: &Arc<Self>,
+    conversation_id: ConversationId,
+    bounds: Option<ContextBounds>,
+    cx: &Context,
+    ended: impl Fn() -> bool + Send + 'static,
+  ) -> BoxFuture<'static, SessionResult<ContextView>> {
+    let inner = Arc::clone(self);
+    let cx = cx.clone();
+    async move {
       let previous = inner
         .lock()
         .contexts
         .get(&conversation_id)
         .map(|kept| Arc::clone(&kept.range));
       let (view, range) =
-        read_context_from(&inner.session, conversation_id, &cx, at, previous).await?;
+        read_context_from_bounds(&inner.session, conversation_id, &cx, bounds, previous).await?;
       let Some(range) = range else {
         return Ok(view);
       };

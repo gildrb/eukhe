@@ -17,7 +17,7 @@ use futures::FutureExt;
 
 pub use self::continuation::Continuation;
 use self::conversation::bound_conversation;
-pub use self::conversation::{Conversation, ConversationEntryQuery, EntryPages};
+pub use self::conversation::{CapturedContext, Conversation, ConversationEntryQuery, EntryPages};
 use crate::env::ExecutionEnv;
 use crate::harness::agent::{configure, create_agent, resolve_agent, resolve_settings, AGENT_DOC};
 use crate::harness::inbox::{withdraw_queued_inputs, QueueModes, INBOX_DOC};

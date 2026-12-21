@@ -4,7 +4,10 @@
 # file not marked here.
 crates/eukhe-durable/src/codemode/sandbox/host.js linguist-generated
 crates/eukhe-durable/src/codemode/sandbox/prelude.js linguist-generated
+crates/eukhe-durable/src/codemode/sandbox/store-replay/v1.js linguist-generated
 crates/eukhe-core/src/durable/workflow/prelude.js linguist-generated
+crates/eukhe-core/src/durable/workflow/migration/v3.js linguist-generated
+crates/eukhe-core/src/durable/workflow/fixtures/v3/prelude.js linguist-generated
 crates/eukhe-core/assets/export-html/template.js linguist-generated
 crates/eukhe-dashboard/ui/public/theme.js linguist-generated
 crates/eukhe-dashboard/ui/public/sw.js linguist-generated

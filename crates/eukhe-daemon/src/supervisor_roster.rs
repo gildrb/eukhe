@@ -46,12 +46,9 @@ impl Supervisor {
     command_id: &str,
     type_name: &str,
   ) -> DaemonResponse {
-    // A registration seed's pushes must never overtake this answer
-    // (a client that applies the push first and then the snapshot
-    // would lose the seeded rows): drain the in-flight seed tasks
-    // and await them to completion BEFORE the snapshot is read.
-    // Finished handles await instantly; the take-and-await also
-    // bounds the retained set on every subscribe.
+    // Await membership publication, not detached transcript hydration. The
+    // connection writer refreshes this snapshot at the ordered response handoff;
+    // queued pushes are identity-filtered there before delivery.
     let pending = std::mem::take(&mut *self.pending_registration_seeds.lock().unwrap());
     for handle in pending {
       let _ = handle.await;

@@ -1,8 +1,4 @@
-//! The wire between a workflow and the session's agent tree: the
-//! session's tree facts (`rlm.tree_facts`) as a batch's room, the key a
-//! batch's nodes are lent under (`rlm.tree_lend`, `rlm.tree_return`), a
-//! writing leaf's spawn kwargs (`node`, `budget`), and what a settled
-//! writer wrote (`scopedHandback`, `patch` of `rlm.answer`).
+//! Workflow tree facts, scope ownership, budget allocation and handback.
 
 use eukhe_bend::rules::agent_tree::{Lim, Patch};
 use serde::Deserialize;
@@ -52,19 +48,20 @@ pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
     .map(|path| path.as_str().map(str::to_owned))
     .collect::<Option<Vec<_>>>()
     .ok_or(FactsError("writeScope must hold paths"))?;
-  let number = |key: &str| reply.get(key).and_then(Value::as_u64);
   let path = reply
     .get("path")
     .and_then(Value::as_str)
     .ok_or(FactsError("path must be a string"))?
     .to_owned();
-  let depth = number("depth").ok_or(FactsError("depth must be a whole number"))?;
-  let allowance = number("remaining").ok_or(FactsError("remaining must be a whole number"))?;
   let limit = crate::durable::rlm::optional(
     reply.get("free"),
     |free| {
-      let (key, amount) = free.get("budget")?.as_object()?.iter().next()?;
-      let amount = amount.as_u64()?;
+      let budget = free.get("budget")?.as_object()?;
+      if budget.len() != 1 {
+        return None;
+      }
+      let (key, value) = budget.iter().next()?;
+      let amount = budget_amount(key, value)?;
       Some(Limit {
         key: key.clone(),
         amount: amount - amount / 10,
@@ -79,16 +76,46 @@ pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
     write_scope,
     room: Room {
       path,
-      depth: depth + 1,
-      allowance,
       limit,
       deadline,
     },
   })
 }
 
-/// The key a batch's nodes are lent under.
-pub(crate) fn lend_key(run_id: &str, batch: u32) -> String {
+/// Read a budget amount in its ledger units, matching child allocation.
+#[expect(
+  clippy::cast_precision_loss,
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "budget amounts are bounded below 2^53"
+)]
+fn budget_amount(key: &str, value: &Value) -> Option<u64> {
+  use eukhe_types::budget::BUDGET_AMOUNT_MAX;
+  let scale = match key {
+    "cost_usd" => 1_000_000.0,
+    "time_s" => 1_000.0,
+    "tokens" | "tool_calls" | "requests" => {
+      return value.as_u64().filter(|amount| *amount <= BUDGET_AMOUNT_MAX);
+    }
+    _ => return None,
+  };
+  let amount = (value.as_f64()? * scale).round();
+  (0.0..=BUDGET_AMOUNT_MAX as f64)
+    .contains(&amount)
+    .then_some(amount as u64)
+}
+
+#[expect(clippy::cast_precision_loss, reason = "budget amounts are below 2^53")]
+fn budget_value(key: &str, amount: u64) -> Value {
+  match key {
+    "cost_usd" => json!(amount as f64 / 1_000_000.0),
+    "time_s" => json!(amount as f64 / 1_000.0),
+    _ => json!(amount),
+  }
+}
+
+/// The durable key of a writing batch.
+pub(crate) fn batch_key(run_id: &str, batch: u32) -> String {
   format!("{run_id}:{batch}")
 }
 
@@ -98,10 +125,8 @@ pub(crate) fn nodes(agents: usize) -> u64 {
   u64::try_from(agents.saturating_mul(2).saturating_sub(1)).unwrap_or(u64::MAX)
 }
 
-/// The `node` and `budget` kwargs of a writing leaf's spawn. A leaf holds
-/// one node: it works alone. Its path runs from the tree's root: the
-/// session's path, the left step to the batch's root, then the leaf's
-/// path in the batch; a leaf is never the tree's root.
+/// The `node` and `budget` kwargs of a writing leaf's spawn. Its path runs
+/// from the tree's root through its session and the batch's root.
 pub(crate) fn leaf_kwargs(batch: &Batch, place: &LeafPlace) -> Map<String, Value> {
   let path = format!("{}L{}", batch.room.path, place.path);
   let role = if path.ends_with('L') { "left" } else { "right" };
@@ -110,7 +135,6 @@ pub(crate) fn leaf_kwargs(batch: &Batch, place: &LeafPlace) -> Map<String, Value
       "path": path,
       "units": batch.units,
       "scope": place.mask,
-      "allowance": 1,
   });
   if let Lim::Value(deadline) = place.deadline {
     node["deadline_ms"] = json!(deadline);
@@ -118,7 +142,10 @@ pub(crate) fn leaf_kwargs(batch: &Batch, place: &LeafPlace) -> Map<String, Value
   let mut kwargs = Map::new();
   kwargs.insert("node".to_owned(), node);
   if let (Some(limit), Lim::Value(amount)) = (&batch.room.limit, place.limit) {
-    kwargs.insert("budget".to_owned(), json!({ limit.key.as_str(): amount }));
+    kwargs.insert(
+      "budget".to_owned(),
+      json!({ limit.key.as_str(): budget_value(&limit.key, amount) }),
+    );
   }
   kwargs
 }

@@ -117,6 +117,12 @@ pub(crate) fn family_members<'a>(
     .iter()
     .map(|(entry, _)| summary_identity_keys(&entry["summary"]))
     .collect();
+  let mut by_identity = std::collections::HashMap::<&str, Vec<usize>>::new();
+  for (index, keys) in identities.iter().enumerate() {
+    for key in keys {
+      by_identity.entry(key.as_str()).or_default().push(index);
+    }
+  }
   let mut parents: Vec<Option<usize>> = found
     .iter()
     .enumerate()
@@ -124,10 +130,16 @@ pub(crate) fn family_members<'a>(
       if *depth <= 1 {
         return None;
       }
-      let keys = summary_parent_keys(&entry["summary"]);
-      identities.iter().enumerate().position(|(other, identity)| {
-        other != index && identity.iter().any(|key| keys.contains(key))
-      })
+      summary_parent_keys(&entry["summary"])
+        .iter()
+        .filter_map(|key| {
+          by_identity
+            .get(key.as_str())?
+            .iter()
+            .copied()
+            .find(|other| *other != index)
+        })
+        .min()
     })
     .collect();
   let mut by_place: Vec<usize> = (0..found.len()).collect();
@@ -143,8 +155,9 @@ pub(crate) fn family_members<'a>(
   // session.
   let mut ordered = Vec::with_capacity(found.len());
   let mut visited = vec![false; found.len()];
+  let rooted = rooted_members(&parents);
   for start in by_place.iter().copied() {
-    if visited[start] || parents[start].is_some_and(|_| has_root(&parents, start)) {
+    if visited[start] || parents[start].is_some() && rooted[start] {
       continue;
     }
     parents[start] = None;
@@ -194,17 +207,39 @@ fn sibling_rank(entry: &Value) -> (u8, &str) {
   }
 }
 
-/// Whether following `index`'s parents ends at a member without one (no
-/// cycle on the way).
-fn has_root(parents: &[Option<usize>], index: usize) -> bool {
-  let mut current = index;
-  for _ in 0..parents.len() {
-    match parents[current] {
-      Some(parent) => current = parent,
-      None => return true,
+/// Resolve root reachability once per member. A visiting parent closes a
+/// cycle; everything on that walk is rootless until the ordered traversal
+/// below chooses its attachment point.
+fn rooted_members(parents: &[Option<usize>]) -> Vec<bool> {
+  let mut rooted = vec![None; parents.len()];
+  let mut visiting = vec![false; parents.len()];
+  let mut path = Vec::new();
+  for start in 0..parents.len() {
+    if rooted[start].is_some() {
+      continue;
+    }
+    let mut current = Some(start);
+    let reaches_root = loop {
+      let Some(index) = current else {
+        break true;
+      };
+      if let Some(rooted) = rooted[index] {
+        break rooted;
+      }
+      if std::mem::replace(&mut visiting[index], true) {
+        break false;
+      }
+      path.push(index);
+      current = parents[index];
+    };
+    for index in path.drain(..) {
+      rooted[index] = Some(reaches_root);
     }
   }
-  false
+  rooted
+    .into_iter()
+    .map(|rooted| rooted.unwrap_or(false))
+    .collect()
 }
 
 /// The trees of `members` (a member without a parent and everything
@@ -330,20 +365,22 @@ fn note(entry: &Value) -> Option<String> {
 /// The `/agents` rows: the family in tree order with tree connectors.
 #[must_use]
 pub(crate) fn roster_lines(members: &[FamilyMember<'_>]) -> Vec<RosterLine> {
+  let mut last = vec![false; members.len()];
+  let mut seen_parent = vec![false; members.len() + 1];
+  for (index, member) in members.iter().enumerate().rev() {
+    let parent = member.parent.unwrap_or(members.len());
+    last[index] = !std::mem::replace(&mut seen_parent[parent], true);
+  }
   members
     .iter()
     .enumerate()
     .map(|(index, member)| {
       // The connectors: one cell per ancestor (a pipe while that
       // ancestor has a later sibling), then this member's own.
-      let is_last = |at: usize| {
-        let parent = members[at].parent;
-        !members[at + 1..].iter().any(|later| later.parent == parent)
-      };
-      let mut cells = vec![if is_last(index) { TREE_LAST } else { TREE_MID }];
+      let mut cells = vec![if last[index] { TREE_LAST } else { TREE_MID }];
       let mut ancestor = member.parent;
       while let Some(at) = ancestor {
-        cells.push(if is_last(at) { TREE_SPACE } else { TREE_PIPE });
+        cells.push(if last[at] { TREE_SPACE } else { TREE_PIPE });
         ancestor = members[at].parent;
       }
       cells.reverse();
@@ -365,19 +402,22 @@ pub(crate) fn roster_lines(members: &[FamilyMember<'_>]) -> Vec<RosterLine> {
 /// name), its status as the description.
 #[must_use]
 pub(crate) fn mention_items(members: &[FamilyMember<'_>], root_name: &str) -> Vec<CompletionItem> {
+  let names: Vec<_> = members
+    .iter()
+    .map(|member| agent_name(member.entry))
+    .collect();
+  let mut counts = std::collections::HashMap::<&str, usize>::new();
+  for name in &names {
+    *counts.entry(name.as_str()).or_default() += 1;
+  }
   members
     .iter()
-    .map(|member| {
-      let name = agent_name(member.entry);
-      let shared = members
-        .iter()
-        .filter(|other| agent_name(other.entry) == name)
-        .count()
-        > 1;
-      let handle = if shared {
+    .zip(&names)
+    .map(|(member, name)| {
+      let handle = if counts[name.as_str()] > 1 {
         member_path(members, member, root_name)
       } else {
-        name
+        name.clone()
       };
       let status = status_label(member.entry);
       let description = match summary_admission(&member.entry["summary"]) {
@@ -544,3 +584,6 @@ pub(crate) fn render_swarm_row(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod navigation_tests;

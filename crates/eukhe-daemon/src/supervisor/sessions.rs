@@ -10,6 +10,15 @@ use super::{
 };
 use crate::session_scan::list_sessions_with;
 
+/// Dropping the request also stops work already running on the blocking pool.
+struct SavedScanCancellation(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for SavedScanCancellation {
+  fn drop(&mut self) {
+    self.0.store(true, std::sync::atomic::Ordering::Release);
+  }
+}
+
 /// One spawn-name reservation held across a fresh-launch create (TS
 /// `createRlmSubagentRuntime`'s `pendingSessionNames` hold, #2396): the
 /// reservation is the only cross-create serializer for a same-name
@@ -218,6 +227,8 @@ impl Supervisor {
       (scoped_cwd(cwd), session_dir)
     };
     let dir = self.list_directory(session_dir)?;
+    let cancellation = SavedScanCancellation(Arc::default());
+    let scan_cancelled = Arc::clone(&cancellation.0);
     // The catalog streams WHILE the scan runs (TS
     // `listSessionsFromDir`'s per-file `onSession`/`onProgress`: the
     // client's rows appear through the scan instead of after it). The
@@ -228,8 +239,11 @@ impl Supervisor {
     let stream_rows = stream.clone();
     let scan_command_id = command_id.to_string();
     let scan_active_session_id = active_session_id.map(str::to_owned);
-    let (mut infos, file_total, cwd) = run_scan(move || {
+    let (infos, file_total, cwd) = run_scan(move || {
       let (infos, file_total) = list_sessions_with(&dir, cwd.as_deref(), |index, total, info| {
+        if scan_cancelled.load(std::sync::atomic::Ordering::Acquire) {
+          return false;
+        }
         let item = session_list_item(
           &scan_command_id,
           saved_session_row(info),
@@ -273,46 +287,100 @@ impl Supervisor {
     // descendant stays catalog-visible (TS
     // `withPassiveRlmDescendantInfos`; a broken ledger degrades to the
     // saved rows alone, it never fails the catalog).
-    let mut roots: Vec<crate::rlm_roster::RosterWalkRoot> = infos
-      .iter()
-      .map(|info| crate::rlm_roster::RosterWalkRoot {
-        session_file: info.path.clone(),
-        active_session_id: None,
-      })
-      .collect();
+    if stream.is_closed() {
+      return Err(anyhow!("the saved-session consumer disconnected"));
+    }
+    let mut resident_roots = Vec::new();
     for resident in self.registry.list().await {
       let descriptor = resident.descriptor.lock().await;
       if let Some(session_file) = &descriptor.session_file {
-        roots.push(crate::rlm_roster::RosterWalkRoot {
-          session_file: crate::lease::canonical_session_path(Path::new(session_file)),
+        resident_roots.push(crate::rlm_roster::RosterWalkRoot {
+          session_file: PathBuf::from(session_file),
           active_session_id: Some(descriptor.root_active_session_id.clone()),
         });
       }
     }
     let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
-    let passive = match crate::rlm_roster::walk_passive_rlm_children(&ledger, &roots) {
-      Ok(children) => children,
-      Err(error) => {
-        self.log_line(&format!(
-          "Could not merge passive RLM descendants: {error:#}"
-        ));
-        Vec::new()
-      }
-    };
-    // The passive ledger children stream too (TS
-    // `withPassiveRlmDescendantInfos`'s `onSession`): items only, no
-    // progress - the saved phase above owns the progress counts.
-    // Resolve every parent path before the first send can suspend.
+    let merge_ledger = Arc::clone(&ledger);
+    let merge_stream = stream.clone();
+    let merge_cancelled = Arc::clone(&cancellation.0);
+    let merge_supervisor = Arc::clone(self);
     let saved_count = infos.len();
-    infos.extend(
-      passive
-        .into_iter()
-        .map(crate::rlm_roster::passive_child_info)
-        .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
-    );
+    let mut infos = run_scan(move || -> Result<_> {
+      let keep_reading =
+        || !merge_cancelled.load(std::sync::atomic::Ordering::Acquire) && !merge_stream.is_closed();
+      if !keep_reading() {
+        return Err(anyhow!("the saved-session consumer disconnected"));
+      }
+      let mut infos = infos;
+      let mut roots: Vec<_> = infos
+        .iter()
+        .map(|info| crate::rlm_roster::RosterWalkRoot {
+          session_file: info.path.clone(),
+          active_session_id: None,
+        })
+        .collect();
+      roots.extend(resident_roots);
+      // Reuse one storage-reader runtime across the family rather than
+      // creating and joining a helper thread for every durable child.
+      let runtime = std::cell::OnceCell::new();
+      let passive = crate::rlm_roster::walk_passive_rlm_children_with(
+        &merge_ledger,
+        &roots,
+        keep_reading,
+        |path| {
+          #[cfg(test)]
+          tests::before_passive_read(path);
+          if let Some(dir) = crate::session_store::durable_storage_of(path) {
+            match runtime.get_or_init(|| {
+              tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .inspect_err(|error| {
+                  merge_supervisor.log_line(&format!(
+                    "Could not start a session storage reader: {error}"
+                  ));
+                })
+            }) {
+              Ok(runtime) => runtime.block_on(crate::session_store::read_durable_session_info(
+                &dir,
+                &eukhe_chord::context::BACKGROUND_CONTEXT,
+              )),
+              Err(_) => None,
+            }
+          } else {
+            crate::session_store::read_session_info(path)
+          }
+        },
+      );
+      if !keep_reading() {
+        return Err(anyhow!("the saved-session consumer disconnected"));
+      }
+      match passive {
+        Ok(passive) => infos.extend(
+          passive
+            .into_iter()
+            .map(crate::rlm_roster::passive_child_info)
+            .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
+        ),
+        Err(error) => {
+          // A broken ledger still degrades to the saved rows.
+          merge_supervisor.log_line(&format!(
+            "Could not merge passive RLM descendants: {error:#}"
+          ));
+        }
+      }
+      Ok(infos)
+    })
+    .await??;
+    // The passive ledger children stream too: items only; the saved
+    // phase above owns progress. No filesystem work remains in this loop.
     for info in &infos[saved_count..] {
       let item = session_list_item(command_id, saved_session_row(info), active_session_id);
-      let _ = stream.send((vec![Outbound::Line(item)], false)).await;
+      stream
+        .send((vec![Outbound::Line(item)], false))
+        .await
+        .map_err(|_| anyhow!("the saved-session consumer disconnected"))?;
     }
     // Every row - scanned or passive-merged - carries its tombstoned
     // descendants' spend (TS `withPassiveRlmDescendantInfos`'s
@@ -320,20 +388,36 @@ impl Supervisor {
     // canonical parent path so the agents-view recursive rollup bills
     // deleted subagents to the parent that spent them. A broken ledger
     // degrades to bare rows, exactly like the passive merge above.
-    match ledger.deleted_descendant_usage_by_parent() {
-      Ok(bucket) => {
-        let bucket = crate::rlm_roster::bucket_by_family(bucket);
-        for info in &mut infos {
-          let path = crate::rlm_roster::session_family_key(&info.path);
-          info.deleted_descendant_usage = bucket.get(path.to_string_lossy().as_ref()).cloned();
+    let usage_stream = stream.clone();
+    let usage_cancelled = Arc::clone(&cancellation.0);
+    let supervisor = Arc::clone(self);
+    infos = run_scan(move || -> Result<_> {
+      let keep_reading =
+        || !usage_cancelled.load(std::sync::atomic::Ordering::Acquire) && !usage_stream.is_closed();
+      if !keep_reading() {
+        return Err(anyhow!("the saved-session consumer disconnected"));
+      }
+      match ledger.deleted_descendant_usage_by_parent_with(keep_reading) {
+        Ok(bucket) => {
+          let bucket = crate::rlm_roster::bucket_by_family(bucket);
+          for info in &mut infos {
+            if !keep_reading() {
+              return Err(anyhow!("the saved-session consumer disconnected"));
+            }
+            let path = crate::rlm_roster::session_family_key(&info.path);
+            info.deleted_descendant_usage = bucket.get(path.to_string_lossy().as_ref()).cloned();
+          }
         }
-      }
-      Err(error) => {
-        self.log_line(&format!(
+        Err(error) => supervisor.log_line(&format!(
           "Could not attach deleted-descendant usage: {error:#}"
-        ));
+        )),
       }
-    }
+      if !keep_reading() {
+        return Err(anyhow!("the saved-session consumer disconnected"));
+      }
+      Ok(infos)
+    })
+    .await??;
     // The scan's completion marker: the per-file progress counts
     // DIRECTORY entries, while the rows only stream for valid files,
     // so the last per-row progress can land short of the total when
@@ -506,12 +590,17 @@ impl Supervisor {
     // The binding owns the reservation guard: it releases the key
     // only when `handle_create` returns (the RAII drop), holding the
     // name across the whole launch and durable admission.
-    let _name_reservation = self.reserve_subagent_create_name(command)?;
-    if let DaemonCommand::Create {
-      name: Some(name), ..
-    } = command
-    {
-      self.assert_session_name_available(name).await?;
+    let name_scope = match command {
+      DaemonCommand::Create {
+        name: Some(name),
+        runtime_metadata,
+        ..
+      } => Some(create_name_scope(name, runtime_metadata.as_ref())),
+      _ => None,
+    };
+    let _name_reservation = self.reserve_subagent_create_name(command, name_scope.as_ref())?;
+    if let Some(scope) = &name_scope {
+      self.assert_session_name_available(scope).await?;
     }
     // TS daemon-supervisor.ts: only a `client_owned`-lifecycle create
     // is client-owned (`ownerClientId = command.lifecycle ===
@@ -609,19 +698,28 @@ impl Supervisor {
     Ok(summary)
   }
 
-  async fn assert_session_name_available(self: &Arc<Self>, name: &str) -> Result<()> {
-    if name.trim().is_empty() {
+  async fn assert_session_name_available(self: &Arc<Self>, scope: &NameScope) -> Result<()> {
+    if scope.name.trim().is_empty() {
       return Err(anyhow!("Session name cannot be empty"));
     }
     for summary in self.worker_summaries(&self.registry.list().await).await {
-      let session_name = summary
-        .get("sessionName")
+      let session_name = summary.get("sessionName").and_then(Value::as_str);
+      let depth = summary
+        .get("rlmDepth")
+        .and_then(Value::as_u64)
+        .and_then(|depth| u32::try_from(depth).ok())
+        .unwrap_or(0);
+      let parent = summary.get("parentSessionPath").and_then(Value::as_str);
+      let id = summary
+        .get("sessionId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-      if session_name == name {
+      if scope.conflicts(id, session_name, depth, parent) {
         return Err(anyhow!(
-                    "Agent name \"{name}\" is unavailable: an agent of that name already exists at depth 0 under this parent"
-                ));
+          "Agent name \"{}\" is unavailable: an agent of that name already exists at depth {} under this parent",
+          scope.name,
+          scope.depth
+        ));
       }
     }
     Ok(())
@@ -639,41 +737,23 @@ impl Supervisor {
   fn reserve_subagent_create_name(
     self: &Arc<Self>,
     command: &DaemonCommand,
+    scope: Option<&NameScope>,
   ) -> Result<Option<CreateNameReservation>> {
     let DaemonCommand::Create {
-      name,
-      runtime_metadata,
+      name: Some(_),
+      runtime_metadata: Some(metadata),
       ..
     } = command
     else {
       return Ok(None);
     };
-    let (Some(name), Some(metadata)) = (name, runtime_metadata) else {
-      return Ok(None);
-    };
     if metadata.get("kind").and_then(Value::as_str) != Some("subagent") {
       return Ok(None);
     }
-    // The child's scope keys the reservation exactly like a rename's
-    // (TS `sessionNameReservationKey`): `[depth, parent, name]`, the
-    // parent keyed by its session file when it has one.
-    let scope = NameScope {
-      id: String::new(),
-      name: name.clone(),
-      depth: metadata
-        .get("rlmDepth")
-        .and_then(Value::as_u64)
-        .unwrap_or(1) as u32,
-      parent_session_id: metadata
-        .get("parentSessionId")
-        .and_then(Value::as_str)
-        .map(str::to_string),
-      parent_session_path: metadata
-        .get("parentSessionFile")
-        .and_then(Value::as_str)
-        .map(str::to_string),
+    let Some(scope) = scope else {
+      return Ok(None);
     };
-    let key = reservation_key(&scope);
+    let key = reservation_key(scope);
     let reserved = self
       .pending_session_names
       .lock()
@@ -682,7 +762,7 @@ impl Supervisor {
     if !reserved {
       return Err(
         NameUnavailable {
-          name: name.to_owned(),
+          name: scope.name.clone(),
           depth: scope.depth,
         }
         .into(),
@@ -692,6 +772,41 @@ impl Supervisor {
       supervisor: Arc::clone(self),
       key,
     }))
+  }
+}
+
+/// The name scope of a named create: subagent creates share their parent's
+/// scope at their depth, while root creates share the depth-0 root scope.
+fn create_name_scope(name: &str, runtime_metadata: Option<&Value>) -> NameScope {
+  let metadata = runtime_metadata
+    .filter(|metadata| metadata.get("kind").and_then(Value::as_str) == Some("subagent"));
+  let Some(metadata) = metadata else {
+    return NameScope {
+      id: String::new(),
+      name: name.to_owned(),
+      depth: 0,
+      parent_session_id: None,
+      parent_session_path: None,
+    };
+  };
+  NameScope {
+    id: String::new(),
+    name: name.to_owned(),
+    depth: u32::try_from(
+      metadata
+        .get("rlmDepth")
+        .and_then(Value::as_u64)
+        .unwrap_or(1),
+    )
+    .unwrap_or(1),
+    parent_session_id: metadata
+      .get("parentSessionId")
+      .and_then(Value::as_str)
+      .map(str::to_string),
+    parent_session_path: metadata
+      .get("parentSessionFile")
+      .and_then(Value::as_str)
+      .map(str::to_string),
   }
 }
 
@@ -896,6 +1011,65 @@ mod tests {
   use crate::supervisor::SupervisorOptions;
   use eukhe_types::daemon::DaemonWorkerDescriptor;
 
+  struct PassiveReadProbe {
+    reads: std::sync::atomic::AtomicUsize,
+    pause: std::sync::Mutex<
+      Option<(
+        tokio::sync::oneshot::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+      )>,
+    >,
+  }
+
+  static PASSIVE_READ_PROBES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<PassiveReadProbe>>>,
+  > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+  pub(super) fn before_passive_read(file: &Path) {
+    let probe = file
+      .parent()
+      .and_then(|parent| PASSIVE_READ_PROBES.lock().unwrap().get(parent).cloned());
+    if let Some(probe) = probe {
+      probe
+        .reads
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+      let pause = probe.pause.lock().unwrap().take();
+      if let Some((entered, released)) = pause {
+        let _ = entered.send(());
+        assert!(
+          !matches!(
+            released.recv_timeout(std::time::Duration::from_secs(1)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+          ),
+          "the executor failed to release the passive reader"
+        );
+      }
+    }
+  }
+
+  fn saved_family_fixture() -> (tempfile::TempDir, Arc<Supervisor>, PathBuf, [PathBuf; 3]) {
+    use crate::supervisor_roster_seed::tests::{append_family_edge, write_display_file};
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let supervisor = Arc::new(supervisor(dir.path()));
+    let sessions = dir.path().join("sessions");
+    let artifacts = dir.path().join("artifacts");
+    std::fs::create_dir_all(&sessions).expect("sessions");
+    std::fs::create_dir_all(&artifacts).expect("artifacts");
+    let root = sessions.join("root.jsonl");
+    let child = artifacts.join("child.jsonl");
+    let grandchild = artifacts.join("grandchild.jsonl");
+    for file in [&root, &child, &grandchild] {
+      write_display_file(file, "/project");
+    }
+    for (id, parent, child) in [
+      ("child", &root, &child),
+      ("grandchild", &child, &grandchild),
+    ] {
+      append_family_edge(&supervisor.options.agent_dir, &sessions, id, parent, child);
+    }
+    (dir, supervisor, sessions, [root, child, grandchild])
+  }
+
   fn resident(worker_id: &str, session_file: Option<&Path>) -> Arc<ResidentWorker> {
     let mut descriptor = json!({
         "version": 2,
@@ -1016,7 +1190,9 @@ mod tests {
     supervisor.registry.insert(Arc::clone(&wedged)).await;
 
     let start = tokio::time::Instant::now();
-    let verdict = supervisor.assert_session_name_available("fresh-name").await;
+    let verdict = supervisor
+      .assert_session_name_available(&create_name_scope("fresh-name", None))
+      .await;
     let elapsed = start.elapsed();
 
     assert!(verdict.is_ok(), "an unreachable resident is skipped");
@@ -1024,5 +1200,125 @@ mod tests {
       elapsed < std::time::Duration::from_millis(ROUTE_TIMEOUT_MS),
       "the name check waited {elapsed:?} behind one wedged resident"
     );
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn saved_family_blocking_read_keeps_heartbeat_live_and_cancels_between_children() {
+    let (_dir, supervisor, sessions, files) = saved_family_fixture();
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let probe = Arc::new(PassiveReadProbe {
+      reads: std::sync::atomic::AtomicUsize::new(0),
+      pause: std::sync::Mutex::new(Some((entered, released))),
+    });
+    let artifacts = files[1].parent().unwrap().canonicalize().unwrap();
+    PASSIVE_READ_PROBES
+      .lock()
+      .unwrap()
+      .insert(artifacts.clone(), Arc::clone(&probe));
+    let (stream, consumer) = mpsc::channel(16);
+    let request = tokio::spawn(async move {
+      supervisor
+        .handle_saved_session_list(
+          Some("/project"),
+          Some(&sessions.to_string_lossy()),
+          None,
+          &json!("all"),
+          "saved",
+          &stream,
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+      .await
+      .expect("first passive read starts")
+      .expect("read gate");
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+      tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    })
+    .await
+    .expect("single-thread executor heartbeat");
+    drop(consumer);
+    release.send(()).expect("release passive read");
+    let result = tokio::time::timeout(std::time::Duration::from_secs(1), request)
+      .await
+      .expect("cancelled scan finishes")
+      .expect("request task");
+    assert!(
+      result.is_err(),
+      "a cancelled scan must not publish partial authoritative rows"
+    );
+    assert_eq!(probe.reads.load(std::sync::atomic::Ordering::Relaxed), 1);
+    PASSIVE_READ_PROBES.lock().unwrap().remove(&artifacts);
+  }
+
+  #[tokio::test]
+  async fn saved_family_stream_order_matches_final_rows_and_keeps_deleted_usage() {
+    use crate::rlm_ledger::{RlmLedgerDeleteReason, RlmSpawnInput};
+    use crate::session_usage::SessionUsageSummary;
+    let (_dir, supervisor, sessions, files) = saved_family_fixture();
+    let ledger = supervisor
+      .rlm_spawn_ledger_for(Some(&sessions.to_string_lossy()))
+      .await
+      .unwrap();
+    let deleted = files[1].with_file_name("deleted.jsonl");
+    ledger
+      .append_spawn(&RlmSpawnInput {
+        child_id: "deleted".to_string(),
+        parent: files[1].to_string_lossy().to_string(),
+        child: deleted.to_string_lossy().to_string(),
+        depth: 2,
+        name: "deleted".to_string(),
+      })
+      .unwrap();
+    ledger
+      .append_delete_with_usage(
+        "deleted",
+        &deleted.to_string_lossy(),
+        RlmLedgerDeleteReason::User,
+        &SessionUsageSummary {
+          input_tokens: 7,
+          output_tokens: 3,
+          cost: 0.25,
+        },
+      )
+      .unwrap();
+    let (stream, mut consumer) = mpsc::channel(16);
+    let rows = supervisor
+      .handle_saved_session_list(
+        Some("/project"),
+        Some(&sessions.to_string_lossy()),
+        None,
+        &json!("all"),
+        "saved",
+        &stream,
+      )
+      .await
+      .expect("saved family");
+    let mut streamed = Vec::new();
+    while let Ok((frames, _)) = consumer.try_recv() {
+      for frame in frames {
+        if let Outbound::Line(value) = frame {
+          if value["type"] == "session_list_item" {
+            streamed.push(value["session"]["path"].clone());
+          }
+        }
+      }
+    }
+    let paths: Vec<_> = rows.iter().map(|row| row["path"].clone()).collect();
+    assert_eq!(
+      streamed, paths,
+      "stream and final response keep the same family order"
+    );
+    assert_eq!(
+      paths,
+      files
+        .iter()
+        .map(|file| json!(file.to_string_lossy()))
+        .collect::<Vec<_>>()
+    );
+    assert_eq!(rows[1]["deletedDescendantUsage"]["inputTokens"], 7);
+    assert_eq!(rows[1]["deletedDescendantUsage"]["cost"], 0.25);
+    assert!(rows[2].get("deletedDescendantUsage").is_none());
   }
 }

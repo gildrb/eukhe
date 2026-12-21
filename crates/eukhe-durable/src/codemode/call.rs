@@ -899,7 +899,12 @@ impl CodemodeCall {
 
   fn on_started(&mut self, fingerprint: String) {
     match &self.start.fingerprint {
-      Some(recorded) if *recorded != fingerprint => {
+      Some(recorded)
+        if !self
+          .options
+          .sandbox
+          .accepts_fingerprint(recorded, &fingerprint) =>
+      {
         self.end(
                     self.with_details(error_result(format!(
                         "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."

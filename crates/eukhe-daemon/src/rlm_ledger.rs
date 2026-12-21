@@ -398,6 +398,18 @@ impl RlmSpawnLedger {
   pub fn deleted_descendant_usage_by_parent(
     &self,
   ) -> Result<HashMap<String, crate::session_usage::SessionUsageSummary>> {
+    self.deleted_descendant_usage_by_parent_with(|| true)
+  }
+
+  /// The saved catalog owns cancellation; other callers require the full fold.
+  /// Check between tombstones so a cancelled request starts no further reads.
+  pub(crate) fn deleted_descendant_usage_by_parent_with(
+    &self,
+    mut keep_reading: impl FnMut() -> bool,
+  ) -> Result<HashMap<String, crate::session_usage::SessionUsageSummary>> {
+    if !keep_reading() {
+      bail!("the saved-session scan was cancelled");
+    }
     self.seed_once();
     let edges = self.replay_cached()?;
     let canonical = |path: &str| {
@@ -415,6 +427,9 @@ impl RlmSpawnLedger {
     let mut children_by_parent: HashMap<String, Vec<String>> = HashMap::new();
     let mut snapshot_by_path: HashMap<String, Option<&SessionUsageSummary>> = HashMap::new();
     for edge in edges.iter().filter(|edge| edge.deleted.is_some()) {
+      if !keep_reading() {
+        bail!("the saved-session scan was cancelled");
+      }
       let child = canonical(&edge.child);
       if live_paths.contains(&child) || snapshot_by_path.contains_key(&child) {
         continue;
@@ -470,6 +485,9 @@ impl RlmSpawnLedger {
       }
       stack.push(root.as_str());
       while let Some(&current) = stack.last() {
+        if !keep_reading() {
+          bail!("the saved-session scan was cancelled");
+        }
         let children = children_by_parent
           .get(current)
           .map_or_default(Vec::as_slice);

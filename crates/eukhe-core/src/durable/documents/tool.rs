@@ -27,14 +27,14 @@ use crate::durable::HostDeps;
 
 /// The text the model gets of `done`, bounded by `output`; the rows of a
 /// read or grep that survive the bound become seen, and only those.
-pub(super) fn bounded(
+pub(super) async fn bounded(
   documents: &eukhe_docs::Documents,
   done: &Done,
-  mut output: BoundedOutput,
+  output: BoundedOutput,
 ) -> (String, Option<ToolDiagnostic>) {
   let rendered = done.rendered();
-  output.push(rendered);
-  let (text, diagnostic) = output.finish();
+  output.push(rendered).await;
+  let (text, diagnostic) = output.finish().await;
   let cut = diagnostic
     .as_ref()
     .and_then(|diagnostic| diagnostic.omitted.as_ref())
@@ -125,7 +125,7 @@ async fn execute(
       ran,
     }) => {
       let output = deps.tool_output(api.as_ref());
-      let (mut text, bounded) = bounded(&host.documents, &done, output);
+      let (mut text, bounded) = bounded(&host.documents, &done, output).await;
       let notes = crate::durable::ran_effects::tool_notes(&ran);
       if !notes.is_empty() {
         text.push('\n');

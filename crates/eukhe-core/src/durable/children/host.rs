@@ -74,8 +74,8 @@ pub struct RlmChildSpawnRequest {
   /// them before the child's first run. `None`: the child has no checks.
   pub acceptance: Option<AcceptanceSeed>,
   /// The child's place in the agent tree: the host sets it as the child
-  /// session's `treeRole`, `treeScope`, `treePath`, `treeAllowance` and
-  /// `treeDeadline` runtime metadata, from which the child reads it.
+  /// session's `treeRole`, `treeScope`, `treePath` and `treeDeadline`
+  /// runtime metadata, from which the child reads it.
   pub tree: Option<TreePlace>,
 }
 

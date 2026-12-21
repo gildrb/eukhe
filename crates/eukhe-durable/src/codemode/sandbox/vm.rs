@@ -27,6 +27,7 @@ use rquickjs::{Context, Ctx, Function, Object, Persistent, Runtime, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::super::types::{CodemodeCallTarget, CodemodeOutputItem, TextOrigin};
+use super::Prelude;
 
 /// The VM's glue: deterministic clock, timezone, and randomness, and the
 /// bridge encoding. Generated from `host.ts` by `make embedded-js` (never
@@ -37,6 +38,8 @@ pub(super) const HOST_SOURCE: &str = include_str!("host.js");
 /// `make embedded-js` (never hand-edited; in the fingerprint like
 /// `HOST_SOURCE`); `protocol.d.ts` types what it exchanges with this module.
 pub(super) const PRELUDE_SOURCE: &str = include_str!("prelude.js");
+/// Versioned, opt-in store-delta boundary; the original prelude stays frozen.
+pub(super) const STORE_BOUNDARY_V1_SOURCE: &str = include_str!("store-replay/v1.js");
 
 /// Promise jobs run between two `stop` polls while draining the job queue.
 const JOBS_PER_POLL: u64 = 50;
@@ -71,6 +74,7 @@ pub(super) struct VmData {
   pub(super) started_at: f64,
   pub(super) seed: u32,
   pub(super) fingerprint: String,
+  pub(super) prelude: Prelude,
 }
 
 /// A result for the VM: call `id` settles as result `seq`.
@@ -299,7 +303,7 @@ fn setup(
     let host: Object = host.call((data.started_at, data.seed))?;
     let mut options = EvalOptions::default();
     options.filename = Some("codemode-prelude.js".to_owned());
-    let prelude: Function = ctx.eval_with_options(PRELUDE_SOURCE, options)?;
+    let prelude: Function = ctx.eval_with_options(data.prelude.source(), options)?;
     let sender = post.clone();
     let counters = Arc::clone(counters);
     let receive = Function::new(ctx.clone(), move |text: String| {

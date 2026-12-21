@@ -264,6 +264,106 @@ impl Fixture {
   }
 }
 
+#[tokio::test]
+async fn dropping_a_public_work_consumer_charges_unknown_spend_without_a_final_send() {
+  tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    let (started, mut requests) = tokio::sync::mpsc::channel(1);
+    let row: StreamSimpleFn = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      started
+        .try_send((options.stream.request.signal.unwrap(), stream.clone()))
+        .expect("one provider start is observed at a time");
+      stream
+    });
+    let fixture = Fixture::build(Answer::Row(row), Clock::Real);
+    fixture
+      .gate
+      .set(BudgetLimits {
+        tokens: Some(1_000_000),
+        time_ms: Some(300_000),
+        ..BudgetLimits::default()
+      })
+      .unwrap();
+    let context = agent("summarize");
+    let mut reports = fixture.gate.watch();
+    let stream = fixture.models.stream_simple(
+      &fixture.faux.get_model(),
+      context,
+      SimpleStreamOptions::default().into(),
+    );
+    let (signal, _parked) = requests.recv().await.unwrap();
+    let held = fixture.gate.report().unwrap().held;
+    assert!(held.tokens > 0);
+    drop(stream);
+    signal.cancelled().await;
+    let settled = reports
+      .wait_for(|report| {
+        report.as_ref().is_some_and(|report| {
+          report.held == BudgetAmounts::default() && report.spent.requests == 1
+        })
+      })
+      .await
+      .unwrap()
+      .clone()
+      .unwrap();
+    assert_eq!(
+      settled.spent.tokens, held.tokens,
+      "unknown provider spend stays charged"
+    );
+    assert!(fixture.gate.audit().unwrap().exact());
+    assert!(
+      matches!(
+        requests.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+      ),
+      "losing the consumer is not a Work-to-Final timeout or another send"
+    );
+  })
+  .await
+  .expect("consumer cancellation settles the reservation without waiting for a provider event");
+}
+
+#[tokio::test]
+async fn cloned_public_budget_handles_and_into_result_receive_the_terminal_response() {
+  tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    let (started, mut requests) = tokio::sync::mpsc::channel(1);
+    let row: StreamSimpleFn = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      started
+        .try_send((options.stream.request.signal.unwrap(), stream.clone()))
+        .expect("one provider start is observed at a time");
+      stream
+    });
+    let fixture = Fixture::build(Answer::Row(row), Clock::Real);
+    fixture.gate.set(tokens(1_000_000)).unwrap();
+    let stream = fixture.models.stream_simple(
+      &fixture.faux.get_model(),
+      agent("summarize"),
+      SimpleStreamOptions::default().into(),
+    );
+    let remaining = stream.clone();
+    let events = stream.events();
+    drop(stream);
+    drop(events);
+    let (signal, sink) = requests.recv().await.unwrap();
+    assert!(!signal.aborted());
+    sink.end(Some(message("done", Usage::default())));
+    assert_eq!(remaining.into_result().await.stop_reason, StopReason::Stop);
+    assert_eq!(
+      fixture.gate.report().unwrap().held,
+      BudgetAmounts::default()
+    );
+    assert_eq!(fixture.gate.report().unwrap().spent.requests, 1);
+    assert!(fixture.gate.audit().unwrap().exact());
+    assert!(matches!(
+      requests.try_recv(),
+      Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+  })
+  .await
+  .expect("independent public consumers preserve budget settlement and the final result");
+}
+
 fn tokens(tokens: u64) -> BudgetLimits {
   BudgetLimits {
     tokens: Some(tokens),

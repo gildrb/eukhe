@@ -2442,16 +2442,19 @@ class McpCallLaneTest(unittest.TestCase):
           "timeout_ms": 5000,
         },
         {},
+        time.monotonic(),
       )
       repl._spawn_mcp_lane(
         repl._handle_mcp_call,
         {"type": "mcp_call", "id": "c2", "server": "fx", "tool": "boom"},
         {},
+        time.monotonic(),
       )
       repl._spawn_mcp_lane(
         repl._handle_mcp_call,
         {"type": "mcp_call", "id": "c3", "server": 7, "tool": "echo"},
         {},
+        time.monotonic(),
       )
       await asyncio.wait(set(repl._mcp_status_tasks), timeout=5)
 
@@ -2520,7 +2523,7 @@ class McpResourceLaneTest(unittest.TestCase):
         {"type": "mcp_resource", "id": "r3", "server": "fx", "uri": "boom://x"},
         {"type": "mcp_resource", "id": "r4", "server": "fx", "uri": ""},
       ):
-        repl._spawn_mcp_lane(repl._handle_mcp_resource, req, {})
+        repl._spawn_mcp_lane(repl._handle_mcp_resource, req, {}, time.monotonic())
       await asyncio.wait(set(repl._mcp_status_tasks), timeout=5)
 
     with (

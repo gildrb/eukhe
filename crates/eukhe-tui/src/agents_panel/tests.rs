@@ -397,7 +397,6 @@ fn workflow(name: &str, state: WorkflowRunState) -> WorkflowRunSnapshot {
     spawned: 3,
     done: 1,
     failed: 1,
-    max_agents: 5,
     concurrency: 3,
     logs: Vec::new(),
   }

@@ -104,7 +104,7 @@ pub(crate) struct CreateParams {
   /// The parent's session file (`parentSessionPath`, RLM children).
   pub(crate) parent_session_path: Option<String>,
   /// The node's place in the agent tree (`runtimeMetadata` `treeRole`,
-  /// `treeScope`, `treePath`, `treeAllowance`, `treeDeadline`).
+  /// `treeScope`, `treePath`, `treeDeadline`).
   pub(crate) tree: Option<TreePlace>,
   pub(crate) child_script: Option<String>,
   pub(crate) model_patterns: Option<Vec<String>>,
@@ -395,9 +395,10 @@ impl Worker {
     let _create_gate = self.create_gate.lock().await;
     let existing_summary = {
       let core = lock_core(&self.core);
-      core.created.then(|| self.summary_locked(&core))
+      core.created.then(|| self.summary_snapshot_locked(&core))
     };
     if let Some(summary) = existing_summary {
+      let summary = summary.finish();
       // Idempotent re-create after a supervisor restart or respawn:
       // a budget the create names applies to a session without one.
       self.rebind_herdr_reporter(payload);
@@ -426,8 +427,9 @@ impl Worker {
     self.bind_scheduled_jobs().await?;
     let summary = {
       let core = lock_core(&self.core);
-      self.summary_locked(&core)
-    };
+      self.summary_snapshot_locked(&core)
+    }
+    .finish();
     // The revival evidence (TS `hasLiveSessionWork`: an active session
     // counts): a created session is live work until its first run
     // settles, so a hard kill before that settle (supervisor and
@@ -946,10 +948,8 @@ impl Worker {
         eprintln!("eukhe-daemon worker: closing the replaced session failed: {error}");
       }
     }
-    // Decode the session model's vocabulary now, off the core lock
-    // (once per process and encoding; tens of milliseconds in a
-    // release build): the first count would otherwise pay it on the
-    // first prompt's path, under the core lock its summary holds.
+    // Warm the model vocabulary before its first context count. Summary
+    // readers also initialize/count outside core if the model later changes.
     let model = {
       let core = lock_core(&self.core);
       super::shown_model(&core, &self.session)
@@ -963,11 +963,12 @@ impl Worker {
     let mut core = lock_core(&self.core);
     core.created = true;
     core.shutdown_requested = false;
-    self.publish_own_summary(&self.summary_locked(&core));
+    let summary = self.summary_snapshot_locked(&core);
     // A fresh session parks immediately: the idle-passivation loop
     // arms from here.
     self.park_notify.notify_one();
     drop(core);
+    self.publish_own_summary(&summary.finish());
     // A reply owed from before a restart whose run already answered
     // goes out now (the receiving row dedupes a repeat).
     self.deliver_owed_reply();
@@ -1323,7 +1324,6 @@ mod tests {
       role: eukhe_types::daemon::agent_tree::TreeRole::Left,
       scope: vec!["crates/eukhe-tui".to_string()],
       path: "L".to_string(),
-      allowance: 7,
       deadline: None,
     };
     let mut metadata = json!({
@@ -1351,8 +1351,9 @@ mod tests {
     assert!(created.success, "create failed: {created:?}");
     let summary = {
       let core = lock_core(&worker.core);
-      worker.summary_locked(&core)
-    };
+      worker.summary_snapshot_locked(&core)
+    }
+    .finish();
     assert_eq!(
       (
         summary.tree_role,

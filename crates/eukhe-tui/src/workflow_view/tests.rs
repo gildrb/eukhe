@@ -50,7 +50,6 @@ fn run() -> WorkflowRunSnapshot {
     spawned: 2,
     done: 1,
     failed: 0,
-    max_agents: 10,
     concurrency: 6,
     logs: vec!["phase: Fix".to_owned()],
   }
@@ -73,7 +72,7 @@ fn a_run_renders_its_phases_agents_and_log() {
     vec![
       "  Workflows",
       "",
-      "  review  medium | 2/10 agents | 1 running | 1 done | 0 failed | running",
+      "  review  medium | 6 at once | 2 spawned | 1 running | 1 done | 0 failed | running",
       "  run 14  Review the repo",
       "  + Scan",
       "    > + scan api  found 2 bugs",

@@ -178,8 +178,8 @@ fn cached_prefix_is_stable_across_sessions() {
 /// decorator sends `remote.register`; the model reaches the functions it
 /// announces through `dyn`. `jobs.wait_event` is the kernel telling a
 /// `jobs.wait` in flight that one of its `bash()` handles settled. The
-/// workflow tool's agents read and lend the session's tree facts
-/// (`rlm.tree_*`); a factory's writing states admit and end their batches
+/// workflow tool's agents read the session's tree facts
+/// (`rlm.tree_facts`); a factory's writing states admit and end their batches
 /// through `tree.batch*`, and its executor reports each run's end to the
 /// agent through `factory.report`.
 const INTERNAL_HOST_REQUESTS: &[&str] = &[
@@ -190,8 +190,6 @@ const INTERNAL_HOST_REQUESTS: &[&str] = &[
   "remote.register",
   "jobs.wait_event",
   "rlm.tree_facts",
-  "rlm.tree_lend",
-  "rlm.tree_return",
   "tree.batch",
   "tree.batch_end",
   "tree.batch_drop",

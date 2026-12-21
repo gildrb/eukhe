@@ -107,7 +107,10 @@ fn model_gone(failure: &AssistantMessage) -> bool {
 /// error never triggers.
 #[must_use]
 pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option<Trigger> {
-  if is_budget_refusal(failure) || failure.stop_reason != StopReason::Error {
+  if is_budget_refusal(failure)
+    || crate::admission::is_admission_capacity_failure(failure)
+    || failure.stop_reason != StopReason::Error
+  {
     return None;
   }
   if login_rejected(failure) {

@@ -1347,6 +1347,7 @@ impl Worker {
     let slim = capabilities.iter().any(|cap| cap == "slim_attach");
     let client_capabilities = echoed_client_capabilities.unwrap_or(capabilities);
 
+    let settings = self.connection_settings();
     let mut core = self.core.lock().unwrap();
     // The connection-scoped registry (the fresh bots' release
     // findings): the attach's retention is keyed by the connection
@@ -1391,7 +1392,7 @@ impl Worker {
         }
       }
     }
-    let summary = self.summary_locked(&core);
+    let summary = self.summary_snapshot_locked(&core);
     // The image-payload elision (the image-heavy session-open fix): a
     // client that advertised `elide_snapshot_images` reads the
     // transcript without the base64 payloads (their fallback-only
@@ -1403,7 +1404,7 @@ impl Worker {
     } else {
       ImagePayloads::Kept
     };
-    let mut state = self.connection_state_locked(&core);
+    let mut state = self.connection_state_base_locked(&core, &settings, summary.model());
     state.run_limit_error = run_limit_error;
     let last_event_sequence = core.last_event_sequence;
     let generation = core.generation.clone();
@@ -1411,8 +1412,6 @@ impl Worker {
     let replay =
       create_daemon_replay_info(resume_cursor.as_ref(), last_event_sequence, &generation);
     let cursor = json!({ "generation": generation, "sequence": last_event_sequence });
-    let summary_value = serde_json::to_value(&summary).unwrap_or(Value::Null);
-    let state_value = serde_json::to_value(&state).unwrap_or(Value::Null);
     // The shown conversation's active context (TS `session.state.messages`:
     // the compaction summary first, then the kept entries), from the same
     // mirror the event sequence advances with: its shared records are
@@ -1426,6 +1425,9 @@ impl Worker {
       images,
     };
     drop(core);
+    let summary = summary.finish_connection(&mut state);
+    let summary_value = serde_json::to_value(&summary).unwrap_or(Value::Null);
+    let state_value = serde_json::to_value(&state).unwrap_or(Value::Null);
     // Slim clients read summary/messages from the snapshot; duplicating
     // them at the top level would serialize the history twice per attach
     // (port of `createAttachResult`).

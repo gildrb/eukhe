@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 crate::pi_ai::string_enum! {
-    /// How many agents one dynamic workflow may use.
+    /// How many agents one dynamic workflow runs concurrently.
     pub enum WorkflowSize {
         Small => "small",
         Medium => "medium",
@@ -12,14 +12,12 @@ crate::pi_ai::string_enum! {
     }
 }
 
-/// The agent limits of one size.
+/// The scheduling limits of one size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowLimits {
   /// Agents that run at once.
   pub concurrency: u32,
-  /// Agents one run may spawn in total.
-  pub max_agents: u32,
 }
 
 impl WorkflowSize {
@@ -27,18 +25,9 @@ impl WorkflowSize {
   #[must_use]
   pub fn limits(self) -> WorkflowLimits {
     match self {
-      Self::Small => WorkflowLimits {
-        concurrency: 3,
-        max_agents: 5,
-      },
-      Self::Medium => WorkflowLimits {
-        concurrency: 6,
-        max_agents: 10,
-      },
-      Self::Large => WorkflowLimits {
-        concurrency: 12,
-        max_agents: 25,
-      },
+      Self::Small => WorkflowLimits { concurrency: 3 },
+      Self::Medium => WorkflowLimits { concurrency: 6 },
+      Self::Large => WorkflowLimits { concurrency: 12 },
     }
   }
 }
@@ -139,7 +128,6 @@ pub struct WorkflowRunSnapshot {
   pub spawned: u32,
   pub done: u32,
   pub failed: u32,
-  pub max_agents: u32,
   pub concurrency: u32,
   /// The last log lines, oldest first.
   pub logs: Vec<String>,

@@ -14,7 +14,6 @@ use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::models::ModelRegistry;
 use eukhe_durable::harness::compaction::context_tokens;
-use eukhe_durable::harness::derive_view;
 use eukhe_durable::harness::types::{ContextOptions, ContextView, PromptInput};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::EntryRecord;
@@ -39,10 +38,7 @@ impl Worker {
   /// overlay is the TS null).
   pub(crate) fn handle_get_connection_state(&self) -> CommandResult {
     self.ready()?;
-    let state = {
-      let core = lock_core(&self.core);
-      self.connection_state_locked(&core)
-    };
+    let state = self.connection_state();
     let mut value = serde_json::to_value(&state).unwrap_or(Value::Null);
     value["heartbeat"] = Value::Null;
     Ok(Some(value))
@@ -337,15 +333,6 @@ impl ContextMeter {
       tokenizer: model_tokenizer(model),
     })
   }
-}
-
-/// The tray's context usage off the shown conversation's event mirror (the
-/// attach snapshot's `state.contextUsage`, `get_session_stats` and the
-/// roster summary): the [`context_usage`] of the view the mirror's entries
-/// derive ([`derive_view`]), the one `get_context_tree` reads through the
-/// Harness, so the attach can fill it under the core lock it already holds.
-pub(crate) fn mirror_context_usage(entries: &[Arc<EntryRecord>], meter: &ContextMeter) -> Value {
-  context_usage(&derive_view(entries), meter)
 }
 
 /// The active context off the event mirror as wire `AgentMessage` rows (TS

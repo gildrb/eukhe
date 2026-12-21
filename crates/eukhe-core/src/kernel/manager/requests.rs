@@ -92,7 +92,16 @@ impl ReplKernelManager {
       return Err(anyhow!("Kernel is shutting down"));
     }
 
-    let queue_guard = self.inner.execution_queue.lock().await;
+    // A queued caller owns no cell yet: cancelling its admission must not
+    // install an interrupt watcher against the current slot owner.
+    let queue_guard = match opts.signal.as_ref() {
+      None => self.inner.execution_queue.lock().await,
+      Some(signal) => tokio::select! {
+        biased;
+        () = signal.cancelled() => return Ok(InternalExecuteResult::aborted(started)),
+        guard = self.inner.execution_queue.lock() => guard,
+      },
+    };
 
     // A repair started while this request was queued:
     // release the slot so the repair\'s own restore can run, then requeue
@@ -260,12 +269,460 @@ fn write_result(sent: Result<anyhow::Result<()>, tokio::task::JoinError>) -> any
 
 #[cfg(test)]
 mod tests {
-  use super::Background;
+
+  use super::*;
+  use crate::kernel::manager::{
+    commit_lane_frame, Event, KernelState, LaneFrame, LaneReply, LaneWaiter, MemoSlot,
+  };
+  use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+
+  fn running_manager() -> ReplKernelManager {
+    let manager = ReplKernelManager::new(crate::kernel::shared::KernelManagerOptions::default());
+    lock(&manager.inner.guarded).state = KernelState::Running;
+    let started = MemoSlot::new();
+    started.finish(None);
+    *lock(&manager.inner.start_memo) = Some(started);
+    manager
+  }
+
+  #[tokio::test]
+  async fn queued_abort_leaves_current_execution_untouched() {
+    let manager = running_manager();
+    let owner_signal = AbortSignal::new();
+    let (result_tx, mut result_rx) = oneshot::channel();
+    let owner = Arc::new(ActiveExecution {
+      request_id: "owner".to_owned(),
+      code: Arc::from("owner_effect()"),
+      started: Instant::now(),
+      invalidates_capture: true,
+      buffers: Mutex::new(ExecBuffers::default()),
+      result_tx: Mutex::new(Some(result_tx)),
+      opts: ExecuteOptions {
+        signal: Some(owner_signal.clone()),
+        ..Default::default()
+      },
+    });
+    lock(&manager.inner.guarded).active_execution = Some(Arc::clone(&owner));
+    let slot = manager.inner.execution_queue.lock().await;
+    let signal = AbortSignal::new();
+    let mut queued = Box::pin(manager.enqueue_request(
+      Request::Execute {
+        code: "must_not_run()".to_owned(),
+      },
+      ExecuteOptions {
+        signal: Some(signal.clone()),
+        protocol_repair: true,
+        ..Default::default()
+      },
+      None,
+    ));
+    assert!(futures::poll!(&mut queued).is_pending());
+    signal.abort();
+    let result = tokio::time::timeout(Duration::from_secs(1), queued)
+      .await
+      .expect("queued cancellation settles before owner releases slot")
+      .expect("queued abort result");
+    assert_eq!(result.result.status, ExecuteStatus::Aborted);
+    assert!(!owner_signal.is_aborted());
+    assert!(matches!(
+      result_rx.try_recv(),
+      Err(oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(Arc::ptr_eq(
+      lock(&manager.inner.guarded)
+        .active_execution
+        .as_ref()
+        .expect("owner remains active"),
+      &owner,
+    ));
+    assert!(manager.is_running());
+    drop(slot);
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn lane_deadline_includes_stdin_admission_and_removes_waiter() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(64);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let held = stdin.lock().await;
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let deadline = tokio::time::sleep(Duration::from_millis(50));
+    let mut request = Box::pin(waiter.settle(
+      deadline,
+      manager.inner.write_frame(&stdin, || Ok(b"effect\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(50)).await;
+    assert!(matches!(request.await, LaneReply::TimedOut));
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(
+      manager.is_running(),
+      "waiting for admission cannot damage the owner"
+    );
+    drop(held);
+    manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .expect("pipe remains usable");
+    let mut bytes = [0; 5];
+    reader
+      .read_exact(&mut bytes)
+      .await
+      .expect("only admitted frame");
+    assert_eq!(&bytes, b"next\n");
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn lane_reply_uses_the_remaining_absolute_deadline() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(64);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let held = stdin.lock().await;
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let deadline = tokio::time::sleep(Duration::from_millis(50));
+    let mut request = Box::pin(waiter.settle(
+      deadline,
+      manager.inner.write_frame(&stdin, || Ok(b"effect\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(40)).await;
+    drop(held);
+    assert!(futures::poll!(&mut request).is_pending());
+    let mut bytes = [0; 7];
+    reader
+      .read_exact(&mut bytes)
+      .await
+      .expect("one complete effect frame");
+    assert_eq!(&bytes, b"effect\n");
+    tokio::time::advance(Duration::from_millis(10)).await;
+    assert!(matches!(request.await, LaneReply::TimedOut));
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(
+      manager.is_running(),
+      "a committed frame is not a damaged transport"
+    );
+  }
+
+  #[tokio::test]
+  async fn dropped_lane_withdraws_stdin_admission_without_writing() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(64);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let held = stdin.lock().await;
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_secs(1)),
+      manager.inner.write_frame(&stdin, || Ok(b"cancelled\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    drop(request);
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager.is_running());
+    drop(held);
+    manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .expect("next write");
+    let mut bytes = [0; 5];
+    reader
+      .read_exact(&mut bytes)
+      .await
+      .expect("only next frame");
+    assert_eq!(&bytes, b"next\n");
+  }
+
+  #[tokio::test]
+  async fn dropped_lane_after_commit_preserves_one_frame_without_replay() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(64);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_secs(1)),
+      manager.inner.write_frame(&stdin, || Ok(b"effect\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    drop(request);
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager.is_running());
+    manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .expect("next write");
+    stdin.lock().await.take();
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("complete committed frames");
+    assert_eq!(bytes, b"effect\nnext\n");
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn partial_frame_deadline_closes_transport_before_another_request() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(1);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_millis(50)),
+      manager.inner.write_frame(&stdin, || Ok(b"effect\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(50)).await;
+    assert!(matches!(request.await, LaneReply::TimedOut));
+    assert!(manager.is_defunct());
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .is_err());
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("closed partial stream");
+    assert_eq!(bytes, b"e");
+  }
+
+  #[tokio::test]
+  async fn dropped_partial_frame_closes_transport_before_another_request() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(1);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_secs(1)),
+      manager.inner.write_frame(&stdin, || Ok(b"effect\n")),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    drop(request);
+    assert!(manager.is_defunct());
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .is_err());
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("closed partial stream");
+    assert_eq!(bytes, b"e");
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn expired_lane_deadline_never_admits_a_frame() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(64);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let deadline = tokio::time::sleep(Duration::from_millis(50));
+    tokio::time::advance(Duration::from_millis(50)).await;
+    let reply = waiter
+      .settle(
+        deadline,
+        manager.inner.write_frame(&stdin, || Ok(b"expired\n")),
+        rx,
+      )
+      .await;
+    assert!(matches!(reply, LaneReply::TimedOut));
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager.is_running());
+    manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .expect("next write");
+    stdin.lock().await.take();
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("only admitted frame");
+    assert_eq!(bytes, b"next\n");
+  }
+
+  #[tokio::test]
+  async fn frame_io_error_preserves_cause_and_invalidates_transport() {
+    let manager = running_manager();
+    let (writer, reader) = tokio::io::duplex(1);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    drop(reader);
+    let error = manager
+      .inner
+      .write_frame(&stdin, || Ok(b"effect\n"))
+      .await
+      .expect_err("closed reader fails write");
+    assert_eq!(
+      error
+        .downcast_ref::<std::io::Error>()
+        .expect("original IO error")
+        .kind(),
+      std::io::ErrorKind::BrokenPipe,
+    );
+    assert!(manager.is_defunct());
+    assert!(stdin.lock().await.is_none());
+  }
+
+  #[tokio::test]
+  async fn failed_frame_write_outranks_an_already_received_reply() {
+    let manager = running_manager();
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let tx = lock(&manager.inner.guarded)
+      .lane_waiters
+      .remove(&waiter.id)
+      .expect("registration");
+    tx.send(serde_json::json!({"status": "ok"}))
+      .expect("early reply");
+    let reply = waiter
+      .settle(
+        tokio::time::sleep(Duration::from_secs(1)),
+        async { Err(anyhow!("original write failure")) },
+        rx,
+      )
+      .await;
+    match reply {
+      LaneReply::Unreachable(error) => assert_eq!(error.to_string(), "original write failure"),
+      LaneReply::Success(_) | LaneReply::Failed(_) | LaneReply::Stopped | LaneReply::TimedOut => {
+        panic!("write failure must outrank an early reply")
+      }
+    }
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn lane_wire_budget_excludes_stdin_admission_delay() {
+    let manager = running_manager();
+    let (writer, reader) = tokio::io::duplex(256);
+    let mut reader = tokio::io::BufReader::new(reader);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let held = stdin.lock().await;
+    let started = tokio::time::Instant::now();
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let id = waiter.id.clone();
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_secs(1)),
+      manager.inner.write_frame(&stdin, || {
+        LaneFrame::new(serde_json::json!({"type": "call", "timeout_ms": 70}))
+          .after_admission(started.elapsed())
+      }),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(40)).await;
+    drop(held);
+    assert!(futures::poll!(&mut request).is_pending());
+    let mut bytes = Vec::new();
+    reader
+      .read_until(b'\n', &mut bytes)
+      .await
+      .expect("admitted frame");
+    let frame: serde_json::Value = serde_json::from_slice(&bytes).expect("frame JSON");
+    assert_eq!(
+      frame,
+      serde_json::json!({"type": "call", "timeout_ms": 30.0})
+    );
+    manager
+      .inner
+      .handle_event(Event::Done {
+        id,
+        fields: serde_json::json!({"status": "ok"}),
+      })
+      .await;
+    assert!(matches!(request.await, LaneReply::Success(_)));
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager.is_running());
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn exhausted_wire_budget_never_writes_or_damages_transport() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(256);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let held = stdin.lock().await;
+    let started = tokio::time::Instant::now();
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let mut request = Box::pin(waiter.settle(
+      tokio::time::sleep(Duration::from_secs(1)),
+      manager.inner.write_frame(&stdin, || {
+        LaneFrame::new(serde_json::json!({"type": "call", "timeout_ms": 40}))
+          .after_admission(started.elapsed())
+      }),
+      rx,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(50)).await;
+    drop(held);
+    assert!(matches!(request.await, LaneReply::TimedOut));
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager.is_running());
+    manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .expect("next write");
+    stdin.lock().await.take();
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("only admitted frame");
+    assert_eq!(bytes, b"next\n");
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn partial_frame_cannot_use_reply_margin_to_outlive_user_deadline() {
+    let manager = running_manager();
+    let (writer, mut reader) = tokio::io::duplex(1);
+    let stdin = tokio::sync::Mutex::new(Some(writer));
+    let started = tokio::time::Instant::now();
+    let frame = LaneFrame::new(serde_json::json!({"type": "call", "timeout_ms": 20}));
+    let (waiter, rx) = LaneWaiter::enroll(&manager.inner);
+    let write = commit_lane_frame(
+      Some(tokio::time::sleep(frame.timeout.expect("positive timeout"))),
+      manager
+        .inner
+        .write_frame(&stdin, || frame.after_admission(started.elapsed())),
+    );
+    let mut request =
+      Box::pin(waiter.settle(tokio::time::sleep(Duration::from_secs(1)), write, rx));
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_millis(20)).await;
+    assert!(matches!(
+      futures::poll!(&mut request),
+      std::task::Poll::Ready(LaneReply::TimedOut)
+    ));
+    drop(request);
+    assert!(manager.is_defunct());
+    assert!(lock(&manager.inner.guarded).lane_waiters.is_empty());
+    assert!(manager
+      .inner
+      .write_frame(&stdin, || Ok(b"next\n"))
+      .await
+      .is_err());
+    let mut bytes = Vec::new();
+    reader
+      .read_to_end(&mut bytes)
+      .await
+      .expect("closed partial stream");
+    assert_eq!(bytes, b"{");
+  }
 
   #[cfg(unix)]
   #[tokio::test]
   async fn bounded_execute_settles_when_kernel_stops_reading_stdin() {
-    use super::*;
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::TempDir::new().expect("temp dir");

@@ -19,7 +19,7 @@ use eukhe_types::workflow::{
 use serde::{Deserialize, Serialize};
 
 use super::meta::WorkflowMeta;
-use super::tree::lend_key;
+use super::tree::batch_key;
 use crate::durable::autonomous::read_doc;
 use crate::durable::{v1_doc, Checkpoint};
 
@@ -53,16 +53,26 @@ pub(crate) struct AgentRow {
   pub(crate) child_session_id: Option<String>,
   /// What the agent returned to the script (a string, an object, or
   /// `null`), once it ended.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[serde(
+    default,
+    deserialize_with = "result_value",
+    skip_serializing_if = "Option::is_none"
+  )]
   pub(crate) result: Option<serde_json::Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) note: Option<String>,
-  /// Whether the agent counts against the run's `max_agents`.
-  pub(crate) counted: bool,
   /// The writing batch that holds the agent (the batch's key); `None`:
   /// a read-only agent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) batch: Option<u32>,
+}
+
+/// Missing results stay absent; a successful JSON null stays present.
+fn result_value<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+  D: serde::Deserializer<'de>,
+{
+  serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 impl AgentRow {
@@ -92,7 +102,6 @@ pub(crate) struct RunRecord {
   pub(crate) meta: WorkflowMeta,
   pub(crate) size: WorkflowSize,
   pub(crate) concurrency: u32,
-  pub(crate) max_agents: u32,
   pub(crate) state: WorkflowRunState,
   /// Wall clock at the run's start (ms).
   pub(crate) started_at: f64,
@@ -130,6 +139,13 @@ pub(crate) struct RunRecord {
   /// Counts the changes of the run: its progress token.
   #[serde(default)]
   pub(crate) revision: u64,
+  /// Completion guard installed for persisted orchestration code. v3
+  /// migration clears a pre-drain code-mode outcome exactly once.
+  #[serde(default)]
+  pub(crate) replay_version: u32,
+  /// A pre-v4 code-mode completion already applied its store delta.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) replay_store_committed: bool,
 }
 
 fn settled_before_background_runs() -> bool {
@@ -146,10 +162,28 @@ fn is_zero(count: &u32) -> bool {
 }
 
 impl RunRecord {
+  /// Literal null is an answer, not a failure signal.
+  pub(super) fn has_failures(&self) -> bool {
+    !self.problems.is_empty()
+      || self.more_problems > 0
+      || self.agents.values().any(|agent| {
+        !matches!(
+          agent.status,
+          WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached
+        )
+      })
+  }
+
   /// Keep a terminal state already committed by a concurrent cancellation.
   pub(super) fn finish(&mut self, state: WorkflowRunState) {
     if !self.state.is_terminal() {
-      self.state = state;
+      self.state = if state == WorkflowRunState::Done && self.has_failures() {
+        WorkflowRunState::Failed {
+          error: "One or more workflow stages failed".to_owned(),
+        }
+      } else {
+        state
+      };
     }
     if self.state != WorkflowRunState::Done {
       self.cancel_live_agents();
@@ -169,7 +203,6 @@ impl RunRecord {
       meta,
       size,
       concurrency: limits.concurrency,
-      max_agents: limits.max_agents,
       state: WorkflowRunState::Running,
       started_at,
       resume_from,
@@ -182,6 +215,8 @@ impl RunRecord {
       settled: false,
       reporter: None,
       revision: 0,
+      replay_version: super::WORKFLOW_MODULE_VERSION,
+      replay_store_committed: false,
     }
   }
 
@@ -217,7 +252,7 @@ impl RunRecord {
     firsts.dedup();
     firsts
       .into_iter()
-      .map(|first| lend_key(run_id, first))
+      .map(|first| batch_key(run_id, first))
       .collect()
   }
 
@@ -238,10 +273,14 @@ impl RunRecord {
       .join("\n")
   }
 
-  /// Agents that count against `max_agents`.
+  /// Agents spawned by this run, excluding reused answers.
   pub(crate) fn spawned(&self) -> u32 {
-    let counted = self.agents.values().filter(|agent| agent.counted).count();
-    u32::try_from(counted).unwrap_or(u32::MAX)
+    let spawned = self
+      .agents
+      .values()
+      .filter(|agent| agent.status != WorkflowAgentStatus::Cached)
+      .count();
+    u32::try_from(spawned).unwrap_or(u32::MAX)
   }
 
   /// Keep the last [`WORKFLOW_LOG_TAIL`] lines with `line` appended.
@@ -352,7 +391,6 @@ impl RunRecord {
       spawned: self.spawned(),
       done: u32::try_from(self.reusable()).unwrap_or(u32::MAX),
       failed: u32::try_from(failed).unwrap_or(u32::MAX),
-      max_agents: self.max_agents,
       concurrency: self.concurrency,
       logs: self.logs.clone(),
     }

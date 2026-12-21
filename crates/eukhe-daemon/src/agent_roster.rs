@@ -18,7 +18,8 @@ use serde_json::{json, Map, Value};
 /// The supervisor-owned roster. `Write()` classifies once and its file index
 /// converges seed and worker keys.
 pub(crate) struct AgentRoster {
-  entries: HashMap<String, AgentRosterEntry>,
+  entries: HashMap<String, RosterRow>,
+  next_row_revision: u64,
   agent_id_by_active_session_id: HashMap<String, String>,
   agent_id_by_session_file: HashMap<String, String>,
   /// The deleted-descendant spend bucket keyed by canonical parent
@@ -53,6 +54,14 @@ pub(crate) struct AgentRoster {
   delta_watermarks: HashMap<String, DeltaWatermark>,
 }
 
+/// An internal row incarnation. Replacing even byte-identical metadata gets a
+/// new revision; the wire entry never carries this supervisor-only identity.
+#[derive(Clone)]
+pub(crate) struct RosterRow {
+  pub(crate) revision: u64,
+  pub(crate) entry: AgentRosterEntry,
+}
+
 /// One worker's stale-delta slot: the process generation the watermark
 /// orders and the newest sequence applied from that generation.
 struct DeltaWatermark {
@@ -64,6 +73,7 @@ impl AgentRoster {
   pub(crate) fn new() -> Self {
     AgentRoster {
       entries: HashMap::new(),
+      next_row_revision: 0,
       agent_id_by_active_session_id: HashMap::new(),
       agent_id_by_session_file: HashMap::new(),
       deleted_descendant_usage: HashMap::new(),
@@ -266,7 +276,7 @@ impl AgentRoster {
     let last_heard_from_at = self
       .entries
       .get(&agent_id)
-      .and_then(|previous| previous.last_heard_from_at.clone());
+      .and_then(|previous| previous.entry.last_heard_from_at.clone());
     let stored = AgentRosterEntry {
       agent_id: agent_id.clone(),
       queued_child,
@@ -283,7 +293,7 @@ impl AgentRoster {
       rest: Map::default(),
     };
     if let Some(previous) = self.entries.get(&agent_id).cloned() {
-      self.drop_indexes(&previous);
+      self.drop_indexes(&previous.entry);
     }
     if let Some(file) = file {
       if let Some(existing) = self.agent_id_by_session_file.get(&file) {
@@ -304,7 +314,14 @@ impl AgentRoster {
         .agent_id_by_active_session_id
         .insert(active.to_string(), agent_id.clone());
     }
-    self.entries.insert(agent_id, stored.clone());
+    self.next_row_revision += 1;
+    self.entries.insert(
+      agent_id,
+      RosterRow {
+        revision: self.next_row_revision,
+        entry: stored.clone(),
+      },
+    );
     stored
   }
 
@@ -313,7 +330,10 @@ impl AgentRoster {
   /// whose stamp stops moving has gone quiet. Returns the stamped entry;
   /// `None` when the row is gone.
   pub(crate) fn mark_heard(&mut self, agent_id: &str, at: String) -> Option<AgentRosterEntry> {
-    let entry = self.entries.get_mut(agent_id)?;
+    let row = self.entries.get_mut(agent_id)?;
+    self.next_row_revision += 1;
+    row.revision = self.next_row_revision;
+    let entry = &mut row.entry;
     entry.last_heard_from_at = Some(at);
     Some(entry.clone())
   }
@@ -349,13 +369,16 @@ impl AgentRoster {
     self.deleted_descendant_usage = bucket;
     let mut changed = Vec::new();
     for (file, agent_id) in &self.agent_id_by_session_file {
-      let Some(entry) = self.entries.get_mut(agent_id) else {
+      let Some(row) = self.entries.get_mut(agent_id) else {
         continue;
       };
+      let entry = &mut row.entry;
       if attach_deleted_descendant_usage(
         &mut entry.summary,
         self.deleted_descendant_usage.get(file),
       ) {
+        self.next_row_revision += 1;
+        row.revision = self.next_row_revision;
         changed.push(entry.clone());
       }
     }
@@ -366,18 +389,19 @@ impl AgentRoster {
     let Some(entry) = self.entries.remove(agent_id) else {
       return;
     };
-    self.drop_indexes(&entry);
+    self.drop_indexes(&entry.entry);
   }
 
   pub(crate) fn get(&self, agent_id: &str) -> Option<&AgentRosterEntry> {
-    self.entries.get(agent_id)
+    self.entries.get(agent_id).map(|row| &row.entry)
   }
 
-  /// The session-file index has a row (TS `hasSessionFile`): a seeded
-  /// edge whose child file is already rostered never writes a second
-  /// row, whatever agent id it would key under.
-  pub(crate) fn has_session_file(&self, canonical_file: &str) -> bool {
-    self.agent_id_by_session_file.contains_key(canonical_file)
+  pub(crate) fn row_revision(&self, agent_id: &str) -> Option<u64> {
+    self.entries.get(agent_id).map(|row| row.revision)
+  }
+
+  pub(crate) fn is_current_row(&self, row: &RosterRow) -> bool {
+    self.row_revision(&row.entry.agent_id) == Some(row.revision)
   }
 
   /// The entry owning one canonical session file (TS `bySessionFile`).
@@ -385,7 +409,7 @@ impl AgentRoster {
     self
       .agent_id_by_session_file
       .get(canonical_file)
-      .and_then(|agent_id| self.entries.get(agent_id))
+      .and_then(|agent_id| self.get(agent_id))
   }
 
   /// The entry keyed by one active session id.
@@ -393,13 +417,14 @@ impl AgentRoster {
     self
       .agent_id_by_active_session_id
       .get(active_session_id)
-      .and_then(|agent_id| self.entries.get(agent_id))
+      .and_then(|agent_id| self.get(agent_id))
   }
 
   pub(crate) fn entries_for_worker(&self, worker_id: &str) -> Vec<&AgentRosterEntry> {
     self
       .entries
       .values()
+      .map(|row| &row.entry)
       .filter(|entry| entry.worker_id.as_deref() == Some(worker_id))
       .collect()
   }
@@ -439,7 +464,7 @@ impl AgentRoster {
 
   /// All entries in stable (insertion) order for pushes and snapshots.
   pub(crate) fn entries(&self) -> Vec<AgentRosterEntry> {
-    self.entries.values().cloned().collect()
+    self.entries.values().map(|row| row.entry.clone()).collect()
   }
 
   fn drop_indexes(&mut self, entry: &AgentRosterEntry) {
@@ -614,8 +639,11 @@ mod tests {
     assert_eq!(seeded.agent_id, "/tmp/parent.jsonl#sub-1");
     // The session-file index answers the seed's duplicate guard
     // (a nonexistent file keys by its raw path).
-    assert!(roster.has_session_file("/tmp/artifacts/sub-1.jsonl"));
-    assert!(!roster.has_session_file("/tmp/other.jsonl"));
+    assert_eq!(
+      roster.by_session_file("/tmp/artifacts/sub-1.jsonl"),
+      Some(&seeded)
+    );
+    assert!(roster.by_session_file("/tmp/other.jsonl").is_none());
     // A hydrated seed loses the marker on rewrite.
     let hydrated = roster.write_seeded(
       json!({

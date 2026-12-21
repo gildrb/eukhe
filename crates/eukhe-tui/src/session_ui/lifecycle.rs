@@ -285,7 +285,7 @@ impl SessionUi {
       // (its supervisor connection and reader task) running for the
       // process's lifetime: close it, and the reconnect driver
       // installs a fresh one on its next attempt.
-      self.client.hard_close();
+      self.client.close();
       anyhow::bail!("the session's durable id is unknown; cannot reattach");
     }
     let attach = tokio::time::timeout(
@@ -301,7 +301,7 @@ impl SessionUi {
         // running: dispose it outright (the writer drops, the
         // socket shuts down, the reader EOFs), and the reconnect
         // driver installs a fresh one on its next attempt.
-        self.client.hard_close();
+        self.client.close();
         return Err(error.context(format!("reattaching session {durable} after the restart")));
       }
       Err(_) => {
@@ -310,7 +310,7 @@ impl SessionUi {
         // disposal, but the expiry is a RETRY outcome -- the
         // driver's next attempt owns the recovery, never a fatal
         // exit.
-        self.client.hard_close();
+        self.client.close();
         return Ok(ReattachOutcome::AttachBudgetExceeded);
       }
     }

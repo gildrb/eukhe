@@ -164,7 +164,13 @@ impl NameScope {
 
   /// TS `sameAgentSessionNameParent`: depth-0 rows share one scope;
   /// deeper rows must share the parent path. Ignore the target itself.
-  fn conflicts(&self, id: &str, name: Option<&str>, depth: u32, parent: Option<&str>) -> bool {
+  pub(crate) fn conflicts(
+    &self,
+    id: &str,
+    name: Option<&str>,
+    depth: u32,
+    parent: Option<&str>,
+  ) -> bool {
     id != self.id
       && name == Some(self.name.as_str())
       && depth == self.depth

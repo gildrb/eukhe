@@ -14,8 +14,8 @@
 //! in the `main-worker` shape, [`SessionShape::Main`]) offers only the
 //! compiled core's main roster (`eukhe_bend::rules::runners::main_roster`):
 //! read-only tools and the worker tools; every other session offers no
-//! worker tool. A help leaf of the agent tree offers that roster too, so
-//! it holds only the read-only tools: it writes nothing.
+//! worker tool. A help agent offers the read-only roster plus `workflow`
+//! for further delegation, with its empty write scope preserved.
 
 use std::sync::Arc;
 
@@ -40,23 +40,22 @@ use super::{
 /// An extension fails to install (duplicate names).
 pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   let registry = create_registry();
-  // Main and a help leaf offer only the tools of main's roster (a help
-  // leaf installs no worker tool, so it keeps the read-only ones); any
-  // other session offers every tool its extensions bring.
+  // Help agents add workflow delegation without exposing Python or bash.
+  // Other single-shape sessions offer every tool their extensions bring.
   let help_leaf = deps
     .role
     .tree
     .as_ref()
     .is_some_and(|place| place.role == TreeRole::Help);
   let offered: Option<Vec<String>> = match (deps.shape, help_leaf) {
-    (SessionShape::Single, false) => None,
-    (SessionShape::Single, true) => Some(
-      runners::main_roster(ChatMemory::Off)
+    (_, true) => Some(
+      ["read", "grep", "glob", "workflow"]
         .into_iter()
-        .map(|tool| tool.name)
+        .map(str::to_owned)
         .collect(),
     ),
-    (SessionShape::Main, _) => {
+    (SessionShape::Single, false) => None,
+    (SessionShape::Main, false) => {
       // `eukhe.optchat` installs in every session; main's roster
       // takes its tools when main has chat memory.
       let chat = if deps.memory.is_some() {

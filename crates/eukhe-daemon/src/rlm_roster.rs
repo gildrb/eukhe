@@ -58,6 +58,20 @@ pub fn walk_passive_rlm_children(
   ledger: &RlmSpawnLedger,
   roots: &[RosterWalkRoot],
 ) -> anyhow::Result<Vec<PassiveRlmChild>> {
+  walk_passive_rlm_children_with(ledger, roots, || true, read_session_info)
+}
+
+/// The catalog's cancellable blocking walk. A cancelled walk returns no
+/// authoritative result; its caller checks cancellation before publishing.
+pub(crate) fn walk_passive_rlm_children_with(
+  ledger: &RlmSpawnLedger,
+  roots: &[RosterWalkRoot],
+  mut keep_reading: impl FnMut() -> bool,
+  mut read_info: impl FnMut(&Path) -> Option<SessionInfo>,
+) -> anyhow::Result<Vec<PassiveRlmChild>> {
+  if !keep_reading() {
+    return Ok(Vec::new());
+  }
   let edges = ledger.live_edges()?;
   let mut children_by_parent: HashMap<PathBuf, Vec<&RlmLedgerEdge>> = HashMap::new();
   for edge in &edges {
@@ -93,6 +107,9 @@ pub fn walk_passive_rlm_children(
       continue;
     };
     for edge in edges.iter().copied() {
+      if !keep_reading() {
+        return Ok(walked);
+      }
       let child = session_family_key(Path::new(&edge.child));
       if !visited.insert(child.clone()) {
         continue;
@@ -103,9 +120,12 @@ pub fn walk_passive_rlm_children(
         queue.push(child);
         continue;
       }
-      let Some(info) = read_session_info(Path::new(&edge.child)) else {
+      let Some(info) = read_info(Path::new(&edge.child)) else {
         continue;
       };
+      if !keep_reading() {
+        return Ok(walked);
+      }
       let metadata = rlm_child_metadata(edge, &mut registry_cache);
       let parent_active_session_id = resident_paths
         .get(&session_family_key(Path::new(&edge.parent)))

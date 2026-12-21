@@ -28,8 +28,8 @@ use super::host::{RlmChildDeleteRequest, RlmChildListing, RlmChildVerdict, RlmSu
 use super::notice::DELETED_BY_PARENT;
 use super::progress::{tx_note, utf16_length, NoteOutcome, RLM_PROGRESS_NOTE_MAX_LENGTH};
 use super::registry::{
-  read_children, resolve, tx_update_row, ChildDeletion, ChildRow, ChildrenState, HandbackOutcome,
-  CHILDREN_DOC,
+  read_answer, read_children, resolve, tx_update_row, ChildDeletion, ChildRow, ChildrenState,
+  HandbackOutcome, CHILDREN_DOC,
 };
 use super::task::report_request_id;
 use super::wire::{RlmChildResult, RlmDeleteSubagentResult, RlmSubagentActivity, RlmSubagentEntry};
@@ -92,11 +92,6 @@ pub(super) fn register(registry: &HostRequestRegistry, children: &Arc<Children>)
   registry.register(
     "rlm.tree_facts",
     handler(children, super::spawn::tree_facts),
-  );
-  registry.register("rlm.tree_lend", handler(children, super::spawn::tree_lend));
-  registry.register(
-    "rlm.tree_return",
-    handler(children, super::spawn::tree_return),
   );
   registry.register("rlm.list_subagents", handler(children, list_subagents));
   registry.register("rlm.delete_subagent", handler(children, delete_subagent));
@@ -793,10 +788,10 @@ pub(super) async fn abort_tasks(
 }
 
 /// `rlm.answer`: the settled-or-not state of the one live child `target`
-/// selects, with its full final answer when it kept one (a silent
-/// child's): `{status, settled, sessionId, answer?, error?, failure?,
-/// scopedHandback?, patch?}`: a finished writer's hand-back by its scope,
-/// a failed or cancelled writer's partial patch (not applied).
+/// selects, with its full final answer independently of report delivery:
+/// `{status, settled, sessionId, answer?, error?, failure?, scopedHandback?,
+/// patch?}`. A finished writer carries its scoped hand-back; a failed or
+/// cancelled writer carries its partial patch (not applied).
 async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let target = target(&call, "rlm.answer")?;
   let harness = children.harness.require()?;
@@ -805,6 +800,7 @@ async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value
   let row = state
     .select(target, "child")?
     .ok_or_else(|| missing(target, "child"))?;
+  let answer = read_answer(&harness, conversation_id, row, &cx()).await?;
   mark_read(&harness, conversation_id, &call, [row]).await?;
   let scoped = row
     .handback
@@ -815,7 +811,7 @@ async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value
       "status": row.status.collect_status(),
       "settled": row.status.is_terminal(),
       "sessionId": row.session_id,
-      "answer": row.answer.as_ref().or(row.answer_preview.as_ref()),
+      "answer": answer,
       "error": row.error,
       "failure": row.failure,
       "scopedHandback": scoped,

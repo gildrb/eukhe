@@ -9,11 +9,8 @@
 //! (`eukhe.children`): a read-only agent is a help leaf; the writing agents
 //! a script starts together form a group that starts in batches
 //! ([`batch`]), each a balanced binary tree whose integrators the harness
-//! runs, as many at once as the tree has room for. At most the run size's
-//! concurrency read-only agents run at once and its `max_agents` agents in
-//! total; each run's progress lives in the `eukhe.workflow.runs` document
-//! the `/workflows` view reads, and its report lists why any part of the
-//! run came back `null`.
+//! runs. All agents share the run size's concurrency queue. Each run's
+//! progress lives in `eukhe.workflow.runs`; failures retain partial answers.
 
 pub(crate) mod batch;
 mod batch_doc;
@@ -21,6 +18,7 @@ pub(crate) mod command;
 mod globals;
 mod kernel_batch;
 mod meta;
+mod migration;
 mod run_doc;
 mod run_task;
 mod schema;
@@ -29,6 +27,9 @@ pub(crate) mod tree;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod migration_tests;
 
 use std::sync::Arc;
 
@@ -45,7 +46,6 @@ use eukhe_durable::harness::types::{
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::ConversationId;
-use eukhe_types::daemon::agent_tree::TreePlace;
 use eukhe_types::pi_ai::{JsonValue as PiJsonValue, TextContent, UserContentBlock};
 use eukhe_types::workflow::{WorkflowRunState, WorkflowSize};
 
@@ -53,7 +53,7 @@ pub use run_doc::{snapshots, unsettled_run_tasks, unsettled_runs, UnsettledRuns}
 pub use size::effective_limits;
 
 use super::children::place_of;
-use super::deps::{HarnessCell, HostCall, HostDeps, HostRequestRegistry, SessionClosing};
+use super::deps::{HarnessCell, HostDeps, HostRequestRegistry, SessionClosing};
 use super::settings::EukheSettings;
 use globals::WorkflowServices;
 use meta::parse_script;
@@ -66,9 +66,9 @@ pub const EXTENSION_NAME: &str = "eukhe.workflow";
 pub const WORKFLOW_TOOL_NAME: &str = "workflow";
 /// Version of the script the tool builds (prelude and header) and of the
 /// run's contract: a run started by another version is not replayed by
-/// this one. Version 2 runs in a background task; version 3 starts a
-/// writing group in waves and states the writers in `budget`.
-pub const WORKFLOW_MODULE_VERSION: u32 = 3;
+/// this one. Version 4 removes imposed lifetime/tree quotas and drains
+/// initiated work before reporting.
+pub const WORKFLOW_MODULE_VERSION: u32 = 4;
 
 const WORKFLOW_DESCRIPTION: &str = include_str!("../../prompts/layers/workflow.md");
 /// The workflow API the script runs on. Generated from `prelude.ts` by
@@ -81,7 +81,7 @@ const NO_RUNTIME: &str =
 struct Shared {
   settings: Arc<EukheSettings>,
   has_runtime: bool,
-  writers: u64,
+  writable: bool,
   task: RunTask,
 }
 
@@ -94,18 +94,8 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     harness: deps.harness.clone(),
     settings: Arc::clone(&deps.settings),
     has_runtime: deps.children.is_some(),
-    writers: writers(place_of(&deps.role, deps.shape).as_ref()),
+    writable: place_of(&deps.role, deps.shape).is_some_and(|place| !place.scope.is_empty()),
     closing: deps.closing.clone(),
-  })
-}
-
-/// The most writing agents one batch of a session at `place` holds (its
-/// batches' root sits one level below it, beside the session's own
-/// node); `0` outside the agent tree, where no agent writes.
-fn writers(place: Option<&TreePlace>) -> u64 {
-  place.map_or(0, |place| {
-    let depth = u64::try_from(place.path.len()).unwrap_or(u64::MAX);
-    batch::width(depth.saturating_add(1), place.allowance.saturating_sub(1))
   })
 }
 
@@ -117,8 +107,8 @@ pub(crate) struct WorkflowConfig {
   pub(crate) settings: Arc<EukheSettings>,
   /// Whether the session has a real subagent runtime (a daemon host).
   pub(crate) has_runtime: bool,
-  /// The most writing agents one batch holds (`budget.writers`).
-  pub(crate) writers: u64,
+  /// Whether this session owns a nonempty writing scope.
+  pub(crate) writable: bool,
   /// The session's closing gate: a closing conversation admits no report.
   pub(crate) closing: SessionClosing,
 }
@@ -126,9 +116,10 @@ pub(crate) struct WorkflowConfig {
 /// The extension over `config`; registers the kernel's writing-batch
 /// requests ([`kernel_batch`]).
 pub(crate) fn install(config: &WorkflowConfig) -> Arc<Extension> {
-  kernel_batch::register(&config.host_requests);
+  kernel_batch::register(&config.host_requests, &config.harness);
   let services = Arc::new(WorkflowServices {
     host_requests: config.host_requests.clone(),
+    harness: config.harness.clone(),
   });
   let options = CodemodeToolOptions {
     models: CodemodeModels::Excluded,
@@ -140,13 +131,12 @@ pub(crate) fn install(config: &WorkflowConfig) -> Arc<Extension> {
     options: Arc::new(options),
     harness: config.harness.clone(),
     closing: config.closing.clone(),
-    host_requests: config.host_requests.clone(),
   }));
   let erased = task.erase();
   let shared = Arc::new(Shared {
     settings: Arc::clone(&config.settings),
     has_runtime: config.has_runtime,
-    writers: config.writers,
+    writable: config.writable,
     task,
   });
   define_extension(Extension {
@@ -227,17 +217,15 @@ fn now_ms() -> f64 {
     .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
-/// The source the code mode sandbox runs: the header (`args`, the
-/// limits, `writers` writing agents per batch), the prelude, then the
-/// script's body in its own async function, whose result returns once
-/// every `phase()` and `log()` update landed.
-fn source(record: &RunRecord, writers: u64, request: &str, body: &str) -> String {
+/// The script runs inside its own async body, then drains initiated work
+/// and durable updates before nominal completion.
+fn source(record: &RunRecord, writable: bool, request: &str, body: &str) -> String {
   let request = serde_json::Value::String(request.to_owned());
   format!(
-        "// eukhe workflow v{WORKFLOW_MODULE_VERSION}\nconst args = {request};\nconst __wfLimits = Object.freeze({{ size: \"{size}\", concurrency: {concurrency}, maxAgents: {max_agents}, writers: {writers} }});\n{PRELUDE}\nconst __wfResult = await (async () => {{\n{body}\n}})();\nawait __wfSettled();\nreturn __wfResult;",
+        "// eukhe workflow v{WORKFLOW_MODULE_VERSION}\nconst args = {request};\nconst __wfLimits = Object.freeze({{ size: \"{size}\", concurrency: {concurrency}, writers: {writers} }});\n{PRELUDE}\nconst __wfResult = await (async () => {{\n{body}\n}})();\nawait __wfSettled();\nreturn __wfResult;",
         size = record.size.as_str(),
         concurrency = record.concurrency.max(1),
-        max_agents = record.max_agents,
+        writers = if writable { record.concurrency.max(1) } else { 0 },
     )
 }
 
@@ -291,7 +279,7 @@ async fn execute(
   let call_task = api.task_id().to_string();
   let conversation_id = api.conversation_id();
   let definition = shared.task.as_definition_ref();
-  let writers = shared.writers;
+  let writable = shared.writable;
   let (run_id, record) = api
     .commit(
       move |tx| async move {
@@ -307,7 +295,7 @@ async fn execute(
         }
         let mut record = RunRecord::start(parsed.meta, size, limits, now_ms(), resume, call_task);
         let input = RunTaskInput::Run {
-          code: source(&record, writers, &request, &parsed.body),
+          code: source(&record, writable, &request, &parsed.body),
         };
         let run =
           run_task::create_background_task(&tx, definition, conversation_id, &input).await?;
@@ -321,8 +309,8 @@ async fn execute(
   started(&run_id, &record)
 }
 
-/// Cancel the live children of run `run_id`: every child of each agent
-/// that did not end, its schema retries included.
+/// Inspect every recorded child identity, including failed rows and retries,
+/// and wait for actual live children to stop before releasing batch scope.
 pub(crate) async fn cancel_agents(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -334,9 +322,6 @@ pub(crate) async fn cancel_agents(
     return Ok(());
   };
   for agent in record.agents.values() {
-    if agent.status.is_terminal() {
-      continue;
-    }
     for name in agent.child_names() {
       super::children::cancel_child(harness, conversation_id, name, cx).await?;
     }
@@ -344,12 +329,8 @@ pub(crate) async fn cancel_agents(
   Ok(())
 }
 
-/// End the writing batches of run `run_id`: cancel the ones that did not
-/// settle and return every batch's nodes to the session
-/// (`rlm.tree_return`, idempotent: a batch that settled returned them
-/// already).
+/// Cancel unsettled batches only after their recorded children stopped.
 pub(crate) async fn return_batches(
-  host_requests: &HostRequestRegistry,
   harness: &Harness,
   conversation_id: ConversationId,
   run_id: &str,
@@ -367,25 +348,13 @@ pub(crate) async fn return_batches(
     .conversation(conversation_id, cx)
     .await?
     .ok_or_else(|| anyhow::anyhow!("conversation {conversation_id} does not exist"))?;
-  let cancelled = keys.clone();
+  let cancelled = keys;
   conversation
     .commit(
       move |tx| async move { batch_doc::tx_cancel(&tx, conversation_id, &cancelled).await },
       cx,
     )
     .await?;
-  let handler = host_requests
-    .get("rlm.tree_return")
-    .ok_or_else(|| anyhow::anyhow!("rlm.tree_return is not available"))?;
-  for key in keys {
-    handler(HostCall {
-      data: serde_json::json!({ "key": key }),
-      cell_source_code: None,
-      call: None,
-      signal: None,
-    })
-    .await?;
-  }
   Ok(())
 }
 

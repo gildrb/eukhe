@@ -1,12 +1,14 @@
 //! Startup and child wiring: kernel process spawn, python resolution, stderr
 //! capture, and readiness handshake.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::ControlFlow;
 
+use super::events::PreparedEvent;
 use super::frames::{
   Admission, FrameSplitter, Gate, ProtocolFault, Refusal, MAX_PROTOCOL_LINE_BYTES,
 };
+use super::host_requests::HostAttribution;
 use super::{
   anyhow, live_kernels, lock, oneshot, orphan_journal, Arc, AsyncReadExt, BufReader, ChildHandle,
   Duration, ExitInfo, HashMap, Inner, KernelShutdownOptions, KernelStartOptions, KernelState,
@@ -20,6 +22,27 @@ use eukhe_bend::{call, expect_core, Entry};
 
 use crate::kernel::shared::{tail_chars, KeptCredentials};
 use crate::kernel::transport::{KernelTransport, KernelWrapper, PathMapError};
+
+/// One bounded read's decisions, retaining parsed order across async output
+/// backpressure. Only jobs.wait registration is prepared ahead of dispatch.
+pub(super) enum IngressAction {
+  Serve(PreparedEvent),
+  Refuse { id: String, refusal: Refusal },
+  Drop(ProtocolFault),
+  Fail(ProtocolFault),
+}
+
+fn discard_pending_hosts(actions: &mut VecDeque<IngressAction>) {
+  actions.retain(|action| {
+    !matches!(
+      action,
+      IngressAction::Serve(
+        PreparedEvent::HostRequest(_)
+          | PreparedEvent::Event(crate::kernel::protocol::Event::HostRequest { .. })
+      )
+    )
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Startup and child wiring
@@ -483,6 +506,112 @@ impl Inner {
     lock(&self.guarded).start_generation
   }
 
+  /// Parsing never awaits capacity. A jobs.wait future therefore owns its
+  /// registration before an earlier stream action can yield to other tasks.
+  pub(super) fn prepare_protocol_batch(
+    self: &Arc<Self>,
+    splitter: &mut FrameSplitter,
+    gate: &mut Gate,
+    bytes: &[u8],
+    hosts_open: bool,
+  ) -> (VecDeque<IngressAction>, bool) {
+    let mut actions = VecDeque::new();
+    let mut poisoned = false;
+    let mut hosts_open = hosts_open;
+    let mut active_id = lock(&self.guarded)
+      .active_execution
+      .as_ref()
+      .map(|execution| execution.request_id.clone());
+    let serves = |kind: &str| self.options.host_handlers.serves(kind);
+    let _ = splitter.feed(bytes, &mut |frame| {
+      let action = match gate.admit(frame, &serves) {
+        Admission::Serve(event) => {
+          if matches!(&event, crate::kernel::protocol::Event::HostRequest { .. }) && !hosts_open {
+            return ControlFlow::Continue(());
+          }
+          if matches!(&event, crate::kernel::protocol::Event::Done { id, .. }
+            if active_id.as_deref() == Some(id.as_str()))
+          {
+            active_id = None;
+          }
+          let attribution = if active_id.is_some() {
+            HostAttribution::Live
+          } else {
+            HostAttribution::Settled
+          };
+          IngressAction::Serve(self.prepare_event(event, attribution))
+        }
+        Admission::Refuse { id, refusal } => IngressAction::Refuse { id, refusal },
+        Admission::Drop(fault) => IngressAction::Drop(fault),
+        Admission::Fail(fault) => {
+          hosts_open = false;
+          poisoned = !matches!(&fault, ProtocolFault::Malformed(_));
+          IngressAction::Fail(fault)
+        }
+      };
+      actions.push_back(action);
+      if poisoned {
+        ControlFlow::Break(())
+      } else {
+        ControlFlow::Continue(())
+      }
+    });
+    (actions, poisoned)
+  }
+
+  pub(super) async fn dispatch_protocol_batch(
+    self: &Arc<Self>,
+    mut actions: VecDeque<IngressAction>,
+    generation: u64,
+    exit: &mut tokio::sync::watch::Receiver<Option<ExitInfo>>,
+  ) {
+    let mut exited = exit.borrow().is_some();
+    if exited {
+      discard_pending_hosts(&mut actions);
+    }
+    while let Some(action) = actions.pop_front() {
+      match action {
+        IngressAction::Serve(event) => {
+          let stream = matches!(
+            &event,
+            PreparedEvent::Event(
+              crate::kernel::protocol::Event::Stdout { .. }
+                | crate::kernel::protocol::Event::Stderr { .. }
+                | crate::kernel::protocol::Event::Display { .. }
+            )
+          );
+          let dispatch = self.handle_prepared_event(event);
+          tokio::pin!(dispatch);
+          if exited {
+            dispatch.await;
+            continue;
+          }
+          tokio::select! {
+            biased;
+            () = async { let _ = exit.wait_for(Option::is_some).await; } => {
+              exited = true;
+              // Release unpolled wait registrations immediately, even when
+              // the already-read output still awaits storage capacity.
+              discard_pending_hosts(&mut actions);
+              if stream {
+                dispatch.await;
+              }
+            }
+            () = &mut dispatch => {}
+          }
+        }
+        IngressAction::Refuse { id, refusal } => self.send_host_refusal(&id, &refusal).await,
+        IngressAction::Drop(fault) => {
+          self.append_diagnostic(&format!("dropped kernel frame: {fault}"));
+        }
+        IngressAction::Fail(fault) => {
+          discard_pending_hosts(&mut actions);
+          self.fail_protocol_frame(generation, &fault.to_string());
+        }
+      }
+    }
+  }
+
   /// Wire the spawned child: protocol reader, stderr tail + log, and the
   /// exit watcher that settles the manager when the process dies.
   fn wire_child(
@@ -500,7 +629,7 @@ impl Inner {
     *lock(&self.child) = Some(ChildHandle {
       pid,
       stdin: stdin.clone(),
-      exit_rx,
+      exit_rx: exit_rx.clone(),
       orphan_reap,
     });
 
@@ -513,6 +642,7 @@ impl Inner {
       // owner watchdog reaped it, if ever).
       let inner = Arc::downgrade(self);
       let stdin_for_error = stdin;
+      let mut reader_exit = exit_rx;
       tokio::spawn(async move {
         // The reader holds the stdin handle for its whole life.
         let _stdin = stdin_for_error;
@@ -524,7 +654,8 @@ impl Inner {
         // the pipe (so a wedged child cannot block on backpressure)
         // and discard.
         let mut poisoned = false;
-        let mut refused: Vec<(String, Refusal)> = Vec::new();
+        // Parsed actions are bounded by this one 64 KiB read (plus a
+        // previously bounded partial frame); there is no read-ahead task.
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
           let n = match reader.read(&mut chunk).await {
@@ -537,35 +668,16 @@ impl Inner {
           let Some(inner) = inner.upgrade() else {
             break;
           };
-          let serves = |kind: &str| inner.options.host_handlers.serves(kind);
-          // The gate decides on every frame in order; refusals
-          // are answered in that order once the read is cut.
-          let _ = splitter.feed(&chunk[..n], &mut |frame| {
-            match gate.admit(frame, &serves) {
-              Admission::Serve(event) => inner.handle_event(event),
-              Admission::Refuse { id, refusal } => refused.push((id, refusal)),
-              Admission::Drop(fault) => {
-                inner.append_diagnostic(&format!("dropped kernel frame: {fault}"));
-              }
-              Admission::Fail(fault) => {
-                inner.fail_protocol_frame(generation, &fault.to_string());
-                // A malformed line ends at its newline: the
-                // frames after it still frame (the shutdown
-                // reply of a corrupt child among them).
-                match fault {
-                  ProtocolFault::Malformed(_) => {}
-                  ProtocolFault::Oversize { .. } | ProtocolFault::NotUtf8 => {
-                    poisoned = true;
-                    return ControlFlow::Break(());
-                  }
-                }
-              }
-            }
-            ControlFlow::Continue(())
-          });
-          for (id, refusal) in refused.drain(..) {
-            inner.send_host_refusal(&id, &refusal).await;
-          }
+          let (actions, failed) = inner.prepare_protocol_batch(
+            &mut splitter,
+            &mut gate,
+            &chunk[..n],
+            reader_exit.borrow().is_none(),
+          );
+          poisoned = failed;
+          inner
+            .dispatch_protocol_batch(actions, generation, &mut reader_exit)
+            .await;
         }
       });
     }

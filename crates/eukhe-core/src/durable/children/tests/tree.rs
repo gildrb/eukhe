@@ -39,7 +39,6 @@ async fn a_split_spawns_both_children_in_their_own_copies() {
     role,
     scope: scope.iter().map(|path| (*path).to_owned()).collect(),
     path: path.to_owned(),
-    allowance: 7,
     deadline: None,
   };
   assert_eq!(
@@ -63,6 +62,10 @@ async fn a_split_spawns_both_children_in_their_own_copies() {
 /// `place`, as the daemon opens a spawned child (its place from the
 /// spawn's metadata, a child host to split through).
 async fn first_system_prompt(place: TreePlace, host: Arc<FakeHost>) -> String {
+  first_request(place, host).await.0
+}
+
+async fn first_request(place: TreePlace, host: Arc<FakeHost>) -> (String, Vec<String>) {
   let _env_lock = crate::kernel::bootstrap::KERNEL_ENV_LOCK.lock().await;
   let dir = tempfile::tempdir().expect("tempdir");
   let (agent_dir, cwd) = (dir.path().join("agent"), dir.path().join("project"));
@@ -71,11 +74,18 @@ async fn first_system_prompt(place: TreePlace, host: Arc<FakeHost>) -> String {
   let faux = faux_provider(RegisterFauxProviderOptions::default());
   let models = create_models(CreateModelsOptions::default());
   models.set_provider(faux.provider.clone());
-  let sent: Arc<Mutex<Option<String>>> = Arc::default();
+  let sent = Arc::new(Mutex::new(None));
   let capture = Arc::clone(&sent);
   faux.set_responses(vec![FauxResponseStep::factory(move |context, _, _, _| {
     let system = get_current_system_message(context.messages()).expect("a system prompt");
-    *lock(&capture) = Some(get_system_message_text(&system));
+    let tools = system
+      .tools_added
+      .as_deref()
+      .unwrap_or_default()
+      .iter()
+      .map(|tool| tool.name.clone())
+      .collect();
+    *lock(&capture) = Some((get_system_message_text(&system), tools));
     Ok(faux_assistant_message(
       "done",
       FauxAssistantMessageOptions::default(),
@@ -142,7 +152,7 @@ async fn a_split_childs_first_request_states_the_split_rule_and_its_scope() {
   assert!(
     system.contains(
       "Agent tree: you are node L (`src/a`, `docs`; write only there). \
-             You may split: 2 levels, 6 agents below."
+             You may split into two children with disjoint non-empty write scopes."
     ),
     "{system}"
   );
@@ -178,7 +188,7 @@ async fn a_workflow_agent_of_the_root_is_a_node_below_it() {
   assert!(
     system.contains(
       "Agent tree: you are node L (`src/a`; write only there). \
-             You may not split: do your scope yourself. Your workspace is your own \
+             You may split into two children with disjoint non-empty write scopes. Your workspace is your own \
              copy: `git status` and `git diff` show your changes since your start."
     ),
     "{system}"
@@ -314,7 +324,6 @@ async fn a_help_leaf_works_read_only_in_the_parents_directory() {
         role: TreeRole::Help,
         scope: Vec::new(),
         path: String::new(),
-        allowance: 1,
         deadline: None,
       }),
       WorkspaceMode::Shared
@@ -324,10 +333,9 @@ async fn a_help_leaf_works_read_only_in_the_parents_directory() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Completed research keeps its answers without exhausting the nodes a
-/// later writing batch and synthesis need.
+/// Completed research keeps its answers for later writing and synthesis.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn completed_research_returns_capacity_to_later_workflow_stages() {
+async fn completed_research_preserves_later_workflow_stages() {
   use crate::durable::workflow::{batch, tree as workflow_tree};
 
   let setup = setup();
@@ -365,24 +373,11 @@ async fn completed_research_returns_capacity_to_later_workflow_stages() {
   }
   let reply = handle(&opened, "rlm.tree_facts", json!({})).await.unwrap();
   let facts = workflow_tree::facts(&reply).expect("workflow facts");
-  assert_eq!(facts.room.allowance, 14);
   let writers = (1..=4)
     .map(|ordinal| (ordinal, vec![format!("docs/{ordinal}.md")]))
     .collect::<Vec<_>>();
   let planned = batch::plan(facts.room, &facts.write_scope, &[], &writers).expect("writing batch");
-  let nodes = workflow_tree::nodes(planned.leaves.len());
-  handle(
-    &opened,
-    "rlm.tree_lend",
-    json!({ "key": "later:1", "nodes": nodes }),
-  )
-  .await
-  .unwrap();
-  let held = handle(&opened, "rlm.tree_facts", json!({})).await.unwrap();
-  assert_eq!(held["remaining"], json!(14 - nodes));
-  handle(&opened, "rlm.tree_return", json!({ "key": "later:1" }))
-    .await
-    .unwrap();
+  assert_eq!(planned.leaves.len(), 4);
   let synthesis = spawn_turn(
     &opened,
     &setup,
@@ -393,6 +388,108 @@ async fn completed_research_returns_capacity_to_later_workflow_stages() {
   assert!(synthesis.contains("rlm_child_id"), "{synthesis}");
   opened.root.wait_for_idle(cx()).await.unwrap();
   opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deep_writing_node_can_split_and_delegate_research() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let place = TreePlace {
+    role: TreeRole::Left,
+    scope: vec!["src".to_owned()],
+    path: "LLLLLLLL".to_owned(),
+    deadline: None,
+  };
+  let opened = open_at(
+    Arc::new(MemoryStorage::new()),
+    &setup,
+    Arc::clone(&host),
+    place,
+  )
+  .await;
+  split_children(&opened, &setup, &["src/a"], &["src/b"]).await;
+  let help = spawn_turn(&opened, &setup, "Research the integration", json!({})).await;
+  assert!(help.contains("rlm_child_id"), "{help}");
+  let children = spawned(&host);
+  assert!(children.iter().any(|(place, workspace)| {
+    place
+      .as_ref()
+      .is_some_and(|place| place.path == "LLLLLLLLL" && place.scope == vec!["src/a"])
+      && *workspace == WorkspaceMode::Isolated
+  }));
+  assert!(children.iter().any(|(place, workspace)| {
+    place
+      .as_ref()
+      .is_some_and(|place| place.role == TreeRole::Help && place.scope.is_empty())
+      && *workspace == WorkspaceMode::Shared
+  }));
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_help_agent_delegates_readonly_work_but_cannot_admit_writers() {
+  use crate::durable::workflow::{batch, tree as workflow_tree};
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let place = TreePlace {
+    role: TreeRole::Help,
+    scope: Vec::new(),
+    path: "LRLRLRLR".to_owned(),
+    deadline: None,
+  };
+  let opened = open_at(
+    Arc::new(MemoryStorage::new()),
+    &setup,
+    Arc::clone(&host),
+    place.clone(),
+  )
+  .await;
+  let reply = spawn_turn(&opened, &setup, "Research a subproblem", json!({})).await;
+  assert!(reply.contains("rlm_child_id"), "{reply}");
+  assert_eq!(spawned(&host), vec![(Some(place), WorkspaceMode::Shared)]);
+  let reply = handle(&opened, "rlm.tree_facts", json!({})).await.unwrap();
+  let facts = workflow_tree::facts(&reply).unwrap();
+  assert_eq!(facts.write_scope, Vec::<String>::new());
+  assert!(batch::plan(
+    facts.room,
+    &facts.write_scope,
+    &[],
+    &[(1, vec!["src/a".to_owned()])],
+  )
+  .is_err());
+  let split = request_turn(
+    &opened,
+    &setup,
+    "rlm.split",
+    json!({
+      "left": { "scope": ["src/a"], "task": "left" },
+      "right": { "scope": ["src/b"], "task": "right" },
+    }),
+  )
+  .await;
+  assert_eq!(
+    split,
+    "error: own, left and right must split the node's scope exactly, each half non-empty"
+  );
+  assert_eq!(host.spawn_keys().len(), 1);
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_help_agents_roster_exposes_only_readonly_tools_and_workflow() {
+  let place = TreePlace {
+    role: TreeRole::Help,
+    scope: Vec::new(),
+    path: "LLLLLLLL".to_owned(),
+    deadline: None,
+  };
+  let (system, mut tools) = first_request(place, FakeHost::new()).await;
+  tools.sort();
+  assert_eq!(tools, vec!["glob", "grep", "read", "workflow"]);
+  assert!(system.contains("Use `workflow` to delegate further read-only work"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

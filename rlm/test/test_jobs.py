@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -11,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 rlm_module = importlib.import_module("rlm")
 bash_module = importlib.import_module("rlm.bash")
 jobs_module = importlib.import_module("rlm.jobs")
+repl_module = importlib.import_module("rlm.repl")
 
 
 def _settled(job_id: str = "shell-1") -> dict[str, object]:
@@ -254,6 +256,100 @@ class JobsApiTest(unittest.TestCase):
 
     host_request.assert_awaited_once_with("jobs.cancel", {"job": "cell-1"})
     self.assertEqual(job.state, "killed")
+
+  def test_wait_frame_precedes_one_shot_completion_even_during_the_snapshot(
+    self,
+  ) -> None:
+    for already_ready in (False, True):
+      with self.subTest(already_ready=already_ready):
+        frames: list[dict[str, Any]] = []
+        consumed: list[bool] = []
+        pending: dict[str, asyncio.Future[Any]] = {}
+
+        class Settling:
+          # A running snapshot can become ready before watchers are installed.
+          first_snapshot = True
+
+          def is_set(self) -> bool:
+            ready = already_ready or not self.first_snapshot
+            self.first_snapshot = False
+            return ready
+
+        handle = SimpleNamespace(
+          _done=Settling(),
+          _wait=AsyncMock(return_value=None),
+          _note_result_consumed=lambda: consumed.append(True),
+          _pid=42,
+          _result=SimpleNamespace(exit_code=0, duration=0.01, output="done"),
+        )
+
+        async def scenario() -> Any:
+          loop = asyncio.get_running_loop()
+          wait_request: str | None = None
+
+          def send(frame: dict[str, Any]) -> None:
+            nonlocal wait_request
+            frames.append(frame)
+            data = frame["data"]
+            if data["type"] == "jobs.wait":
+              wait_request = frame["id"]
+              if already_ready:
+                pending[frame["id"]].set_result(
+                  {"status": "ok", "result": {"end": "local", "index": 0}}
+                )
+            elif data["type"] == "jobs.wait_event":
+              assert wait_request is not None, "completion overtook registration"
+              self.assertEqual(data["wait_id"], frames[0]["data"]["wait_id"])
+              pending[wait_request].set_result(
+                {"status": "ok", "result": {"end": "local", "index": 0}}
+              )
+
+          with (
+            patch.object(repl_module, "_loop", loop),
+            patch.object(repl_module, "_host_closed", False),
+            patch.object(repl_module, "_protocol_fd", 1),
+            patch.object(repl_module, "_pending_host", pending),
+            patch.object(repl_module, "_send", send),
+          ):
+            return await asyncio.wait_for(jobs_module._wait([handle], [], 60), 1)
+
+        job = asyncio.run(scenario())
+        self.assertEqual(job, rlm_module.Job("bash-42", "bash", "ok", 10, "done"))
+        self.assertEqual(consumed, [True])
+        self.assertEqual(
+          [frame["data"]["type"] for frame in frames],
+          ["jobs.wait"] if already_ready else ["jobs.wait", "jobs.wait_event"],
+        )
+        self.assertEqual(pending, {})
+
+  def test_wait_frame_precedes_early_cancellation_and_removes_the_pending_reply(
+    self,
+  ) -> None:
+    frames: list[dict[str, Any]] = []
+    pending: dict[str, asyncio.Future[Any]] = {}
+
+    async def scenario() -> None:
+      loop = asyncio.get_running_loop()
+      with (
+        patch.object(repl_module, "_loop", loop),
+        patch.object(repl_module, "_host_closed", False),
+        patch.object(repl_module, "_protocol_fd", 1),
+        patch.object(repl_module, "_pending_host", pending),
+        patch.object(repl_module, "_send", frames.append),
+      ):
+        waiting = asyncio.create_task(jobs_module._wait([], ["cell-1"], 60))
+        # Cancel before its host task has had its first poll.
+        loop.call_soon(waiting.cancel)
+        with self.assertRaises(asyncio.CancelledError):
+          await asyncio.wait_for(waiting, 1)
+
+    asyncio.run(scenario())
+    self.assertEqual(
+      [frame["data"]["type"] for frame in frames], ["jobs.wait", "jobs.wait_event"]
+    )
+    self.assertTrue(frames[1]["data"]["cancel"])
+    self.assertEqual(frames[0]["data"]["wait_id"], frames[1]["data"]["wait_id"])
+    self.assertEqual(pending, {})
 
   def test_a_wait_ends_at_the_local_cap_when_the_host_stays_silent(self) -> None:
     cancelled = asyncio.Event()

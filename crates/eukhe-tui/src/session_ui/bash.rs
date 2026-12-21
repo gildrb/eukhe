@@ -357,7 +357,7 @@ impl SessionUi {
       picker_viewport_rows(view.terminal_rows()),
     ));
     self.subagents_focused = false;
-    self.update_subagent_summary(view);
+    self.sync_activity_dock_focus(view);
     self.dirty = true;
   }
 

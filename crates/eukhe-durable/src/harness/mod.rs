@@ -33,7 +33,8 @@ pub mod tool;
 
 pub use context::{derive_view, order_tool_results};
 pub use harness::{
-  Continuation, Conversation, ConversationEntryQuery, EntryPages, Harness, RootOptions,
+  CapturedContext, Continuation, Conversation, ConversationEntryQuery, EntryPages, Harness,
+  RootOptions,
 };
 pub use inbox::{InboxItem, InboxState, INBOX_DOC};
 pub use live::{

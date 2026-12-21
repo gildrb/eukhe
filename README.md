@@ -79,6 +79,8 @@ Eukhe settles an interrupted step from its evidence: the file content, the git r
 
 Each child works on its own files in its own copy. A parent can set the checks of a child.
 
+Each child can delegate within its scope; run budgets bound the work. Workflows queue work at the configured concurrency and retain completed results across failed stages and restarts.
+
 Sessions sharing the same Eukhe home tell each other which files they are changing. A run reserves paths before a document write, edit or recognized shell write. Other runs can read those paths and work on separate files. `/undo` refuses a restore while another run holds a path in the workspace.
 
 These reservations cover active work. External programs can write paths that the shell cannot identify. Separate checkouts isolate builds, Git operations and scripts that change the same files.

@@ -29,8 +29,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eukhe_core::admission::{
-  Admission, AdmissionError, AdmissionLimits, AdmissionRegistry, AdmissionRejected,
-  AdmissionRequest, ModelPermit, ProviderAdmission, ProviderPermit,
+  AdmissionError, AdmissionLimits, AdmissionRegistry, AdmissionRejected, AdmissionRequest,
+  ModelPermit, ProviderAdmission, ProviderPermit, QueuedNotice,
 };
 use eukhe_types::daemon::AdmissionPriority;
 use eukhe_types::platform::file_stamp::{stamp, FileStamp};
@@ -186,11 +186,9 @@ pub(crate) struct AcquireCommand<'a> {
 }
 
 impl Supervisor {
-  /// `provider_admission_acquire`: take a slot of the provider in the
-  /// request's class for the requesting connection, waiting in the
-  /// provider's queue when it has to (the queued frame goes out first),
-  /// or fail at once when the queue is full (`data.queueLimit` names the
-  /// limit). A preempted background slot gets the preempted frame.
+  /// `provider_admission_acquire`: take a provider slot for this connection.
+  /// Fair offer and ticket waits share one queued frame; saturation waits rather
+  /// than becoming a provider error. A preempted background slot gets its frame.
   pub(crate) async fn handle_provider_admission_acquire(
     self: &Arc<Self>,
     acquire: AcquireCommand<'_>,
@@ -219,29 +217,58 @@ impl Supervisor {
     }) else {
       return failure("the admission connection closed");
     };
-    let permit = match admission.registry.controller(provider_id).admit(priority) {
-      Err(rejected) => {
-        return DaemonResponse {
-          data: Some(json!({ "queueLimit": rejected.queue_limit })),
-          ..failure(&rejected.to_string())
-        };
-      }
-      Ok(Admission::Granted(permit)) => permit,
-      Ok(Admission::Queued(waiting)) => {
+    let controller = admission.registry.controller(provider_id);
+    let (queued, queue_notice) = tokio::sync::oneshot::channel();
+    let acquire = controller.acquire(
+      priority,
+      QueuedNotice::new(move || {
+        // The receiver belongs to this handler and may have closed with it.
+        let _ = queued.send(());
+      }),
+    );
+    let notice = async {
+      if queue_notice.await.is_ok() {
         let frame = json!({
-            "type": QUEUED_FRAME,
-            "commandId": command_id,
-            "providerId": provider_id,
+          "type": QUEUED_FRAME,
+          "commandId": command_id,
+          "providerId": provider_id,
         });
-        // A closed connection fails the send; the wait below ends
-        // on the same close.
-        let _ = stream.send((vec![Outbound::Line(frame)], false)).await;
-        tokio::select! {
-            permit = waiting => permit,
-            () = closed.cancelled() => {
-                return failure("the admission connection closed");
-            }
+        stream
+          .send((vec![Outbound::Line(frame)], false))
+          .await
+          .map_err(|_| ())
+      } else {
+        // An immediate acquisition drops its unused once-only notice.
+        Ok(())
+      }
+    };
+    tokio::pin!(acquire, notice);
+    let permit = tokio::select! {
+      biased;
+      () = closed.cancelled() => return failure("the admission connection closed"),
+      sent = &mut notice => {
+        if sent.is_err() {
+          return failure("the admission reply connection closed");
         }
+        tokio::select! {
+          biased;
+          () = closed.cancelled() => return failure("the admission connection closed"),
+          permit = &mut acquire => permit,
+        }
+      }
+      permit = &mut acquire => {
+        // A wait can become ready in the poll that fires its notice. Finish
+        // that one frame before the answer, retaining a drop-owned permit.
+        tokio::select! {
+          biased;
+          () = closed.cancelled() => return failure("the admission connection closed"),
+          sent = &mut notice => {
+            if sent.is_err() {
+              return failure("the admission reply connection closed");
+            }
+          }
+        }
+        permit
       }
     };
     let preempted = permit.preemption();

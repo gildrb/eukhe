@@ -20,6 +20,7 @@ import linecache
 import os
 import pickle
 import platform
+import queue as thread_queue
 import select
 import signal
 import sys
@@ -113,6 +114,9 @@ _current_cell: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 _current_cell_execution: contextvars.ContextVar[_CellExecution | None] = (
   contextvars.ContextVar("_current_cell_execution", default=None)
 )
+_lane_received_at: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+  "_lane_received_at", default=None
+)
 _active: dict[str, Any] = {"task": None, "rid": None, "interrupted": False}
 _cell_counter = 0
 _pending_host: dict[str, "asyncio.Future[dict[str, Any]]"] = {}
@@ -120,11 +124,9 @@ _pending_host: dict[str, "asyncio.Future[dict[str, Any]]"] = {}
 # host reply can arrive after that, so waiting (and future) host_request calls fail.
 _host_closed = False
 
-# In-flight dedicated-lane MCP status requests (the eager settle and the
-# connections view ride this lane): the serve loop hands them off instead of
-# awaiting them inline, so a hanging server bounds its own request while the
-# execution queue stays free for the user's cells. Shutdown cancels the set
-# before closing the MCP registry.
+# In-flight dedicated-lane requests are admitted directly from the reader onto
+# the loop, never through the cell FIFO. Shutdown closes admission before it
+# cancels this set and closes the MCP registry.
 _mcp_status_tasks: "set[asyncio.Task[None]]" = set()
 
 # Interrupt bookkeeping shared between the reader thread and the loop thread.
@@ -1547,6 +1549,16 @@ def _positive_ms(value: Any, message: str) -> int | float:
   return value
 
 
+def _lane_remaining_ms(timeout_ms: int | float) -> int | float:
+  received_at = _lane_received_at.get()
+  if received_at is None:
+    return timeout_ms
+  remaining_ms = timeout_ms - (time.monotonic() - received_at) * 1000
+  if remaining_ms <= 0:
+    raise asyncio.TimeoutError("request expired before lane admission")
+  return remaining_ms
+
+
 async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
   _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
 
@@ -1562,7 +1574,7 @@ async def _handle_mcp_status(req: dict[str, Any], ns: dict[str, Any]) -> None:
   timeout_ms = _positive_ms(
     req.get("timeout_ms", 10_000), "mcp_status timeout_ms must be a positive number"
   )
-  connections = await mcp_mod.status(servers, float(timeout_ms))
+  connections = await mcp_mod.status(servers, float(_lane_remaining_ms(timeout_ms)))
   _send({"event": "done", "id": req["id"], "status": "ok", "connections": connections})
 
 
@@ -1579,8 +1591,9 @@ async def _handle_mcp_call(req: dict[str, Any], ns: dict[str, Any]) -> None:
   timeout_ms = _positive_ms(
     req.get("timeout_ms", 60_000), "mcp_call timeout_ms must be a positive number"
   )
+  remaining_ms = _lane_remaining_ms(timeout_ms)
   result = await asyncio.wait_for(
-    mcp_mod.call_tool(server, tool, arguments), timeout_ms / 1000
+    mcp_mod.call_tool(server, tool, arguments), remaining_ms / 1000
   )
   _send(
     {
@@ -1604,12 +1617,13 @@ async def _handle_mcp_resource(req: dict[str, Any], ns: dict[str, Any]) -> None:
   timeout_ms = _positive_ms(
     req.get("timeout_ms", 60_000), "mcp_resource timeout_ms must be a positive number"
   )
+  remaining_ms = _lane_remaining_ms(timeout_ms)
   work = (
     mcp_mod.list_resources(server)
     if uri is None
     else mcp_mod.read_resource(server, uri)
   )
-  result = await asyncio.wait_for(work, timeout_ms / 1000)
+  result = await asyncio.wait_for(work, remaining_ms / 1000)
   _send({"event": "done", "id": req["id"], "status": "ok", "result": result})
 
 
@@ -1687,11 +1701,12 @@ async def _handle_call(req: dict[str, Any], ns: dict[str, Any]) -> None:
     fail("unknown", f"{module}.{name} is not a @remote function of this kernel")
     return
   try:
+    remaining_ms = _lane_remaining_ms(timeout_ms)
     if inspect.iscoroutinefunction(function):
       running: Awaitable[Any] = function(**args)
     else:
       running = _run_on_daemon_thread(function, name, args)
-    value = await asyncio.wait_for(running, timeout_ms / 1000)
+    value = await asyncio.wait_for(running, remaining_ms / 1000)
   except asyncio.TimeoutError:
     fail("timeout", f"{name} did not finish within {timeout_ms} ms")
     return
@@ -1746,6 +1761,7 @@ async def _mcp_lane(
   handler: Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]],
   req: dict[str, Any],
   ns: dict[str, Any],
+  received_at: float,
 ) -> None:
   """One dedicated-lane MCP request (`mcp_status` or `mcp_call`).
 
@@ -1754,7 +1770,10 @@ async def _mcp_lane(
   shutdown cancellation is silent by design — the host is already
   tearing the kernel down and owns the deadline.
   """
+  token = _lane_received_at.set(received_at)
   try:
+    if _host_closed:
+      return
     await handler(req, ns)
   except asyncio.CancelledError:
     raise
@@ -1771,12 +1790,15 @@ async def _mcp_lane(
       _send({"event": "done", "id": rid, "status": "error", "error": text})
     except BaseException:
       pass
+  finally:
+    _lane_received_at.reset(token)
 
 
 def _spawn_mcp_lane(
   handler: Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]],
   req: dict[str, Any],
   ns: dict[str, Any],
+  received_at: float,
 ) -> None:
   """Hand one MCP request (`mcp_status` or `mcp_call`) to the dedicated lane.
 
@@ -1792,7 +1814,11 @@ def _spawn_mcp_lane(
   and an early user call onto the same in-flight open), so ordering between
   cells is untouched — only MCP work stops occupying the cell queue.
   """
-  task = asyncio.get_running_loop().create_task(_mcp_lane(handler, req, ns))
+  if _host_closed:
+    return
+  task = asyncio.get_running_loop().create_task(
+    _mcp_lane(handler, req, ns, received_at)
+  )
   _mcp_status_tasks.add(task)
   task.add_done_callback(_mcp_status_tasks.discard)
 
@@ -1806,6 +1832,9 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
     signal.signal(signal.SIGINT, _sigint_handler)
     rtype = req.get("type")
     if rtype == "shutdown":
+      _fail_pending_host_requests()
+      if _bash_activity_worker is not None:
+        _bash_activity_worker.close()
       rid = req.get("id")
       if req.get("eof"):
         # Host stdin closed without a shutdown request: the host
@@ -1838,18 +1867,58 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
       await _handle_request(_handle_state, req, ns)
     elif rtype == "list_names":
       await _handle_request(_handle_list_names, req, ns)
-    elif rtype == "mcp_status":
-      # The dedicated lane (see `_spawn_mcp_lane`): status/open
-      # work never occupies the execution queue.
-      _spawn_mcp_lane(_handle_mcp_status, req, ns)
-    elif rtype == "mcp_call":
-      _spawn_mcp_lane(_handle_mcp_call, req, ns)
-    elif rtype == "mcp_resource":
-      _spawn_mcp_lane(_handle_mcp_resource, req, ns)
-    elif rtype == "call":
-      # A `@remote` call rides the same lane: a running cell does not
-      # hold it back, and a slow function does not hold back cells.
-      _spawn_mcp_lane(_handle_call, req, ns)
+
+
+class _BashActivityWorker:
+  """One ordered daemon worker; activity inspection never parks stdin control."""
+
+  def __init__(self) -> None:
+    self._requests: thread_queue.Queue[dict[str, Any] | None] = thread_queue.Queue(64)
+    self._closed = threading.Event()
+    self._thread = threading.Thread(target=self._run, name="bash-activity", daemon=True)
+    self._thread.start()
+
+  def submit(self, req: dict[str, Any]) -> None:
+    if self._closed.is_set():
+      return
+    try:
+      self._requests.put_nowait(req)
+    except thread_queue.Full:
+      _send(
+        {
+          "event": "done",
+          "id": req["id"],
+          "status": "error",
+          "reason": "bash activity queue is full",
+        }
+      )
+
+  def close(self) -> None:
+    self._closed.set()
+    try:
+      self._requests.put_nowait(None)
+    except thread_queue.Full:
+      pass  # The worker will observe closure when it takes the next queued item.
+
+  def _run(self) -> None:
+    while True:
+      req = self._requests.get()
+      if req is None or self._closed.is_set():
+        return
+      try:
+        _handle_bash_activity(req)
+      except BaseException as exc:  # noqa: BLE001 - one activity fails alone
+        _send(
+          {
+            "event": "done",
+            "id": req["id"],
+            "status": "error",
+            "reason": f"{type(exc).__name__}: {_safe_str(exc)}",
+          }
+        )
+
+
+_bash_activity_worker: _BashActivityWorker | None = None
 
 
 def _handle_bash_activity(req: dict[str, Any]) -> None:
@@ -1858,10 +1927,14 @@ def _handle_bash_activity(req: dict[str, Any]) -> None:
 
   rid = req["id"]
   try:
+    frame_fields = {"event": "done", "id": rid, "status": "ok"}
     response = activity_request(
-      req["action"], req.get("activityId"), req.get("lines", 50)
+      req["action"],
+      req.get("activityId"),
+      req.get("lines", 50),
+      frame_fields=frame_fields,
     )
-    frame = {"event": "done", "id": rid, "status": "ok", **response}
+    frame = {**frame_fields, **response}
     _cap_bash_activity_frame(frame)
     _send(frame)
   except (KeyError, ValueError) as exc:
@@ -1869,12 +1942,11 @@ def _handle_bash_activity(req: dict[str, Any]) -> None:
 
 
 def _cap_bash_activity_frame(frame: dict[str, Any]) -> None:
-  """Keep the serialized response under the 16 KiB wire cap.
+  """Keep a tail's serialized response under the 16 KiB wire cap.
 
-  json escaping can expand one character to six bytes (uXXXX-style), so
-  the byte slices in `activity_request` cannot bound the frame alone. Trim
-  from the oldest end: a tail keeps its newest lines, a list keeps its
-  newest rows.
+  JSON escaping can expand one character to six bytes (uXXXX-style), so
+  the byte slices in `activity_request` cannot bound the frame alone.
+  Trim from the oldest end to keep the newest output.
   """
   tail = frame.get("tail")
   if isinstance(tail, str):
@@ -1884,19 +1956,13 @@ def _cap_bash_activity_frame(frame: dict[str, Any]) -> None:
       if keep >= len(tail):
         # The frame cannot fit no matter how the payload shrinks
         # (oversized request metadata): emit the smallest frame
-        # instead of looping forever on the reader thread.
+        # instead of looping forever on the activity worker.
         frame["tail"] = ""
         break
       tail = tail[-keep:] if keep else ""
       frame["tail"] = tail
     return
-  rows = frame.get("activities")
-  while len(json.dumps(frame)) > 16_384 and isinstance(rows, list) and len(rows) > 1:
-    victim = next(
-      (index for index, row in enumerate(rows) if row.get("status") != "running"),
-      0,
-    )
-    rows.pop(victim)
+  # Lists were budgeted with their complete wrapper before leaving bash.py.
 
 
 _REQUIRED_FIELDS = {
@@ -1930,7 +1996,9 @@ def _protocol_error(message: str) -> None:
   )
 
 
-def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> None:
+def _handle_request_line(
+  raw: bytes, queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]
+) -> None:
   assert _loop is not None
   req = json.loads(raw)
   if not isinstance(req, dict):
@@ -1973,7 +2041,8 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
       return
     # Like host_reply, this bypasses the cell FIFO. Handles remain owned
     # by the runtime, not by an arbitrary PID supplied by the client.
-    _handle_bash_activity(req)
+    assert _bash_activity_worker is not None
+    _bash_activity_worker.submit(req)
     return
   if rtype == "factory_activity":
     from .factory import ACTIVITY_ACTIONS, ACTIVITY_TIMEOUT_MS_CAP, schedule_activity
@@ -2004,6 +2073,15 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
     # activity on this loop and replies when it settles.
     _loop.call_soon_threadsafe(schedule_activity, req)
     return
+  lane_handler = {
+    "mcp_status": _handle_mcp_status,
+    "mcp_call": _handle_mcp_call,
+    "mcp_resource": _handle_mcp_resource,
+    "call": _handle_call,
+  }.get(rtype)
+  if lane_handler is not None:
+    _loop.call_soon_threadsafe(_spawn_mcp_lane, lane_handler, req, ns, time.monotonic())
+    return
   if rtype in ("execute", "snapshot", "restore"):
     with _interrupt_lock:
       # A reused in-flight id would corrupt interrupt/finish bookkeeping.
@@ -2018,11 +2096,15 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
     # No host reply follows a shutdown; a cell awaiting host_request
     # must fail now or it would block _serve from ever consuming this.
     _fail_sync_host_requests()
+    if _bash_activity_worker is not None:
+      _bash_activity_worker.close()
     _loop.call_soon_threadsafe(_fail_pending_host_requests)
   _loop.call_soon_threadsafe(queue.put_nowait, req)
 
 
-def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
+def _read_requests(
+  stdin_fd: int, queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]
+) -> None:
   assert _loop is not None
   with os.fdopen(stdin_fd, "rb") as stream:
     for raw in stream:
@@ -2033,13 +2115,15 @@ def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
         # The whole per-line handling sits inside the backstop: hostile
         # input (RecursionError from pathological nesting, unhashable
         # field types, ...) must never kill the reader thread.
-        _handle_request_line(raw, queue)
+        _handle_request_line(raw, queue, ns)
       except BaseException as err:  # noqa: BLE001
         _protocol_error(f"{type(err).__name__}: {_safe_str(err)}")
   # Host closed stdin: shut the runtime down. The marker distinguishes
   # this from the host's explicit shutdown request (which runs after the
   # host flushed its own final snapshot, so no runtime-side flush runs).
   _fail_sync_host_requests()
+  if _bash_activity_worker is not None:
+    _bash_activity_worker.close()
   _loop.call_soon_threadsafe(_fail_pending_host_requests)
   _loop.call_soon_threadsafe(queue.put_nowait, {"type": "shutdown", "eof": True})
   if _owned_by_stdin():
@@ -2213,7 +2297,7 @@ def _setup_fds() -> int:
 
 
 def main() -> None:
-  global _loop, _serve_task
+  global _loop, _serve_task, _bash_activity_worker
   stdin_fd = _setup_fds()
   _start_owner_watchdog()
 
@@ -2239,7 +2323,10 @@ def main() -> None:
   asyncio.set_event_loop(_loop)
   queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
   signal.signal(signal.SIGINT, _sigint_handler)
-  threading.Thread(target=_read_requests, args=(stdin_fd, queue), daemon=True).start()
+  _bash_activity_worker = _BashActivityWorker()
+  threading.Thread(
+    target=_read_requests, args=(stdin_fd, queue, user_module.__dict__), daemon=True
+  ).start()
 
   _send(
     {

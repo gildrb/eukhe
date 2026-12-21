@@ -2446,6 +2446,17 @@ import ./proof/workflow/wfw_unknown_row_sts.bend as PWfwUnknownRowSts
 import ./proof/workflow/wfw_reads_only_requests.bend as PWfwReadsOnlyRequests
 import ./proof/workflow/wfw_malformed_unless_request.bend as PWfwMalformedUnlessRequest
 import ./proof/workflow/wfw_ffi_tags_example.bend as PWfwFfiTagsExample
+import ./proof/workflow_admission/wa_ended_ordinal_replays.bend as PWaEndedOrdinalReplays
+import ./proof/workflow_admission/wa_live_ordinal_reattaches.bend as PWaLiveOrdinalReattaches
+import ./proof/workflow_admission/wa_reuses_first_answered.bend as PWaReusesFirstAnswered
+import ./proof/workflow_admission/wa_uncached_call_spawns.bend as PWaUncachedCallSpawns
+import ./proof/workflow_admission/wa_total_calls_never_exhaust.bend as PWaTotalCallsNeverExhaust
+import ./proof/workflow_admission/wa_concurrency_effective.bend as PWaConcurrencyEffective
+import ./proof/workflow_admission/wa_reads_spelled_request.bend as PWaReadsSpelledRequest
+import ./proof/workflow_admission/wa_answers_spelled.bend as PWaAnswersSpelled
+import ./proof/workflow_admission/wa_left_over_spelled.bend as PWaLeftOverSpelled
+import ./proof/workflow_admission/wa_reader_exact.bend as PWaReaderExact
+import ./proof/workflow_admission/wa_malformed_unless_request.bend as PWaMalformedUnlessRequest
 import ./proof/command/base.bend as LACommand
 import ./proof/command/command_path_runs_itself.bend as PCommandPathRunsItself
 import ./proof/command/command_unknown_runs_nothing.bend as PCommandUnknownRunsNothing

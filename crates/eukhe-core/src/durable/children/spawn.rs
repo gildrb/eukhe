@@ -7,8 +7,7 @@
 //!   workspace; with a `node` kwarg it spawns a node of a crown the caller
 //!   keeps itself (a workflow's batch).
 //! - Main's `worker_assign` creates the tree's root (one at a time).
-//! - `rlm.tree_facts`, `rlm.tree_lend` and `rlm.tree_return` serve a
-//!   caller that keeps its own crown.
+//! - `rlm.tree_facts` serves a caller that keeps its own crown.
 //!
 //! The compiled core decides each admission
 //! (`eukhe_bend::rules::agent_tree::step`) in the commit that creates the
@@ -156,7 +155,6 @@ struct NodeKwarg {
   path: String,
   units: Vec<String>,
   scope: Vec<bool>,
-  allowance: u64,
   #[serde(default)]
   deadline_ms: Option<u64>,
 }
@@ -176,7 +174,6 @@ impl NodeKwarg {
         role: self.role,
         scope: tree::paths(&units, &self.scope),
         path: self.path,
-        allowance: self.allowance,
         deadline: self.deadline_ms,
       },
       units,
@@ -307,7 +304,6 @@ fn child_place(place: &TreePlace, dir: Dir, half: &Half) -> TreePlace {
     role,
     scope: half.scope.clone(),
     path: format!("{}{step}", place.path),
-    allowance: half.allowance,
     deadline: Local::deadline_of(half.deadline),
   }
 }
@@ -345,7 +341,6 @@ fn place_children(
           role: TreeRole::Help,
           scope: Vec::new(),
           path: place.path.clone(),
-          allowance: 1,
           deadline: Local::deadline_of(help.deadline),
         },
         units: Vec::new(),
@@ -848,7 +843,7 @@ pub(super) async fn show_spawn_failure(
 }
 
 // ---------------------------------------------------------------------------
-// rlm.tree_facts / rlm.tree_lend / rlm.tree_return
+// rlm.tree_facts
 // ---------------------------------------------------------------------------
 
 /// This session's crown as committed, or opened at its place.
@@ -880,9 +875,8 @@ fn budget_kwarg(dimension: BudgetDimension, amount: u64) -> Value {
   }
 }
 
-/// `rlm.tree_facts`: this session's write scope, path, depth, the nodes it
-/// may still hold, what it may still spend (as a `budget` kwarg) and its
-/// deadline.
+/// `rlm.tree_facts`: this session's write scope and path, what it may
+/// still spend (as a `budget` kwarg), and its deadline.
 pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let harness = children.harness.require()?;
   let local = session_local(&children, &harness, conversation_of(&call)).await?;
@@ -896,60 +890,9 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
   Ok(json!({
       "writeScope": facts.write_scope,
       "path": children.services.place.as_ref().map(|place| place.path.as_str()),
-      "depth": facts.depth,
-      "remaining": facts.remaining,
       "free": free,
       "deadlineMs": Local::deadline_of(facts.deadline),
   }))
-}
-
-fn lend_key(data: &Value, operation: &str) -> anyhow::Result<String> {
-  data
-    .get("key")
-    .and_then(Value::as_str)
-    .filter(|key| !key.is_empty())
-    .map(str::to_owned)
-    .ok_or_else(|| anyhow!("{operation} key must be a non-empty string"))
-}
-
-/// Read the crown before entering the commit, using that snapshot only
-/// if the transaction has no local crown yet.
-async fn update_crown(
-  children: &Children,
-  call: &HostCall,
-  change: impl FnOnce(Local) -> Result<Local, SessionError> + Send + 'static,
-) -> anyhow::Result<()> {
-  let harness = children.harness.require()?;
-  let conversation_id = conversation_of(call);
-  let local = session_local(children, &harness, conversation_id).await?;
-  commit(&harness, conversation_id, move |tx| async move {
-    let current = tree::tx_local(&tx, conversation_id).await?.unwrap_or(local);
-    tree::tx_put_local(&tx, conversation_id, &change(current)?).await
-  })
-  .await
-}
-
-/// `rlm.tree_lend`: lend `nodes` of this session's allowance under `key`
-/// to a crown the caller keeps (once per key).
-pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-  let key = lend_key(&call.data, "rlm.tree_lend")?;
-  let Some(nodes) = call.data.get("nodes").and_then(Value::as_u64) else {
-    bail!("rlm.tree_lend nodes must be a non-negative integer");
-  };
-  update_crown(&children, &call, move |local| {
-    local
-      .lend(&key, nodes)
-      .map_err(|refusal| SessionError::error(refusal.text()))
-  })
-  .await?;
-  Ok(json!({ "lent": nodes }))
-}
-
-/// `rlm.tree_return`: the nodes lent under `key` come back (once).
-pub(super) async fn tree_return(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-  let key = lend_key(&call.data, "rlm.tree_return")?;
-  update_crown(&children, &call, move |local| Ok(local.take_back(&key))).await?;
-  Ok(json!({ "returned": true }))
 }
 
 // ---------------------------------------------------------------------------

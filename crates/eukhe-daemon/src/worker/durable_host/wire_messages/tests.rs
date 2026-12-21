@@ -332,3 +332,179 @@ fn engine_inputs_show_as_hidden_custom_messages() {
   assert_eq!(roles, ["user", "assistant", "custom", "assistant"]);
   assert_eq!(messages[2]["display"], false);
 }
+
+#[test]
+fn presence_matches_wire_projection_for_valid_and_malformed_entry_data() {
+  let payload = "payload".repeat(8192);
+  let cases = [
+    (
+      "eukhe.custom",
+      json!({
+        "customType": "agent_message", "display": false, "input": true,
+        "content": [{ "type": "image", "data": payload, "mimeType": "image/png" },
+          { "type": "text", "text": payload, "textSignature": "signature", "cacheBreakpoint": "ephemeral" }],
+        "details": { "message": payload }, "origin": { "kind": "director" },
+      }),
+    ),
+    (
+      "eukhe.bash",
+      json!({
+        "command": payload, "output": payload, "exitCode": -1, "cancelled": false,
+        "omitted": { "bytes": 10, "lines": 2, "at": { "afterLine": 1 } },
+        "artifact": payload, "excludeFromContext": true,
+      }),
+    ),
+    (
+      "eukhe.branch-summary",
+      json!({
+        "summary": payload, "fromId": payload, "timestamp": 10, "fromHook": false,
+        "details": { "large": payload },
+      }),
+    ),
+    (
+      "pi.compaction",
+      json!({
+        "reason": "manual", "summary": {
+          "summary": payload, "readFiles": [payload], "modifiedFiles": [],
+        },
+      }),
+    ),
+    (
+      "eukhe.compaction-summary",
+      json!({ "summary": payload, "timestamp": 10 }),
+    ),
+  ];
+  let corruptions = [
+    Value::Null,
+    json!(false),
+    json!(7),
+    json!("wrong enum"),
+    json!([]),
+    json!({}),
+    json!([{"type": "unknown", "text": payload}]),
+    json!([{"type": "image", "data": 7, "mimeType": "image/png"}]),
+    json!([{"type": "text", "text": payload, "cacheBreakpoint": "unknown"}]),
+  ];
+  for (kind, data) in cases {
+    let assert_presence = |data: Value| {
+      let entry = record(kind, None, Some(data));
+      assert_eq!(
+        entry_has_wire_message(&entry),
+        entry_wire_message(&entry).is_some(),
+        "{entry:?}"
+      );
+      assert_eq!(
+        entry_wire_timestamp(&entry),
+        entry_wire_message(&entry)
+          .and_then(|message| message.get("timestamp").and_then(Value::as_u64)),
+        "{entry:?}"
+      );
+    };
+    assert_presence(data.clone());
+    for field in data.as_object().expect("data").keys() {
+      let mut missing = data.clone();
+      missing.as_object_mut().expect("data").remove(field);
+      assert_presence(missing);
+      for corruption in &corruptions {
+        let mut malformed = data.clone();
+        malformed[field] = corruption.clone();
+        assert_presence(malformed);
+      }
+    }
+    for malformed in &corruptions {
+      assert_presence(malformed.clone());
+    }
+  }
+}
+
+#[test]
+fn presence_preserves_hidden_and_wrong_role_model_rows() {
+  let user = json!({ "role": "user", "content": "text", "timestamp": 5 });
+  let hidden = Some(json!({ "origin": { "kind": "director" } }));
+  for kind in [
+    "pi.user",
+    "pi.tool-result",
+    "pi.assistant",
+    "pi.system",
+    "pi.reset",
+    "app.unknown",
+  ] {
+    for model in [
+      None,
+      Some(user.clone()),
+      Some(assistant(5, "stop")),
+      Some(assistant(5, "pending")),
+      Some(assistant(5, "deferred")),
+    ] {
+      for data in [None, hidden.clone(), Some(json!({ "origin": false }))] {
+        let entry = record(kind, model.clone(), data);
+        assert_eq!(
+          entry_has_wire_message(&entry),
+          entry_wire_message(&entry).is_some(),
+          "{entry:?}"
+        );
+      }
+    }
+    let mut empty = record(kind, None, hidden.clone());
+    empty.model = Some(Vec::new());
+    assert_eq!(
+      entry_has_wire_message(&empty),
+      entry_wire_message(&empty).is_some()
+    );
+  }
+}
+
+#[test]
+fn metadata_counts_match_wire_roles_and_tool_calls() {
+  let mut called = assistant(5, "stop");
+  called["content"] = json!([
+    { "type": "text", "text": "calling" },
+    { "type": "thinking", "thinking": "thought" },
+    { "type": "toolCall", "id": "c1", "name": "read", "arguments": {} },
+    { "type": "toolCall", "id": "c2", "name": "read", "arguments": { "text": "x".repeat(8192) } },
+  ]);
+  let entries = [
+    record(
+      "pi.user",
+      Some(json!({ "role": "user", "content": "user", "timestamp": 1 })),
+      None,
+    ),
+    record(
+      "pi.user",
+      Some(json!({ "role": "user", "content": "hidden", "timestamp": 2 })),
+      Some(json!({ "origin": { "kind": "director" } })),
+    ),
+    record("pi.assistant", Some(called.clone()), None),
+    record("pi.user", Some(called), None),
+    record(
+      "pi.tool-result",
+      Some(json!({ "role": "toolResult", "toolCallId": "c1",
+      "toolName": "read", "content": [], "isError": false, "timestamp": 3 })),
+      None,
+    ),
+    record(
+      "eukhe.custom",
+      None,
+      Some(json!({ "customType": "note", "display": false })),
+    ),
+    record(
+      "eukhe.custom",
+      None,
+      Some(json!({ "customType": "bad", "display": "wrong" })),
+    ),
+    record(
+      "pi.system",
+      Some(json!({ "role": "system", "content": "system" })),
+      None,
+    ),
+  ];
+  let expected = entries.iter().filter_map(entry_wire_message).fold(
+    eukhe_core::session::window::WindowStats::default(),
+    |counts, row| crate::session_stats::count_row(counts, &row).0,
+  );
+  let actual = wire_message_counts(entries.iter());
+  assert_eq!(
+    serde_json::to_value(actual).expect("counts"),
+    serde_json::to_value(expected).expect("reference")
+  );
+}

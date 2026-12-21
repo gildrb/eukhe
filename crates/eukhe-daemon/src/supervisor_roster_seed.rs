@@ -12,6 +12,7 @@ use std::sync::Arc;
 use eukhe_types::daemon::agent_roster::{roster_agent_id_for_summary, AgentRosterEntry};
 use serde_json::{json, Value};
 
+use crate::agent_roster::{AgentRoster, RosterRow};
 use crate::lease::canonical_session_path;
 use crate::rlm_ledger::RlmLedgerEdge;
 use crate::rlm_roster::session_family_key;
@@ -33,78 +34,10 @@ impl Supervisor {
   /// exactly like the TS boot seed: the seed must never fail the
   /// surface that triggered it.
   async fn seed_roster_ledger(self: &Arc<Self>) {
-    let roots = self.roster_seed_roots().await;
-    if roots.is_empty() {
-      return;
+    let seeded = self.seed_roster_edges(None).await;
+    if !seeded.is_empty() {
+      drop(self.spawn_seeded_hydration(seeded));
     }
-    // The seed degrades to a log line on any failure, exactly like
-    // the TS boot seed (including the unresolvable-home error the
-    // ledger's sessions dir reports).
-    let Some((edges, parent_by_child)) = self.seed_edges_and_parents().await else {
-      return;
-    };
-    // Roots re-snapshot after the ledger awaits: a root that
-    // stopped while the ledger was being read must not receive
-    // seeded rows (its passivation already settled and never
-    // revisits them).
-    let roots = self.roster_seed_roots().await;
-    // The ledger handle for the per-write liveness revalidation
-    // (memoized by the supervisor: the same instance the edge
-    // snapshot read, so its replay cache carries the deletions
-    // that land during this seed).
-    let Ok(ledger) = self.rlm_spawn_ledger_for(None).await else {
-      return;
-    };
-    let mut changed = Vec::new();
-    let mut retry = Vec::new();
-    for edge in &edges {
-      let parent = session_family_key(Path::new(&edge.parent));
-      if !family_descends_from(&parent_by_child, &parent, &roots) {
-        continue;
-      }
-      let candidate = SeededRosterEntry::edge_only(edge);
-      // The collision guards run BEFORE the hydration read (TS's
-      // has/hasSessionFile order): a row the roster already holds
-      // never re-reads its transcript, whatever the family size -
-      // except an unhydrated seeded row, which stays a hydration
-      // candidate (its transcript gets one more read while the
-      // identity gate still protects the row; TS
-      // `hydrateSeededEntry`'s lazy retry, ported onto the arms
-      // that re-walk a family).
-      if candidate.already_rostered(&self.roster.lock().unwrap(), &mut retry) {
-        continue;
-      }
-      // Hydration reads one child at a time, outside the roster
-      // lock and on the blocking pool (TS: a large ledger must
-      // not fan out into concurrent reads).
-      let candidate = candidate.hydrate().await;
-      // The hydrate awaited, so both sides of the edge are
-      // revalidated immediately before the write: a root that
-      // stopped, or a child whose edge a completed delete
-      // tombstoned during the read, must not receive rows (the
-      // delete's roster removal already settled and never
-      // revisits them).
-      if !ledger.edge_is_live(&edge.child_id, &edge.child)
-        || !family_descends_from(&parent_by_child, &parent, &self.roster_seed_roots().await)
-      {
-        continue;
-      }
-      let mut roster = self.roster.lock().unwrap();
-      // Re-check under the lock: the Rust seed runs beside live
-      // workers (TS seeds before adoption), so a worker row can
-      // land during the read - the seed never clobbers it.
-      if roster.get(&candidate.agent_id).is_some() || roster.has_session_file(&candidate.child_file)
-      {
-        continue;
-      }
-      changed.push(roster.write_seeded(candidate.summary, candidate.seeded_cwd));
-    }
-    self.push_seeded_rows(changed);
-    // Unhydrated seeded rows the guards found already rostered get
-    // their retry here, after the fresh rows: serial, one read per
-    // row, and a write-back only while the row is still the exact
-    // one that was snapshotted.
-    self.hydrate_seeded_rows(retry).await;
   }
 
   /// The boot seed task: `seed_roster_ledger` exactly once, in the
@@ -194,17 +127,21 @@ impl Supervisor {
     self: &Arc<Self>,
   ) -> anyhow::Result<(Vec<RlmLedgerEdge>, HashMap<PathBuf, PathBuf>)> {
     let ledger = self.rlm_spawn_ledger_for(None).await?;
-    let edges = ledger.live_edges()?;
-    let parent_by_child = edges
-      .iter()
-      .map(|edge| {
-        (
-          session_family_key(Path::new(&edge.child)),
-          session_family_key(Path::new(&edge.parent)),
-        )
-      })
-      .collect();
-    Ok((edges, parent_by_child))
+    tokio::task::spawn_blocking(move || {
+      let edges = ledger.live_edges()?;
+      let parent_by_child = edges
+        .iter()
+        .map(|edge| {
+          (
+            session_family_key(Path::new(&edge.child)),
+            session_family_key(Path::new(&edge.parent)),
+          )
+        })
+        .collect();
+      Ok((edges, parent_by_child))
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("the roster ledger read failed: {error}"))?
   }
 
   /// The deleted-descendant bucket (the spawn ledger's fold keyed by
@@ -293,13 +230,14 @@ impl Supervisor {
   /// identity gate keeps a replaced row safe). The duplicate guards
   /// match the boot seed's (by agent id and session file), so a row
   /// only ever seeds once.
-  pub(crate) async fn seed_roster_family_edges(
-    self: &Arc<Self>,
-    root: &Path,
-  ) -> Vec<AgentRosterEntry> {
-    let roots: HashSet<PathBuf> = HashSet::from([session_family_key(root)]);
-    // The family seed degrades to nothing on a ledger failure, like
-    // the boot seed degrades to its log line.
+  pub(crate) async fn seed_roster_family_edges(self: &Arc<Self>, root: &Path) -> Vec<RosterRow> {
+    self.seed_roster_edges(Some(root.to_path_buf())).await
+  }
+
+  /// Both boot and registration publish membership before scheduling display
+  /// reads. Revalidate residency after the blocking preparation, before writes.
+  async fn seed_roster_edges(self: &Arc<Self>, requested_root: Option<PathBuf>) -> Vec<RosterRow> {
+    // Both seeds degrade to a logged failure rather than failing the panel.
     let Some((edges, parent_by_child)) = self.seed_edges_and_parents().await else {
       return Vec::new();
     };
@@ -309,60 +247,50 @@ impl Supervisor {
     let Ok(ledger) = self.rlm_spawn_ledger_for(None).await else {
       return Vec::new();
     };
-    // The root's residency is revalidated after the awaits: the
-    // registration seed runs this walk in the background, so a stop
-    // or give-up can settle while the ledger was being read, and
-    // passivation only settles rows the stopping worker still owned
-    // (seeded rows are unowned) - a dead root must not receive ghost
-    // family rows. The walk below holds no further await, so this
-    // one check covers every write of the pass (exactly like the
-    // boot seed's post-await revalidation).
-    if !self
-      .roster_seed_roots()
-      .await
-      .contains(&session_family_key(root))
-    {
-      return Vec::new();
-    }
-    // The family walk outside the roster lock: the descent check is
-    // an in-memory parent walk and the liveness check is a
-    // stat-backed ledger read, and neither may block every roster
-    // operation behind a large family's registration (the lock is
-    // taken only for the duplicate checks and writes).
-    let candidates: Vec<&RlmLedgerEdge> = edges
-      .iter()
-      .filter(|edge| {
+    let supervisor = Arc::clone(self);
+    let seeded = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+      let requested_root = requested_root.as_deref().map(session_family_key);
+      let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+      // Canonicalization and all subsequent ledger checks run on this owner.
+      // Residency is read after the ledger awaits; no async suspension separates
+      // each edge's liveness check from its row write.
+      let mut roots = runtime.block_on(supervisor.roster_seed_roots());
+      if let Some(root) = requested_root {
+        roots.retain(|resident| resident == &root);
+      }
+      let mut changed = Vec::new();
+      let mut retry = Vec::new();
+      for edge in edges {
         let parent = session_family_key(Path::new(&edge.parent));
-        family_descends_from(&parent_by_child, &parent, &roots)
-                    // The edge snapshot predates this pass by the
-                    // ledger-read await: a child deleted in that
-                    // window never seeds (its completed delete must
-                    // not be followed by a fresh row).
-                    && ledger.edge_is_live(&edge.child_id, &edge.child)
-      })
-      .collect();
-    let mut changed = Vec::new();
-    let mut retry = Vec::new();
-    {
-      let mut roster = self.roster.lock().unwrap();
-      for edge in candidates {
-        let candidate = SeededRosterEntry::edge_only(edge);
-        // Present rows never republish (TS has/hasSessionFile);
-        // an unhydrated seeded row stays a hydration candidate
-        // for the returned set - the walk that re-finds it also
-        // offers its transcript one more read.
+        if !family_descends_from(&parent_by_child, &parent, &roots) {
+          continue;
+        }
+        let candidate = SeededRosterEntry::edge_only(&edge);
+        if !ledger.edge_is_live(&edge.child_id, &edge.child) {
+          continue;
+        }
+        let mut roster = supervisor.roster.lock().unwrap();
         if candidate.already_rostered(&roster, &mut retry) {
           continue;
         }
-        changed.push(roster.write_seeded(candidate.summary, candidate.seeded_cwd));
+        let entry = roster.write_seeded(candidate.summary, candidate.seeded_cwd);
+        changed.push(snapshot_seeded_row(&roster, entry));
+      }
+      supervisor.push_seeded_rows(changed.clone());
+      changed.extend(retry);
+      Ok(changed)
+    })
+    .await
+    .unwrap_or_else(|error| Err(anyhow::anyhow!(error)));
+    match seeded {
+      Ok(seeded) => seeded,
+      Err(error) => {
+        self.log_line(&format!("Could not prepare roster seed rows: {error:#}"));
+        Vec::new()
       }
     }
-    self.push_seeded_rows(changed.clone());
-    // The returned hydration set: fresh rows first, then the
-    // unhydrated seeded rows found already rostered - the caller's
-    // bounded background hydration reads each once more.
-    changed.extend(retry);
-    changed
   }
 
   /// The bounded background hydration over rows the event path seeded
@@ -373,7 +301,7 @@ impl Supervisor {
   /// row's `seededCwd` marker for a later retry.
   pub(crate) fn spawn_seeded_hydration(
     self: &Arc<Self>,
-    seeded: Vec<AgentRosterEntry>,
+    seeded: Vec<RosterRow>,
   ) -> tokio::task::JoinHandle<()> {
     let supervisor = Arc::clone(self);
     tokio::spawn(async move {
@@ -386,24 +314,19 @@ impl Supervisor {
   /// `seededCwd` marker, only while still identical to the row the
   /// seed wrote), and the hydrated rows publish as one update.
   ///
-  /// The gate is whole-entry equality - the Rust port of TS's
-  /// `current !== entry` object-identity check (`hydrateSeededEntry`).
-  /// Rust stores entries as values, so identity is content: a newer
-  /// worker write always fails the comparison (its `workerId` gains a
-  /// value, its `seededCwd` marker clears, or its summary changes),
-  /// and a delete plus re-add of the byte-identical seeded row is the
-  /// same still-unhydrated row - hydrating it is this pass's own
-  /// intended follow-up, not a clobber.
-  async fn hydrate_seeded_rows(self: &Arc<Self>, seeded: Vec<AgentRosterEntry>) {
+  /// The revision names the stored row incarnation, not its contents. A
+  /// delete/re-add or even a byte-identical rewrite invalidates an old read.
+  async fn hydrate_seeded_rows(self: &Arc<Self>, seeded: Vec<RosterRow>) {
     let mut changed = Vec::new();
-    for entry in seeded {
+    for row in seeded {
+      let entry = &row.entry;
       let Some(file) = entry.summary.get("sessionFile").and_then(Value::as_str) else {
         continue;
       };
       // Still the same unhydrated row we wrote: a worker delta or
       // registration that replaced it already wins without the
       // read.
-      if !self.seeded_row_unchanged(&entry) {
+      if !self.roster.lock().unwrap().is_current_row(&row) {
         continue;
       }
       let mut summary = entry.summary.clone();
@@ -414,13 +337,11 @@ impl Supervisor {
       }
       {
         let mut roster = self.roster.lock().unwrap();
-        // The identity gate: the write-back lands only while the
-        // roster still holds the pre-read row (TS compares the
-        // entry object; Rust compares the snapshot).
-        if roster.get(&entry.agent_id) != Some(&entry) {
+        if !roster.is_current_row(&row) {
           continue;
         }
-        changed.push(roster.write_seeded(summary, false));
+        let entry = roster.write_seeded(summary, false);
+        changed.push(snapshot_seeded_row(&roster, entry));
       }
     }
     self.push_seeded_rows(changed);
@@ -432,25 +353,27 @@ impl Supervisor {
   /// newer worker write would regress a subscriber's view to the
   /// seeded row): a batch that accumulated across its hydration
   /// awaits publishes only the rows no live worker replaced.
-  fn push_seeded_rows(&self, mut changed: Vec<AgentRosterEntry>) {
-    {
-      let roster = self.roster.lock().unwrap();
-      changed.retain(|entry| roster.get(&entry.agent_id) == Some(entry));
-    }
+  fn push_seeded_rows(&self, mut changed: Vec<RosterRow>) {
+    let roster = self.roster.lock().unwrap();
+    changed.retain(|row| roster.is_current_row(row));
+    let changed: Vec<_> = changed.into_iter().map(|row| row.entry).collect();
     // The replay arm, not the guarded mutation push: re-shipping the
     // row the roster still holds is this path's contract, so the
     // content-diff guard (which would drop a byte-identical replay)
     // does not apply here — the identity gate above is this path's
     // own unchanged-row filter.
+    // Keep the identity check and send atomic against row replacement/deletion.
     self.push_roster_update_unguarded(&changed, Vec::new());
+    drop(roster);
   }
+}
 
-  /// Whether the roster still holds exactly the given seeded row (the
-  /// identity gate's pre-read half).
-  fn seeded_row_unchanged(&self, entry: &AgentRosterEntry) -> bool {
-    let roster = self.roster.lock().unwrap();
-    roster.get(&entry.agent_id) == Some(entry)
-  }
+/// Capture the incarnation under the same lock as its write/snapshot.
+fn snapshot_seeded_row(roster: &AgentRoster, entry: AgentRosterEntry) -> RosterRow {
+  let revision = roster
+    .row_revision(&entry.agent_id)
+    .expect("a seeded snapshot names a stored row");
+  RosterRow { revision, entry }
 }
 
 /// One seeded roster row candidate: the edge-built summary, the roster
@@ -516,7 +439,7 @@ impl SeededRosterEntry {
   fn already_rostered(
     &self,
     roster: &crate::agent_roster::AgentRoster,
-    retry: &mut Vec<AgentRosterEntry>,
+    retry: &mut Vec<RosterRow>,
   ) -> bool {
     let existing = roster
       .get(&self.agent_id)
@@ -525,7 +448,7 @@ impl SeededRosterEntry {
       return false;
     };
     if entry.seeded_cwd == Some(true) {
-      retry.push(entry.clone());
+      retry.push(snapshot_seeded_row(roster, entry.clone()));
     }
     true
   }
@@ -534,6 +457,7 @@ impl SeededRosterEntry {
   /// file's display fields only - topology stays the edge's. An
   /// unreadable file keeps the dirname fallback and the `seededCwd`
   /// marker until a live worker's row replaces it.
+  #[cfg(test)]
   async fn hydrate(mut self) -> Self {
     let file = self
       .summary
@@ -554,10 +478,14 @@ impl SeededRosterEntry {
 /// Returns whether the file read. The transcript parse runs on the
 /// blocking pool so a large child JSONL never parks a Tokio worker.
 async fn hydrate_summary_display(summary: &mut Value, file: PathBuf) -> bool {
-  let info = tokio::task::spawn_blocking(move || read_session_info(&file))
-    .await
-    .ok()
-    .flatten();
+  let info = tokio::task::spawn_blocking(move || {
+    #[cfg(test)]
+    tests::before_hydration_read(&file);
+    read_session_info(&file)
+  })
+  .await
+  .ok()
+  .flatten();
   let Some(info) = info else {
     return false;
   };
@@ -612,6 +540,62 @@ pub(crate) mod tests {
   use crate::supervisor::ClientRouting;
   use eukhe_types::daemon::agent_roster::AgentRosterStatus;
   use serde_json::Map;
+
+  struct HydrationReadGate {
+    entered: tokio::sync::oneshot::Sender<()>,
+    released: std::sync::mpsc::Receiver<()>,
+  }
+
+  static HYDRATION_GATES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<PathBuf, HydrationReadGate>>,
+  > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+  fn gate_hydration_read(
+    file: &Path,
+  ) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+  ) {
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    HYDRATION_GATES.lock().unwrap().insert(
+      file.canonicalize().unwrap(),
+      HydrationReadGate { entered, released },
+    );
+    (waiting, release)
+  }
+
+  pub(super) fn before_hydration_read(file: &Path) {
+    let gate = HYDRATION_GATES.lock().unwrap().remove(file);
+    if let Some(gate) = gate {
+      let _ = gate.entered.send(());
+      // Disconnection also releases the reader if an assertion fails.
+      assert!(
+        !matches!(
+          gate
+            .released
+            .recv_timeout(std::time::Duration::from_secs(1)),
+          Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ),
+        "the executor failed to release the hydration reader"
+      );
+    }
+  }
+
+  async fn next_roster_push(
+    events: &mut tokio::sync::broadcast::Receiver<(ClientRouting, Arc<Value>)>,
+  ) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+      loop {
+        let (routing, payload) = events.recv().await.expect("roster event");
+        if matches!(routing, ClientRouting::RosterSubscribers) {
+          return (*payload).clone();
+        }
+      }
+    })
+    .await
+    .expect("roster publication")
+  }
 
   fn edge(child_id: &str, parent: &str, child: &str, depth: u32, name: &str) -> RlmLedgerEdge {
     RlmLedgerEdge {
@@ -933,11 +917,9 @@ pub(crate) mod tests {
       .unwrap_or_else(|| panic!("no roster row for child {child_id}"))
   }
 
-  /// The boot seed hydrates every unseeded descendant exactly once and
-  /// publishes one `roster_update` for early subscribers; rows the
-  /// roster already holds are skipped before any read.
+  /// Boot publishes membership before any detached display read completes.
   #[tokio::test]
-  async fn boot_seed_hydrates_once_and_publishes_one_update() {
+  async fn boot_seed_publishes_membership_then_hydrates() {
     let (dir, supervisor, root_file, child_file) = roster_fixture().await;
     register_root_worker(&supervisor, "w-root", &root_file).await;
     let agent_dir = dir.join("agent");
@@ -952,8 +934,10 @@ pub(crate) mod tests {
 
     supervisor.spawn_roster_boot_seed();
     drain_pending_seeds_for_tests(&supervisor).await;
-    let pushes = drain_roster_pushes(&mut events);
-    assert_eq!(pushes.len(), 1, "one publish: {pushes:?}");
+    let membership = next_roster_push(&mut events).await;
+    let hydrated = next_roster_push(&mut events).await;
+    assert_eq!(membership["changed"][0]["seededCwd"], true);
+    assert_eq!(hydrated["changed"][0]["summary"]["cwd"], "/the/real/cwd");
     let row = roster_row_for_child(&supervisor, "sub-9");
     assert_eq!(row.seeded_cwd, None, "the readable file hydrated the cwd");
     assert_eq!(row.summary["cwd"], "/the/real/cwd");
@@ -1032,7 +1016,7 @@ pub(crate) mod tests {
 
     let seeded = supervisor.seed_roster_family_edges(&root_file).await;
     assert_eq!(seeded.len(), 1);
-    let immediate = &seeded[0];
+    let immediate = &seeded[0].entry;
     assert_eq!(
       immediate.seeded_cwd,
       Some(true),
@@ -1139,7 +1123,8 @@ pub(crate) mod tests {
           deleted_usage: None,
         },
       );
-      roster.write_seeded(candidate.summary, candidate.seeded_cwd)
+      let entry = roster.write_seeded(candidate.summary, candidate.seeded_cwd);
+      snapshot_seeded_row(&roster, entry)
     };
     // A newer worker write replaces it and publishes the live row.
     let mut events = supervisor.events.subscribe();
@@ -1155,6 +1140,7 @@ pub(crate) mod tests {
     );
     // A snapshot the roster still holds verbatim publishes.
     let current = roster_row_for_child(&supervisor, "sub-9");
+    let current = snapshot_seeded_row(&supervisor.roster.lock().unwrap(), current);
     supervisor.push_seeded_rows(vec![current]);
     assert_eq!(drain_roster_pushes(&mut events).len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1250,23 +1236,11 @@ pub(crate) mod tests {
     // like handle_roster_subscribe does, so the pushes have landed
     // before the assertions read them.
     drain_pending_seeds_for_tests(&supervisor).await;
-    // The subscribe drain lands the SEED publish; the hydration is
-    // detached inside the task, so its publish lands shortly after -
-    // a bounded retry-drain waits for it (the subscribe path itself
-    // never waits on hydration).
-    let mut pushes = drain_roster_pushes(&mut events);
-    for _ in 0..100 {
-      if pushes.len() >= 2 {
-        break;
-      }
-      tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-      pushes.extend(drain_roster_pushes(&mut events));
-    }
-    assert_eq!(
-      pushes.len(),
-      2,
-      "seed publish + hydration publish: {pushes:?}"
-    );
+    // Both publications remain ordered without polling or elapsed-time guesses.
+    let membership = next_roster_push(&mut events).await;
+    let hydrated = next_roster_push(&mut events).await;
+    assert_eq!(membership["changed"][0]["seededCwd"], true);
+    assert_eq!(hydrated["changed"][0]["summary"]["cwd"], "/the/real/cwd");
     let row = roster_row_for_child(&supervisor, "sub-9");
     assert_eq!(
       row.seeded_cwd, None,
@@ -1278,5 +1252,120 @@ pub(crate) mod tests {
       json!({ "provider": "p", "modelId": "m" })
     );
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn boot_subscription_is_ready_while_hydration_is_gated() {
+    let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+    register_root_worker(&supervisor, "w-root", &root_file).await;
+    append_family_edge(
+      &dir.join("agent"),
+      &dir.join("agent/sessions"),
+      "sub-9",
+      &root_file,
+      &child_file,
+    );
+    let (entered, release) = gate_hydration_read(&child_file);
+    let mut events = supervisor.events.subscribe();
+    supervisor.spawn_roster_boot_seed();
+    let response = tokio::time::timeout(
+      std::time::Duration::from_secs(1),
+      supervisor.handle_roster_subscribe("sub", "roster_subscribe"),
+    )
+    .await
+    .expect("subscription waits for membership only");
+    let snapshot = response.data.expect("snapshot");
+    assert_eq!(snapshot["roster"][0]["seededCwd"], true);
+    tokio::time::timeout(std::time::Duration::from_secs(1), entered)
+      .await
+      .expect("hydration starts")
+      .expect("hydration gate");
+    // The blocking reader is still held; a one-thread executor remains live.
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+      tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    })
+    .await
+    .expect("executor heartbeat");
+    assert_eq!(
+      roster_row_for_child(&supervisor, "sub-9").seeded_cwd,
+      Some(true)
+    );
+    release.send(()).expect("release hydration");
+    let membership = next_roster_push(&mut events).await;
+    let hydrated = next_roster_push(&mut events).await;
+    assert_eq!(membership["changed"][0]["seededCwd"], true);
+    assert_eq!(hydrated["changed"][0]["summary"]["cwd"], "/the/real/cwd");
+    std::fs::remove_dir_all(dir).expect("remove fixture");
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn gated_hydration_cannot_replace_a_newer_row_or_resurrect_a_deletion() {
+    #[derive(Clone, Copy)]
+    enum Replacement {
+      Worker,
+      Deleted,
+      Reseeded,
+    }
+    for replacement in [
+      Replacement::Worker,
+      Replacement::Deleted,
+      Replacement::Reseeded,
+    ] {
+      let (dir, supervisor, root_file, child_file) = roster_fixture().await;
+      register_root_worker(&supervisor, "w-root", &root_file).await;
+      append_family_edge(
+        &dir.join("agent"),
+        &dir.join("agent/sessions"),
+        "sub-9",
+        &root_file,
+        &child_file,
+      );
+      let seeded = supervisor.seed_roster_family_edges(&root_file).await;
+      let original = seeded[0].entry.clone();
+      let agent_id = original.agent_id.clone();
+      let (entered, release) = gate_hydration_read(&child_file);
+      let hydration = supervisor.spawn_seeded_hydration(seeded);
+      tokio::time::timeout(std::time::Duration::from_secs(1), entered)
+        .await
+        .expect("reader starts")
+        .expect("reader gate");
+      match replacement {
+        Replacement::Worker => {
+          supervisor
+            .write_roster_summary(&live_child_summary(&root_file, &child_file), Some("w-new"));
+        }
+        Replacement::Deleted => supervisor.roster.lock().unwrap().delete(&agent_id),
+        Replacement::Reseeded => {
+          let mut roster = supervisor.roster.lock().unwrap();
+          roster.delete(&agent_id);
+          let replacement = roster.write_seeded(original.summary.clone(), true);
+          assert_eq!(replacement, original, "the replacement is byte-identical");
+        }
+      }
+      let mut events = supervisor.events.subscribe();
+      release.send(()).expect("release hydration");
+      hydration.await.expect("hydration");
+      assert!(
+        drain_roster_pushes(&mut events).is_empty(),
+        "stale hydration never publishes"
+      );
+      match replacement {
+        Replacement::Worker => {
+          assert_eq!(
+            roster_row_for_child(&supervisor, "sub-9")
+              .worker_id
+              .as_deref(),
+            Some("w-new")
+          );
+        }
+        Replacement::Deleted => {
+          assert!(supervisor.roster.lock().unwrap().get(&agent_id).is_none());
+        }
+        Replacement::Reseeded => {
+          assert_eq!(roster_row_for_child(&supervisor, "sub-9"), original);
+        }
+      }
+      std::fs::remove_dir_all(dir).expect("remove fixture");
+    }
   }
 }

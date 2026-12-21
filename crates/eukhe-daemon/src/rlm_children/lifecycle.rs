@@ -64,7 +64,7 @@ impl SupervisorChildSessionsInner {
         "worker": request.worker,
     });
     // The child's place in the agent tree (`treeRole`, `treeScope`,
-    // `treePath`, `treeAllowance`, `treeDeadline`): the child session
+    // `treePath`, `treeDeadline`): the child session
     // reads it back, the roster shows it.
     if let (Some(place), Some(fields)) = (&request.tree, metadata.as_object_mut()) {
       if let Value::Object(keys) = serde_json::to_value(place)? {

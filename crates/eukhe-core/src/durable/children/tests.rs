@@ -674,6 +674,15 @@ fn default_settings() -> Arc<EukheSettings> {
 }
 
 async fn open(storage: Arc<dyn Storage>, setup: &Setup, host: Arc<FakeHost>) -> Opened {
+  open_at(storage, setup, host, super::tree::root_place()).await
+}
+
+async fn open_at(
+  storage: Arc<dyn Storage>,
+  setup: &Setup,
+  host: Arc<FakeHost>,
+  place: eukhe_types::daemon::agent_tree::TreePlace,
+) -> Opened {
   let cell = HarnessCell::default();
   let requests = HostRequestRegistry::default();
   let closing = SessionClosing::default();
@@ -692,8 +701,7 @@ async fn open(storage: Arc<dyn Storage>, setup: &Setup, host: Arc<FakeHost>) -> 
     pause: Arc::new(RunPause::new(cell.clone())),
     budget: Arc::clone(&setup.budget),
     checks: tokio::sync::broadcast::Sender::new(16),
-    // The fixture's session is the tree's root.
-    place: Some(super::tree::root_place()),
+    place: Some(place),
   });
   let staged = Arc::new(Mutex::new(Staged::default()));
   let held = Arc::new(HeldSpawn::default());
@@ -858,6 +866,7 @@ async fn handle(opened: &Opened, request_type: &str, data: Value) -> anyhow::Res
 async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   let setup = setup();
   let host = FakeHost::new();
+  let full_answer = format!("{}final result", "complete result line\n".repeat(2048));
   let storage = Arc::new(GatedStorage {
     inner: Arc::new(MemoryStorage::new()),
     refuse_terminal: AtomicBool::new(false),
@@ -887,6 +896,9 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   // which fails the Session (any storage failure is final).
   storage.refuse_terminal.store(true, Ordering::SeqCst);
   setup.faux.append_responses(vec![answer("noted")]);
+  lock(&host.state)
+    .answers
+    .insert(row.session_id.clone(), full_answer.clone());
   host.settle(
     &row.session_id,
     RlmChildRunState::Answered {
@@ -972,6 +984,15 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   let row = row_of(&second.harness, task_id).await.unwrap();
   assert!(row.settled);
   assert_eq!(row.status, ChildStatus::Done);
+  assert!(
+    row.answer.is_none(),
+    "full results stay outside roster rows"
+  );
+  let answer = handle(&second, "rlm.answer", json!({ "target": row.rlm_child_id }))
+    .await
+    .unwrap();
+  assert_eq!(answer["answer"], full_answer);
+  assert_eq!(user_texts(&second.root, "[child-exited").await.len(), 1);
   assert_eq!(host.spawn_keys().len(), 1);
   assert!(lock(&setup.reports).is_empty());
   second.harness.close(cx()).await.unwrap();

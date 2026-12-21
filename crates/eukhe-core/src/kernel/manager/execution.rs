@@ -9,6 +9,25 @@ use super::{
   MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS,
 };
 
+/// An absent pipe slot is an in-progress frame, never a reusable stream.
+/// Only a complete write returns the pipe to its slot.
+struct IncompleteFrame<'a, W> {
+  inner: &'a Inner,
+  slot: &'a mut Option<W>,
+  generation: u64,
+}
+
+impl<W> Drop for IncompleteFrame<'_, W> {
+  fn drop(&mut self) {
+    if self.slot.is_none() && lock(&self.inner.guarded).start_generation == self.generation {
+      self
+        .inner
+        .append_diagnostic("incomplete kernel request frame; terminating transport");
+      self.inner.kill();
+    }
+  }
+}
+
 impl ActiveExecution {
   fn send_result(&self, result: anyhow::Result<InternalExecuteResult>) {
     if let Some(tx) = lock(&self.result_tx).take() {
@@ -20,6 +39,16 @@ impl ActiveExecution {
 impl Inner {
   /// Write one JSON-lines request frame; completes when the OS accepted the bytes.
   pub(crate) async fn write_line(&self, frame: &Value) -> anyhow::Result<()> {
+    let mut line = frame.to_string();
+    line.push('\n');
+    self.write_line_with(|| Ok(line)).await
+  }
+
+  /// Prepare deadline-sensitive frames only after stdin admission.
+  pub(super) async fn write_line_with(
+    &self,
+    line: impl FnOnce() -> anyhow::Result<String>,
+  ) -> anyhow::Result<()> {
     let stdin = {
       let child = lock(&self.child);
       child
@@ -27,14 +56,31 @@ impl Inner {
         .map(|c| c.stdin.clone())
         .ok_or_else(|| anyhow!("Kernel stdin is not connected"))?
     };
+    self.write_frame(&stdin, line).await
+  }
+
+  /// Mutex admission is cancellation-safe. Once writing starts, cancellation
+  /// or an IO error closes the pipe and ends this kernel, never splicing a
+  /// later request into an incomplete JSON frame.
+  pub(super) async fn write_frame<W: tokio::io::AsyncWrite + Unpin, L: AsRef<[u8]>>(
+    &self,
+    stdin: &tokio::sync::Mutex<Option<W>>,
+    line: impl FnOnce() -> anyhow::Result<L>,
+  ) -> anyhow::Result<()> {
+    let generation = lock(&self.guarded).start_generation;
     let mut guard = stdin.lock().await;
-    let Some(stdin) = guard.as_mut() else {
+    let line = line()?;
+    let Some(mut writer) = guard.take() else {
       return Err(anyhow!("Kernel stdin is not connected"));
     };
-    let mut line = frame.to_string();
-    line.push('\n');
-    stdin.write_all(line.as_bytes()).await?;
-    stdin.flush().await?;
+    let pending = IncompleteFrame {
+      inner: self,
+      slot: &mut guard,
+      generation,
+    };
+    writer.write_all(line.as_ref()).await?;
+    writer.flush().await?;
+    *pending.slot = Some(writer);
     Ok(())
   }
 

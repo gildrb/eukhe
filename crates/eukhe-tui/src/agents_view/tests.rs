@@ -8,6 +8,7 @@
 
 use super::*;
 
+mod action_latency;
 mod ascii_frame;
 mod cost_aggregates;
 mod delete_stop;
@@ -16,8 +17,10 @@ mod edge_jumps;
 mod entry_anchor;
 mod heartbeat_badge;
 mod hints_render;
+mod incident_refresh;
 mod key_bindings;
 mod live_tree;
+mod navigation_latency;
 mod notices;
 mod render_pulse;
 mod reply;

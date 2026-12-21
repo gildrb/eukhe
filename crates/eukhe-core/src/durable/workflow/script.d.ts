@@ -5,11 +5,11 @@
 /** The run's `args` text (empty when the call gave none). */
 declare const args: string;
 
-/** The run's limits, from its record; `writers`: the most writing agents one batch holds (0: this session writes none). */
+/** The run's scheduling preset and effective concurrency. */
 declare const __wfLimits: Readonly<{
   size: "small" | "medium" | "large";
   concurrency: number;
-  maxAgents: number;
+  /** Writing concurrency in owned scope; zero for a read-only session. */
   writers: number;
 }>;
 
@@ -38,7 +38,7 @@ type AgentRequest = {
 };
 
 /** What the host answers for one agent. */
-type AgentAnswer = { result: unknown; cached: boolean };
+type AgentAnswer = { result: unknown; cached: boolean; ok: boolean };
 
 /** A writing agent waiting for its batch to start. */
 type AgentWriter = {
@@ -47,14 +47,18 @@ type AgentWriter = {
   reject: (error: unknown) => void;
 };
 
+type BatchWaiter =
+  | { kind: "slots"; group: AgentWriter[] }
+  | { kind: "budget"; group: AgentWriter[]; settled: number };
+
 declare const wf: Readonly<{
   /**
-   * Checks the writing agents called together as one group (files, scopes, `maxAgents`), all or none,
-   * then starts the longest first run of them one batch of the agent tree holds. `writing`: the run's
-   * writing agents still running (none: a tree without room refuses the group). `deferred`: the
-   * ordinals that wait for a later wave (empty: every agent started or has its answer).
+   * Checks the whole writing group's scopes before reserving its next
+   * budget-fitting wave. All agents share the run concurrency queue.
+   * Active readers and writers can release budget; their settlement wakes
+   * a deferred group. `slots` bounds the next wave by run concurrency.
    */
-  batch(request: { agents: AgentRequest[]; writing: number }): Promise<{ deferred: number[] }>;
+  batch(request: { agents: AgentRequest[]; active: number; slots: number }): Promise<{ running: number[]; deferred: number[] }>;
   /** Runs (or serves from an earlier run) the agent of the `ordinal`th call. */
   agent(request: AgentRequest): Promise<AgentAnswer>;
   phase(update: { title: string }): Promise<undefined>;

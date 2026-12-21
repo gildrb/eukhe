@@ -4,8 +4,8 @@
 //! log poll, the dismissal, and the panel render - moved with their
 //! concern).
 use super::{
-  ancestor_session_ids, has_session_children, scope_ancestors, AgentsViewMode, Line, OpenedRow,
-  PathBuf, RowKind, SessionSelection, Value, ANCHOR_LOADING_HINT,
+  ancestor_session_ids, scope_ancestors, AgentsViewMode, Line, OpenedRow, PathBuf, RowKind,
+  SessionSelection, Value, ANCHOR_LOADING_HINT,
 };
 use crate::agents_view_forest::{ancestor_rows, SessionTarget};
 use crate::agents_view_state::UnifiedRecord;
@@ -14,7 +14,7 @@ impl OpenedRow {
   /// Project the opened session's metadata before restoring any different
   /// return selection (a child fallback or an attach back to the chat).
   fn from_session(
-    records: &[UnifiedRecord],
+    actions: &super::action_targets::ActionTargets,
     summary: &Value,
     selection: SessionSelection,
     expanded_ancestors: Vec<String>,
@@ -25,7 +25,7 @@ impl OpenedRow {
       selection,
       expanded_ancestors,
       selected_row_identity,
-      has_children: has_session_children(records, &selected_key),
+      has_children: actions.has_children(&selected_key),
       selected_key,
       rlm_depth: summary
         .get("rlmDepth")
@@ -39,9 +39,58 @@ impl OpenedRow {
         .map(str::to_string),
     }
   }
+
+  fn attached(
+    records: &[UnifiedRecord],
+    actions: &super::action_targets::ActionTargets,
+    active: &str,
+    ancestors: Vec<String>,
+  ) -> Self {
+    let absent = Value::Null;
+    let summary = records
+      .iter()
+      .map(|record| &record.summary)
+      .find(|summary| summary.get("activeSessionId").and_then(Value::as_str) == Some(active))
+      .unwrap_or(&absent);
+    Self::from_session(
+      actions,
+      summary,
+      SessionSelection::Attach(active.to_string()),
+      ancestors,
+      String::new(),
+    )
+  }
 }
 
 impl AgentsViewMode {
+  /// Feed publication derives only the two return targets, not a second
+  /// copy of the roster/catalog. Selection state is applied at key time.
+  pub(super) fn rebuild_return_targets(&mut self, records: &[UnifiedRecord]) {
+    self.return_chat = self
+      .options
+      .return_active_session_id
+      .as_deref()
+      .filter(|active| !active.is_empty())
+      .map(|active| OpenedRow::attached(records, &self.action_targets, active, Vec::new()));
+    self.scope_return = self
+      .options
+      .scope
+      .as_ref()
+      .filter(|_| !self.scope_dropped)
+      .and_then(|scope| {
+        let active = scope
+          .active_session_id
+          .as_deref()
+          .filter(|active| !active.is_empty())?;
+        Some(OpenedRow::attached(
+          records,
+          &self.action_targets,
+          active,
+          scope_ancestors(records, scope),
+        ))
+      });
+  }
+
   pub(super) fn open_selected(&mut self) {
     const UNAVAILABLE: &str = "Cannot open agent without an active runtime or saved session file";
     if self.anchor_selection_pending && self.options.scope.is_none() {
@@ -89,7 +138,7 @@ impl AgentsViewMode {
       SessionTarget::Saved(file) => SessionSelection::Resume(PathBuf::from(file)),
     };
     let mut opened = OpenedRow::from_session(
-      &self.records(),
+      &self.action_targets,
       &target.summary,
       selection,
       ancestors,
@@ -174,25 +223,18 @@ impl AgentsViewMode {
   /// opened from reopens, and a later agents-back lands in the parent
   /// scope. Escape reopens the same session without popping the frame.
   pub(super) fn open_scope_root(&mut self, pop: bool) {
-    let Some(scope) = &self.options.scope else {
+    if self.options.scope.is_none() {
       return;
-    };
+    }
     self.scope_popped = pop;
-    let Some(active) = scope
-      .active_session_id
-      .as_deref()
-      .filter(|id| !id.is_empty())
-      .map(str::to_string)
-    else {
+    let Some(opened) = self.scope_return.clone() else {
       // No runtime to return to: the flow reopens the view (TS
       // scope_back without a return chat continues the loop).
       self.running = false;
       return;
     };
     self.scope_back = true;
-    let records = self.records();
-    let expanded_ancestors = scope_ancestors(&records, scope);
-    self.open_attached(&records, active, expanded_ancestors);
+    self.open_attached(opened);
   }
 
   /// The chat this view was entered from, when the session the view
@@ -216,89 +258,119 @@ impl AgentsViewMode {
   /// bare `/resume`): hand the terminal back to that chat instead of
   /// exiting the app. `false` when the view has no return chat.
   pub(super) fn open_return_chat(&mut self) -> bool {
-    let Some(active) = self
-      .options
-      .return_active_session_id
-      .clone()
-      .filter(|id| !id.is_empty())
-    else {
+    let Some(opened) = self.return_chat.clone() else {
       return false;
     };
-    self.open_attached(&self.records(), active, Vec::new());
+    self.open_attached(opened);
     true
   }
 
   /// Open an attach of a live session, carrying its roster depth,
   /// children, and cwd when the roster knows it.
-  fn open_attached(
-    &mut self,
-    records: &[UnifiedRecord],
-    active: String,
-    expanded_ancestors: Vec<String>,
-  ) {
-    let summary = records
-      .iter()
-      .map(crate::agents_view_state::summary_for_record)
-      .find(|summary| {
-        summary.get("activeSessionId").and_then(Value::as_str) == Some(active.as_str())
-      })
-      .unwrap_or_default();
-    let mut opened = OpenedRow::from_session(
-      records,
-      &summary,
-      SessionSelection::Attach(active),
-      expanded_ancestors,
-      self.selected_identity.clone().unwrap_or_default(),
-    );
+  fn open_attached(&mut self, mut opened: OpenedRow) {
+    opened.selected_row_identity = self.selected_identity.clone().unwrap_or_default();
     opened.selected_key = self.selected_key.clone().unwrap_or_default();
     self.opened = Some(opened);
     self.running = false;
   }
 
-  /// TS `refreshIncidentNotices`: one best-effort poll of the structured
-  /// agent log (a missing or unreadable log simply retries a bounded
-  /// tail on the next poll and never breaks the view). `true` when the
-  /// collapsed notice line changed, so the caller re-renders.
-  pub(super) fn refresh_incident_notices(&mut self) -> bool {
-    let Some(agent_dir) = eukhe_types::platform::agent_dir() else {
-      return false;
-    };
-    let log_path = agent_dir.join("logs").join("agent.jsonl");
-    let now_ms = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(0, |duration| duration.as_millis() as i64);
-    crate::incident_notices::refresh_incident_notice_state(
-      &mut self.incident_notice_state,
-      &log_path,
-      now_ms,
-    )
+  /// Apply a background poll without resurrecting a notice dismissed while
+  /// it ran. A changed dismissal horizon re-derives on the worker, using
+  /// the newly read window rather than rereading consumed bytes.
+  pub(super) fn apply_incident_refresh(
+    &mut self,
+    result: Result<Box<crate::incident_notices::IncidentNoticeState>, String>,
+  ) -> bool {
+    self.incident_refreshing = false;
+    match result {
+      Ok(mut state) => {
+        let dismissed = &self.incident_notice_state.dismissed_horizons;
+        let rederive = state.dismissed_horizons != *dismissed;
+        if rederive {
+          state.dismissed_horizons.clone_from(dismissed);
+          state.notice.clone_from(&self.incident_notice_state.notice);
+        }
+        let previous = std::mem::replace(&mut self.incident_notice_state, *state);
+        // The last owner of a retired log window may free thousands of
+        // parsed JSON records. Retire that allocation off the UI thread.
+        tokio::task::spawn_blocking(move || drop(previous));
+        rederive
+      }
+      Err(error) => {
+        self.incident_notice_state.read_error = Some(error);
+        false
+      }
+    }
   }
 
   /// The incident notice lines for the header (TS `renderIncidentNotice`):
   /// the styled warning line wrapped over the pane width, each wrapped row
   /// prefixed with the one-column gutter like the startup notices.
   pub(super) fn render_incident_notice(&self, width: usize) -> Vec<Line> {
-    let Some(notice) = self.incident_notice_state.notice.as_ref() else {
-      return Vec::new();
-    };
-    let styled = self.theme.fg(
-      crate::theme::ThemeColor::Warning,
-      format!(
-        "{} {} {}",
-        crate::glyphs::WARN,
-        notice.text,
-        crate::incident_notices::INCIDENT_NOTICE_POINTER
-      ),
-    );
+    let mut messages = Vec::new();
+    if self.incident_refreshing {
+      messages.push(self.theme.fg(
+        crate::theme::ThemeColor::Muted,
+        "Checking daemon incidents...",
+      ));
+    }
+    if let Some(error) = &self.incident_notice_state.read_error {
+      messages.push(self.theme.fg(
+        crate::theme::ThemeColor::Warning,
+        format!("Incident log unavailable: {error}"),
+      ));
+    }
+    if let Some(notice) = &self.incident_notice_state.notice {
+      messages.push(self.theme.fg(
+        crate::theme::ThemeColor::Warning,
+        format!(
+          "{} {} {}",
+          crate::glyphs::WARN,
+          notice.text,
+          crate::incident_notices::INCIDENT_NOTICE_POINTER
+        ),
+      ));
+    }
     // Wrap instead of truncating, so the pointer to the incident CLI
     // stays readable; `Math.max(1, width - 1)`.
     let wrap_width = width.saturating_sub(1).max(1);
-    crate::width::wrap_line(&vec![styled], wrap_width)
+    messages
       .into_iter()
+      .flat_map(|styled| crate::width::wrap_line(&vec![styled], wrap_width))
       .map(|mut line| {
         line.insert(0, crate::Span::raw(" "));
         line
       })
       .collect()
   }
+}
+
+/// The UI only snapshots shared entries and small display metadata. File
+/// reads, parsing, sorting and incident classification run on the blocking
+/// pool; this run's sender cannot publish into a later view.
+pub(super) fn spawn_incident_refresh(
+  mode: &mut AgentsViewMode,
+  tx: tokio::sync::mpsc::UnboundedSender<super::UiInput>,
+) {
+  mode.incident_refreshing = true;
+  let mut state = mode.incident_notice_state.clone();
+  tokio::spawn(async move {
+    let failed = tx.clone();
+    let result = tokio::task::spawn_blocking(move || {
+      if let Some(agent_dir) = eukhe_types::platform::agent_dir() {
+        let log_path = agent_dir.join("logs").join("agent.jsonl");
+        let now_ms = std::time::SystemTime::now()
+          .duration_since(std::time::UNIX_EPOCH)
+          .map_or(0, |duration| duration.as_millis() as i64);
+        crate::incident_notices::refresh_incident_notice_state(&mut state, &log_path, now_ms);
+      }
+      // If the view left, the failed send also frees this snapshot on
+      // the blocking pool rather than on a shared async worker.
+      let _ = tx.send(super::UiInput::IncidentsLoaded(Ok(Box::new(state))));
+    })
+    .await;
+    if let Err(error) = result {
+      let _ = failed.send(super::UiInput::IncidentsLoaded(Err(error.to_string())));
+    }
+  });
 }

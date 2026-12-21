@@ -317,7 +317,7 @@ fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent
 type Reply = oneshot::Receiver<Result<DaemonResponse>>;
 
 /// Connection state shared between the request side and the reader task.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Shared {
   /// Pending requests keyed by envelope id. `Ok` is a daemon answer
   /// (including a `success: false` refusal); `Err` is a transport
@@ -327,6 +327,94 @@ pub(crate) struct Shared {
   /// Direct links connected so far: link `n` owns the request-id
   /// namespace `direct_<n>_` in `pending`.
   pub(crate) next_direct_link: AtomicU64,
+}
+
+/// One socket's terminal signal and pending-request namespace, shared by
+/// both pumps and every client clone. Closing never depends on dropping
+/// the last request's writer sender.
+#[derive(Debug)]
+pub(crate) struct ConnectionLifetime {
+  closed_tx: tokio::sync::watch::Sender<bool>,
+  shared: Arc<Shared>,
+  pub(crate) request_prefix: String,
+  error: &'static str,
+}
+
+impl ConnectionLifetime {
+  pub(crate) fn new(shared: Arc<Shared>, request_prefix: String, error: &'static str) -> Self {
+    let (closed_tx, _) = tokio::sync::watch::channel(false);
+    Self {
+      closed_tx,
+      shared,
+      request_prefix,
+      error,
+    }
+  }
+
+  pub(crate) fn is_closed(&self) -> bool {
+    *self.closed_tx.borrow()
+  }
+
+  pub(crate) fn close(&self) {
+    // Publish the signal only after the namespace sweep. Both pumps
+    // observe a completed close, including when they finish concurrently.
+    self.closed_tx.send_if_modified(|closed| {
+      if *closed {
+        return false;
+      }
+      *closed = true;
+      self.shared.fail_pending(&self.request_prefix, self.error);
+      true
+    });
+  }
+
+  pub(crate) async fn closed(&self) {
+    let mut closed_rx = self.closed_tx.subscribe();
+    while !*closed_rx.borrow_and_update() {
+      if closed_rx.changed().await.is_err() {
+        break;
+      }
+    }
+  }
+}
+
+/// Registration belongs to the request future, not the socket pumps:
+/// cancellation and every early return must release its pending slot.
+struct PendingRequest<'a> {
+  shared: &'a Shared,
+  id: &'a str,
+  reply: Reply,
+}
+
+impl Drop for PendingRequest<'_> {
+  fn drop(&mut self) {
+    self.reply.close();
+    let mut pending = self.shared.pending.lock().unwrap();
+    // A caller-supplied id may already belong to a newer request.
+    // Only the registration whose receiver closed can be removed.
+    if pending.get(self.id).is_some_and(oneshot::Sender::is_closed) {
+      pending.remove(self.id);
+    }
+  }
+}
+
+impl PendingRequest<'_> {
+  /// A timeout is not proof of non-delivery; never replay a queued command.
+  async fn wait(
+    mut self,
+    timeout_ms: u64,
+    socket: impl std::fmt::Display,
+    peer: &str,
+    closed: &str,
+  ) -> Result<DaemonResponse> {
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), &mut self.reply).await {
+      Ok(Ok(result)) => result,
+      Ok(Err(_)) => Err(anyhow!("{closed}. Socket: {socket}.")),
+      Err(_) => Err(anyhow!(
+        "Timed out after {timeout_ms}ms waiting for the {peer} response. Socket: {socket}."
+      )),
+    }
+  }
 }
 
 impl Shared {
@@ -342,31 +430,6 @@ impl Shared {
     };
     if let Some(tx) = self.pending.lock().unwrap().remove(id) {
       let _ = tx.send(Ok(response));
-    }
-  }
-
-  /// Once queued, a request can only finish here. A timeout is not
-  /// proof of non-delivery, so neither connection retries it.
-  async fn wait(
-    &self,
-    id: &str,
-    reply: Reply,
-    timeout_ms: u64,
-    socket: impl std::fmt::Display,
-    peer: &str,
-    closed: &str,
-  ) -> Result<DaemonResponse> {
-    match tokio::time::timeout(Duration::from_millis(timeout_ms), reply).await {
-      // Both a daemon answer (including refusal) and the close
-      // sweep's transport error reach us on this channel.
-      Ok(Ok(result)) => result,
-      Ok(Err(_)) => Err(anyhow!("{closed}. Socket: {socket}.")),
-      Err(_) => {
-        self.pending.lock().unwrap().remove(id);
-        Err(anyhow!(
-          "Timed out after {timeout_ms}ms waiting for the {peer} response. Socket: {socket}."
-        ))
-      }
     }
   }
 
@@ -409,6 +472,7 @@ pub struct DaemonClient {
   next_request_id: Arc<AtomicU64>,
   shared: Arc<Shared>,
   writer: mpsc::UnboundedSender<String>,
+  connection: Arc<ConnectionLifetime>,
   /// Direct-transport state (retained event sender + live worker link),
   /// one pointer so this struct stays small.
   direct: std::sync::Arc<crate::direct_transport::DirectState>,
@@ -560,17 +624,31 @@ impl DaemonClient {
     let (hello_tx, hello_rx) = oneshot::channel::<std::result::Result<Value, ForeignGreeting>>();
     let shared = Arc::new(Shared::default());
     let reader_shared = Arc::clone(&shared);
+    let connection = Arc::new(ConnectionLifetime::new(
+      Arc::clone(&shared),
+      SUPERVISOR_REQUEST_PREFIX.to_string(),
+      "the daemon connection closed",
+    ));
+    let writer_connection = Arc::clone(&connection);
+    let reader_connection = Arc::clone(&connection);
 
     // Writer task: serializes one line per write.
     tokio::spawn(async move {
       let mut writer = writer_half;
-      while let Some(line) = line_rx.recv().await {
-        let mut payload = line.into_bytes();
-        payload.push(b'\n');
-        if writer.write_all(&payload).await.is_err() {
-          break;
-        }
+      tokio::select! {
+        biased;
+        () = writer_connection.closed() => {}
+        () = async {
+          while let Some(line) = line_rx.recv().await {
+            let mut payload = line.into_bytes();
+            payload.push(b'\n');
+            if writer.write_all(&payload).await.is_err() {
+              break;
+            }
+          }
+        } => {}
       }
+      writer_connection.close();
       let _ = writer.shutdown().await;
     });
 
@@ -582,6 +660,10 @@ impl DaemonClient {
       let mut reader = BufReader::new(reader_half);
       let mut line = String::new();
       let mut hello_tx = Some(hello_tx);
+      tokio::select! {
+        biased;
+        () = reader_connection.closed() => {}
+        () = async {
       loop {
         // A large line (an attach transcript) leaves no resident
         // copy of itself in the buffer once dispatched.
@@ -617,11 +699,13 @@ impl DaemonClient {
           let _ = event_tx.send(event);
         }
       }
+        } => {}
+      }
+      reader_connection.close();
       // The supervisor socket closed: every supervisor-routed request
       // in flight fails now instead of riding out its timeout, and
       // the death watch wakes the UI loop's reconnect driver.
       let _ = reader_dead_tx.send(true);
-      reader_shared.fail_pending(SUPERVISOR_REQUEST_PREFIX, "the daemon connection closed");
     });
 
     // Hello handshake: the supervisor sends daemon_hello immediately on
@@ -631,6 +715,7 @@ impl DaemonClient {
     {
       Ok(greeting) => greeting,
       Err(error) => {
+        connection.close();
         reader_task.abort();
         return Err(error);
       }
@@ -645,6 +730,7 @@ impl DaemonClient {
         next_request_id: Arc::new(AtomicU64::new(0)),
         shared,
         writer: line_tx,
+        connection,
         direct: std::sync::Arc::new(crate::direct_transport::DirectState::new(retained_event_tx)),
         reader_dead_rx,
       },
@@ -778,17 +864,14 @@ impl DaemonClient {
     let Some((link, payload, kind)) = self.direct_route(&command) else {
       return self.request_supervisor(command, timeout_ms).await;
     };
-    let id = self.request_id(&link.request_prefix);
+    let id = self.request_id(&link.connection.request_prefix);
     let Some(reply) = self.queue_direct(&link, &id, kind, &payload) else {
       // The frame was never queued; only then is fallback safe.
-      self.drop_direct();
+      self.direct.drop_link(&link);
       return self.request_supervisor(command, timeout_ms).await;
     };
-    self
-      .shared
+    reply
       .wait(
-        &id,
-        reply,
         timeout_ms,
         &link.socket_path,
         "session",
@@ -870,7 +953,7 @@ impl DaemonClient {
     id: &str,
     timeout_ms: u64,
   ) -> Result<DaemonResponse> {
-    if *self.reader_dead_rx.borrow() {
+    if self.connection.is_closed() {
       return Err(self.dead_reader_error());
     }
     let envelope = DaemonCommandEnvelope {
@@ -881,7 +964,11 @@ impl DaemonClient {
       command,
     };
     let line = serde_json::to_string(&envelope)?;
-    let reply = self.shared.register(envelope.id);
+    let reply = PendingRequest {
+      shared: &self.shared,
+      id,
+      reply: self.shared.register(envelope.id),
+    };
     // The reader runs on another worker: it can die (and run its
     // failure sweep) between the entry check and this registration,
     // and the writer channel outlives the reader's EOF -- an entry
@@ -889,19 +976,15 @@ impl DaemonClient {
     // Re-check after inserting: a death the sweep already served
     // resolves the oneshot on the Err half, a death it missed is
     // caught here.
-    if *self.reader_dead_rx.borrow() {
-      self.shared.pending.lock().unwrap().remove(id);
+    if self.connection.is_closed() {
       return Err(self.dead_reader_error());
     }
     self
       .writer
       .send(line)
       .map_err(|_| anyhow!("the daemon connection is closed"))?;
-    self
-      .shared
+    reply
       .wait(
-        id,
-        reply,
         timeout_ms,
         self.socket_path.display(),
         "Eukhe daemon",
@@ -974,23 +1057,26 @@ impl DaemonClient {
     Some((link, payload, kind))
   }
 
-  /// `None` means the frame never reached the worker.
-  fn queue_direct(
-    &self,
+  /// `None` means the frame was never queued; only then is fallback safe.
+  fn queue_direct<'a>(
+    &'a self,
     link: &DirectLink,
-    id: &str,
+    id: &'a str,
     kind: &str,
     payload: &Value,
-  ) -> Option<Reply> {
+  ) -> Option<PendingRequest<'a>> {
     let frame = crate::direct_transport::command_frame(
       id,
       kind,
       &serde_json::to_vec(payload).unwrap_or_default(),
     )
     .ok()?;
-    let reply = self.shared.register(id.to_owned());
+    let reply = PendingRequest {
+      shared: &self.shared,
+      id,
+      reply: self.shared.register(id.to_owned()),
+    };
     if !link.send(frame) {
-      self.shared.pending.lock().unwrap().remove(id);
       return None;
     }
     Some(reply)
@@ -1058,26 +1144,14 @@ impl DaemonClient {
     let Ok(link) = connect_direct(ticket, Arc::clone(&self.shared), event_tx).await else {
       return Ok(false);
     };
-    self.direct.set_link(Some(link));
-    Ok(true)
+    Ok(self.direct.set_link(Some(link)))
   }
 
-  /// Close the connection; pending requests fail with the closed error.
+  /// Cancel both transports and fail their pending requests, including
+  /// requests held by clones. Await graceful teardown commands first.
   pub fn close(&self) {
     self.direct.take_event_sender();
     self.drop_direct();
-    let _ = self.writer.send(String::new());
-  }
-
-  /// Dispose the connection outright: like [`Self::close`], but the
-  /// writer sender is DROPPED too (a replacement dummy takes its
-  /// place), so the writer task finishes its queue, shuts the socket's
-  /// write half down, and the reader EOFs -- a half-attached client is
-  /// never left running through the reconnect window. The failure
-  /// paths that replace an installed client use this (the plain
-  /// `close` keeps the writer alive for teardown-order cases).
-  pub fn hard_close(&mut self) {
-    self.close();
-    (self.writer, _) = mpsc::unbounded_channel();
+    self.connection.close();
   }
 }

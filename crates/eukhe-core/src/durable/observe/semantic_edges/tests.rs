@@ -373,3 +373,47 @@ async fn a_keyed_call_keeps_its_idempotency_key() {
     recorder.last_turn_request_id().as_deref()
   );
 }
+
+#[tokio::test]
+async fn dropping_the_last_consumer_fails_a_parked_semantic_request_once() {
+  tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    let (identity, _dir) = identity("session-lifetime");
+    let recorder = Arc::new(SemanticEdgeRecorder::open(identity.clone()));
+    let (started, mut requests) = tokio::sync::mpsc::channel(1);
+    let inner: StreamFn = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      started.try_send((options, stream.downgrade())).unwrap();
+      stream
+    });
+    let stream = wrapped_call(&recorder, inner);
+    let handle = stream.clone();
+    let (options, inner_lifetime) = requests.recv().await.unwrap();
+    let request_id = options
+      .stream
+      .request
+      .headers
+      .unwrap()
+      .get(MODEL_REQUEST_ID_HEADER)
+      .unwrap()
+      .as_ref()
+      .unwrap()
+      .clone();
+    drop(stream);
+    assert!(
+      !inner_lifetime.is_closed(),
+      "the independent handle still owns the request"
+    );
+    drop(handle);
+    inner_lifetime.closed().await;
+    assert_eq!(
+      read_ledger(&identity),
+      vec![
+        session_registered("session-lifetime"),
+        request_started("session-lifetime", &request_id),
+        SemanticEdgeLedgerEvent::RequestFailed { request_id },
+      ]
+    );
+  })
+  .await
+  .expect("consumer loss settles the semantic failure before releasing its source");
+}

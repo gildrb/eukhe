@@ -1,6 +1,9 @@
 //! `eukhe.optchat` over a real Harness, a faux model, and a real chat
 //! memory in a temp dir.
 
+mod memory_peer;
+mod storage;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -9,12 +12,13 @@ use eukhe_ai::providers::faux::{
   faux_assistant_message, faux_provider, faux_tool_call, FauxAssistantMessageOptions,
   FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
 };
-use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
-use eukhe_durable::harness::define::{define_extension, define_tool};
+use eukhe_chord::context::{await_with_context, Context, BACKGROUND_CONTEXT};
+use eukhe_durable::harness::define::{define_extension, define_tool, hook};
 use eukhe_durable::harness::registry::{create_registry, Registry};
 use eukhe_durable::harness::types::{
-  AgentChange, Extension, FieldChange, HarnessOptions, HarnessSettingsSource, InputSubmissionDraft,
-  LiveSettings, ModelRef, PartialCompactionPolicy, ToolExecutionResult, ToolRegistration,
+  AgentChange, ContextOptions, Extension, FieldChange, GenerationHooks, HarnessOptions,
+  HarnessSettingsSource, InputSubmissionDraft, LiveSettings, ModelRef, PartialCompactionPolicy,
+  ToolExecutionResult, ToolRegistration,
 };
 use eukhe_durable::harness::{Conversation, Harness, RootOptions};
 use eukhe_durable::session::SessionError;
@@ -26,6 +30,7 @@ use eukhe_types::pi_ai::{
   AssistantContentBlock, CacheBreakpoint, ImageContent, Message, StopReason, SystemContent,
   SystemMessage, TextContent, UserContent, UserContentBlock, UserMessage,
 };
+use futures::FutureExt;
 use tokio::sync::Notify;
 
 use super::docs::{write, CallState, LoggedState, LOGGED_DOC};
@@ -39,6 +44,7 @@ use crate::memory::{
   AppendKey, Kind, Memory, MemoryRole, Summarizer, SummarizerFuture, CAP, DATE_TOOL_DESCRIPTION,
   ZOOM_TOOL_DESCRIPTION,
 };
+use storage::CountingStorage;
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
@@ -210,6 +216,10 @@ impl Setup {
     let memory = Memory::open(dir.path().join("chat"), Arc::new(NoModel))
       .await
       .unwrap();
+    Self::with_memory(role, dir, memory)
+  }
+
+  fn with_memory(role: MemoryRole, dir: tempfile::TempDir, memory: Memory) -> Setup {
     let faux = faux_provider(RegisterFauxProviderOptions::default());
     let models = create_models(CreateModelsOptions::default());
     models.set_provider(faux.provider.clone());
@@ -313,6 +323,36 @@ impl Setup {
       logger,
     }
   }
+
+  fn hold_before_prepare(&self) -> (Arc<Notify>, Arc<Notify>) {
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (started, held) = (Arc::clone(&entered), Arc::clone(&release));
+    self
+      .registry
+      .install(define_extension(Extension {
+        hooks: vec![hook(
+          &*eukhe_durable::harness::GENERATION_TASK,
+          GenerationHooks {
+            before_prepare: Some(Arc::new(move |_, cx| {
+              let (started, held, cx) = (Arc::clone(&started), Arc::clone(&held), cx.clone());
+              async move {
+                started.notify_one();
+                await_with_context(held.notified(), &cx)
+                  .await
+                  .map_err(SessionError::Aborted)?;
+                Ok(None)
+              }
+              .boxed()
+            })),
+            ..GenerationHooks::default()
+          },
+        )],
+        ..Extension::named("test.pause")
+      }))
+      .unwrap();
+    (entered, release)
+  }
 }
 
 /// Whether a session runs the chat logger.
@@ -335,7 +375,7 @@ impl Session {
     self.submit(text).await;
     self.root.wait_for_idle(cx()).await.unwrap();
     if self.logger.is_some() {
-      chat.flush().await.unwrap();
+      chat.flush(cx()).await.unwrap();
     }
   }
 
@@ -647,7 +687,7 @@ async fn the_pinned_view_survives_a_reopen_mid_run() {
     .set_responses(vec![requests.step(answer("done"))]);
   let session = setup.open(setup.jsonl().await, Logging::On).await;
   session.root.wait_for_idle(cx()).await.unwrap();
-  setup.chat.flush().await.unwrap();
+  setup.chat.flush(cx()).await.unwrap();
   let all = requests.all();
   let fresh = view_text(&setup.memory).await;
   assert_eq!(
@@ -741,7 +781,7 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
     .unwrap();
   setup.release.notify_one();
   session.root.wait_for_idle(cx()).await.unwrap();
-  setup.chat.flush().await.unwrap();
+  setup.chat.flush(cx()).await.unwrap();
   session.run(&setup.chat, "more").await;
   let all = requests.all();
   let grows = |at: usize| all[at + 1].starts_with(&all[at]);
@@ -798,7 +838,7 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
     .await
     .unwrap();
   session.root.wait_for_idle(cx()).await.unwrap();
-  setup.chat.flush().await.unwrap();
+  setup.chat.flush(cx()).await.unwrap();
 
   let continuation = session
     .root
@@ -920,7 +960,7 @@ async fn a_crash_between_append_and_cursor_logs_no_line_twice() {
     .unwrap();
   session.close(&setup).await;
   let session = setup.open(setup.jsonl().await, Logging::On).await;
-  setup.chat.flush().await.unwrap();
+  setup.chat.flush(cx()).await.unwrap();
   assert_eq!(
     (
       chat_lines(&setup.chat_dir()),
@@ -1606,7 +1646,7 @@ async fn a_message_sent_during_a_call_joins_it_between_tool_calls() {
   session.steer("also this").await;
   setup.release.notify_one();
   session.root.wait_for_idle(cx()).await.unwrap();
-  setup.chat.flush().await.unwrap();
+  setup.chat.flush(cx()).await.unwrap();
   let all = requests.described();
   assert_eq!(
     (
@@ -1687,4 +1727,73 @@ async fn a_failed_transform_fails_the_turn_and_sends_nothing() {
     )
   );
   session.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn unchanged_pinned_roots_probe_only_the_head_and_keep_exact_request_bytes() {
+  let setup = Setup::new(MemoryRole::Root).await;
+  let storage = Arc::new(CountingStorage::default());
+  let session = setup.open(storage.clone(), Logging::Off).await;
+  let root = session.root.id();
+  session
+    .root
+    .commit(
+      move |tx| async move {
+        for index in 0..256 {
+          tx.append_entry(
+            root,
+            EntryDraft {
+              model: Some(vec![user(&format!("row {index}"), index)]),
+              ..EntryDraft::new("pi.user")
+            },
+          )
+          .await?;
+        }
+        let draft = tx.doc(&super::docs::CALL_DOC, root).await?;
+        write(
+          &draft,
+          &CallState {
+            run_key: Some("idle".to_string()),
+            head: None,
+            pieces: vec!["<chat>\n0+1|user: history\n</chat>".to_string()],
+            through: 1,
+            timestamp: 7,
+          },
+          &["runKey", "head"],
+        )
+      },
+      cx(),
+    )
+    .await
+    .unwrap();
+  let messages: Vec<Message> = session
+    .root
+    .context(cx(), ContextOptions::default())
+    .await
+    .unwrap()
+    .messages
+    .into_iter()
+    .map(Arc::unwrap_or_clone)
+    .collect();
+  let call = pinned_call(&session.harness, root, cx())
+    .await
+    .unwrap()
+    .unwrap();
+  let expected = root_request(&call, messages.iter().cloned().map(Arc::new).collect());
+  let expected = serde_json::to_vec(&expected).unwrap();
+  storage.take_counts();
+  for _ in 0..8 {
+    let shaped = setup
+      .chat
+      .side_request(root, messages.clone(), cx())
+      .await
+      .unwrap();
+    assert_eq!(serde_json::to_vec(&shaped).unwrap(), expected);
+  }
+  assert_eq!(
+    storage.take_counts(),
+    (8, 0, 0),
+    "unchanged pins must not scan active history"
+  );
+  session.close(&setup).await;
 }

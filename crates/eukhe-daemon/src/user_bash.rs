@@ -386,10 +386,6 @@ impl Worker {
         settle_awaited_run(&hosted, &self.roster_pushes, command, request_id, joined).await?
       }
       Wait::Detached => {
-        let (output, bounded) = lock(&stream).output.projection();
-        let (omitted, artifact) = bounded.map_or((None, None), |diagnostic| {
-          (diagnostic.omitted, diagnostic.artifact)
-        });
         let roster_pushes = self.roster_pushes.clone();
         let command = command.to_owned();
         tokio::spawn(async move {
@@ -398,6 +394,10 @@ impl Worker {
           {
             eprintln!("eukhe-daemon worker: a detached bash run: {error}");
           }
+        });
+        let (output, bounded) = stream.output.projection().await;
+        let (omitted, artifact) = bounded.map_or((None, None), |diagnostic| {
+          (diagnostic.omitted, diagnostic.artifact)
         });
         BashResult {
           output,
@@ -526,7 +526,7 @@ struct RunBash<'a> {
   job: Job,
   /// Cancelled by the job's kill.
   cancel: CancellationToken,
-  stream: Arc<std::sync::Mutex<OutputStream>>,
+  stream: Arc<OutputStream>,
 }
 
 /// The streaming emit target of a run's chunks (the executor's `onChunk`).
@@ -547,24 +547,20 @@ struct OutputStream {
 impl OutputStream {
   /// The accumulator of `job`'s run; an output past the bound keeps its
   /// artifact in `storage_dir` (the session's storage).
-  fn shared(
-    storage_dir: Option<&Path>,
-    on_chunk: Option<ChunkTarget>,
-    job: Job,
-  ) -> Arc<std::sync::Mutex<Self>> {
-    Arc::new(std::sync::Mutex::new(Self {
+  fn shared(storage_dir: Option<&Path>, on_chunk: Option<ChunkTarget>, job: Job) -> Arc<Self> {
+    Arc::new(Self {
       output: BoundedOutput::in_session(storage_dir, job.id().as_str(), Truncation::default()),
       on_chunk,
       job,
-    }))
+    })
   }
 
-  fn push(&mut self, data: &[u8]) {
+  async fn push(&self, data: &[u8]) {
     let text = sanitize_output(&String::from_utf8_lossy(data));
     if text.is_empty() {
       return;
     }
-    self.output.push(&text);
+    self.output.push(&text).await;
     self.job.record(JobEvent::Output(text.len() as u64));
     if let Some((core, events)) = &self.on_chunk {
       emit_worker_event_with(core, events, SessionEvent::BashOutput { chunk: text });
@@ -581,7 +577,7 @@ fn kill_process_group(group: Option<i32>) {
 }
 
 /// Each piped stream contributes chunks in read order to the same accumulator.
-async fn pump(reader: Option<impl AsyncRead + Unpin>, stream: &std::sync::Mutex<OutputStream>) {
+async fn pump(reader: Option<impl AsyncRead + Unpin>, stream: &OutputStream) {
   let Some(mut reader) = reader else {
     return;
   };
@@ -589,7 +585,7 @@ async fn pump(reader: Option<impl AsyncRead + Unpin>, stream: &std::sync::Mutex<
   loop {
     match reader.read(&mut buffer).await {
       Ok(0) | Err(_) => break,
-      Ok(read) => lock(stream).push(&buffer[..read]),
+      Ok(read) => stream.push(&buffer[..read]).await,
     }
   }
 }
@@ -677,7 +673,7 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
     };
     let exit_code = waited.ok().and_then(|status| status.code()).map(i64::from);
     let cancelled = user_bash.abort_requested.load(Ordering::SeqCst) || cancel.is_cancelled();
-    let (output, bounded) = lock(&stream).output.projection();
+    let (output, bounded) = stream.output.projection().await;
     let (omitted, artifact) = match bounded {
       Some(diagnostic) => {
         if diagnostic.artifact.is_none() {

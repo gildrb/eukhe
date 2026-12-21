@@ -427,10 +427,10 @@ impl SessionUi {
         } else {
           crate::chrome::ActivityDirection::Next
         };
-        self.activity_group = self
-          .activity_dock_state()
-          .step(self.activity_group, direction);
-        self.update_subagent_summary(view);
+        if let Some(dock) = &view.chrome.activity {
+          self.activity_group = dock.step(self.activity_group, direction);
+        }
+        self.sync_activity_dock_focus(view);
         self.dirty = true;
         return Ok(());
       }
@@ -439,7 +439,7 @@ impl SessionUi {
         .any(&bound)
       {
         self.subagents_focused = false;
-        self.update_subagent_summary(view);
+        self.sync_activity_dock_focus(view);
         self.dirty = true;
         return Ok(());
       }
@@ -453,7 +453,7 @@ impl SessionUi {
         return Ok(());
       }
       self.subagents_focused = false;
-      self.update_subagent_summary(view);
+      self.sync_activity_dock_focus(view);
     }
     // Dictation (S9): its two keys, and Esc while a take runs (the
     // take's cancel comes before every other Esc meaning).

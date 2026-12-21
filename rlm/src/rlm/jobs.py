@@ -271,11 +271,13 @@ async def _wait(
     "timeout_s": seconds,
     "wait_id": wait_id,
   }
+  # The host task writes its frame before these FIFO-scheduled watchers run.
+  # The host owns the registration at ordered ingress, before spawning handlers.
   host = asyncio.ensure_future(host_request("jobs.wait", payload))
   watchers = {
     asyncio.ensure_future(handle._wait()): index
     for index, handle in enumerate(local)
-    if not handle._done.is_set()
+    if payload["local"][index] == "running"
   }
   loop = asyncio.get_running_loop()
   deadline = loop.time() + _local_timeout_s(seconds)

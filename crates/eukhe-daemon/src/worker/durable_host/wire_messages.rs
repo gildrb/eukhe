@@ -24,6 +24,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+mod presence;
+pub(crate) use presence::{entry_has_wire_message, wire_message_counts};
+
 /// The entry's model message the wire shows (its first), when it has one.
 #[must_use]
 pub(crate) fn entry_model_message(entry: &EntryRecord) -> Option<&Message> {
@@ -39,6 +42,17 @@ pub(crate) fn entry_model_message(entry: &EntryRecord) -> Option<&Message> {
 #[must_use]
 pub fn entry_wire_message(entry: &EntryRecord) -> Option<Value> {
   entry_wire_message_with(entry, 0)
+}
+
+/// The timestamp of a row that `entry_wire_message` emits, without its payload.
+pub(crate) fn entry_wire_timestamp(entry: &EntryRecord) -> Option<u64> {
+  if !entry_has_wire_message(entry) {
+    return None;
+  }
+  if entry.kind == COMPACTION_SUMMARY_ENTRY.kind() {
+    return Value::from(entry.data.as_ref()?.get("timestamp")?).as_u64();
+  }
+  Some(entry_timestamp(entry))
 }
 
 /// The wire form of one assistant message: the pi-ai message, with the stop

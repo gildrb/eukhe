@@ -222,11 +222,14 @@ async fn execute(
   // The cell's own stop: the call's abort while it blocks the turn, a
   // `jobs.cancel` once it detached.
   let job_signal = KernelAbortSignal::new();
-  let cell_output = Arc::new(Mutex::new(BoundedOutput::in_session(
+  let cell_output = Arc::new(BoundedOutput::in_session(
     runtime.deps.storage_dir.as_deref(),
     &api.task_id().to_string(),
     api.truncation(),
-  )));
+  ));
+  // Job accounting is independent of artifact admission. Detach never has
+  // to acquire the IO-order gate while a producer awaits storage capacity.
+  let accounted_output = Arc::new(Mutex::new(0u64));
   let output_failure: Arc<Mutex<Option<SessionError>>> = Arc::default();
   // The session job of this cell, once its call detached.
   let detached_job: Arc<OnceLock<Job>> = Arc::default();
@@ -234,26 +237,34 @@ async fn execute(
     let api = Arc::clone(&api);
     let cell_output = Arc::clone(&cell_output);
     let failure = Arc::clone(&output_failure);
+    let accounted_output = Arc::clone(&accounted_output);
     let detached_job = Arc::clone(&detached_job);
-    Arc::new(move |chunk: &str, _stream: StreamName| {
-      // Read under the lock the cell detaches under: every byte
-      // counts once, in the job's start or here.
-      let detached = {
-        let mut output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
-        output.push(chunk);
-        detached_job.get()
-      };
-      // A detached cell's call has settled; its output goes to the job.
-      if let Some(detached) = detached {
-        detached.record(JobEvent::Output(chunk.len() as u64));
-        return;
-      }
-      if let Err(error) = api.output(ToolOutputChunk::Text(chunk), None) {
-        failure
-          .lock()
-          .unwrap_or_else(PoisonError::into_inner)
-          .get_or_insert(error);
-      }
+    Arc::new(move |chunk: String, _stream: StreamName| {
+      let api = Arc::clone(&api);
+      let cell_output = Arc::clone(&cell_output);
+      let failure = Arc::clone(&failure);
+      let detached_job = Arc::clone(&detached_job);
+      let accounted_output = Arc::clone(&accounted_output);
+      Box::pin(async move {
+        cell_output.push(&chunk).await;
+        let detached = {
+          let mut written = accounted_output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+          *written += chunk.len() as u64;
+          detached_job.get().cloned()
+        };
+        if let Some(detached) = detached {
+          detached.record(JobEvent::Output(chunk.len() as u64));
+          return;
+        }
+        if let Err(error) = api.output(ToolOutputChunk::Text(&chunk), None) {
+          failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(error);
+        }
+      })
     })
   };
   // An agent message the kernel reports after this cell settled reaches
@@ -317,15 +328,17 @@ async fn execute(
         .record_start(job.id().clone(), JobKind::Cell, label)
         .await
         .inspect_err(|_| job_signal.abort())?;
-      // Under the output lock: a chunk counts in the job's start or,
-      // once the cell detached, on the job.
-      let (cell_job, partial, bounded) = {
-        let mut cell_output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
+      // Under the accounting lock: a chunk counts in the job's start
+      // or, once detached, on the job; never wait for storage here.
+      let cell_job = {
+        let written = accounted_output
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner);
         let cell_job = runtime.deps.jobs.start(
           record,
           JobSpec {
             truncation: api.truncation(),
-            written: cell_output.bytes(),
+            written: *written,
             kill: {
               let signal = job_signal.clone();
               Box::new(move |_| signal.abort())
@@ -334,23 +347,26 @@ async fn execute(
         );
         let _ = detached_job.set(cell_job.clone());
         job.detach();
-        let (partial, bounded) = cell_output.projection();
-        (cell_job, partial, bounded)
+        cell_job
       };
       let settle = kernel.jobs.start(cell_job);
-      let detached = detached_result(job.id(), budget, partial, bounded);
+      let detached_id = job.id().clone();
+      let partial_output = Arc::clone(&cell_output);
+      let (snapshot_done, snapshot_ready) = tokio::sync::oneshot::channel::<()>();
       let sink = runtime.deps.job_settled.clone();
       let job_id = job.id().clone();
       tokio::spawn(async move {
+        // Own execution and its job before the caller awaits storage.
+        // Caller cancellation drops the sender and still releases settlement.
+        let _ = snapshot_ready.await;
         let joined = execution.await;
-        let (status, output) = {
-          let mut cell_output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
-          settle_detached(joined, &mut cell_output, &kernel)
-        };
+        let (status, output) = settle_detached(joined, &cell_output, &kernel).await;
         tracing::debug!(job = %job_id, status = status.as_str(), "detached cell settled");
         settle.settle(status, output, sink.as_ref());
       });
-      return Ok(detached);
+      let (partial, bounded) = partial_output.projection().await;
+      let _ = snapshot_done.send(());
+      return Ok(detached_result(&detached_id, budget, partial, bounded));
     }
   };
   let result = match executed {
@@ -365,11 +381,7 @@ async fn execute(
   {
     return Err(aborted(cx).unwrap_or(error));
   }
-  let (text, diagnostics) = settled_projection(
-    &result,
-    &mut cell_output.lock().unwrap_or_else(PoisonError::into_inner),
-    &kernel,
-  );
+  let (text, diagnostics) = settled_projection(&result, &cell_output, &kernel).await;
   let mut settled = tool_result(&result, text);
   settled.diagnostics = (!diagnostics.is_empty()).then_some(diagnostics);
   Ok(settled)
@@ -378,22 +390,26 @@ async fn execute(
 /// The settled cell's whole projection: the streamed output, then its
 /// result value, traceback, and background output, bounded once, with the
 /// diagnostics naming what the bound and a kill dropped.
-fn settled_projection(
+async fn settled_projection(
   result: &ExecuteResult,
-  cell_output: &mut BoundedOutput,
+  cell_output: &BoundedOutput,
   kernel: &ConversationKernel,
 ) -> (String, Vec<ToolDiagnostic>) {
   let mut diagnostics = Vec::new();
   if let Some(value) = &result.result {
-    cell_output.push_part(value);
+    cell_output.push_part(value).await;
   }
   if result.status == ExecuteStatus::Error {
     if let Some(error) = &result.error {
-      cell_output.push_part(&error.traceback.join("\n"));
+      cell_output.push_part(&error.traceback.join("\n")).await;
     }
   }
   if let Some(background) = &result.background_output {
-    let lines = (!background.text.is_empty()).then(|| cell_output.push_part(&background.text));
+    let lines = if background.text.is_empty() {
+      None
+    } else {
+      Some(cell_output.push_part(&background.text).await)
+    };
     let omitted = (background.dropped_bytes > 0).then_some(OmittedOutput {
       bytes: background.dropped_bytes as u64,
       lines: background.dropped_newlines as u64,
@@ -412,7 +428,7 @@ fn settled_projection(
       lines,
     });
   }
-  let (text, bounded) = cell_output.projection();
+  let (text, bounded) = cell_output.projection().await;
   diagnostics.extend(bounded);
   if result.status == ExecuteStatus::Killed {
     let snapshot_exists = kernel
@@ -448,21 +464,21 @@ fn task_failure(error: &tokio::task::JoinError) -> String {
 /// A detached cell's end as its job's status and model-facing output: the
 /// same projection a foreground call settles with, its diagnostics rendered
 /// after it.
-fn settle_detached(
+async fn settle_detached(
   joined: Result<anyhow::Result<ExecuteResult>, tokio::task::JoinError>,
-  cell_output: &mut BoundedOutput,
+  cell_output: &BoundedOutput,
   kernel: &ConversationKernel,
 ) -> (ExecuteStatus, String) {
   let failure = match joined {
     Ok(Ok(result)) => {
-      let (text, diagnostics) = settled_projection(&result, cell_output, kernel);
+      let (text, diagnostics) = settled_projection(&result, cell_output, kernel).await;
       return (result.status, with_diagnostics(text, &diagnostics));
     }
     Ok(Err(error)) => format!("{error:#}"),
     Err(error) => task_failure(&error),
   };
-  cell_output.push_part(&failure);
-  let (text, bounded) = cell_output.projection();
+  cell_output.push_part(&failure).await;
+  let (text, bounded) = cell_output.projection().await;
   (
     ExecuteStatus::Error,
     with_diagnostics(text, bounded.as_slice()),

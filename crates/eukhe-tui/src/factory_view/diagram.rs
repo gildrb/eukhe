@@ -30,7 +30,7 @@ pub struct FactoryState {
   pub id: String,
   pub entry: bool,
   pub lifecycle: String,
-  pub max_entries: u64,
+  pub max_entries: Option<u64>,
   pub subagent: Option<String>,
 }
 
@@ -43,9 +43,7 @@ impl FactoryState {
         .get("lifecycle")
         .and_then(Value::as_str)
         .map_or_else(|| "task".to_string(), scrubbed),
-      max_entries: get_either(value, "max_entries", "maxEntries")
-        .and_then(Value::as_u64)
-        .unwrap_or(1),
+      max_entries: get_either(value, "max_entries", "maxEntries").and_then(Value::as_u64),
       subagent: value
         .get("subagent")
         .and_then(Value::as_str)
@@ -121,7 +119,7 @@ impl FactoryTransition {
 pub struct FactoryNodeState {
   pub status: String,
   pub entries_used: u64,
-  pub max_entries: u64,
+  pub max_entries: Option<u64>,
   pub entries: Vec<String>,
   pub instances: Vec<String>,
   pub error: Option<String>,
@@ -149,9 +147,7 @@ impl FactoryNodeState {
       entries_used: get_either(value, "entries_used", "entriesUsed")
         .and_then(Value::as_u64)
         .unwrap_or_default(),
-      max_entries: get_either(value, "max_entries", "maxEntries")
-        .and_then(Value::as_u64)
-        .unwrap_or(1),
+      max_entries: get_either(value, "max_entries", "maxEntries").and_then(Value::as_u64),
       instances: statuses("instances"),
       error: value.get("error").and_then(Value::as_str).map(scrubbed),
       running: value.get("running").and_then(Value::as_u64),
@@ -163,7 +159,7 @@ impl FactoryNodeState {
   /// per-instance statuses.
   pub fn signature(&self) -> String {
     format!(
-      "{}/{}:{}[{}]",
+      "{}/{}:{:?}[{}]",
       self.status,
       self.entries_used,
       self.max_entries,
@@ -234,11 +230,14 @@ impl FactoryNodeState {
   #[must_use]
   pub fn status_line(&self, state: &FactoryState) -> String {
     let mut text = self.status.clone();
-    if state.max_entries > 1 {
-      text.push(' ');
-      text.push_str(&self.entries_used.min(state.max_entries).to_string());
-      text.push('/');
-      text.push_str(&state.max_entries.to_string());
+    text.push(' ');
+    text.push_str(&self.entries_used.to_string());
+    match state.max_entries {
+      Some(max_entries) => {
+        text.push('/');
+        text.push_str(&max_entries.to_string());
+      }
+      None => text.push_str(" entries"),
     }
     if let Some(error) = &self.error {
       text.push_str(" (");

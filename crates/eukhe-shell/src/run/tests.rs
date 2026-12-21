@@ -21,11 +21,11 @@ struct Streamed {
 struct Record(Mutex<BTreeMap<u64, Streamed>>);
 
 impl Sink for Record {
-  fn begin(&self, step: u64, command: &str) {
+  async fn begin(&self, step: u64, command: &str) {
     self.0.lock().entry(step).or_default().command = command.to_string();
   }
 
-  fn output(&self, step: u64, stream: Stream, bytes: &[u8]) {
+  fn output(&self, step: u64, stream: Stream, bytes: &[u8]) -> impl Future<Output = ()> + Send {
     let mut seen = self.0.lock();
     let streamed = seen.entry(step).or_default();
     let text = String::from_utf8_lossy(bytes);
@@ -33,9 +33,10 @@ impl Sink for Record {
       Stream::Stdout => streamed.stdout.push_str(&text),
       Stream::Stderr => streamed.stderr.push_str(&text),
     }
+    std::future::ready(())
   }
 
-  fn end(&self, step: u64, status: i32) {
+  async fn end(&self, step: u64, status: i32) {
     self.0.lock().entry(step).or_default().status = Some(status);
   }
 }

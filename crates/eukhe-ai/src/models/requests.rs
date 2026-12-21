@@ -26,7 +26,7 @@ use crate::types::{
 };
 use crate::utils::abort::operation_signal;
 use crate::utils::diagnostics::Thrown;
-use crate::utils::event_stream::AssistantMessageEventStream;
+use crate::utils::event_stream::{AssistantMessageEventStream, StreamCancellation};
 use crate::utils::model_operations::{
   assert_classifier_input_supported, classifier_error_result, image_error_result,
 };
@@ -313,15 +313,19 @@ impl Models {
     for event in held {
       relay.push(event);
     }
-    let tail = relay.clone();
+    let tail = relay.downgrade();
     tokio::spawn(async move {
-      events
-        .for_each(|event| {
+      let forward = async {
+        while let Some(event) = events.next().await {
           tail.push(event);
-          std::future::ready(())
-        })
-        .await;
-      tail.end(Some(first.result().await));
+        }
+        tail.end(Some(first.result().await));
+      };
+      tokio::select! {
+        biased;
+        () = tail.closed() => {},
+        () = forward => {},
+      }
     });
     Ok(relay)
   }
@@ -342,12 +346,15 @@ impl Models {
     let this = self.clone();
     let request = model.clone();
     let stream = &mut options.options.stream;
+    let cancellation = StreamCancellation::new(stream.request.signal.take());
+    stream.request.signal = Some(cancellation.signal().clone());
     let watch = StreamWatch {
       idle: StreamIdle::arm(
         &mut stream.request,
         Some(&mut stream.on_provider_stream_event),
       ),
       repeat: Some(StreamRepeat::arm(&mut stream.request)),
+      cancellation: Some(cancellation),
     };
     watched_lazy_stream(model, watch, async move {
       let provider = this.require_provider(&request)?;
@@ -383,12 +390,15 @@ impl Models {
     let this = self.clone();
     let request = model.clone();
     let stream = &mut options.options.stream;
+    let cancellation = StreamCancellation::new(stream.request.signal.take());
+    stream.request.signal = Some(cancellation.signal().clone());
     let watch = StreamWatch {
       idle: StreamIdle::arm(
         &mut stream.request,
         Some(&mut stream.on_provider_stream_event),
       ),
       repeat: Some(StreamRepeat::arm(&mut stream.request)),
+      cancellation: Some(cancellation),
     };
     watched_lazy_stream(model, watch, async move {
       let provider = this.require_provider(&request)?;
@@ -426,9 +436,12 @@ impl Models {
     let this = self.clone();
     let request = model.clone();
     let handle = handle.clone();
+    let cancellation = StreamCancellation::new(options.options.request.signal.take());
+    options.options.request.signal = Some(cancellation.signal().clone());
     let watch = StreamWatch {
       idle: StreamIdle::arm(&mut options.options.request, None),
       repeat: None,
+      cancellation: Some(cancellation),
     };
     watched_lazy_stream(model, watch, async move {
       let provider = this.require_provider(&request)?;

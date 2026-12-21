@@ -4,6 +4,9 @@
 //! fires, the send/resume/kill dispatches, and the landed outcomes'
 //! statuses -- moved with its concern.
 use serde_json::Value;
+use std::borrow::Cow;
+
+use crate::agent_delivery::delivery_summary;
 
 use super::delete::PendingDelete;
 use super::rename::Rename;
@@ -88,6 +91,7 @@ fn reply_autocomplete_provider(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReplyTarget {
   pub(super) key: String,
+  pub(super) identity: String,
   pub(super) summary: Value,
 }
 
@@ -202,9 +206,8 @@ pub(super) struct ReplyRequest {
   pub(super) text: String,
   pub(super) behavior: Option<StreamingBehavior>,
   pub(super) resume_config: Value,
-  /// The missing-directory notice the resume config carries (TS
-  /// `resolveAgentsViewOpenCwd`): the sticky status on success.
-  pub(super) cwd_notice: Option<String>,
+  /// Filesystem-dependent resume preparation runs on the dispatch worker.
+  pub(super) fallback_cwd: std::path::PathBuf,
 }
 
 /// One `/kill` view command the run loop dispatches.
@@ -251,10 +254,24 @@ impl AgentsViewMode {
       self.disarm_reply();
       return;
     }
-    self.arm_reply(ReplyTarget {
+    let headline = summary
+      .get("summary")
+      .or_else(|| summary.get("firstMessage"))
+      .and_then(Value::as_str)
+      .and_then(reply_headline);
+    let time = crate::agents_view_state::relative_age(
+      summary
+        .get("modified")
+        .or_else(|| summary.get("created"))
+        .and_then(Value::as_str),
+      crate::agents_view_state::now_ms(),
+    );
+    let target = ReplyTarget {
       key: key.to_string(),
-      summary: summary.clone(),
-    });
+      identity: crate::agents_view_forest::summary_identity(summary),
+      summary: delivery_summary(summary),
+    };
+    self.arm_reply(target, headline, time);
   }
 
   /// TS `setReplyTarget(target)`: the composer owns a fresh editor
@@ -262,7 +279,7 @@ impl AgentsViewMode {
   /// exactly as TS filters on its saved query); a live target arms the
   /// headline fetch, a saved one starts from its recap; the header's
   /// time is the summary's relative age at arm.
-  fn arm_reply(&mut self, target: ReplyTarget) {
+  fn arm_reply(&mut self, target: ReplyTarget, headline: Option<String>, time: String) {
     let mut editor = Editor::new();
     editor.set_keybindings(self.keybindings.clone());
     // TS `setReplyTarget` swaps the editor's provider for the
@@ -283,23 +300,8 @@ impl AgentsViewMode {
       self.pending_headline = Some((target.key.clone(), active));
       Headline::Loading
     } else {
-      Headline::Loaded(
-        target
-          .summary
-          .get("summary")
-          .or_else(|| target.summary.get("firstMessage"))
-          .and_then(Value::as_str)
-          .map(str::to_string),
-      )
+      Headline::Loaded(headline)
     };
-    let time = crate::agents_view_state::relative_age(
-      target
-        .summary
-        .get("modified")
-        .or_else(|| target.summary.get("created"))
-        .and_then(Value::as_str),
-      crate::agents_view_state::now_ms(),
-    );
     self.composer = Composer::Reply(Box::new(ReplyComposer {
       target,
       editor,
@@ -309,11 +311,10 @@ impl AgentsViewMode {
     }));
   }
 
-  /// TS `setReplyTarget(undefined)`: the composer drops (its editor
-  /// with it) and the rows rebuild.
+  /// Only the composer changes; the catalog, query and expansion state
+  /// do not, so cancel must not reconcile unchanged rows.
   pub(super) fn disarm_reply(&mut self) {
     self.composer = Composer::Search;
-    self.rebuild_rows();
   }
 
   /// TS `moveSelection`'s reply guard (:1487-1493): the reply stays
@@ -339,47 +340,31 @@ impl AgentsViewMode {
   /// then the captured summary -- with its stale runtime id dropped
   /// when a persisted target left the live catalog but still has its
   /// file.
-  pub(super) fn current_reply_summary(&self, target: &ReplyTarget) -> Value {
-    let identity = crate::agents_view_forest::summary_identity(&target.summary);
-    if let Some(record) = self
-      .records()
-      .into_iter()
-      .find(|record| record.identity == identity || record.aliases.contains(&identity))
-    {
-      // TS `summaryForUnifiedRecord`: the merged summary a row
-      // acts on -- the live summary with saved fields filling the
-      // gaps, saved-only records in their synthesized archived
-      // shape (the raw catalog row carries `path`, not
-      // `sessionFile`).
-      return crate::agents_view_state::summary_for_record(&record);
+  pub(super) fn current_reply_summary<'a>(&'a self, target: &'a ReplyTarget) -> Cow<'a, Value> {
+    if let Some(summary) = self.action_targets.summary(&target.identity) {
+      return Cow::Borrowed(summary);
     }
     let active = target
       .summary
       .get("activeSessionId")
       .and_then(Value::as_str);
-    if let Some(summary) = active.and_then(|active| {
-      self
-        .roster
-        .iter()
-        .filter_map(|entry| entry.get("summary"))
-        .find(|summary| summary.get("activeSessionId").and_then(Value::as_str) == Some(active))
-    }) {
-      return summary.clone();
+    if let Some(position) = active.and_then(|active| self.action_targets.roster_position(active)) {
+      return Cow::Owned(delivery_summary(&self.roster[position]["summary"]));
+    }
+    if target.summary.get("sessionFile").is_none()
+      || target.summary.get("activeSessionId").is_none()
+    {
+      return Cow::Borrowed(&target.summary);
     }
     let mut summary = target.summary.clone();
-    if summary.get("sessionFile").is_some() && summary.get("activeSessionId").is_some() {
-      // A persisted target missing from the live catalog can still
-      // resume from its captured file, but its captured runtime id
-      // is stale (TS drops it with the archived lifecycle) -- the key
-      // leaves entirely, so the presence checks (the steer gate, the
-      // resuming status) read it as saved.
-      if let Some(object) = summary.as_object_mut() {
-        object.remove("activeSessionId");
-      }
-      summary["lifecycle"] = serde_json::json!("archived");
-      summary["activity"] = serde_json::json!("idle");
+    // A persisted target missing from the live catalog can still resume
+    // from its captured file, but must never reuse the stale runtime.
+    if let Some(object) = summary.as_object_mut() {
+      object.remove("activeSessionId");
     }
-    summary
+    summary["lifecycle"] = serde_json::json!("archived");
+    summary["activity"] = serde_json::json!("idle");
+    Cow::Owned(summary)
   }
 
   /// The reply-mode key routing (TS `handleInput`'s gates while armed,
@@ -516,19 +501,19 @@ impl AgentsViewMode {
     let key = reply.target.key.clone();
     let current = self.current_reply_summary(&reply.target);
     let behavior = follow_up.or_else(|| crate::agent_delivery::steer_when_streaming(&current));
-    let (resume_config, cwd_notice) = self.resume_config(&current);
-    if current.get("activeSessionId").is_none() {
+    let summary = current.into_owned();
+    if summary.get("activeSessionId").is_none() {
       self.set_status("Resuming session...");
     }
     let text = text.to_string();
     reply.in_flight = Some(value);
     self.pending_reply = Some(ReplyRequest {
       key,
-      summary: current,
+      summary,
       text,
       behavior,
-      resume_config,
-      cwd_notice,
+      resume_config: self.options.create_config.clone(),
+      fallback_cwd: self.options.cwd.clone(),
     });
     self.composer = Composer::Reply(reply);
   }
@@ -545,17 +530,15 @@ impl AgentsViewMode {
       return;
     }
     let current = self.current_reply_summary(&reply.target);
-    let Some(target) = SessionTarget::from_summary(&current) else {
+    let Some(target) = SessionTarget::from_summary(&current).map(super::rename::RenameTarget::from)
+    else {
       self.set_status_tone("This session cannot be renamed", StatusTone::Warning);
       restore_reply_draft(reply, value);
       return;
     };
     reply.in_flight = Some(value.to_string());
     self.set_status("Renaming agent...");
-    self.pending_rename = Some(Rename {
-      target: target.into(),
-      name,
-    });
+    self.pending_rename = Some(Rename { target, name });
   }
 
   /// The `/kill` view command (TS `runAgentsViewCommand`'s kill arm):
@@ -575,22 +558,12 @@ impl AgentsViewMode {
       restore_reply_draft(reply, value);
       return;
     };
+    let active_session_id = active.to_string();
     reply.in_flight = Some(value.to_string());
     self.pending_kill = Some(KillRequest {
       key: reply.target.key.clone(),
-      active_session_id: active.to_string(),
+      active_session_id,
     });
-  }
-
-  /// TS `createAgentsViewResumeConfig` + `resolveAgentsViewOpenCwd`:
-  /// the view's create config resolved against the saved session's cwd
-  /// (see [`crate::agent_delivery::resume_config_for`]).
-  fn resume_config(&self, summary: &Value) -> (Value, Option<String>) {
-    crate::agent_delivery::resume_config_for(
-      &self.options.create_config,
-      &self.options.cwd,
-      summary,
-    )
   }
 
   /// One landed headline (TS `toggleReplyTarget`'s fetch arms): the
@@ -764,22 +737,34 @@ pub(super) fn spawn_reply_dispatch(
   })
 }
 
-async fn send_reply(
-  client: DaemonClient,
-  ui_tx: &mpsc::UnboundedSender<UiInput>,
+pub(super) async fn prepare_reply(
   request: ReplyRequest,
-) -> Result<ReplySent, DeliveryError> {
-  let resumed = crate::agent_delivery::deliver_agent_message(
-    &client,
+) -> Result<crate::agent_delivery::PreparedDelivery, DeliveryError> {
+  crate::agent_delivery::prepare_agent_delivery(
     crate::agent_delivery::AgentDelivery {
       summary: request.summary,
       text: request.text,
       behavior: request.behavior,
       resume_config: request.resume_config,
-      // The agents view talks to the agent directly: no session
-      // waits on its answer.
       reply_to: None,
     },
+    request.fallback_cwd,
+  )
+  .await
+}
+
+async fn send_reply(
+  client: DaemonClient,
+  ui_tx: &mpsc::UnboundedSender<UiInput>,
+  request: ReplyRequest,
+) -> Result<ReplySent, DeliveryError> {
+  let crate::agent_delivery::PreparedDelivery {
+    delivery,
+    cwd_notice,
+  } = prepare_reply(request).await?;
+  let resumed = crate::agent_delivery::deliver_agent_message(
+    &client,
+    delivery,
     // TS's mid-send status (after the resume, before the prompt).
     || {
       let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyProgress(
@@ -789,7 +774,7 @@ async fn send_reply(
   )
   .await?;
   Ok(ReplySent {
-    cwd_notice: resumed.as_ref().and(request.cwd_notice),
+    cwd_notice: resumed.as_ref().and(cwd_notice),
     resumed,
   })
 }

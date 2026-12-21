@@ -11,19 +11,34 @@ const __wfIgnore = () => undefined;
 const __wfUpdates = [];
 // The writing agents called since the last microtask: one group.
 let __wfBatch = null;
-// The writing agents of the run whose `wf.agent` has not settled, and how
-// many settled so far.
-let __wfWriting = 0;
-let __wfWritten = 0;
-// The writing groups that wait for room in the agent tree: each asks
-// again once a writing agent settles.
+// Readers and writers, including calls queued for a shared permit.
+let __wfActive = 0;
+let __wfSettlements = 0;
+// Slot waiters can run after unused reservations return; budget waiters
+// require a real agent settlement, not another planning reservation.
 let __wfWaiting = [];
 // The errors the run's problems hold: a refused group rejects each of its
 // agents with one error.
 const __wfReported = new Set();
+const __wfPending = new Set();
 
-function __wfSettled() {
-	return Promise.all(__wfUpdates.map((update) => update.then(__wfIgnore, __wfIgnore)));
+function __wfTrack(work) {
+	__wfPending.add(work);
+	work.then(
+		() => __wfPending.delete(work),
+		() => __wfPending.delete(work),
+	);
+	return work;
+}
+
+async function __wfSettled() {
+	let updates = 0;
+	do {
+		await Promise.all([...__wfPending].map((work) => work.then(__wfIgnore, __wfIgnore)));
+		const pending = __wfUpdates.slice(updates);
+		updates = __wfUpdates.length;
+		await Promise.all(pending);
+	} while (__wfPending.size > 0 || updates !== __wfUpdates.length);
 }
 
 function __wfAcquire() {
@@ -34,12 +49,39 @@ function __wfAcquire() {
 	return new Promise((resolve) => __wfQueue.push(resolve));
 }
 
+function __wfReturnSlots(count) {
+	for (let slot = 0; slot < count; slot += 1) {
+		const next = __wfQueue.shift();
+		if (next === undefined) {
+			__wfFree += 1;
+		} else {
+			next();
+		}
+	}
+	__wfWake();
+}
+
 function __wfRelease() {
-	const next = __wfQueue.shift();
-	if (next === undefined) {
-		__wfFree += 1;
-	} else {
-		next();
+	__wfSettlements += 1;
+	__wfReturnSlots(1);
+}
+
+function __wfWake() {
+	const waiting = __wfWaiting;
+	__wfWaiting = [];
+	for (const waiter of waiting) {
+		switch (waiter.kind) {
+			case "slots":
+				__wfStartBatch(waiter.group);
+				break;
+			case "budget":
+				if (waiter.settled === __wfSettlements) {
+					__wfWaiting.push(waiter);
+				} else {
+					__wfStartBatch(waiter.group);
+				}
+				break;
+		}
 	}
 }
 
@@ -63,33 +105,46 @@ function __wfJoinBatch(request) {
 	});
 }
 
-// Start the next wave of a writing group: the host checks the whole
-// group, starts the longest first run of its agents one batch holds, and
-// defers the rest. A wave that started may leave room for another batch,
-// so the rest ask again at once; a group none of whose agents fit (the
-// host defers it only while a writing agent of the run runs) waits for a
-// writing agent to settle, or asks again at once when one settled during
-// the ask. A refusal rejects every agent of the group.
+// Check the whole group, reserve a concurrency-sized writing wave and
+// defer only while another agent can release budget. A settlement during
+// the host request retries immediately instead of losing its wakeup.
 function __wfStartBatch(group) {
-	const written = __wfWritten;
-	wf.batch({ agents: group.map((writer) => writer.request), writing: __wfWriting }).then(
+	if (__wfFree === 0) {
+		__wfWaiting.push({ kind: "slots", group });
+		return;
+	}
+	const slots = Math.min(__wfFree, group.length);
+	__wfFree -= slots;
+	const settled = __wfSettlements;
+	wf.batch({
+		agents: group.map((writer) => writer.request),
+		active: __wfActive,
+		slots,
+	}).then(
 		(reply) => {
 			const deferred = new Set(reply.deferred);
+			const running = new Set(reply.running);
 			const now = group.filter((writer) => !deferred.has(writer.request.ordinal));
 			const later = group.filter((writer) => deferred.has(writer.request.ordinal));
 			for (const writer of now) {
-				__wfRunWriter(writer);
+				if (running.has(writer.request.ordinal)) {
+					__wfRunWriter(writer);
+				} else {
+					wf.agent(writer.request).then(writer.resolve, writer.reject);
+				}
 			}
+			__wfReturnSlots(slots - running.size);
 			if (later.length === 0) {
 				return;
 			}
-			if (now.length > 0 || __wfWritten !== written) {
+			if (now.length > 0 || __wfSettlements !== settled) {
 				__wfStartBatch(later);
 			} else {
-				__wfWaiting.push(later);
+				__wfWaiting.push({ kind: "budget", group: later, settled });
 			}
 		},
 		(error) => {
+			__wfReturnSlots(slots);
 			for (const writer of group) {
 				writer.reject(error);
 			}
@@ -98,28 +153,30 @@ function __wfStartBatch(group) {
 }
 
 function __wfRunWriter(writer) {
-	__wfWriting += 1;
+	__wfActive += 1;
 	wf.agent(writer.request).then(
 		(answer) => {
-			__wfWriterSettled();
+			__wfActive -= 1;
+			__wfRelease();
 			writer.resolve(answer);
 		},
 		(error) => {
-			__wfWriterSettled();
+			__wfActive -= 1;
+			__wfRelease();
 			writer.reject(error);
 		},
 	);
 }
 
-// A writing agent settled: its batch may have returned its nodes, so every
-// waiting group asks again.
-function __wfWriterSettled() {
-	__wfWriting -= 1;
-	__wfWritten += 1;
-	const waiting = __wfWaiting;
-	__wfWaiting = [];
-	for (const group of waiting) {
-		__wfStartBatch(group);
+// Every reader and writer uses the same run-level concurrency permit.
+async function __wfRun(request) {
+	__wfActive += 1;
+	await __wfAcquire();
+	try {
+		return await wf.agent(request);
+	} finally {
+		__wfActive -= 1;
+		__wfRelease();
 	}
 }
 
@@ -141,7 +198,6 @@ function __wfProblem(where, error) {
 const budget = Object.freeze({
 	size: __wfLimits.size,
 	concurrency: __wfLimits.concurrency,
-	maxAgents: __wfLimits.maxAgents,
 	writers: __wfLimits.writers,
 	spawned: () => __wfSpawned,
 });
@@ -161,7 +217,15 @@ function log(message) {
 	return done;
 }
 
-async function agent(prompt, opts) {
+function agent(prompt, opts) {
+	const work = __wfAgent(prompt, opts).catch((error) => {
+		__wfProblem("agent", error);
+		throw error;
+	});
+	return __wfTrack(work);
+}
+
+async function __wfAgent(prompt, opts) {
 	if (typeof prompt !== "string" || prompt.trim() === "") {
 		throw new TypeError("agent(prompt, opts): prompt must be a non-empty string");
 	}
@@ -177,30 +241,24 @@ async function agent(prompt, opts) {
 	const occurrence = __wfSeen.get(identity) ?? 0;
 	__wfSeen.set(identity, occurrence + 1);
 	const request = { ordinal, occurrence, prompt, options };
-	if (options.scope !== undefined && options.scope !== null) {
-		const answer = await __wfJoinBatch(request);
-		if (!answer.cached) {
-			__wfSpawned += 1;
-		}
-		return answer.result;
+	const answer =
+		options.scope !== undefined && options.scope !== null
+			? await __wfJoinBatch(request)
+			: await __wfRun(request);
+	if (!answer.cached) {
+		__wfSpawned += 1;
 	}
-	await __wfAcquire();
-	try {
-		const answer = await wf.agent(request);
-		if (!answer.cached) {
-			__wfSpawned += 1;
-		}
-		return answer.result;
-	} finally {
-		__wfRelease();
+	if (!answer.ok) {
+		throw new Error(`agent ${ordinal} failed; see workflow problems`);
 	}
+	return answer.result;
 }
 
 function parallel(thunks) {
 	if (!Array.isArray(thunks)) {
 		throw new TypeError("parallel(thunks) takes an array of functions");
 	}
-	return Promise.all(
+	return __wfTrack(Promise.all(
 		thunks.map((thunk, slot) => {
 			try {
 				return Promise.resolve(thunk()).then(
@@ -211,20 +269,17 @@ function parallel(thunks) {
 				return Promise.resolve(__wfProblem(`parallel slot ${slot}`, error));
 			}
 		}),
-	);
+	));
 }
 
 function pipeline(items, ...stages) {
 	if (!Array.isArray(items)) {
 		throw new TypeError("pipeline(items, ...stages) takes an array of items");
 	}
-	return Promise.all(
+	return __wfTrack(Promise.all(
 		items.map(async (item, index) => {
 			let value = item;
 			for (const [at, stage] of stages.entries()) {
-				if (value === null || value === undefined) {
-					return null;
-				}
 				try {
 					value = await stage(value, item, index);
 				} catch (error) {
@@ -233,5 +288,5 @@ function pipeline(items, ...stages) {
 			}
 			return value === undefined ? null : value;
 		}),
-	);
+	));
 }

@@ -31,7 +31,7 @@ mod selection;
 mod summary;
 
 pub use lineage::{compute_rollups, has_session_children, scope_ancestors, scope_to_subtree};
-pub(crate) use lineage::{resolve_scope, ScopeRoot};
+pub(crate) use lineage::{record_parents, resolve_scope, ScopeRoot};
 pub(crate) use rows::build_rows;
 pub(crate) use selection::ancestor_rows;
 pub use selection::{ancestor_session_ids, resolve_selection};

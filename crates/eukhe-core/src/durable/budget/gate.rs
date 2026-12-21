@@ -38,13 +38,15 @@ use eukhe_ai::api::simple_options::thinking_budget_for_level;
 use eukhe_ai::quirks::service_tier_multiplier;
 use eukhe_ai::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use eukhe_ai::utils::context_tokens::{context_tokens, message_tokens, model_tokenizer};
-use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+use eukhe_ai::utils::event_stream::{
+  AssistantMessageEventStream, StreamCancellation, WeakAssistantMessageEventStream,
+};
 use eukhe_ai::utils::retry::BUDGET_REFUSAL_DIAGNOSTIC;
 use eukhe_budget::{
   actual_spend, worst_case_cost_micros, RequestBound, Reservation, Use, FINAL_MIN_MS,
   REQUEST_MIN_MS,
 };
-use eukhe_chord::context::{AbortController, AbortSignal};
+use eukhe_chord::context::AbortSignal;
 use eukhe_durable::harness::generation::IDEMPOTENCY_KEY_HEADER;
 use eukhe_tokens::Tokenizer;
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BudgetReport};
@@ -53,7 +55,7 @@ use eukhe_types::pi_ai::{
   DeferredHandle, DiagnosticKind, DoneReason, ErrorReason, JsonValue, Message, Model, ModelCost,
   Partial, ServiceTier, StopReason, ToolChoice, TranscriptContext, Usage, UserContent, UserMessage,
 };
-use futures::StreamExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 
 use super::notices::{self, NoticeKind};
 use super::runs::{Checked, SeenModel};
@@ -392,6 +394,32 @@ enum End {
   },
   /// An error event, or no terminal event at all.
   Failed(Option<AssistantMessageEvent>),
+  /// The consumer disappeared after dispatch: unknown provider spend stays charged.
+  Abandoned,
+}
+
+/// A terminal result supplied without an event still follows the same accounting
+/// and deferred-response rules as its event envelope.
+pub(super) fn terminal_event(message: AssistantMessage) -> AssistantMessageEvent {
+  let reason = match message.stop_reason {
+    StopReason::Stop => DoneReason::Stop,
+    StopReason::Length => DoneReason::Length,
+    StopReason::ToolUse => DoneReason::ToolUse,
+    StopReason::Deferred => DoneReason::Deferred,
+    StopReason::Aborted => {
+      return AssistantMessageEvent::Error {
+        reason: ErrorReason::Aborted,
+        error: message,
+      }
+    }
+    StopReason::Error | StopReason::Pending => {
+      return AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: message,
+      }
+    }
+  };
+  AssistantMessageEvent::Done { reason, message }
 }
 
 /// One request of an agent that has a budget, on its way through the gate.
@@ -399,7 +427,7 @@ pub(super) struct Request<O> {
   pub(super) gate: Arc<BudgetGate>,
   pub(super) model: Model,
   pub(super) inner: Row<O>,
-  pub(super) sink: AssistantMessageEventStream,
+  pub(super) sink: WeakAssistantMessageEventStream,
 }
 
 /// A granted request about to go out: its reservation and what it is for,
@@ -508,7 +536,7 @@ impl Streamed {
   /// open text and thinking end as they streamed (pushed to `sink`); an
   /// open tool call stays unfinished (no event ends a call without
   /// completing it), and no tool call of it is ever run.
-  fn cut(partial: Partial, seen: Seen, sink: &AssistantMessageEventStream) -> Self {
+  fn cut(partial: Partial, seen: Seen, sink: &WeakAssistantMessageEventStream) -> Self {
     let mut shown = partial.snapshot();
     if shown.content.len() > seen.count {
       // Blocks the provider made and never told: the consumer has
@@ -742,9 +770,50 @@ impl<O: GatedOptions> Request<O> {
   /// End the request without sending it (or after the budget stopped
   /// it): `text` is its error, with the typed budget refusal.
   fn refuse(&self, text: String) {
+    self.fail(
+      ErrorReason::Error,
+      StopReason::Error,
+      text,
+      Some(vec![AssistantMessageDiagnostic {
+        kind: DiagnosticKind::parse(BUDGET_REFUSAL_DIAGNOSTIC),
+        error: None,
+        details: None,
+      }]),
+    );
+  }
+
+  fn cancelled(&self, options: &O) -> bool {
+    if self.sink.is_closed() {
+      return true;
+    }
+    if options
+      .stream()
+      .request
+      .signal
+      .as_ref()
+      .is_some_and(AbortSignal::aborted)
+    {
+      self.fail(
+        ErrorReason::Aborted,
+        StopReason::Aborted,
+        "Request was aborted".to_owned(),
+        None,
+      );
+      return true;
+    }
+    false
+  }
+
+  fn fail(
+    &self,
+    reason: ErrorReason,
+    stop_reason: StopReason,
+    text: String,
+    diagnostics: Option<Vec<AssistantMessageDiagnostic>>,
+  ) {
     let model = &self.model;
     self.sink.push(AssistantMessageEvent::Error {
-      reason: ErrorReason::Error,
+      reason,
       error: AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
@@ -754,13 +823,9 @@ impl<O: GatedOptions> Request<O> {
         response_id: None,
         provider_thinking_level: None,
         thinking_level: None,
-        diagnostics: Some(vec![AssistantMessageDiagnostic {
-          kind: DiagnosticKind::parse(BUDGET_REFUSAL_DIAGNOSTIC),
-          error: None,
-          details: None,
-        }]),
+        diagnostics,
         usage: Usage::default(),
-        stop_reason: StopReason::Error,
+        stop_reason,
         deferred: None,
         error_message: Some(text),
         raw_stop_reason: None,
@@ -774,12 +839,26 @@ impl<O: GatedOptions> Request<O> {
 
   /// Send the request as it came: the session has no budget after all
   /// (its ledger file holds no record).
-  async fn pass(&self, context: &TranscriptContext, options: O) {
-    let mut events = (self.inner)(&self.model, context, options).events();
-    while let Some(event) = events.next().await {
+  async fn pass(&self, context: &TranscriptContext, mut options: O) {
+    if self.cancelled(&options) {
+      return;
+    }
+    let cancellation = StreamCancellation::new(options.stream_mut().request.signal.take());
+    options.stream_mut().request.signal = Some(cancellation.signal().clone());
+    let inner = (self.inner)(&self.model, context, options);
+    let mut events = inner.events();
+    loop {
+      let event = tokio::select! {
+        biased;
+        () = self.sink.closed() => return,
+        event = events.next() => event,
+      };
+      let Some(event) = event else {
+        break;
+      };
       self.sink.push(event);
     }
-    self.sink.end(None);
+    self.sink.end(inner.result().now_or_never());
   }
 
   /// The model's output limit: its catalog's, else its window.
@@ -817,6 +896,9 @@ impl<O: GatedOptions> Request<O> {
 
   /// Reserve, send what was granted, forward its events and settle.
   pub(super) async fn run(self, context: TranscriptContext, mut options: O) {
+    if self.cancelled(&options) {
+      return;
+    }
     let model = &self.model;
     let facts = self.cost_facts(&options);
     let want_cap = options
@@ -1030,6 +1112,9 @@ impl<O: GatedOptions> Request<O> {
     opened: Opened,
     notice: impl Fn(u64) -> String,
   ) {
+    if self.cancelled(&options) {
+      return;
+    }
     // The work it asked for was asked again, if at all, before.
     let Finale {
       input,
@@ -1137,17 +1222,16 @@ impl<O: GatedOptions> Request<O> {
     let stop_at = report
       .deadline_ms
       .map(|_| asked + Duration::from_millis(reservation.amount.time_ms));
-    let stopper = AbortController::new();
-    if stop_at.is_some() {
-      let request = &mut options.stream_mut().request;
-      request.signal = Some(match request.signal.take() {
-        Some(caller) => AbortSignal::any(&[caller, stopper.signal()]),
-        None => stopper.signal(),
-      });
-    }
+    let stopper = StreamCancellation::new(options.stream_mut().request.signal.take());
+    options.stream_mut().request.signal = Some(stopper.signal().clone());
     let held = Held::start(&self.gate, &reservation, use_);
+    if self.cancelled(&options) {
+      held.settle(BudgetAmounts::default()).await;
+      return None;
+    }
     let sent = tokio::time::Instant::now();
-    let mut events = (self.inner)(model, &context, options).events();
+    let response = (self.inner)(model, &context, options);
+    let mut events = response.events();
     let stop = async {
       match stop_at {
         Some(at) => tokio::time::sleep_until(at).await,
@@ -1165,14 +1249,19 @@ impl<O: GatedOptions> Request<O> {
     let end = loop {
       let event = tokio::select! {
           biased;
+          () = self.sink.closed() => {
+              stopper.cancel();
+              break End::Abandoned;
+          }
           () = &mut stop, if !timed_out => {
               timed_out = true;
-              stopper.abort(None);
+              stopper.cancel();
               continue;
           }
           event = events.next() => event,
       };
-      let Some(event) = event else {
+      let Some(event) = event.or_else(|| response.result().now_or_never().map(terminal_event))
+      else {
         break End::Failed(None);
       };
       match event {
@@ -1211,9 +1300,32 @@ impl<O: GatedOptions> Request<O> {
       }
     };
 
+    drop(events);
+    drop(response);
+
     // Settle before the consumer sees the end: its next request finds
     // what this one did not spend free again.
     let (spend, last) = match end {
+      End::Abandoned => {
+        let spend = match &started {
+          Some(partial) => {
+            let streamed = partial.snapshot();
+            failed_spend(
+              &model.cost,
+              tokenizer,
+              &streamed.usage,
+              &streamed,
+              held.full,
+            )
+          }
+          None => BudgetAmounts {
+            requests: 1,
+            ..held.full
+          },
+        };
+        held.settle(spend).await;
+        return None;
+      }
       End::Done {
         reason,
         mut message,
@@ -1248,6 +1360,10 @@ impl<O: GatedOptions> Request<O> {
       }
       End::Failed(last) => {
         let spend = match &started {
+          None if !timed_out && stopper.signal().aborted() => BudgetAmounts {
+            requests: 1,
+            ..held.full
+          },
           None => BudgetAmounts {
             requests: 1,
             ..BudgetAmounts::default()
@@ -1263,7 +1379,7 @@ impl<O: GatedOptions> Request<O> {
             failed_spend(&model.cost, tokenizer, reported, &streamed, held.full)
           }
         };
-        if timed_out {
+        if timed_out && !self.sink.is_closed() {
           held.settle(spend).await;
           return match turn {
             // The turn is sent again as the final answer, from

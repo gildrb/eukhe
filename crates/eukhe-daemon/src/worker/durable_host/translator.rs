@@ -281,6 +281,9 @@ struct PlacingEnd {
 #[derive(Debug)]
 pub struct EventTranslator {
   mirror: ConversationMirror,
+  /// Invalidated on every entry append and snapshot replacement, including
+  /// same-length replacements, context edits and compaction head changes.
+  summary_history: std::sync::OnceLock<Arc<super::super::summary::SummaryHistory>>,
   mode: CoalesceMode,
   /// The parked `message_update` change, its deltas merged.
   parked: Option<StreamUpdate>,
@@ -432,6 +435,7 @@ impl EventTranslator {
   pub fn new(snapshot: &SnapshotEvent, mode: CoalesceMode) -> Self {
     Self {
       mirror: ConversationMirror::from_snapshot(snapshot),
+      summary_history: std::sync::OnceLock::new(),
       mode,
       parked: None,
       ended_blocks: Vec::new(),
@@ -469,6 +473,14 @@ impl EventTranslator {
   #[must_use]
   pub fn mirror(&self) -> &ConversationMirror {
     &self.mirror
+  }
+
+  pub(crate) fn summary_history(&self) -> Arc<super::super::summary::SummaryHistory> {
+    Arc::clone(self.summary_history.get_or_init(|| {
+      Arc::new(super::super::summary::SummaryHistory::new(
+        self.mirror.entries.clone(),
+      ))
+    }))
   }
 
   /// Claim the next manual compaction for the `compact` command: its
@@ -620,6 +632,7 @@ impl EventTranslator {
         }
         self.placed_entries.retain(|id| *id != entry.id);
         self.mirror.entries.push(Arc::clone(entry));
+        let _ = self.summary_history.take();
       }
       // A nested call (a `codemode` script's `read`, ...) is part of the
       // call that made it, which reports it in its own output and
@@ -942,6 +955,7 @@ impl EventTranslator {
 
   fn reset(&mut self, snapshot: &SnapshotEvent, out: &mut Vec<SessionEvent>) {
     self.mirror = ConversationMirror::from_snapshot(snapshot);
+    let _ = self.summary_history.take();
     self.parked = None;
     self.ended_blocks.clear();
     self.counted = None;
@@ -1220,6 +1234,7 @@ impl EventTranslator {
       self.shown_message(entry, out);
     }
     self.mirror.entries.push(Arc::clone(entry));
+    let _ = self.summary_history.take();
   }
 
   /// Whether the last entry in the mirror is the legacy

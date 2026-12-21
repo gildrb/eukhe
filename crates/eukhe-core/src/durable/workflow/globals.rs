@@ -27,18 +27,19 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::batch::{crown as batch_crown, place, Batch, BatchRefusal, Outcome, Wave, NEEDS_FILES};
-use super::batch_doc::{tx_batches, tx_end, tx_put_batch, tx_remove_batch, Batches};
+use super::batch_doc::{tx_batches, tx_end, tx_put_batch, Batches};
 use super::run_doc::{
   answer_text, no_record, required_run, tx_put_run, tx_run, tx_runs, AgentRow, RunRecord,
 };
 use super::schema::{extract_json, validate, SchemaMismatch};
 use super::tree::{self, Facts, Written};
-use crate::durable::deps::{HostCall, HostRequestRegistry};
+use crate::durable::deps::{HarnessCell, HostCall, HostRequestRegistry};
 use crate::durable::rlm::{aborted, optional};
 
 /// What the globals need from the session.
 pub(super) struct WorkflowServices {
   pub(super) host_requests: HostRequestRegistry,
+  pub(super) harness: HarnessCell,
 }
 
 /// What a child's spawn and wait run on: the session's host requests,
@@ -118,7 +119,7 @@ fn host_error(error: &anyhow::Error) -> SessionError {
   SessionError::error(format!("{error:#}"))
 }
 
-fn to_serde(value: Option<&JsonValue>) -> SessionResult<Value> {
+pub(super) fn to_serde(value: Option<&JsonValue>) -> SessionResult<Value> {
   serde_json::to_value(value).map_err(|error| SessionError::error(error.to_string()))
 }
 
@@ -266,19 +267,13 @@ fn status_tag(status: WorkflowAgentStatus) -> u32 {
   }
 }
 
-/// The admission rule of one `agent()` call: the Bend model's `admit`
-/// (`bend/workflow.bend`), run by the compiled core. Only a new ordinal
-/// installs a row; a group needs the decision but not a copy of the row.
-///
-/// # Errors
-///
-/// The run's agent limit when the budget is spent.
+/// Admit a call by its durable ordinal and reusable earlier answers.
+/// Concurrency queues work; there is no lifetime agent allowance.
 pub(super) fn admit<'a>(
   run: &'a mut RunRecord,
   resumed: Option<&RunRecord>,
   fresh: AgentRow,
-) -> Result<(Admission, &'a AgentRow), u32> {
-  let spawned = run.spawned();
+) -> (Admission, &'a AgentRow) {
   let slot = run.agents.entry(fresh.ordinal);
   let prior = match &slot {
     btree_map::Entry::Vacant(_) => None,
@@ -302,17 +297,14 @@ pub(super) fn admit<'a>(
       request.count(key).tag(status_tag(row.status));
     }
   }
-  request
-    .u32(spawned)
-    .u32(run.max_agents.saturating_sub(spawned));
-  let (action, row) = Entry::Workflow.evaluate(&mut request, |reader| {
+  let (action, row) = Entry::WorkflowAdmission.evaluate(&mut request, |reader| {
     let existing = |action| {
       prior.map(|_| action).ok_or(WireError::Malformed {
         at: 0,
         expected: "a row of the current run",
       })
     };
-    let decision = match reader.tag_of(5, "an admission")? {
+    match reader.tag_of(4, "an admission")? {
       0 => Ok((existing(Admission::Answer)?, fresh)),
       1 => Ok((existing(Admission::Run)?, fresh)),
       2 => {
@@ -327,19 +319,14 @@ pub(super) fn admit<'a>(
           child_session_id: hit.child_session_id.clone(),
           result: hit.result.clone(),
           note: hit.note.clone(),
-          counted: false,
           ..fresh
         };
         Ok((Admission::Answer, cached))
       }
-      3 => Ok((Admission::Run, fresh)),
-      4.. => Err(run.max_agents),
-    };
-    reader.nat()?;
-    reader.nat()?;
-    Ok(decision)
-  })?;
-  Ok((action, slot.or_insert(row)))
+      3.. => Ok((Admission::Run, fresh)),
+    }
+  });
+  (action, slot.or_insert(row))
 }
 
 fn note_of(text: &str) -> String {
@@ -400,22 +387,15 @@ fn fresh_row(run_id: &str, call: &Call) -> AgentRow {
     child_session_id: None,
     result: None,
     note: None,
-    counted: true,
     batch: None,
   }
-}
-
-fn exhausted(max_agents: u32) -> String {
-  format!("WorkflowBudgetExhausted: this run may spawn at most {max_agents} agents")
 }
 
 /// What the start of a writing group decided.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum GroupStart {
-  /// The agents of `batch` start now (none: every agent of the group
-  /// has its answer, or none fits the tree until a batch of the run
-  /// settles); the agents of `deferred` wait for a later wave, their
-  /// rows reserved against `max_agents`.
+  /// The agents of `batch` start now; `deferred` waits for concurrency
+  /// or budget held by another active agent.
   Wave {
     batch: Option<Batch>,
     deferred: Vec<u32>,
@@ -424,9 +404,7 @@ pub(super) enum GroupStart {
   Refused(String),
 }
 
-/// Whether a writing agent of the run has yet to settle, as the script
-/// sees it: its settlement (after its batch returned its nodes) wakes a
-/// group that waits for room in the tree.
+/// Whether any agent of the run can release reserved budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Writing {
   Running,
@@ -435,7 +413,7 @@ pub(super) enum Writing {
 
 /// Where a writing group starts: its batch key, the cache the run takes
 /// answers from, the session's tree facts, the conversation's batches,
-/// and whether a writing agent of the run is running.
+/// and whether an agent of the run is active.
 pub(super) struct GroupSite<'a> {
   /// The key of the batch the group's next wave forms: the ordinal of
   /// the request's first agent.
@@ -444,6 +422,7 @@ pub(super) struct GroupSite<'a> {
   pub(super) facts: &'a Facts,
   pub(super) batches: &'a Batches,
   pub(super) writing: Writing,
+  pub(super) slots: usize,
 }
 
 /// Whether `row` waits for a later wave: queued, in no batch.
@@ -470,29 +449,21 @@ fn waiting(run: &RunRecord, ordinals: &[u32]) -> Vec<u32> {
 
 /// Start the next wave of the writing group `writers` (fresh row and
 /// scope, in call order) of `run` at `site`: the run's record after it,
-/// and what started. The whole group is admitted against `max_agents`
-/// and checked (files, scopes, running batches) before its first wave;
-/// a refusal releases the rows an earlier wave reserved.
+/// and what started. The whole group's scope is checked before its first
+/// wave; a refusal removes only its unstarted reservations.
 pub(super) fn start_group(
   run: &RunRecord,
   site: &GroupSite<'_>,
   writers: Vec<(AgentRow, Vec<String>)>,
 ) -> (RunRecord, GroupStart) {
   let ordinals: Vec<u32> = writers.iter().map(|(row, _)| row.ordinal).collect();
-  let refused = |reason: String| {
-    (
-      released(run.clone(), &ordinals),
-      GroupStart::Refused(reason),
-    )
-  };
   let mut trial = run.clone();
   let mut agents = Vec::new();
   for (row, scope) in writers {
     let ordinal = row.ordinal;
     match admit(&mut trial, site.cache, row) {
-      Err(max_agents) => return refused(exhausted(max_agents)),
-      Ok((Admission::Run, _)) => agents.push((ordinal, scope)),
-      Ok((Admission::Answer, _)) => {}
+      (Admission::Run, _) => agents.push((ordinal, scope)),
+      (Admission::Answer, _) => {}
     }
   }
   let running: Vec<u32> = agents.iter().map(|(ordinal, _)| *ordinal).collect();
@@ -503,8 +474,14 @@ pub(super) fn start_group(
     };
     return (trial, none);
   }
-  match (site.batches.wave(site.facts, &agents), site.writing) {
-    (Err(refusal), _) => refused(refusal.to_string()),
+  match (
+    site.batches.wave(site.facts, &agents, site.slots),
+    site.writing,
+  ) {
+    (Err(refusal), _) => (
+      released(trial, &ordinals),
+      GroupStart::Refused(refusal.to_string()),
+    ),
     (Ok(Wave::Full), Writing::Running) => {
       let wait = GroupStart::Wave {
         batch: None,
@@ -512,7 +489,10 @@ pub(super) fn start_group(
       };
       (trial, wait)
     }
-    (Ok(Wave::Full), Writing::Idle) => refused(BatchRefusal::NoRoom.to_string()),
+    (Ok(Wave::Full), Writing::Idle) => (
+      released(trial, &ordinals),
+      GroupStart::Refused(BatchRefusal::NoRoom.to_string()),
+    ),
     (Ok(Wave::Batch(batch)), _) => {
       for leaf in &batch.leaves {
         if let Some(row) = trial.agents.get_mut(&leaf.ordinal) {
@@ -532,14 +512,8 @@ pub(super) fn start_group(
   }
 }
 
-/// `wf.batch({agents, writing})`: start the writing agents a script
-/// started together as a group on the agent tree: check the whole group,
-/// then admit the longest first run of the agents that run (an earlier
-/// run's answers serve the rest) one batch holds, and lend it its nodes.
-/// `writing`: the run's writing agents the script still waits for; with
-/// none, a tree without room refuses the group instead of deferring it.
-/// `{deferred}`: the ordinals that wait for a later wave; a refusal
-/// throws.
+/// `wf.batch({agents, active, slots})`: validate the whole writing group
+/// and reserve a budget-fitting wave within its acquired concurrency slots.
 async fn batch(
   services: Arc<WorkflowServices>,
   args: Option<JsonValue>,
@@ -558,11 +532,14 @@ async fn batch(
     .collect::<SessionResult<Vec<_>>>()?;
   let key = calls[0].ordinal;
   let ordinals: Vec<u32> = calls.iter().map(|call| call.ordinal).collect();
-  let Some(count) = args.get("writing").and_then(Value::as_u64) else {
-    return Err(SessionError::type_error(
-      "wf.batch: writing must be a whole number",
-    ));
-  };
+  let count = args
+    .get("active")
+    .and_then(Value::as_u64)
+    .ok_or_else(|| SessionError::type_error("wf.batch: active must be a whole number"))?;
+  let slots = args
+    .get("slots")
+    .and_then(Value::as_u64)
+    .ok_or_else(|| SessionError::type_error("wf.batch: slots must be a whole number"))?;
   let writing = if count == 0 {
     Writing::Idle
   } else {
@@ -584,11 +561,8 @@ async fn batch(
     .and_then(|reply| {
       tree::facts(&reply).map_err(|error| SessionError::error(error.to_string()))
     })?;
-  let lent = tree::lend_key(&run_id, key);
+  let batch_key = tree::batch_key(&run_id, key);
   let started = {
-    let run_id = run_id.clone();
-    let ordinals = ordinals.clone();
-    let lent = lent.clone();
     api
       .commit(
         move |tx| async move {
@@ -596,9 +570,20 @@ async fn batch(
           let batches = tx_batches(&tx, conversation_id).await?;
           let run = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
           // A rerun of a call a restart cut off: its wave stands.
-          if let Some(batch) = batches.batches.get(&lent) {
-            let nodes = Some(tree::nodes(batch.leaves.len()));
-            return Ok(Ok((nodes, waiting(run, &ordinals))));
+          if let Some(batch) = batches.batches.get(&batch_key) {
+            let running: Vec<u32> = batch
+              .leaves
+              .iter()
+              .filter(|leaf| ordinals.contains(&leaf.ordinal))
+              .filter(|leaf| {
+                run
+                  .agents
+                  .get(&leaf.ordinal)
+                  .is_some_and(|row| !row.status.is_terminal())
+              })
+              .map(|leaf| leaf.ordinal)
+              .collect();
+            return Ok(Ok((running, waiting(run, &ordinals))));
           }
           let cache = run
             .resume_from
@@ -610,19 +595,22 @@ async fn batch(
             facts: &facts,
             batches: &batches,
             writing,
+            slots: usize::try_from(slots)
+              .unwrap_or(usize::MAX)
+              .min(run.concurrency as usize),
           };
           let (mut record, start) = start_group(run, &site, writers);
           let reply = match start {
             GroupStart::Refused(reason) => Err(reason),
             GroupStart::Wave { batch, deferred } => {
-              let nodes = match &batch {
-                Some(batch) => {
-                  tx_put_batch(&tx, conversation_id, &lent, batch).await?;
-                  Some(tree::nodes(batch.leaves.len()))
-                }
-                None => None,
-              };
-              Ok((nodes, deferred))
+              let running: Vec<u32> = batch
+                .iter()
+                .flat_map(|batch| batch.leaves.iter().map(|leaf| leaf.ordinal))
+                .collect();
+              if let Some(batch) = batch {
+                tx_put_batch(&tx, conversation_id, &batch_key, &batch).await?;
+              }
+              Ok((running, deferred))
             }
           };
           tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
@@ -632,32 +620,8 @@ async fn batch(
       )
       .await?
   };
-  let (nodes, deferred) = started.map_err(SessionError::error)?;
-  if let Some(nodes) = nodes {
-    let lent_reply = host_call(
-      &services,
-      &api,
-      "rlm.tree_lend",
-      json!({ "key": lent, "nodes": nodes }),
-    )
-    .await;
-    if let Err(error) = lent_reply {
-      api
-        .commit(
-          move |tx| async move {
-            tx_remove_batch(&tx, conversation_id, &lent).await?;
-            let run = required_run(&tx, conversation_id, &run_id).await?;
-            let mut run = released(run, &ordinals);
-            run.agents.retain(|_, row| row.batch != Some(key));
-            tx_put_run(&tx, conversation_id, &run_id, &mut run).await
-          },
-          &cx,
-        )
-        .await?;
-      return Err(host_error(&error));
-    }
-  }
-  to_script(json!({ "deferred": deferred }))
+  let (running, deferred) = started.map_err(SessionError::error)?;
+  to_script(json!({ "running": running, "deferred": deferred, "protocolVersion": 4 }))
 }
 
 /// How an agent's child spawns.
@@ -687,7 +651,6 @@ async fn agent(
   let fresh = fresh_row(&run_id, &call);
   let ordinal = call.ordinal;
   let (admission, batch) = {
-    let run_id = run_id.clone();
     api
       .commit(
         move |tx| async move {
@@ -696,13 +659,13 @@ async fn agent(
             Some(from) => tx_run(&tx, conversation_id, from).await?,
             None => None,
           };
-          let admission =
-            admit(&mut run, resumed.as_ref(), fresh).map(|(action, row)| (action, row.clone()));
+          let (action, row) = admit(&mut run, resumed.as_ref(), fresh);
+          let admission = (action, row.clone());
           tx_put_run(&tx, conversation_id, &run_id, &mut run).await?;
-          let key = admission.as_ref().ok().and_then(|(_, row)| row.batch);
+          let key = admission.1.batch;
           let batch = match key {
             Some(first) => {
-              let key = tree::lend_key(&run_id, first);
+              let key = tree::batch_key(&run_id, first);
               let batch = tx_batches(&tx, conversation_id)
                 .await?
                 .batches
@@ -718,9 +681,8 @@ async fn agent(
       .await?
   };
   let row = match admission {
-    Err(max_agents) => return Err(SessionError::error(exhausted(max_agents))),
-    Ok((Admission::Answer, row)) => return answer_value(row.result.as_ref(), row.status),
-    Ok((Admission::Run, row)) => row,
+    (Admission::Answer, row) => return answer_value(row.result.as_ref(), row.status),
+    (Admission::Run, row) => row,
   };
   let spawn = match (&call.options.access, batch) {
     (Access::ReadOnly, None) => Spawn::Help,
@@ -745,13 +707,13 @@ async fn agent(
       )))
     }
   };
-  let result = run_agent(&services, &api, &cx, &row, &call, &spawn).await?;
-  answer_value(result.as_ref(), row.status)
+  let (result, status) = run_agent(&services, &api, &cx, &row, &call, &spawn).await?;
+  answer_value(result.as_ref(), status)
 }
 
 /// A `serde_json` value as the script sees it: the global's reply, or the
 /// conversion's failure as the error.
-fn to_script(value: Value) -> SessionResult<Option<JsonValue>> {
+pub(super) fn to_script(value: Value) -> SessionResult<Option<JsonValue>> {
   serde_json::from_value(value)
     .map(Some)
     .map_err(|error| SessionError::error(error.to_string()))
@@ -761,7 +723,12 @@ fn answer_value(
   result: Option<&Value>,
   status: WorkflowAgentStatus,
 ) -> SessionResult<Option<JsonValue>> {
-  to_script(json!({ "result": result, "cached": status == WorkflowAgentStatus::Cached }))
+  to_script(json!({
+    "result": result,
+    "cached": status == WorkflowAgentStatus::Cached,
+    "ok": matches!(status, WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached),
+    "protocolVersion": 4,
+  }))
 }
 
 /// The task line that tells an agent what it may change.
@@ -786,9 +753,9 @@ async fn run_agent(
   row: &AgentRow,
   call: &Call,
   spawn: &Spawn,
-) -> SessionResult<Option<Value>> {
+) -> SessionResult<(Option<Value>, WorkflowAgentStatus)> {
   let Some(name) = row.child_name.as_deref() else {
-    return Ok(row.result.clone());
+    return Ok((row.result.clone(), row.status));
   };
   let options = &call.options;
   let head = format!(
@@ -843,6 +810,7 @@ async fn run_agent(
     // The row's note is where the failure becomes text; the run's
     // problems carry it to the report.
     Err(error) => {
+      cancel_agent_children(services, api, cx, ordinal).await?;
       let note = note_of(&error.to_string());
       problem = Some(format!("agent {ordinal} ({}) failed: {note}", row.label));
       (WorkflowAgentStatus::Failed, note, Outcome::Failed, None)
@@ -858,7 +826,7 @@ async fn run_agent(
   let stored = result.clone();
   let run_id = api.task_id().to_string();
   let conversation_id = api.conversation_id();
-  let settled = api
+  api
     .commit(
       move |tx| async move {
         let mut run = required_run(&tx, conversation_id, &run_id).await?;
@@ -871,23 +839,39 @@ async fn run_agent(
           run.push_problem(line);
         }
         tx_put_run(&tx, conversation_id, &run_id, &mut run).await?;
-        match end {
-          Some((key, outcome, patch)) => {
-            let settled = tx_end(&tx, conversation_id, &key, ordinal, outcome, patch).await?;
-            Ok(settled.then_some(key))
-          }
-          None => Ok(None),
+        if let Some((key, outcome, patch)) = end {
+          tx_end(&tx, conversation_id, &key, ordinal, outcome, patch).await?;
         }
+        Ok(())
       },
       cx,
     )
     .await?;
-  if let Some(key) = settled {
-    host_call(services, api, "rlm.tree_return", json!({ "key": key }))
-      .await
-      .map_err(|e| host_error(&e))?;
+  Ok((result, status))
+}
+
+/// A failed collection does not establish that its child stopped. Inspect
+/// durable identities (including retries) before releasing its scope.
+async fn cancel_agent_children(
+  services: &WorkflowServices,
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
+  ordinal: u32,
+) -> SessionResult<()> {
+  let harness = services.harness.require()?;
+  let runs = super::run_doc::read_runs(&harness, api.conversation_id(), cx).await?;
+  if let Some(row) = runs
+    .runs
+    .get(&api.task_id().to_string())
+    .and_then(|run| run.agents.get(&ordinal))
+  {
+    for name in row.child_names() {
+      crate::durable::children::cancel_child(&harness, api.conversation_id(), name, cx)
+        .await
+        .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    }
   }
-  Ok(result)
+  Ok(())
 }
 
 /// Name `child` on agent `ordinal`'s row before it spawns, so a cancel of
@@ -1155,4 +1139,70 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
       | ChildFailure::Unreachable,
     ) => ChildEnd::Settled(Err(error(status))),
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use eukhe_types::pi_ai::StreamFailureKind;
+
+  #[test]
+  fn every_child_failure_is_failed_or_restartable_never_an_answer() {
+    let failures = [
+      ChildFailure::Aborted,
+      ChildFailure::Interrupted,
+      ChildFailure::WorkerExited,
+      ChildFailure::Undelivered,
+      ChildFailure::Stalled,
+      ChildFailure::Unreachable,
+    ]
+    .into_iter()
+    .chain(
+      StreamFailureKind::ALL
+        .iter()
+        .copied()
+        .map(|kind| ChildFailure::Provider { kind }),
+    );
+    for failure in failures {
+      let state = json!({
+        "status": "failed",
+        "answer": "partial output is not success",
+        "error": "failed child",
+        "failure": failure,
+      });
+      assert!(matches!(
+        end_of("child", &state).expect("typed failure"),
+        ChildEnd::Settled(Err(_)) | ChildEnd::Interrupted(_)
+      ));
+    }
+    for state in [
+      json!({}),
+      json!({ "status": "done" }),
+      json!({ "status": "failed", "error": "failed" }),
+      json!({ "status": "cancelled" }),
+      json!({ "status": "unknown" }),
+    ] {
+      assert!(matches!(
+        end_of("child", &state).expect("state"),
+        ChildEnd::Settled(Err(_))
+      ));
+    }
+    assert!(end_of(
+      "child",
+      &json!({
+        "status": "failed", "failure": { "cause": "invalid" },
+      })
+    )
+    .is_err());
+  }
+
+  #[test]
+  fn schema_null_is_an_answer_but_missing_or_invalid_json_is_not() {
+    assert_eq!(
+      checked("```json\nnull\n```", &json!({ "type": "null" })).expect("valid null"),
+      Value::Null,
+    );
+    assert!(checked("no JSON", &json!({ "type": "null" })).is_err());
+    assert!(checked("```json\nfalse\n```", &json!({ "type": "null" })).is_err());
+  }
 }

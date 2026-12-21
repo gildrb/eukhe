@@ -119,18 +119,16 @@ struct Derived {
   open: Vec<Arc<Message>>,
 }
 
-/// [`read_context`] that reuses `previous`, an earlier range of the same
-/// conversation: with the same head marker, only entries after its tail are
-/// scanned. Returns the view and the range to pass to the next read. A range
-/// outlives the read; the returned view shares its entries and messages.
-pub(crate) async fn read_context_from(
+/// Derive within captured bounds, reusing an earlier range of this conversation.
+/// With the same head marker, only entries after its tail are scanned. The
+/// returned view shares its entries and messages with the retained range.
+pub(crate) async fn read_context_from_bounds(
   session: &Session,
   conversation_id: ConversationId,
   cx: &Context,
-  at: Option<EntryId>,
+  bounds: Option<ContextBounds>,
   previous: Option<Arc<ContextRange>>,
 ) -> SessionResult<(ContextView, Option<Arc<ContextRange>>)> {
-  let bounds = context_bounds(session, conversation_id, cx, at).await?;
   let Some(bounds) = bounds else {
     return Ok((empty_view(), None));
   };
@@ -172,7 +170,7 @@ pub(crate) async fn read_context_from(
 }
 
 /// Enqueue synchronously, including for callers that poll the read later.
-fn context_bounds(
+pub(crate) fn context_bounds(
   session: &Session,
   conversation_id: ConversationId,
   cx: &Context,

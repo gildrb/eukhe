@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::agents_view::rename::{Rename, RenameTarget};
-use crate::agents_view::reply::{KillRequest, ReplyRequest, ReplySent};
+use crate::agents_view::reply::{KillRequest, ReplySent};
 use crate::keybindings::HOST_ALT_LABEL;
 use eukhe_types::daemon::StreamingBehavior;
 
@@ -158,18 +158,12 @@ fn enter_submits_the_reply_and_the_outcomes_land() {
     mode.handle_key(key);
   }
   let request = mode.pending_reply.take().expect("the send dispatched");
-  assert_eq!(
-    request,
-    ReplyRequest {
-      key: "p-live".to_string(),
-      summary: parent_summary("p"),
-      text: "foo\nbar".to_string(),
-      behavior: None,
-      resume_config: serde_json::json!({}),
-      cwd_notice: None,
-    },
-    "the live send dispatches against the current summary"
-  );
+  assert_eq!(request.key, "p-live");
+  assert_eq!(request.summary["activeSessionId"], "p-live");
+  assert_eq!(request.summary["sessionFile"], "/x/p.jsonl");
+  assert_eq!(request.text, "foo\nbar");
+  assert_eq!(request.behavior, None);
+  assert_eq!(request.resume_config, serde_json::json!({}));
   // The failure restores the draft and reports; a re-armed composer on
   // the same key keeps its fresh compose (the in-flight guard).
   mode.reply_result(
@@ -212,8 +206,8 @@ fn enter_submits_the_reply_and_the_outcomes_land() {
 /// The follow-up key and the streaming behavior (TS `sendReply`'s
 /// ladder): alt+enter queues, a streaming target steers, and the saved
 /// path resolves the resume config with its missing-directory notice.
-#[test]
-fn the_follow_up_queues_and_streaming_steers() {
+#[tokio::test]
+async fn the_follow_up_queues_and_streaming_steers() {
   let mut mode = armed_live();
   // TS `handleReplyFollowUp`: the blank draft is a no-op -- nothing
   // dispatches and the composer stays armed.
@@ -265,15 +259,21 @@ fn the_follow_up_queues_and_streaming_steers() {
   }
   saved.handle_key("enter");
   let request = saved.pending_reply.take().expect("the resume send");
+  let prepared = crate::agents_view::reply::prepare_reply(request)
+    .await
+    .expect("prepare resume");
   assert!(
-    request.cwd_notice.is_some(),
+    prepared.cwd_notice.is_some(),
     "the missing cwd carries its notice"
   );
   assert!(
-    request.resume_config.get("cwd").is_some(),
+    prepared.delivery.resume_config.get("cwd").is_some(),
     "the override replaces the removed cwd"
   );
-  assert_eq!(request.behavior, None, "a fresh resume never steers");
+  assert_eq!(
+    prepared.delivery.behavior, None,
+    "a fresh resume never steers"
+  );
 }
 
 /// The view commands and the rejection (TS `parseAgentsViewCommand` +

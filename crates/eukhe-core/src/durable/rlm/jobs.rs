@@ -16,10 +16,11 @@
 //! session's detached cells and `bash` tool scripts; the kernel runtime
 //! adds its own `bash()` handles and the subagents.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eukhe_bend::rules::job_notice::{self, Notice};
 use eukhe_types::job::CellStatus;
+use futures::FutureExt;
 use serde_json::{json, Value};
 
 use super::super::{HostCall, JobSettledSink};
@@ -88,7 +89,36 @@ impl CellJobs {
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
   let registry = &runtime.deps.host_requests;
   registry.register("jobs.list", serve(runtime, list));
-  registry.register("jobs.wait", serve(runtime, wait));
+  let weak = Arc::downgrade(runtime);
+  registry.register(
+    "jobs.wait",
+    Arc::new(move |call| {
+      // Constructed at ordered ingress, not on the handler task's first poll.
+      // The guard owns only the registration, so an unpolled/dropped future
+      // neither leaks a wait nor keeps the session alive.
+      let prepared = weak
+        .upgrade()
+        .ok_or_else(|| anyhow::anyhow!(super::host::SESSION_ENDED))
+        .and_then(|runtime| {
+          let ask = ask_of(&call.data)?;
+          let id = call
+            .data
+            .get("wait_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+          Ok((ask, wait::Registered::new(&runtime.waits, id)))
+        });
+      let weak = Weak::clone(&weak);
+      async move {
+        let (ask, registered) = prepared?;
+        let runtime = weak
+          .upgrade()
+          .ok_or_else(|| anyhow::anyhow!(super::host::SESSION_ENDED))?;
+        wait(runtime, call, ask, registered).await
+      }
+      .boxed()
+    }),
+  );
   registry.register("jobs.wait_event", serve(runtime, wait_event));
   registry.register("jobs.cancel", serve(runtime, cancel));
 }
@@ -122,18 +152,28 @@ async fn list(runtime: Arc<RlmRuntime>, _call: HostCall) -> anyhow::Result<Value
 /// `jobs.wait`: the first of the agent's work that settles
 /// ([`super::wait`]); `wait_id` names it for its `jobs.wait_event`s.
 #[tracing::instrument(skip_all)]
-async fn wait(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-  let ask = ask_of(&call.data)?;
-  let id = call
-    .data
-    .get("wait_id")
-    .and_then(Value::as_str)
-    .map(str::to_owned);
-  let conversation = runtime
-    .target(call.call.as_ref(), &super::background())
-    .await?
-    .0;
-  let ended = wait::wait(&runtime, conversation, ask, id, std::future::pending()).await?;
+async fn wait(
+  runtime: Arc<RlmRuntime>,
+  call: HostCall,
+  ask: wait::Ask,
+  registered: wait::Registered,
+) -> anyhow::Result<Value> {
+  let context = super::background();
+  let Some(target) = registered
+    .resolve(runtime.target(call.call.as_ref(), &context))
+    .await
+  else {
+    return Ok(ended_json(&wait::Ended::Cancelled));
+  };
+  let conversation = target?.0;
+  let ended = wait::wait_registered(
+    &runtime,
+    conversation,
+    ask,
+    registered,
+    std::future::pending(),
+  )
+  .await?;
   Ok(ended_json(&ended))
 }
 

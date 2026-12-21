@@ -56,6 +56,21 @@ fn failure_of_kind(error: &str, kind: &str, status: u16) -> AssistantMessage {
   failed(error, details)
 }
 
+#[test]
+fn local_capacity_cannot_trigger_a_backup_even_when_its_text_names_a_limit() {
+  let mut message = failed(
+    "provider admission queue is full for p: 0 requests already wait (providerMaxQueued)",
+    JsonObject::new(),
+  );
+  message.diagnostics = Some(vec![AssistantMessageDiagnostic {
+    kind: DiagnosticKind::parse(crate::admission::ADMISSION_CAPACITY_DIAGNOSTIC),
+    error: None,
+    details: None,
+  }]);
+  assert_eq!(trigger(&message, None), None);
+  assert_eq!(trigger(&message, Some(&Why::Login)), None);
+}
+
 /// A usage-limit error (the known `subscription_sharing_usage_limit_exceeded`
 /// wording, a known dead-end text) triggers; a plain 429 rate limit, a
 /// 5xx, and a timeout never do; 401 and 403 auth rejections and a 404

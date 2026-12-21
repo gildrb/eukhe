@@ -10,7 +10,9 @@ use futures::StreamExt;
 
 use super::ProviderStreams;
 use crate::utils::diagnostics::Thrown;
-use crate::utils::event_stream::AssistantMessageEventStream;
+use crate::utils::event_stream::{
+  AssistantMessageEventStream, StreamCancellation, WeakAssistantMessageEventStream,
+};
 use crate::utils::now_ms;
 use crate::utils::stream_failure::{record_stream_failure, ProviderError};
 use crate::utils::stream_idle::StreamIdle;
@@ -29,7 +31,7 @@ fn create_error_message(model: &Model, error_message: String, timestamp: u64) ->
   }
 }
 
-fn end_with_error(target: &AssistantMessageEventStream, message: AssistantMessage) {
+fn end_with_error(target: &WeakAssistantMessageEventStream, message: AssistantMessage) {
   target.push_with_result(AssistantMessageEvent::Error {
     reason: ErrorReason::Error,
     error: message,
@@ -40,7 +42,7 @@ fn end_with_error(target: &AssistantMessageEventStream, message: AssistantMessag
 /// repetition guard cut (`target` is then left open for it).
 #[tracing::instrument(level = "trace", skip_all)]
 async fn forward_stream(
-  target: &AssistantMessageEventStream,
+  target: &WeakAssistantMessageEventStream,
   source: AssistantMessageEventStream,
   watch: WatchRefs<'_>,
 ) -> Option<ProviderError> {
@@ -64,7 +66,7 @@ async fn forward_stream(
 
 #[tracing::instrument(level = "trace", skip_all)]
 async fn run_setup<F>(
-  target: &AssistantMessageEventStream,
+  target: &WeakAssistantMessageEventStream,
   model: &Model,
   setup: F,
   started_at: u64,
@@ -91,6 +93,7 @@ where
 pub(crate) struct StreamWatch {
   pub(crate) idle: Option<StreamIdle>,
   pub(crate) repeat: Option<StreamRepeat>,
+  pub(crate) cancellation: Option<StreamCancellation>,
 }
 
 /// A [`StreamWatch`] borrowed by the task forwarding its stream.
@@ -126,10 +129,14 @@ where
 {
   let started_at = now_ms();
   let outer = AssistantMessageEventStream::new();
-  let target = outer.clone();
+  let target = outer.downgrade();
   let model = model.clone();
   tokio::spawn(async move {
-    let StreamWatch { idle, mut repeat } = watch;
+    let StreamWatch {
+      idle,
+      mut repeat,
+      cancellation: _cancellation,
+    } = watch;
     let work = run_setup(
       &target,
       &model,
@@ -140,12 +147,19 @@ where
         repeat: repeat.as_mut(),
       },
     );
-    let failure = match &idle {
-      Some(idle) => idle
-        .within(work)
-        .await
-        .unwrap_or_else(|| Some(idle.stall())),
-      None => work.await,
+    let drive = async {
+      match &idle {
+        Some(idle) => idle
+          .within(work)
+          .await
+          .unwrap_or_else(|| Some(idle.stall())),
+        None => work.await,
+      }
+    };
+    let failure = tokio::select! {
+      biased;
+      () = target.closed() => return,
+      failure = drive => failure,
     };
     if let Some(failure) = failure {
       let mut message = create_error_message(&model, failure.to_string(), started_at);

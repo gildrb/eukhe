@@ -9,12 +9,14 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
+use eukhe_chord::context::{AbortController, AbortSignal};
 use futures::Stream;
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, Partial, ResponseTiming};
 
@@ -59,6 +61,8 @@ struct Inner<T, R> {
   result: OnceLock<R>,
   resolved: Notify,
   completion: Completion<T, R>,
+  /// Absent unless a weak producer observes consumer lifetime.
+  dropped: OnceLock<CancellationToken>,
 }
 
 impl<T, R> Inner<T, R> {
@@ -80,6 +84,14 @@ impl<T, R> Inner<T, R> {
       if let Some(waker) = waiter.deliver(None) {
         waker.wake();
       }
+    }
+  }
+}
+
+impl<T, R> Drop for Inner<T, R> {
+  fn drop(&mut self) {
+    if let Some(dropped) = self.dropped.get() {
+      dropped.cancel();
     }
   }
 }
@@ -131,6 +143,7 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
         result: OnceLock::new(),
         resolved: Notify::new(),
         completion: Box::new(completion),
+        dropped: OnceLock::new(),
       }),
     }
   }
@@ -312,6 +325,110 @@ pub struct AssistantMessageEventStream {
   marks: Arc<Mutex<StreamMarks>>,
 }
 
+/// A producer's non-owning handle. Only streams, event iterators and result
+/// futures retain consumer ownership; this handle cannot keep a response alive.
+#[derive(Clone, Debug)]
+pub struct WeakAssistantMessageEventStream {
+  inner: Weak<Inner<AssistantMessageEvent, AssistantMessage>>,
+  dropped: CancellationToken,
+  partial: Arc<OnceLock<Partial>>,
+  started_at: u64,
+  started_at_monotonic: Instant,
+  marks: Arc<Mutex<StreamMarks>>,
+}
+
+/// Request-local cancellation that follows its caller and aborts upstream work
+/// when its forwarding owner exits. It never aborts the caller or sibling work.
+#[derive(Debug)]
+pub struct StreamCancellation {
+  controller: AbortController,
+  signal: AbortSignal,
+  // Combined signals follow sources weakly; retain the parent's entire chain.
+  #[expect(
+    dead_code,
+    reason = "retains cancellation propagation through combined signals"
+  )]
+  parent: Option<AbortSignal>,
+}
+
+impl StreamCancellation {
+  #[must_use]
+  pub fn new(parent: Option<AbortSignal>) -> Self {
+    let controller = AbortController::new();
+    let signal = match &parent {
+      Some(parent) => AbortSignal::any(&[parent.clone(), controller.signal()]),
+      None => controller.signal(),
+    };
+    Self {
+      controller,
+      signal,
+      parent,
+    }
+  }
+
+  #[must_use]
+  pub fn signal(&self) -> &AbortSignal {
+    &self.signal
+  }
+
+  pub fn cancel(&self) {
+    self.controller.abort(None);
+  }
+}
+
+impl Drop for StreamCancellation {
+  fn drop(&mut self) {
+    self.cancel();
+  }
+}
+
+impl WeakAssistantMessageEventStream {
+  /// Borrow the live stream for a synchronous publication. Do not retain the
+  /// returned handle across a wait: it owns the same lifetime as a consumer.
+  #[must_use]
+  pub fn upgrade(&self) -> Option<AssistantMessageEventStream> {
+    Some(AssistantMessageEventStream {
+      inner: EventStream {
+        inner: self.inner.upgrade()?,
+      },
+      partial: Arc::clone(&self.partial),
+      started_at: self.started_at,
+      started_at_monotonic: self.started_at_monotonic,
+      marks: Arc::clone(&self.marks),
+    })
+  }
+
+  /// Resolves when the last stream handle, iterator or result owner is dropped.
+  pub async fn closed(&self) {
+    self.dropped.cancelled().await;
+  }
+
+  #[must_use]
+  pub fn is_closed(&self) -> bool {
+    self.inner.strong_count() == 0
+  }
+
+  /// Publish only while a consumer still owns this response.
+  pub fn push(&self, event: AssistantMessageEvent) {
+    if let Some(stream) = self.upgrade() {
+      stream.push(event);
+    }
+  }
+
+  /// End only while a consumer still owns this response.
+  pub fn end(&self, result: Option<AssistantMessage>) {
+    if let Some(stream) = self.upgrade() {
+      stream.end(result);
+    }
+  }
+
+  pub(crate) fn push_with_result(&self, event: AssistantMessageEvent) {
+    if let Some(stream) = self.upgrade() {
+      stream.push_with_result(event);
+    }
+  }
+}
+
 /// When the stream reached each [`ResponseTiming`] mark, after its creation.
 #[derive(Debug, Default)]
 struct StreamMarks {
@@ -340,6 +457,25 @@ impl AssistantMessageEventStream {
       started_at,
       started_at_monotonic,
       marks: Arc::new(Mutex::new(StreamMarks::default())),
+    }
+  }
+
+  /// A producer handle that does not retain consumers or their event queue.
+  /// Cloned streams, iterators and result-only consumers keep it open together.
+  #[must_use]
+  pub fn downgrade(&self) -> WeakAssistantMessageEventStream {
+    WeakAssistantMessageEventStream {
+      inner: Arc::downgrade(&self.inner.inner),
+      dropped: self
+        .inner
+        .inner
+        .dropped
+        .get_or_init(CancellationToken::new)
+        .clone(),
+      partial: Arc::clone(&self.partial),
+      started_at: self.started_at,
+      started_at_monotonic: self.started_at_monotonic,
+      marks: Arc::clone(&self.marks),
     }
   }
 
@@ -477,6 +613,65 @@ mod tests {
 
   fn numbers(is_complete: impl Fn(&i32) -> bool + Send + Sync + 'static) -> EventStream<i32, i32> {
     EventStream::new(is_complete, |event| *event)
+  }
+
+  #[test]
+  fn stream_cancellation_retains_a_derived_parent_until_it_aborts() {
+    let parent = AbortController::new();
+    let derived = AbortSignal::any(&[parent.signal()]);
+    let cancellation = StreamCancellation::new(Some(derived));
+    parent.abort(None);
+    assert!(cancellation.signal().aborted());
+  }
+
+  #[test]
+  fn stream_cancellation_stops_upstream_without_aborting_its_parent() {
+    let parent = AbortController::new();
+    let cancellation = StreamCancellation::new(Some(parent.signal()));
+    let upstream = cancellation.signal().clone();
+    drop(cancellation);
+    assert!(upstream.aborted());
+    assert!(!parent.signal().aborted());
+  }
+
+  #[test]
+  fn weak_producers_do_not_close_while_a_handle_or_iterator_remains() {
+    let stream = AssistantMessageEventStream::new();
+    let producer = stream.downgrade();
+    let other_producer = producer.clone();
+    let handle = stream.clone();
+    let events = handle.events();
+    drop(stream);
+    assert!(producer.closed().now_or_never().is_none());
+    drop(handle);
+    assert!(producer.closed().now_or_never().is_none());
+    drop(events);
+    assert!(producer.closed().now_or_never().is_some());
+    assert!(other_producer.closed().now_or_never().is_some());
+    assert!(producer.upgrade().is_none());
+  }
+
+  #[tokio::test]
+  async fn weak_producers_keep_into_result_alive_until_its_terminal_result() {
+    let stream = AssistantMessageEventStream::new();
+    let producer = stream.downgrade();
+    let mut result = Box::pin(stream.into_result());
+    assert!(producer.closed().now_or_never().is_none());
+    assert!((&mut result).now_or_never().is_none());
+    producer.upgrade().unwrap().push(done(message(1, None)));
+    assert_eq!(result.await, message(1, None));
+    assert!(producer.closed().now_or_never().is_some());
+  }
+
+  #[test]
+  fn dropping_a_result_future_closes_its_weak_producer() {
+    let stream = AssistantMessageEventStream::new();
+    let producer = stream.downgrade();
+    let mut result = Box::pin(stream.into_result());
+    assert!((&mut result).now_or_never().is_none());
+    drop(result);
+    assert!(producer.closed().now_or_never().is_some());
+    assert!(producer.upgrade().is_none());
   }
 
   #[tokio::test]

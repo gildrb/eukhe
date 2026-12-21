@@ -28,6 +28,7 @@ mod tests;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::{define_extension, hook};
 use eukhe_durable::harness::types::{Extension, GenerationHooks};
 use eukhe_durable::harness::GENERATION_TASK;
@@ -158,11 +159,11 @@ impl OptChat {
   /// Wait until every entry of the root conversations that their runs
   /// do not hold back (everything before a run's start until its call
   /// pins its view) is in the chat log.
-  async fn flush(&self) -> SessionResult<()> {
+  async fn flush(&self, cx: &Context) -> SessionResult<()> {
     let Some(link) = self.link() else {
       return Err(SessionError::error("the chat logger is not running"));
     };
-    link.flush().await
+    link.flush(cx).await
   }
 
   /// Have the logger look at the committed state again.

@@ -252,25 +252,166 @@ async fn a_preempted_model_permit_says_so() {
 }
 
 #[tokio::test]
-async fn local_admission_rejects_past_the_queue_limit() {
-  let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(
-    Arc::new(AdmissionRegistry::default()),
-    || limits(1, 0),
-  )));
+async fn local_admission_waits_outside_a_zero_length_ticket_queue() {
+  let registry = Arc::new(AdmissionRegistry::default());
+  let admission =
+    AdmissionHandle::new(Arc::new(LocalAdmission::new(Arc::clone(&registry), || {
+      limits(1, 0)
+    })));
   let request = || AdmissionRequest {
     provider_id: "p".to_owned(),
     priority: Interactive,
     on_queued: QueuedNotice::new(|| {}),
   };
-  let _held = admission.acquire(request()).await.expect("a free slot");
-  let Err(error) = admission.acquire(request()).await else {
-    panic!("a zero-length queue rejects the waiter");
-  };
-  assert_eq!(
-    error,
-    AdmissionError::QueueFull(AdmissionRejected {
-      provider_id: "p".to_owned(),
-      queue_limit: 0,
-    })
-  );
+  let held = admission.acquire(request()).await.unwrap();
+  let mut waiting = admission.acquire(request());
+  assert!((&mut waiting).now_or_never().is_none());
+  assert_eq!(registry.controller("p").snapshot(), snapshot(1, 0));
+  drop(held);
+  let permit = waiting.await.unwrap();
+  assert_eq!(registry.controller("p").snapshot(), snapshot(1, 0));
+  drop(permit);
+  assert_eq!(registry.controller("p").snapshot(), snapshot(0, 0));
+}
+
+#[test]
+fn bounded_controller_rejection_does_not_wake_capacity_on_ticket_numbering() {
+  let controller = AdmissionController::new("p", &limits(1, 0));
+  let _held = granted(controller.admit(Interactive));
+  let capacity = controller.capacity.subscribe();
+  let rejected = controller.admit(Interactive).err().unwrap();
+  assert_eq!(rejected.queue_limit, 0);
+  assert!(!capacity.has_changed().unwrap());
+  assert_eq!(controller.snapshot(), snapshot(1, 0));
+}
+
+#[tokio::test]
+async fn overflow_offers_preserve_fifo_and_bounded_tickets_when_a_waiter_drops() {
+  for queue_limit in [0, 1] {
+    let controller = AdmissionController::new("p", &limits(1, queue_limit));
+    let held = granted(controller.admit(Interactive));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let acquire = || {
+      let notices = Arc::clone(&notices);
+      controller.acquire(
+        Interactive,
+        QueuedNotice::new(move || {
+          notices.fetch_add(1, Ordering::SeqCst);
+        }),
+      )
+    };
+    let mut first = Box::pin(acquire());
+    let mut abandoned = Box::pin(acquire());
+    let mut last = Box::pin(acquire());
+    assert!((&mut first).now_or_never().is_none());
+    assert!((&mut abandoned).now_or_never().is_none());
+    assert!((&mut last).now_or_never().is_none());
+    assert_eq!(controller.snapshot(), snapshot(1, queue_limit));
+    assert_eq!(notices.load(Ordering::SeqCst), 3);
+    drop(abandoned);
+    drop(held);
+    let first = first.await;
+    assert!((&mut last).now_or_never().is_none());
+    assert_eq!(controller.snapshot(), snapshot(1, queue_limit));
+    drop(first);
+    drop(last.await);
+    assert_eq!(notices.load(Ordering::SeqCst), 3);
+    assert_eq!(controller.snapshot(), snapshot(0, 0));
+    assert_eq!(controller.lock().pending_interactive, 0);
+  }
+}
+
+#[tokio::test]
+async fn dropping_a_granted_but_uncollected_acquisition_releases_the_next_offer() {
+  let controller = AdmissionController::new("p", &limits(1, 1));
+  let held = granted(controller.admit(Interactive));
+  let mut first = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
+  let mut next = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
+  assert!((&mut first).now_or_never().is_none());
+  assert!((&mut next).now_or_never().is_none());
+  drop(held);
+  drop(first);
+  drop(next.await);
+  assert_eq!(controller.snapshot(), snapshot(0, 0));
+  assert_eq!(controller.lock().pending_interactive, 0);
+}
+
+#[tokio::test]
+async fn a_release_inside_the_queue_notice_is_not_lost_before_capacity_wait() {
+  let controller = AdmissionController::new("p", &limits(1, 0));
+  let held = granted(controller.admit(Interactive));
+  let permit = controller
+    .acquire(Interactive, QueuedNotice::new(move || drop(held)))
+    .now_or_never()
+    .expect("the release happened after subscription, before the wait");
+  drop(permit);
+  assert_eq!(controller.snapshot(), snapshot(0, 0));
+}
+
+#[tokio::test]
+async fn applying_limits_wakes_an_outer_offer_without_a_provider_release() {
+  let controller = AdmissionController::new("p", &limits(1, 0));
+  let held = granted(controller.admit(Interactive));
+  let mut waiting = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
+  assert!((&mut waiting).now_or_never().is_none());
+  controller.set_limits(&limits(2, 0));
+  let admitted = waiting.await;
+  assert_eq!(controller.snapshot(), snapshot(2, 0));
+  drop((held, admitted));
+  assert_eq!(controller.snapshot(), snapshot(0, 0));
+}
+
+#[tokio::test]
+async fn zero_queue_interactive_offer_wins_over_an_already_granted_background_waiter() {
+  let controller = AdmissionController::new("p", &limits(1, 0));
+  let held = granted(controller.admit(Interactive));
+  let mut background = Box::pin(controller.acquire(Background, QueuedNotice::new(|| {})));
+  assert!((&mut background).now_or_never().is_none());
+  let mut interactive = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
+  assert!((&mut interactive).now_or_never().is_none());
+  drop(held);
+  // Deliberately poll background first after the pure controller granted it.
+  // It must withdraw that provisional grant, not return a dispatchable permit.
+  assert!((&mut background).now_or_never().is_none());
+  assert_eq!(controller.snapshot(), classes(0, 0, 0, 0));
+  let foreground = interactive.await;
+  assert!((&mut background).now_or_never().is_none());
+  assert_eq!(controller.snapshot(), classes(1, 0, 0, 1));
+  drop(foreground);
+  drop(background.await);
+  assert_eq!(controller.snapshot(), classes(0, 0, 0, 0));
+}
+
+#[tokio::test]
+async fn cancelling_the_last_outer_interactive_offer_wakes_withdrawn_background_work() {
+  let controller = AdmissionController::new("p", &limits(1, 0));
+  let held = granted(controller.admit(Interactive));
+  let mut background = Box::pin(controller.acquire(Background, QueuedNotice::new(|| {})));
+  assert!((&mut background).now_or_never().is_none());
+  let mut interactive = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
+  assert!((&mut interactive).now_or_never().is_none());
+  assert!((&mut background).now_or_never().is_none());
+  assert_eq!(controller.snapshot(), classes(1, 0, 0, 0));
+  drop(interactive);
+  assert!((&mut background).now_or_never().is_none());
+  assert_eq!(controller.snapshot(), classes(1, 0, 0, 1));
+  drop(held);
+  drop(background.await);
+  assert_eq!(controller.lock().pending_interactive, 0);
+}
+
+#[tokio::test]
+async fn a_full_provider_offer_does_not_block_another_provider() {
+  let p = AdmissionController::new("p", &limits(1, 0));
+  let q = AdmissionController::new("q", &limits(1, 0));
+  let held = granted(p.admit(Interactive));
+  let mut waiting = Box::pin(p.acquire(Interactive, QueuedNotice::new(|| {})));
+  assert!((&mut waiting).now_or_never().is_none());
+  let independent = q
+    .acquire(Interactive, QueuedNotice::new(|| {}))
+    .now_or_never()
+    .expect("offer gates belong to their provider");
+  drop((waiting, held, independent));
+  assert_eq!(p.snapshot(), snapshot(0, 0));
+  assert_eq!(q.snapshot(), snapshot(0, 0));
 }

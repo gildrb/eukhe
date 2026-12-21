@@ -45,9 +45,9 @@ pub enum Stream {
 /// so their chunks interleave; output piped or redirected elsewhere does
 /// not arrive); then it ends with its status.
 pub trait Sink: Sync {
-  fn begin(&self, step: u64, command: &str);
-  fn output(&self, step: u64, stream: Stream, bytes: &[u8]);
-  fn end(&self, step: u64, status: i32);
+  fn begin(&self, step: u64, command: &str) -> impl Future<Output = ()> + Send;
+  fn output(&self, step: u64, stream: Stream, bytes: &[u8]) -> impl Future<Output = ()> + Send;
+  fn end(&self, step: u64, status: i32) -> impl Future<Output = ()> + Send;
 }
 
 /// What the caller does around each step besides the own check: the
@@ -646,7 +646,7 @@ impl Shell {
       Place::Piped
     };
     for stage in &planned {
-      sink.begin(stage.step, &stage.command);
+      sink.begin(stage.step, &stage.command).await;
     }
     let exits = place == Place::Alone
       && planned[0]
@@ -657,7 +657,7 @@ impl Shell {
     let first = steps.len();
     self.launch(planned, place, sink, steps).await;
     for ran in &steps[first..] {
-      sink.end(ran.step, ran.status);
+      sink.end(ran.step, ran.status).await;
       self.status = ran.status;
       hooks.ran(ran).await;
     }
@@ -711,7 +711,9 @@ impl Shell {
       let mut wired = match wired {
         Ok(wired) => wired,
         Err(error) => {
-          sink.output(stage.step, Stream::Stderr, error.to_string().as_bytes());
+          sink
+            .output(stage.step, Stream::Stderr, error.to_string().as_bytes())
+            .await;
           continue;
         }
       };
@@ -728,7 +730,7 @@ impl Shell {
     }
     drop(chunks);
     while let Some(chunk) = arrived.recv().await {
-      sink.output(chunk.step, chunk.stream, &chunk.bytes);
+      sink.output(chunk.step, chunk.stream, &chunk.bytes).await;
     }
     while let Some(joined) = running.join_next().await {
       match joined {

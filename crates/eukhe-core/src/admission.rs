@@ -1,8 +1,8 @@
 //! Per-provider model-request admission (omp2 `AdmissionController`): a
 //! provider with a `providerMaxInFlight` limit serves at most that many
-//! requests at once; later requests wait in FIFO order, and once
-//! `providerMaxQueued` requests wait the next one fails at once with a
-//! non-retryable error.
+//! requests at once. The compiled controller keeps at most
+//! `providerMaxQueued` interactive tickets waiting; further acquisitions wait
+//! for capacity outside that bounded ticket queue, without sending a model request.
 //!
 //! Requests come in two classes ([`AdmissionPriority`]). A session's
 //! requests are interactive; the chat-memory compactor's are background.
@@ -33,6 +33,7 @@ use std::task::{Context, Poll, Waker};
 use eukhe_types::daemon::AdmissionPriority;
 use futures::future::BoxFuture;
 use futures::FutureExt as _;
+use tokio::sync::watch;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
 
 /// `providerMaxQueued` default (omp2 `ai_provider_max_queued`).
@@ -165,13 +166,26 @@ pub struct AdmissionRejected {
 /// Why a model request was not admitted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AdmissionError {
-  /// The provider's wait queue is full; retrying at once would only
-  /// lengthen it (never retried).
+  /// A legacy authority rejected saturation instead of awaiting capacity.
+  /// Current local and supervisor acquisitions backpressure before this boundary.
   #[error(transparent)]
   QueueFull(#[from] AdmissionRejected),
   /// The admission authority (the daemon supervisor) could not be asked.
   #[error("provider admission for {provider_id} is unavailable: {reason}")]
   Unavailable { provider_id: String, reason: String },
+}
+
+/// Local capacity is not provider/account quota, even from a legacy authority.
+pub const ADMISSION_CAPACITY_DIAGNOSTIC: &str = "admission_capacity";
+
+pub(crate) fn is_admission_capacity_failure(
+  message: &eukhe_types::pi_ai::AssistantMessage,
+) -> bool {
+  message
+    .diagnostics
+    .iter()
+    .flatten()
+    .any(|diagnostic| diagnostic.kind.as_str() == ADMISSION_CAPACITY_DIAGNOSTIC)
 }
 
 /// The counters of one provider.
@@ -198,13 +212,17 @@ fn count(len: usize) -> u32 {
 struct Effects {
   wake: Vec<Waker>,
   cancel: Vec<CancellationToken>,
+  capacity_changed: bool,
 }
 
 impl Effects {
-  fn fire(self) {
+  fn fire(self, capacity: &watch::Sender<()>) {
     self.wake.into_iter().for_each(Waker::wake);
     for token in self.cancel {
       token.cancel();
+    }
+    if self.capacity_changed {
+      capacity.send_replace(());
     }
   }
 }
@@ -222,6 +240,8 @@ struct ControllerState {
   tokens: HashMap<u64, CancellationToken>,
   /// The waker of each waiter that polled before its grant.
   wakers: HashMap<u64, Waker>,
+  /// Acquisitions not yet represented by a bounded interactive ticket.
+  pending_interactive: usize,
 }
 
 impl ControllerState {
@@ -238,16 +258,23 @@ impl ControllerState {
   fn apply(&mut self, op: live::Op) -> Effects {
     let after = self.rule.step(op);
     let before = std::mem::replace(&mut self.live, after);
-    let mut effects = Effects::default();
+    let mut effects = Effects {
+      // Limits are not mirrored by Live; an applied limit can enable an offer
+      // even when it leaves all existing tickets unchanged.
+      capacity_changed: matches!(op, live::Op::Limit(..)),
+      ..Effects::default()
+    };
     let mut was = before.tickets.iter().peekable();
     for ticket in &self.live.tickets {
       while let Some(ended) = was.next_if(|old| old.number < ticket.number) {
         self.tokens.remove(&ended.number);
         self.wakers.remove(&ended.number);
+        effects.capacity_changed = true;
       }
       let prior = was
         .next_if(|old| old.number == ticket.number)
         .map(|old| old.status);
+      effects.capacity_changed |= prior != Some(ticket.status);
       match (prior, ticket.status) {
         (Some(live::Status::Queued) | None, live::Status::Granted) => {
           effects.wake.extend(self.wakers.remove(&ticket.number));
@@ -273,6 +300,7 @@ impl ControllerState {
     for ended in was {
       self.tokens.remove(&ended.number);
       self.wakers.remove(&ended.number);
+      effects.capacity_changed = true;
     }
     effects
   }
@@ -288,6 +316,8 @@ impl ControllerState {
 pub struct AdmissionController {
   provider_id: String,
   state: Mutex<ControllerState>,
+  capacity: watch::Sender<()>,
+  offers: offer::Offers,
 }
 
 /// The outcome of [`AdmissionController::admit`] that did not fail.
@@ -309,8 +339,11 @@ impl AdmissionController {
         live,
         tokens: HashMap::new(),
         wakers: HashMap::new(),
+        pending_interactive: 0,
       }),
       provider_id,
+      capacity: watch::Sender::new(()),
+      offers: offer::Offers::default(),
     })
   }
 
@@ -321,7 +354,7 @@ impl AdmissionController {
   /// Run `op` and carry out its effects once the lock is released.
   fn apply(&self, op: live::Op) {
     let effects = self.lock().apply(op);
-    effects.fire();
+    effects.fire(&self.capacity);
   }
 
   /// Take a permit of class `priority` if a slot is free for it, else
@@ -337,7 +370,14 @@ impl AdmissionController {
     self: &Arc<Self>,
     priority: AdmissionPriority,
   ) -> Result<Admission, AdmissionRejected> {
-    let mut state = self.lock();
+    self.admit_locked(priority, self.lock())
+  }
+
+  fn admit_locked(
+    self: &Arc<Self>,
+    priority: AdmissionPriority,
+    mut state: MutexGuard<'_, ControllerState>,
+  ) -> Result<Admission, AdmissionRejected> {
     let ticket = state.live.next;
     let effects = state.apply(live::Op::Admit(priority));
     let admission = match state.live.status(ticket) {
@@ -359,7 +399,7 @@ impl AdmissionController {
       }),
     };
     drop(state);
-    effects.fire();
+    effects.fire(&self.capacity);
     admission
   }
 
@@ -418,33 +458,57 @@ pub struct QueuedPermit {
   collected: bool,
 }
 
+impl ControllerState {
+  fn poll_ticket(&mut self, ticket: u64, cx: &Context<'_>) -> Poll<(CancellationToken, Effects)> {
+    match self.live.status(ticket) {
+      Some(live::Status::Granted) => {
+        let effects = self.apply(live::Op::Collect(ticket));
+        Poll::Ready((self.token(ticket), effects))
+      }
+      Some(live::Status::Queued) => {
+        self.wakers.insert(ticket, cx.waker().clone());
+        Poll::Pending
+      }
+      // Only a collected permit holds or was preempted; it is not polled again.
+      Some(live::Status::Held | live::Status::Preempted) | None => Poll::Pending,
+    }
+  }
+}
+
+impl QueuedPermit {
+  fn finish_poll(&mut self, outcome: Poll<(CancellationToken, Effects)>) -> Poll<ProviderPermit> {
+    outcome.map(|(preempted, effects)| {
+      self.collected = true;
+      let permit = ProviderPermit {
+        controller: Arc::clone(&self.controller),
+        ticket: self.ticket,
+        preempted,
+      };
+      effects.fire(&self.controller.capacity);
+      permit
+    })
+  }
+
+  /// Collection and pending-offer registration share the controller lock.
+  fn poll_background(&mut self, cx: &Context<'_>) -> Poll<Option<ProviderPermit>> {
+    let outcome = {
+      let mut state = self.controller.lock();
+      if state.pending_interactive != 0 {
+        return Poll::Ready(None);
+      }
+      state.poll_ticket(self.ticket, cx)
+    };
+    self.finish_poll(outcome).map(Some)
+  }
+}
+
 impl Future for QueuedPermit {
   type Output = ProviderPermit;
 
   fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<ProviderPermit> {
     let this = self.get_mut();
-    let mut state = this.controller.lock();
-    match state.live.status(this.ticket) {
-      Some(live::Status::Granted) => {
-        let effects = state.apply(live::Op::Collect(this.ticket));
-        let preempted = state.token(this.ticket);
-        drop(state);
-        effects.fire();
-        this.collected = true;
-        Poll::Ready(ProviderPermit {
-          controller: Arc::clone(&this.controller),
-          ticket: this.ticket,
-          preempted,
-        })
-      }
-      Some(live::Status::Queued) => {
-        state.wakers.insert(this.ticket, cx.waker().clone());
-        Poll::Pending
-      }
-      // Only a collected permit holds or was preempted, and it is
-      // never polled again.
-      Some(live::Status::Held | live::Status::Preempted) | None => Poll::Pending,
-    }
+    let outcome = this.controller.lock().poll_ticket(this.ticket, cx);
+    this.finish_poll(outcome)
   }
 }
 
@@ -515,30 +579,23 @@ impl AdmissionRegistry {
     controller
   }
 
-  /// Take a slot of `request.provider_id` in the request's class,
-  /// waiting in the provider's queue when it has to (the request's notice
-  /// fires then), under the limits applied last.
+  /// Take a slot of `request.provider_id` in its class under the current limits.
+  /// Saturation waits outside the bounded ticket queue; it is not a model failure.
   ///
   /// # Errors
   ///
-  /// [`AdmissionError::QueueFull`] when `providerMaxQueued` interactive
-  /// requests already wait.
+  /// This in-process registry does not return admission errors. Its result type
+  /// matches authorities that can fail when their supervisor is unavailable.
   #[tracing::instrument(
         level = "debug",
         skip_all,
         fields(provider = %request.provider_id, priority = ?request.priority)
     )]
   pub async fn acquire(&self, request: AdmissionRequest) -> Result<ModelPermit, AdmissionError> {
-    let permit = match self
+    let permit = self
       .controller(&request.provider_id)
-      .admit(request.priority)?
-    {
-      Admission::Granted(permit) => permit,
-      Admission::Queued(waiting) => {
-        request.on_queued.notify();
-        waiting.await
-      }
-    };
+      .acquire(request.priority, request.on_queued)
+      .await;
     let preempted = permit.preemption();
     Ok(ModelPermit::preemptible(permit, preempted))
   }
@@ -608,11 +665,10 @@ pub struct AdmissionRequest {
 /// The authority model requests ask before they go out to a provider.
 /// Implementations admit at most the provider's `providerMaxInFlight`
 /// requests at once across every process they cover (an unlimited
-/// provider admits every request at once), queue the rest in arrival
-/// order within each [`AdmissionPriority`], fire the request's
-/// [`QueuedNotice`] when it has to wait, and fail with
-/// [`AdmissionError::QueueFull`] once `providerMaxQueued` interactive
-/// requests wait. A background request waits while an interactive request
+/// provider admits every request at once), preserve FIFO order within each
+/// [`AdmissionPriority`], and fire [`QueuedNotice`] once when a request waits.
+/// A full bounded ticket queue backpressures the owning acquisition future rather
+/// than rejecting the model request. A background request waits while an interactive request
 /// of its provider holds or waits for a slot, and on a provider with an
 /// in-flight limit its [`ModelPermit`] is preempted (see
 /// [`ModelPermit::preempted`]) when one comes. The returned permit frees
@@ -709,6 +765,7 @@ pub fn local_admission(
 }
 
 mod live;
+mod offer;
 
 #[cfg(test)]
 mod tests;

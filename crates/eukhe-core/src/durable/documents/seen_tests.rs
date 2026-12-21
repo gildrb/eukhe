@@ -103,7 +103,7 @@ impl Session {
       retain: OutputRetain::Tail,
     };
     let output = BoundedOutput::in_session(None, "t", Truncation::On(limits));
-    let (text, diagnostic) = bounded(&host.documents, &read.done, output);
+    let (text, diagnostic) = bounded(&host.documents, &read.done, output).await;
     assert!(diagnostic.is_some(), "the read is cut");
     let numbers: Vec<u64> = text
       .lines()

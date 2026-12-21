@@ -1125,8 +1125,38 @@ def _install_shutdown_hook() -> None:
   atexit.register(_kill_live_handles)
 
 
+def _cap_activity_rows(
+  rows: list[dict[str, Any]], frame_fields: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+  """Apply finished-first eviction in linear encoded work, preserving row order."""
+  if not rows:
+    return rows
+  # Default JSON escaping makes these ASCII lengths exact encoded byte costs.
+  # A list adds ", " between rows; the empty wrapper already owns its brackets.
+  sizes = [len(json.dumps(row)) for row in rows]
+  size = len(json.dumps({**(frame_fields or {}), "activities": []}))
+  size += sum(sizes) + 2 * (len(rows) - 1)
+  if size <= 16_384 or len(rows) <= 1:
+    return rows
+  remaining = len(rows)
+  removed: set[int] = set()
+  for running in (False, True):
+    for index, row in enumerate(rows):
+      if size <= 16_384 or remaining <= 1:
+        return [row for index, row in enumerate(rows) if index not in removed]
+      if (row["status"] == "running") == running:
+        removed.add(index)
+        size -= sizes[index] + 2
+        remaining -= 1
+  return rows
+
+
 def activity_request(
-  action: str, activity_id: str | None = None, lines: int = 50
+  action: str,
+  activity_id: str | None = None,
+  lines: int = 50,
+  *,
+  frame_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
   """Inspect/stop only handles created by this kernel; called off the cell queue."""
   with _live_lock:
@@ -1137,38 +1167,31 @@ def activity_request(
       if handle is None:
         raise KeyError("Unknown kernel bash activity")
   if action == "list":
-    rows = [
-      {
-        "id": key,
-        "command": handle.command[:512],
-        "pid": handle._pid,
-        "startedAt": handle._started_at,
-        "durationMs": int(
-          (
-            handle._result.duration
-            if handle._result
-            else time.monotonic() - handle._started
-          )
-          * 1000
-        ),
-        "status": "finished" if handle._reaped else "running",
-        "exitCode": handle._result.exit_code if handle._result else None,
-        "outputBytes": handle._buffer.written(),
-      }
-      for key, handle in handles
-    ]
+    rows = []
+    for key, handle in handles:
+      with handle._callback_lock:
+        result = handle._result
+        reaped = handle._reaped
+      rows.append(
+        {
+          "id": key,
+          "command": handle.command[:512],
+          "pid": handle._pid,
+          "startedAt": handle._started_at,
+          "durationMs": int(
+            (result.duration if result else time.monotonic() - handle._started) * 1000
+          ),
+          "status": "finished" if reaped else "running",
+          "exitCode": result.exit_code if result else None,
+          "outputBytes": handle._buffer.written(),
+        }
+      )
     # The serialized list frame stays under the same 16 KiB cap as the
     # tail: long commands are truncated per row first, then rows drop
     # until the response fits - finished rows drop before running ones,
     # so live processes never fall off the activity list while they
     # are still the ones the user can act on.
-    while len(json.dumps({"activities": rows})) > 16_384 and len(rows) > 1:
-      victim = next(
-        (index for index, row in enumerate(rows) if row["status"] != "running"),
-        0,
-      )
-      rows.pop(victim)
-    return {"activities": rows}
+    return {"activities": _cap_activity_rows(rows, frame_fields)}
   if action == "tail":
     if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 200:
       raise ValueError("lines must be an integer between 1 and 200")

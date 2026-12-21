@@ -16,6 +16,8 @@ pub(crate) enum DeliveryError {
   NoSessionFile,
   #[error("Daemon returned a session without an active session id")]
   NoActiveSession,
+  #[error("Preparing session delivery failed: {0}")]
+  Preparation(#[from] tokio::task::JoinError),
   /// The resume's `create` or the `prompt` did not go through.
   #[error(transparent)]
   Command(#[from] CommandFailed),
@@ -34,13 +36,68 @@ pub(crate) struct AgentDelivery {
   pub(crate) reply_to: Option<String>,
 }
 
+/// Only delivery and action metadata crosses the input/worker boundary;
+/// recap text and unrelated roster payloads stay in the display feed.
+/// Preserve field absence, nulls and malformed values used by the gates.
+pub(crate) fn delivery_summary(summary: &Value) -> Value {
+  Value::Object(
+    [
+      "id",
+      "activeSessionId",
+      "sessionId",
+      "sessionFile",
+      "cwd",
+      "isStreaming",
+      "lifecycle",
+      "activity",
+      "rlmDepth",
+    ]
+    .into_iter()
+    .filter_map(|field| {
+      summary
+        .get(field)
+        .map(|value| (field.to_string(), value.clone()))
+    })
+    .collect(),
+  )
+}
+
+pub(crate) struct PreparedDelivery {
+  pub(crate) delivery: AgentDelivery,
+  pub(crate) cwd_notice: Option<String>,
+}
+
+/// Both reply composers use the same filesystem-dependent preparation on
+/// the blocking pool, after the key handler has handed off its delivery.
+pub(crate) async fn prepare_agent_delivery(
+  mut delivery: AgentDelivery,
+  fallback_cwd: std::path::PathBuf,
+) -> Result<PreparedDelivery, DeliveryError> {
+  if live_id(&delivery.summary).is_some() {
+    return Ok(PreparedDelivery {
+      delivery,
+      cwd_notice: None,
+    });
+  }
+  tokio::task::spawn_blocking(move || {
+    let (config, cwd_notice) =
+      resume_config_for(&delivery.resume_config, &fallback_cwd, &delivery.summary);
+    delivery.resume_config = config;
+    PreparedDelivery {
+      delivery,
+      cwd_notice,
+    }
+  })
+  .await
+  .map_err(DeliveryError::Preparation)
+}
+
 /// The summary's live runtime id (`activeSessionId`, non-empty).
-fn live_id(summary: &Value) -> Option<String> {
+fn live_id(summary: &Value) -> Option<&str> {
   summary
     .get("activeSessionId")
     .and_then(Value::as_str)
     .filter(|id| !id.is_empty())
-    .map(str::to_string)
 }
 
 /// TS `sendReply`'s ladder: a live target that is streaming is steered;
@@ -100,7 +157,7 @@ pub(crate) async fn deliver_agent_message(
 ) -> Result<Option<Value>, DeliveryError> {
   let mut resumed = None;
   let active_session_id = if let Some(id) = live_id(&delivery.summary) {
-    id
+    id.to_string()
   } else {
     let Some(session_path) = delivery
       .summary
@@ -137,6 +194,7 @@ pub(crate) async fn deliver_agent_message(
     let Some(active) = live_id(&summary) else {
       return Err(DeliveryError::NoActiveSession);
     };
+    let active = active.to_string();
     resumed = Some(summary);
     active
   };

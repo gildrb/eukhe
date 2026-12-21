@@ -1,20 +1,15 @@
 //! Pure steps of a session's local crown: units refined by a split's
-//! paths, scopes as masks over the units, the local bounds, the node
-//! allowance of a split's children, the default hold, and the budget
-//! dimension the tree's amounts count.
+//! paths, scopes as masks over the units, bounds derived from the requested
+//! structure, the default hold, and the budget dimension the tree's amounts count.
 
 use std::path::Path;
 
-use eukhe_bend::rules::agent_tree::{Bounds, Crown, Lim, Node, Scope};
+use eukhe_bend::rules::agent_tree::{Bounds, Crown, CrownEvent, Event, Lim, Node, Scope};
 use eukhe_types::budget::{BudgetDimension, BudgetLimits, BudgetReport};
 use eukhe_types::pi_ai::Usage;
 
 use crate::child_workspace::unit_of;
 
-/// The deepest a node may sit below the root.
-pub(crate) const MAX_DEPTH: u64 = 3;
-/// The live nodes of one tree, running help leaves included: the root's allowance.
-pub(crate) const MAX_NODES: u64 = 15;
 /// What a child's deadline keeps before its parent's, per level, under a
 /// deadline (for the parent to integrate).
 pub(crate) const MARGIN_MS: u64 = 120_000;
@@ -104,56 +99,41 @@ pub(crate) fn paths(units: &[String], scope: &[bool]) -> Vec<String> {
     .collect()
 }
 
-/// The bounds a session at tree depth `depth` passes to the core for its
-/// local crown: the depth left below it, its allowance less what it gave
-/// its split children beyond their first node, and the margin when it has
-/// a deadline.
+/// Bounds covering exactly the current crown and the structure `event`
+/// requests. These are mathematical inputs to the core, not delegation quotas.
 #[must_use]
-pub(crate) fn bounds(depth: u64, allowance: u64, given: u64, deadline: Lim) -> Bounds {
+pub(crate) fn bounds(crown: &Crown, event: &CrownEvent) -> Bounds {
+  fn shape(node: &Node) -> (u64, u64) {
+    match node {
+      Node::Leaf(_) => (0, 1),
+      Node::Split { left, right, .. } => {
+        let (left_depth, left_nodes) = shape(left);
+        let (right_depth, right_nodes) = shape(right);
+        (
+          1 + left_depth.max(right_depth),
+          1 + left_nodes + right_nodes,
+        )
+      }
+    }
+  }
+  let (depth, nodes) = shape(&crown.tree);
+  let nodes = nodes + u64::try_from(crown.helps.len()).expect("help count fits u64");
+  let (max_depth, max_nodes) = match event {
+    CrownEvent::Tree(Event::Split { at, .. }) => (
+      depth.max(u64::try_from(at.len()).expect("tree path fits u64") + 1),
+      nodes + 2,
+    ),
+    CrownEvent::Help { .. } => (depth, nodes + 1),
+    _ => (depth, nodes),
+  };
   Bounds {
-    max_depth: MAX_DEPTH.saturating_sub(depth),
-    max_nodes: allowance.saturating_sub(given),
-    margin: match deadline {
+    max_depth,
+    max_nodes,
+    margin: match crown.tree.info().deadline {
       Lim::Unlimited => 0,
       Lim::Value(_) => MARGIN_MS,
     },
   }
-}
-
-/// Retained help records that no longer occupy a live node.
-#[must_use]
-pub(super) fn terminal_help_count(crown: &Crown) -> u64 {
-  let count = crown
-    .helps
-    .iter()
-    .filter(|help| !help.status.is_running())
-    .count();
-  u64::try_from(count).unwrap_or(u64::MAX)
-}
-
-/// Structural tree nodes plus running help leaves. Terminal help records
-/// stay in the crown for stable indices and spend accounting, not occupancy.
-#[must_use]
-pub(crate) fn size(crown: &Crown) -> u64 {
-  fn nodes(node: &Node) -> u64 {
-    match node {
-      Node::Leaf(_) => 1,
-      Node::Split { left, right, .. } => 1 + nodes(left) + nodes(right),
-    }
-  }
-  let running_helps =
-    u64::try_from(crown.helps.len()).unwrap_or(u64::MAX) - terminal_help_count(crown);
-  nodes(&crown.tree) + running_helps
-}
-
-/// The allowances of a split's two children, for a node of `allowance`
-/// whose local crown holds `size` nodes before the split: the halves of
-/// what is left beyond the two new nodes, each plus its own node (root
-/// 15, no help leaf: 7 and 7).
-#[must_use]
-pub(crate) fn child_allowances(allowance: u64, size: u64) -> (u64, u64) {
-  let left = allowance.saturating_sub(size).saturating_sub(2);
-  (left - left / 2 + 1, left / 2 + 1)
 }
 
 /// The default hold of a split: two worst-case requests or a tenth of

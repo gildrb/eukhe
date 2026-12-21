@@ -816,7 +816,7 @@ impl SessionUi {
   /// refresh moves a selection whose group left the row.
   fn focus_activity_dock(&mut self, view: &mut AgentView) {
     self.subagents_focused = true;
-    self.update_subagent_summary(view);
+    self.sync_activity_dock_focus(view);
   }
 
   /// Materialize parked editor autocomplete requests once the input

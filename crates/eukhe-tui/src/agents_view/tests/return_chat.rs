@@ -7,6 +7,7 @@ use super::*;
 fn escape_returns_to_the_chat_the_view_was_entered_from() {
   let mut mode = mode_with_parent_and_child();
   mode.options.return_active_session_id = Some("p-live".to_string());
+  mode.rebuild_rows();
   let selected_row_identity = mode.selected_identity.clone().unwrap_or_default();
   let selected_key = mode.selected_key.clone().unwrap_or_default();
   mode.handle_key("escape");
@@ -42,6 +43,7 @@ fn opening_another_session_leaves_the_return_chat() {
   // Escape returns to the chat: nothing left.
   let mut back = mode_with_parent_and_child();
   back.options.return_active_session_id = Some("p-live".to_string());
+  back.rebuild_rows();
   back.handle_key("escape");
   // Enter on the selected parent row, the chat's own session.
   let mut same = mode_with_parent_and_child();

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+use eukhe_ai::utils::event_stream::WeakAssistantMessageEventStream;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, server_retry_after_ms};
 use eukhe_bend::rules::fallback::Why;
 use eukhe_bend::rules::retry::{Switch, Tried};
@@ -11,7 +11,7 @@ use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
   AssistantMessageEvent, DoneReason, ErrorReason, Modality, Model, StopReason, TranscriptContext,
 };
-use futures::StreamExt;
+use futures::{FutureExt as _, StreamExt as _};
 
 use super::{
   account_turn, context_has_images, failover_chain, failover_note, failover_policy, fallback,
@@ -55,7 +55,7 @@ pub(super) async fn run_request(
   original: OriginalDispatch,
   carried: CarriedOptions,
   simple: bool,
-  out: AssistantMessageEventStream,
+  out: WeakAssistantMessageEventStream,
 ) {
   let settings = inner.deps.settings.manager();
   // Sticky `model.backups` serving: a session a dead end moved to a
@@ -143,14 +143,22 @@ pub(super) async fn run_request(
       .last()
       .or_else(|| chain.get(serving_at))
       .unwrap_or(&primary);
+    if carried.signal.as_ref().is_some_and(AbortSignal::aborted) {
+      finish_error(
+        &out,
+        ErrorReason::Aborted,
+        terminal_message(serving, StopReason::Aborted, None),
+      );
+      return;
+    }
     // Each attempt opens with its own `start`, which drops the failed
     // attempt's partial downstream (the event protocol). A provider
     // whose login refresh just failed gets no send on the stale login.
-    let mut events = match take_login_failure(&inner.logins, &serving.provider) {
+    let response = match take_login_failure(&inner.logins, &serving.provider) {
       Some(error) => login_failed_stream(serving, &error),
       None => dispatch(serving, &context),
-    }
-    .events();
+    };
+    let mut events = response.events();
     let cancelled = carried.signal.as_ref().map(AbortSignal::cancellation_token);
     let mut message = loop {
       let event = match pulled(&mut events, cancelled.as_ref()).await {
@@ -164,7 +172,10 @@ pub(super) async fn run_request(
         }
         Some(Some(event)) => event,
         Some(None) => {
-          // The provider ended without a terminal event.
+          if let Some(message) = response.result().now_or_never() {
+            break message;
+          }
+          // The provider ended without a terminal event or result.
           out.end(None);
           return;
         }
@@ -193,6 +204,12 @@ pub(super) async fn run_request(
         | AssistantMessageEvent::ToolCallEnd { .. } => out.push(event),
       }
     };
+    if crate::admission::is_admission_capacity_failure(&message) {
+      // A legacy authority's capacity rejection is not an account or provider
+      // failure. Never spend another request or change the serving model for it.
+      finish_error(&out, ErrorReason::Error, message);
+      return;
+    }
     // The message, not the event envelope, determines the outcome.
     // Only errors and pending terminals enter the failure walk.
     let done = match message.stop_reason {

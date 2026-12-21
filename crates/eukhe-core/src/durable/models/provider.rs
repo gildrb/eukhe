@@ -53,7 +53,8 @@ use eukhe_ai::types::{
 };
 use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_ai::utils::event_stream::{
-  create_assistant_message_event_stream, AssistantMessageEventStream,
+  create_assistant_message_event_stream, AssistantMessageEventStream, StreamCancellation,
+  WeakAssistantMessageEventStream,
 };
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, QUOTA_PARK_DIAGNOSTIC};
 use eukhe_ai::utils::stream_idle::StreamClock;
@@ -630,7 +631,11 @@ pub(super) const LOGIN_EXPIRED_DIAGNOSTIC: &str = "login_expired";
 /// is the failure ([`login_failed_message`]).
 fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStream {
   let out = create_assistant_message_event_stream();
-  finish_error(&out, ErrorReason::Error, login_failed_message(model, error));
+  finish_error(
+    &out.downgrade(),
+    ErrorReason::Error,
+    login_failed_message(model, error),
+  );
   out
 }
 
@@ -692,13 +697,27 @@ fn dispatch_request(
   model: Model,
   context: TranscriptContext,
   original: OriginalDispatch,
-  carried: CarriedOptions,
+  mut carried: CarriedOptions,
   simple: bool,
 ) -> AssistantMessageEventStream {
   let out = create_assistant_message_event_stream();
-  let output = out.clone();
+  let output = out.downgrade();
+  let closed = output.clone();
+  let cancellation = StreamCancellation::new(carried.signal.take());
+  carried.signal = Some(cancellation.signal().clone());
   tokio::spawn(async move {
-    request::run_request(inner, model, context, original, carried, simple, output).await;
+    let work = request::run_request(inner, model, context, original, carried, simple, output);
+    tokio::pin!(work);
+    tokio::select! {
+      biased;
+      () = closed.closed() => {
+        cancellation.cancel();
+        // Let admitted durable park/resume work settle. The request loop checks
+        // cancellation before dispatching another model attempt.
+        work.await;
+      }
+      () = &mut work => {},
+    }
   });
   out
 }
@@ -805,7 +824,7 @@ fn original_dispatch(
 /// text.
 async fn finish_failure(
   inner: Arc<Inner>,
-  out: AssistantMessageEventStream,
+  out: WeakAssistantMessageEventStream,
   mut timing_clock: Option<RequestTiming>,
   mut message: AssistantMessage,
   backups: Option<String>,
@@ -832,7 +851,11 @@ async fn finish_failure(
   finish_error(&out, ErrorReason::Error, message);
 }
 
-fn finish_error(out: &AssistantMessageEventStream, reason: ErrorReason, error: AssistantMessage) {
+fn finish_error(
+  out: &WeakAssistantMessageEventStream,
+  reason: ErrorReason,
+  error: AssistantMessage,
+) {
   out.push(AssistantMessageEvent::Error { reason, error });
   out.end(None);
 }

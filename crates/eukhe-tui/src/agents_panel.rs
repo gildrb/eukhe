@@ -212,28 +212,34 @@ impl AgentsPanel {
     anchor: Instant,
     anchor_ms: u64,
   ) -> Self {
+    let mut workers = std::collections::HashMap::new();
+    for worker in sources.workers {
+      if worker.state != WorkerRunState::Stopped {
+        workers
+          .entry(worker.active_session_id.as_str())
+          .or_insert(worker.state);
+      }
+    }
     let worker_state = |entry: &Value| {
       let id = entry["summary"]
         .get("activeSessionId")
         .and_then(Value::as_str)?;
-      sources
-        .workers
-        .iter()
-        .find(|worker| worker.active_session_id == id && worker.state != WorkerRunState::Stopped)
-        .map(|worker| worker.state)
+      workers.get(id).copied()
     };
     let listed = |entry: &Value| is_live(entry) || worker_state(entry).is_some();
     let family = family_members(roster, root);
     let shown = live_trees(&family, |member| listed(member.entry));
+    let mut running_children = vec![0; shown.len()];
+    for member in &shown {
+      if let Some(parent) = member.parent {
+        running_children[parent] += usize::from(is_live(member.entry));
+      }
+    }
     let agents = shown
       .iter()
       .zip(roster_lines(&shown))
       .enumerate()
       .map(|(index, (member, line))| {
-        let running_children = shown
-          .iter()
-          .filter(|other| other.parent == Some(index) && is_live(other.entry))
-          .count();
         let status = if listed(member.entry) {
           TreeStatus::Running
         } else {
@@ -243,7 +249,7 @@ impl AgentsPanel {
           member.entry,
           line,
           status,
-          running_children,
+          running_children[index],
           anchor,
           anchor_ms,
         );
@@ -525,19 +531,19 @@ pub(crate) fn render_agents_panel(
   if !panel.shown(view.mode) {
     return Vec::new();
   }
-  let mut rows: Vec<Line> = panel
-    .agents
-    .iter()
-    .map(|row| agent_line(row, view, theme))
-    .chain(panel.jobs.iter().map(|job| job_line(job, view, theme)))
-    .collect();
-  let total = rows.len();
+  let total = panel.agents.len() + panel.jobs.len();
   let visible = match view.mode {
     PinnedAgents::Collapsed => total.min(COLLAPSED_ROWS),
     PinnedAgents::Off | PinnedAgents::Full => total,
   };
   let hidden = total - visible;
-  rows.truncate(visible);
+  let mut rows: Vec<Line> = panel
+    .agents
+    .iter()
+    .map(|row| agent_line(row, view, theme))
+    .chain(panel.jobs.iter().map(|job| job_line(job, view, theme)))
+    .take(visible)
+    .collect();
   if hidden > 0 {
     let keys = match view.expand_reach {
       ExpandReach::Focused => format!(" ({}: expand)", view.expand_key),

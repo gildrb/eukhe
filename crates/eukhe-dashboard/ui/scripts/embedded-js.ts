@@ -16,32 +16,53 @@ import { dirname, join } from "node:path";
 import { parseSync, transformSync, Visitor, type ESTree } from "vite/rolldown/utils";
 
 /** A TypeScript source and the JavaScript generated from it, relative to the repository. */
-type Source = { ts: string; js: string };
+type Source = { ts: string; js: string; output: "generated" | "archived" };
 
 const UI = join(import.meta.dirname, "..");
 const ROOT = join(UI, "../../..");
 const SOURCES: Source[] = [
   {
+    output: "generated",
     ts: "crates/eukhe-durable/src/codemode/sandbox/host.ts",
     js: "crates/eukhe-durable/src/codemode/sandbox/host.js",
   },
   {
+    output: "generated",
     ts: "crates/eukhe-durable/src/codemode/sandbox/prelude.ts",
     js: "crates/eukhe-durable/src/codemode/sandbox/prelude.js",
   },
   {
+    output: "generated",
+    ts: "crates/eukhe-durable/src/codemode/sandbox/store-replay/v1.ts",
+    js: "crates/eukhe-durable/src/codemode/sandbox/store-replay/v1.js",
+  },
+  {
+    output: "generated",
     ts: "crates/eukhe-core/src/durable/workflow/prelude.ts",
     js: "crates/eukhe-core/src/durable/workflow/prelude.js",
   },
   {
+    output: "generated",
+    ts: "crates/eukhe-core/src/durable/workflow/migration/v3.ts",
+    js: "crates/eukhe-core/src/durable/workflow/migration/v3.js",
+  },
+  {
+    output: "archived",
+    ts: "crates/eukhe-core/src/durable/workflow/fixtures/v3/prelude.ts",
+    js: "crates/eukhe-core/src/durable/workflow/fixtures/v3/prelude.js",
+  },
+  {
+    output: "generated",
     ts: "crates/eukhe-core/assets/export-html/template.ts",
     js: "crates/eukhe-core/assets/export-html/template.js",
   },
   {
+    output: "generated",
     ts: "crates/eukhe-dashboard/ui/public-src/theme.ts",
     js: "crates/eukhe-dashboard/ui/public/theme.js",
   },
   {
+    output: "generated",
     ts: "crates/eukhe-dashboard/ui/public-src/sw/sw.ts",
     js: "crates/eukhe-dashboard/ui/public/sw.js",
   },
@@ -300,17 +321,19 @@ function main(mode: string | undefined, only: string[]): number {
       // A missing output is stale.
     }
     if (committed === js) continue;
-    if (mode === "generate") writeFileSync(target, js);
-    stale.push(source.js);
-  }
-  if (mode === "generate") {
-    for (const path of stale) console.log(`wrote ${path}`);
-    return 0;
+    if (mode === "generate" && source.output === "generated") {
+      writeFileSync(target, js);
+      console.log(`wrote ${source.js}`);
+    } else {
+      stale.push(source.js);
+    }
   }
   if (stale.length === 0) return 0;
   for (const path of stale)
     console.error(`embedded-js: ${path} differs from what its TypeScript source generates`);
-  console.error("embedded-js: run `make embedded-js` and commit the result");
+  console.error(
+    "embedded-js: run `make embedded-js`; archived fixtures must match their committed source",
+  );
   return 1;
 }
 

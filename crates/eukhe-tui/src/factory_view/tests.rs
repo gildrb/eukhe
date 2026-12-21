@@ -227,11 +227,15 @@ fn parsing_fuses_structure_and_live_state() {
   assert_eq!(run.budget_limit_ms, Some(600_000), "budget.limitMs");
   assert_eq!(run.states.len(), 3);
   assert!(run.states[0].entry);
-  assert_eq!(run.states[1].max_entries, 4, "state maxEntries");
+  assert_eq!(run.states[1].max_entries, Some(4), "state maxEntries");
   assert_eq!(run.transitions.len(), 4);
   assert_eq!(run.nodes["reviewing"].status, "running");
   assert_eq!(run.nodes["reviewing"].entries_used, 1, "node entriesUsed");
-  assert_eq!(run.nodes["reviewing"].max_entries, 4, "node maxEntries");
+  assert_eq!(
+    run.nodes["reviewing"].max_entries,
+    Some(4),
+    "node maxEntries"
+  );
   assert_eq!(
     run.nodes["reviewing"].running,
     Some(1),
@@ -254,6 +258,31 @@ fn parsing_fuses_structure_and_live_state() {
     vec!["reviewing".to_string()],
     "the running node is the active one"
   );
+}
+
+#[test]
+fn omitted_entry_limit_stays_unbounded_and_explicit_one_stays_finite() {
+  let mut unbounded = scripted_snapshot();
+  unbounded["machine"]["states"][0]
+    .as_object_mut()
+    .unwrap()
+    .remove("maxEntries");
+  unbounded["nodes"][0]
+    .as_object_mut()
+    .unwrap()
+    .remove("maxEntries");
+  unbounded["nodes"][0]["entriesUsed"] = json!(3);
+  let runs = parse_factory_runs(&runs_response(&unbounded));
+  assert_eq!(runs[0].states[0].max_entries, None);
+  assert_eq!(runs[0].nodes["collect"].max_entries, None);
+  let view = FactoryView::new(runs, 40);
+  assert!(frame_text(&view).join("\n").contains("done 3 entries"));
+
+  let runs = parse_factory_runs(&runs_response(&scripted_snapshot()));
+  assert_eq!(runs[0].states[0].max_entries, Some(1));
+  assert_eq!(runs[0].nodes["collect"].max_entries, Some(1));
+  let view = FactoryView::new(runs, 40);
+  assert!(frame_text(&view).join("\n").contains("done 1/1"));
 }
 
 /// Both spellings parse: the activity wire's `camelCase` reply and the

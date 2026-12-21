@@ -27,6 +27,9 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
+#[path = "agents_panel/navigation.rs"]
+mod navigation;
+
 /// The `alt` label the hints render on this host (`Option` on macOS).
 const ALT_LABEL: &str = if cfg!(target_os = "macos") {
   "Option"

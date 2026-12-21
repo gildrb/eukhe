@@ -144,6 +144,7 @@ import ./ffi_work_left.bend as ffi_work_left
 import ./ffi_work_list.bend as ffi_work_list
 import ./ffi_worker.bend as ffi_worker
 import ./ffi_workflow.bend as ffi_workflow
+import ./ffi_workflow_admission.bend as ffi_workflow_admission
 
 # The C shim (crates/eukhe-bend/c/shim.c) enters `ffi`, `open`, `step` and
 # `close` by their segments (FID_ffi, ...). The compiler inlines a small
@@ -411,6 +412,8 @@ def ffi.go(+entry: U32, input: String) -> String:
       ffi_autonomous.ffi(input)
     case 481:
       ffi_account.ffi(input)
+    case 482:
+      ffi_workflow_admission.ffi(input)
     case _:
       W.err("unknown entry")
 

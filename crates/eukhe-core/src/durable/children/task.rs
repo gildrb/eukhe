@@ -55,8 +55,8 @@ use super::host::{
 };
 use super::notice::{ChildReport, DELETED_BY_PARENT};
 use super::registry::{
-  child_identity, missing_row, read_children, tx_attribute_usage, tx_remove_row, tx_row,
-  tx_update_row, ChildRow, ChildStatus, HandbackOutcome,
+  child_identity, missing_row, read_children, tx_attribute_usage, tx_put_answer, tx_remove_row,
+  tx_row, tx_update_row, ChildRow, ChildStatus, HandbackOutcome,
 };
 use super::requests::whole_ms;
 use super::tree::{self, End, Local, Slot};
@@ -1350,8 +1350,10 @@ async fn watch(
             *late_tasks.lock().unwrap_or_else(PoisonError::into_inner) = cancelled;
           }
         }
-        if report == ReportMode::Silent && answered {
-          row.answer = answer;
+        if answered {
+          if let Some(answer) = answer {
+            tx_put_answer(&tx, conversation_id, task_id, answer).await?;
+          }
         }
         // A reply with items left is no hand-back: the parent gets the stopped report.
         let called = called.unwrap_or_else(|| {

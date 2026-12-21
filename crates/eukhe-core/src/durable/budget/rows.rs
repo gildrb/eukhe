@@ -13,7 +13,7 @@ use eukhe_ai::api::{
 };
 use eukhe_ai::models::{Models, Provider};
 use eukhe_ai::utils::context_tokens::model_tokenizer;
-use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+use eukhe_ai::utils::event_stream::{AssistantMessageEventStream, StreamCancellation};
 use eukhe_budget::{actual_spend, worst_case_cost_micros, RequestBound, Use, REQUEST_MIN_MS};
 use eukhe_types::budget::{BudgetAmounts, BUDGET_AMOUNT_MAX};
 use eukhe_types::pi_ai::{
@@ -22,7 +22,9 @@ use eukhe_types::pi_ai::{
 };
 use futures::{FutureExt as _, StreamExt as _};
 
-use super::gate::{deferred_key, failed_spend, GatedOptions, Request, Row, DEFAULT_DEADLINE_MS};
+use super::gate::{
+  deferred_key, failed_spend, terminal_event, GatedOptions, Request, Row, DEFAULT_DEADLINE_MS,
+};
 use super::notices;
 use super::{Admission, BudgetGate, Held};
 use crate::durable::rlm::now_millis;
@@ -52,7 +54,7 @@ fn gated<O: GatedOptions>(
     gate: Arc::clone(gate),
     model: model.clone(),
     inner: Arc::clone(inner),
-    sink: outer.clone(),
+    sink: outer.downgrade(),
   };
   tokio::spawn(request.run(context.clone(), options));
   outer
@@ -107,20 +109,32 @@ pub fn wrap_models_with_budget(models: &Models, gate: &Arc<BudgetGate>) {
 /// for (the session opened again, which settled it at what it held; or no
 /// budget) fetches as it came.
 fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDeferredFn {
-  Arc::new(move |model, handle, options| {
+  Arc::new(move |model, handle, mut options| {
     let key = deferred_key(handle);
     let Some(held) = gate.take_deferred(&key) else {
       return inner(model, handle, options);
     };
     let outer = AssistantMessageEventStream::new();
-    let sink = outer.clone();
-    let mut events = inner(model, handle, options).events();
+    let sink = outer.downgrade();
+    let cancellation = StreamCancellation::new(options.request.signal.take());
+    options.request.signal = Some(cancellation.signal().clone());
+    let response = inner(model, handle, options);
+    let mut events = response.events();
     let gate = Arc::clone(&gate);
     let model = model.clone();
     tokio::spawn(async move {
       let mut started: Option<Partial> = None;
       let (spend, last) = loop {
-        let Some(event) = events.next().await else {
+        let event = tokio::select! {
+          biased;
+          () = sink.closed() => {
+            cancellation.cancel();
+            break (None, None);
+          }
+          event = events.next() => event,
+        };
+        let Some(event) = event.or_else(|| response.result().now_or_never().map(terminal_event))
+        else {
           break (None, None);
         };
         match event {
@@ -154,6 +168,8 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
           | AssistantMessageEvent::ToolCallEnd { .. } => sink.push(event),
         }
       };
+      drop(events);
+      drop(response);
       let spend = spend.unwrap_or_else(|| {
         // What streamed: the live message, else the error's own.
         let error = last

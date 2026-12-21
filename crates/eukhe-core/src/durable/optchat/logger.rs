@@ -17,14 +17,15 @@
 //!   closes.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
+use eukhe_chord::context::{await_with_context, Context, BACKGROUND_CONTEXT};
 use eukhe_durable::harness::{Harness, LIVE_DOC};
 use eukhe_durable::session::{SessionError, SessionResult, Unsubscribe};
 use eukhe_durable::types::{
   CommitChange, CommitPublication, ConversationId, ConversationQuery, Cursor, DocumentCommitChange,
-  EntryId, EntryQuery, EntryRecord,
+  EntryId, EntryQuery, EntryRecord, ScanOrder,
 };
 use futures::future::BoxFuture;
 use futures::FutureExt;
@@ -44,6 +45,8 @@ const SCAN_PAGE_SIZE: usize = 256;
 enum Command {
   /// Look at the committed state again.
   Wake,
+  /// The local retry timer fired; no queued Wake is consumed.
+  Retry,
   /// A root conversation was created.
   Follow(ConversationId),
   /// Reply once every root conversation's eligible entries are logged.
@@ -57,21 +60,29 @@ enum Command {
 #[derive(Clone)]
 pub(super) struct LoggerLink {
   commands: mpsc::UnboundedSender<Command>,
+  wake_pending: Arc<AtomicBool>,
 }
 
 impl LoggerLink {
   pub(super) fn wake(&self) {
-    // A stopped logger has nothing left to look at.
-    let _ = self.commands.send(Command::Wake);
+    // Only Wake is redundant; Follow/Flush/Stop keep their channel order.
+    // Clearing on dequeue permits another wake during the ensuing pass.
+    if !self.wake_pending.swap(true, Ordering::AcqRel) {
+      let _ = self.commands.send(Command::Wake);
+    }
   }
 
-  pub(super) async fn flush(&self) -> SessionResult<()> {
+  pub(super) async fn flush(&self, cx: &Context) -> SessionResult<()> {
     let (reply, answer) = oneshot::channel();
     self
       .commands
       .send(Command::Flush(reply))
       .map_err(|_| stopped())?;
-    answer.await.map_err(|_| stopped())?
+    // The logger owns admitted appends; only this receipt is cancellable.
+    await_with_context(answer, cx)
+      .await
+      .map_err(SessionError::Aborted)?
+      .map_err(|_| stopped())?
   }
 }
 
@@ -133,7 +144,10 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
     followed.insert(conversation);
   }
   let (commands, receiver) = mpsc::unbounded_channel();
-  let link = LoggerLink { commands };
+  let link = LoggerLink {
+    commands,
+    wake_pending: Arc::new(AtomicBool::new(false)),
+  };
   let listener_link = link.clone();
   let commits = harness.subscribe_commits(Arc::new(
     move |publication: &CommitPublication, _cx: &Context| {
@@ -161,7 +175,7 @@ pub(super) async fn start(chat: Arc<OptChat>, harness: Harness) -> SessionResult
     dirty: false,
     cx,
   };
-  let task = tokio::spawn(logger.run(receiver));
+  let task = tokio::spawn(logger.run(receiver, Arc::clone(&link.wake_pending)));
   chat.set_link(Some(link.clone()));
   link.wake();
   Ok(LoggerHandle {
@@ -205,40 +219,46 @@ struct Logger {
 }
 
 impl Logger {
-  async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<Command>) {
+  async fn run(
+    mut self,
+    mut receiver: mpsc::UnboundedReceiver<Command>,
+    wake_pending: Arc<AtomicBool>,
+  ) {
     let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
       let first = match retry_at {
         Some(at) => tokio::select! {
             command = receiver.recv() => command,
-            () = tokio::time::sleep_until(at) => Some(Command::Wake),
+            () = tokio::time::sleep_until(at) => Some(Command::Retry),
         },
         None => receiver.recv().await,
       };
       let Some(first) = first else {
         break;
       };
-      let mut waiters = Vec::new();
-      let mut stop = None;
+      let mut waiter = None;
       let mut next = Some(first);
       while let Some(command) = next {
         match command {
-          Command::Wake => {}
+          Command::Wake => {
+            wake_pending.store(false, Ordering::Release);
+            break;
+          }
+          Command::Retry => break,
           Command::Follow(conversation) => {
             self.followed.insert(conversation);
           }
-          Command::Flush(reply) => waiters.push(reply),
-          Command::Stop(done) => stop = Some(done),
+          Command::Flush(reply) => {
+            waiter = Some(reply);
+            break;
+          }
+          Command::Stop(done) => {
+            self.close().await;
+            let _ = done.send(());
+            return;
+          }
         }
         next = receiver.try_recv().ok();
-      }
-      if let Some(done) = stop {
-        for waiter in waiters {
-          let _ = waiter.send(Err(stopped()));
-        }
-        self.close().await;
-        let _ = done.send(());
-        return;
       }
       let passed = self.pass(PassMode::Normal).await;
       retry_at = match &passed {
@@ -248,9 +268,9 @@ impl Logger {
           Some(tokio::time::Instant::now() + RETRY)
         }
       };
-      for waiter in waiters {
+      if let Some(waiter) = waiter {
         // The asking call may have been aborted meanwhile.
-        let _ = waiter.send(passed.clone());
+        let _ = waiter.send(passed);
       }
     }
     self.close().await;
@@ -310,17 +330,15 @@ impl Logger {
     }
   }
 
-  /// Log the entries of `conversation` after its cursor and before its
-  /// run's start while the run has not pinned its view. The entries
-  /// are read before the run state: an entry committed with a run's start
-  /// is then always seen with that run.
+  /// Capture the newest entry before reading the run gate. An entry committed
+  /// with a run's start is therefore always bounded by that run, even if a new
+  /// run starts while the eligible pages are being appended.
   async fn log_conversation(&mut self, conversation: ConversationId) -> SessionResult<()> {
-    let cursor = self.cursor(conversation).await?;
-    let min = cursor
-      .through
-      .map(|through| EntryId::from_number(through.get() + 1));
-    let mut entries = self.entries(conversation, min).await?;
-    if entries.is_empty() {
+    let mut logged = self.cursor(conversation).await?;
+    let Some(tail) = newest_entry(&self.harness, conversation, &self.cx).await? else {
+      return Ok(());
+    };
+    if logged.through.is_some_and(|through| through >= tail) {
       return Ok(());
     }
     let gate = match live_run(&self.harness, conversation, &self.cx).await? {
@@ -333,36 +351,56 @@ impl Logger {
       }
       None => None,
     };
-    if let Some(gate) = gate {
-      entries.retain(|entry| entry.id < gate);
-    }
-    let Some(last) = entries.last() else {
+    let max = match gate {
+      Some(gate) => EntryId::from_number(tail.get().min(gate.get() - 1)),
+      None => tail,
+    };
+    if logged.through.is_some_and(|through| through >= max) || max.get() == 0 {
       return Ok(());
-    };
-    let through = last.id;
-    let lines = entry_lines(&entries)?;
-    let line_count = lines.len();
-    if !lines.is_empty() {
-      let scope = format!("{}/{conversation}", self.chat.session_id);
-      for (seq, line) in (cursor.lines..).zip(lines) {
-        let key = AppendKey {
-          scope: scope.clone(),
-          seq,
-        };
-        self
-          .chat
-          .memory
-          .append_keyed(line.kind, &line.text, line.images, key)
-          .await
-          .map_err(|error| memory_error(&error))?;
-      }
-      self.dirty = true;
     }
-    let next = LoggedState {
-      through: Some(through),
-      lines: cursor.lines + line_count as u64,
+    let query = EntryQuery {
+      conversation_id: conversation,
+      min_entry_id: logged
+        .through
+        .map(|through| EntryId::from_number(through.get() + 1)),
+      max_entry_id: Some(max),
+      order: Some(ScanOrder::Ascending),
     };
-    commit_cursor(&self.harness, conversation, next, &self.cx).await
+    let scope = format!("{}/{conversation}", self.chat.session_id);
+    let mut cursor = None;
+    loop {
+      let (entries, next) =
+        scan_page(&self.harness, query, SCAN_PAGE_SIZE, cursor, &self.cx).await?;
+      if let Some(last) = entries.last() {
+        let through = last.id;
+        let lines = entry_lines(&entries)?;
+        let line_count = lines.len();
+        if !lines.is_empty() {
+          for (seq, line) in (logged.lines..).zip(lines) {
+            let key = AppendKey {
+              scope: scope.clone(),
+              seq,
+            };
+            self
+              .chat
+              .memory
+              .append_keyed(line.kind, &line.text, line.images, key)
+              .await
+              .map_err(|error| memory_error(&error))?;
+          }
+          self.dirty = true;
+        }
+        logged = LoggedState {
+          through: Some(through),
+          lines: logged.lines + line_count as u64,
+        };
+        commit_cursor(&self.harness, conversation, logged.clone(), &self.cx).await?;
+      }
+      match next {
+        Some(next) => cursor = Some(next),
+        None => return Ok(()),
+      }
+    }
   }
 
   /// Whether any followed conversation has an entry after its cursor.
@@ -395,34 +433,6 @@ impl Logger {
         .await?
         .unwrap_or_default(),
     )
-  }
-
-  /// Entries of `conversation` from `min` on, oldest first, as of the
-  /// first page read.
-  async fn entries(
-    &self,
-    conversation: ConversationId,
-    min: Option<EntryId>,
-  ) -> SessionResult<Vec<EntryRecord>> {
-    let query = EntryQuery {
-      conversation_id: conversation,
-      min_entry_id: min,
-      max_entry_id: None,
-      order: None,
-    };
-    let mut entries = Vec::new();
-    let mut cursor = None;
-    loop {
-      let (items, next) = scan_page(&self.harness, query, SCAN_PAGE_SIZE, cursor, &self.cx).await?;
-      entries.extend(items);
-      match next {
-        Some(next) => cursor = Some(next),
-        None => break,
-      }
-    }
-    // Storage scans newest first.
-    entries.reverse();
-    Ok(entries)
   }
 }
 
@@ -508,4 +518,32 @@ async fn commit_cursor(
       cx,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn a_thousand_wakes_keep_one_notification_and_preserve_ordered_controls() {
+    let (commands, mut receiver) = mpsc::unbounded_channel();
+    let link = LoggerLink {
+      commands,
+      wake_pending: Arc::new(AtomicBool::new(false)),
+    };
+    for _ in 0..1_000 {
+      link.wake();
+    }
+    let conversation = ConversationId::from_number(7);
+    assert!(link.commands.send(Command::Follow(conversation)).is_ok());
+    let (reply, _answer) = oneshot::channel();
+    assert!(link.commands.send(Command::Flush(reply)).is_ok());
+    let (done, _stopped) = oneshot::channel();
+    assert!(link.commands.send(Command::Stop(done)).is_ok());
+    assert_eq!(receiver.len(), 4, "only Wake may be coalesced");
+    assert!(matches!(receiver.recv().await, Some(Command::Wake)));
+    assert!(matches!(receiver.recv().await, Some(Command::Follow(id)) if id == conversation));
+    assert!(matches!(receiver.recv().await, Some(Command::Flush(_))));
+    assert!(matches!(receiver.recv().await, Some(Command::Stop(_))));
+  }
 }

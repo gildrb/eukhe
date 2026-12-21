@@ -90,7 +90,7 @@ pub struct IncidentNotice {
 #[derive(Debug, Clone, Default)]
 pub struct IncidentNoticeState {
   /// Windowed log entries parsed so far, oldest first.
-  pub entries: Vec<IncidentLogEntry>,
+  pub entries: std::sync::Arc<[IncidentLogEntry]>,
   /// Byte offset consumed in agent.jsonl; `None` before the first tail
   /// read.
   pub log_offset: Option<u64>,
@@ -102,6 +102,8 @@ pub struct IncidentNoticeState {
   pub dismissed_horizons: HashMap<String, i64>,
   /// The collapsed notice currently worth showing, if any.
   pub notice: Option<IncidentNotice>,
+  /// The latest log read failure; a missing log is normal absence.
+  pub read_error: Option<String>,
 }
 
 impl IncidentNoticeState {
@@ -324,27 +326,17 @@ struct IncidentLogChunk {
   file_id: String,
 }
 
-/// Rotation-safe incremental read of agent.jsonl. Without a previous
-/// offset -- or after rotation (a changed inode), a shrink (recreation in
-/// place), or more than one tail bound of new bytes -- read the bounded
-/// tail: the cut may begin mid-line (drop the torn leading fragment) or
-/// exactly at a record boundary (the byte before the cut is a newline;
-/// keep the intact first record, which dropping would silently lose for
-/// the lifetime of the state). Otherwise read only appended bytes (every
-/// read stays bounded). A trailing partial line is held back (the offset
-/// stops at its newline), so a mid-write line parses only once complete,
-/// on a later poll -- unless `include_final_partial_line` is set for a
-/// frozen file (the rotated .old), which no later poll can complete; its
-/// final line is returned as-is. A missing or unreadable file returns
-/// `None`; offsets beyond the file size are never re-processed.
+/// Rotation-safe incremental read. Every read stays bounded, and a
+/// trailing partial line waits for its newline unless the file is frozen.
+/// Missing files are handled by the optional-source boundary below.
 fn read_incident_log_lines(
   log_path: &Path,
   previous_offset: Option<u64>,
   previous_file_id: Option<&str>,
   include_final_partial_line: bool,
-) -> Option<IncidentLogChunk> {
-  let mut file = std::fs::File::open(log_path).ok()?;
-  let stats = file.metadata().ok()?;
+) -> std::io::Result<IncidentLogChunk> {
+  let mut file = std::fs::File::open(log_path)?;
+  let stats = file.metadata()?;
   let file_id = file_identity(&stats);
   let rotated = previous_file_id.is_some_and(|id| file_id != id);
   // Re-tail when nothing was read yet, after a rotation (a new file),
@@ -361,24 +353,25 @@ fn read_incident_log_lines(
     previous_offset.unwrap_or(0)
   };
   if start >= stats.len() {
-    return Some(IncidentLogChunk {
+    return Ok(IncidentLogChunk {
       lines: Vec::new(),
       next_offset: stats.len(),
       file_id,
     });
   }
   let mut buffer = vec![0u8; (stats.len() - start) as usize];
-  let mut read = move |buffer: &mut [u8], offset: u64| -> Option<usize> {
-    file.seek(SeekFrom::Start(offset)).ok()?;
+  let mut read = move |buffer: &mut [u8], offset: u64| -> std::io::Result<usize> {
+    file.seek(SeekFrom::Start(offset))?;
     let mut filled = 0;
     while filled < buffer.len() {
       match file.read(&mut buffer[filled..]) {
         Ok(0) => break,
         Ok(n) => filled += n,
-        Err(_) => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+        Err(error) => return Err(error),
       }
     }
-    Some(filled)
+    Ok(filled)
   };
   let bytes_read = read(&mut buffer, start)?;
   let mut line_start = 0usize;
@@ -400,7 +393,7 @@ fn read_incident_log_lines(
         .iter()
         .position(|byte| *byte == NEWLINE_BYTE)
       else {
-        return Some(IncidentLogChunk {
+        return Ok(IncidentLogChunk {
           lines: Vec::new(),
           next_offset: start,
           file_id,
@@ -420,7 +413,7 @@ fn read_incident_log_lines(
       .iter()
       .rposition(|byte| *byte == NEWLINE_BYTE);
     let Some(last_newline) = last_newline.filter(|newline| *newline >= line_start) else {
-      return Some(IncidentLogChunk {
+      return Ok(IncidentLogChunk {
         lines: Vec::new(),
         next_offset: start,
         file_id,
@@ -433,11 +426,35 @@ fn read_incident_log_lines(
     .filter(|line| !line.trim().is_empty())
     .map(str::to_string)
     .collect();
-  Some(IncidentLogChunk {
+  Ok(IncidentLogChunk {
     lines,
     next_offset: start + end as u64,
     file_id,
   })
+}
+
+/// A log generation may not exist (especially `.old`). Other read
+/// failures remain visible while the consumed offsets stay unchanged.
+fn available_incident_log_lines(
+  log_path: &Path,
+  previous_offset: Option<u64>,
+  previous_file_id: Option<&str>,
+  include_final_partial_line: bool,
+  read_error: &mut Option<String>,
+) -> Option<IncidentLogChunk> {
+  match read_incident_log_lines(
+    log_path,
+    previous_offset,
+    previous_file_id,
+    include_final_partial_line,
+  ) {
+    Ok(chunk) => Some(chunk),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+    Err(error) => {
+      *read_error = Some(format!("{}: {error}", log_path.display()));
+      None
+    }
+  }
 }
 
 /// The filesystem identity of the log: `dev:ino` (a rotation changes the
@@ -505,11 +522,13 @@ pub fn refresh_incident_notice_state(
   // classifier does not dedupe supervisor-start), which is also why
   // the consumed offset never resets.
   let first_read = state.log_offset.is_none() && state.log_file_id.is_none();
-  let chunk = read_incident_log_lines(
+  state.read_error = None;
+  let chunk = available_incident_log_lines(
     log_path,
     state.log_offset,
     state.log_file_id.as_deref(),
     false,
+    &mut state.read_error,
   );
   let since_ms = now_ms - INCIDENT_NOTICE_WINDOW_MS;
   // CLI window parity (buildIncidentReport bounds events by >= since
@@ -533,7 +552,13 @@ pub fn refresh_incident_notice_state(
       // The rotated .old is frozen: include its final line even
       // without a trailing newline -- no later poll will ever
       // complete it.
-      let rotated = read_incident_log_lines(&rotated_path(log_path), None, None, true);
+      let rotated = available_incident_log_lines(
+        &rotated_path(log_path),
+        None,
+        None,
+        true,
+        &mut state.read_error,
+      );
       // A rename rotation can land between the live read above and
       // this one: the .old path then names the very file the chunk
       // just consumed, and re-parsing it would double supervisor
@@ -556,11 +581,12 @@ pub fn refresh_incident_notice_state(
       // one from its consumed offset -- the file id still matches,
       // the read is an offset continuation, and no consumed line is
       // re-parsed (a re-tail on an id mismatch stays bounded).
-      let rotated_tail = read_incident_log_lines(
+      let rotated_tail = available_incident_log_lines(
         &rotated_path(log_path),
         state.log_offset,
         state.log_file_id.as_deref(),
         true,
+        &mut state.read_error,
       );
       if let Some(rotated_tail) = rotated_tail {
         parsed = parse_windowed_lines(&rotated_tail.lines);
@@ -581,7 +607,7 @@ pub fn refresh_incident_notice_state(
   // the file id changing (or the offset passing the size) on the next
   // successful read.
   let previous = state.notice.clone();
-  state.entries = merge_incident_windowed_entries(&state.entries, &parsed, since_ms);
+  state.entries = merge_incident_windowed_entries(&state.entries, &parsed, since_ms).into();
   let notices = derive_incident_notices(&state.entries, now_ms);
   state.notice = select_incident_notice(
     &notices

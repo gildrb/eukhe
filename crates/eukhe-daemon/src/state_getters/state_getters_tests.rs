@@ -12,7 +12,7 @@ use eukhe_tokens::{Encoding, ModelRef, Tokenizer};
 use eukhe_types::pi_ai::Message;
 use serde_json::{json, Value};
 
-use crate::worker::{lock_core, Worker, WorkerConfig};
+use crate::worker::{Worker, WorkerConfig};
 
 fn worker_config(dir: &Path, script: Value) -> WorkerConfig {
   WorkerConfig {
@@ -174,9 +174,7 @@ async fn the_attach_state_carries_the_stats_context_usage() {
   let dir = tempfile::tempdir().expect("tempdir");
   let worker = created_worker(dir.path(), ack_script()).await;
   let usage_of = |worker: &Worker| {
-    let core = lock_core(&worker.core);
-    serde_json::to_value(worker.connection_state_locked(&core)).expect("state")["contextUsage"]
-      .clone()
+    serde_json::to_value(worker.connection_state()).expect("state")["contextUsage"].clone()
   };
   let fresh = usage_of(&worker);
   assert_eq!(fresh["tokens"], 0, "{fresh}");
@@ -197,14 +195,15 @@ async fn the_attach_state_carries_the_stats_context_usage() {
   );
   let stats = get(&worker, "get_session_stats", &json!({})).await;
   assert_eq!(stats["contextUsage"], state_usage);
+  let summary = get(&worker, "get_state", &json!({})).await;
+  assert_eq!(summary["contextUsage"], state_usage);
   let tree = get(&worker, "get_context_tree", &json!({})).await;
   assert_eq!(tree["contextUsage"], state_usage);
 }
 
 /// The attach snapshot's connection state as wire JSON.
 fn connection_state(worker: &Worker) -> Value {
-  let core = lock_core(&worker.core);
-  serde_json::to_value(worker.connection_state_locked(&core)).expect("state")
+  serde_json::to_value(worker.connection_state()).expect("state")
 }
 
 /// The main conversation's context as the Harness derives it.

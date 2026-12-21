@@ -407,3 +407,28 @@ fn the_initial_read_drops_a_torn_leading_line_but_keeps_a_boundary_line() {
     "the offset stops at the last complete record"
   );
 }
+
+#[test]
+fn log_read_errors_remain_visible_without_resetting_consumed_offsets() {
+  let dir = tempfile::TempDir::new().expect("temporary log directory");
+  let log_path = dir.path().join("agent.jsonl");
+  std::fs::create_dir(&log_path).expect("directory instead of a readable log");
+  let mut state = IncidentNoticeState::new();
+  state.log_offset = Some(123);
+  state.log_file_id = Some("previous-generation".to_string());
+  refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
+  assert!(
+    state.read_error.is_some(),
+    "unreadable logs must not look like a successful poll"
+  );
+  assert_eq!(state.log_offset, Some(123));
+  assert_eq!(state.log_file_id.as_deref(), Some("previous-generation"));
+  std::fs::remove_dir(&log_path).expect("remove invalid log source");
+  std::fs::write(&log_path, "").expect("restore readable log");
+  refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
+  assert!(
+    state.read_error.is_none(),
+    "a successful poll retires its previous read error"
+  );
+  assert_eq!(state.log_offset, Some(0));
+}

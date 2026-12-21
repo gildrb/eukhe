@@ -241,8 +241,7 @@ async fn a_set_budget_sends_a_budget_update_and_fills_the_attach_state() {
   let dir = tempfile::tempdir().expect("tempdir");
   let worker = created(dir.path()).await;
   let state_budget = |worker: &Worker| {
-    let core = lock_core(&worker.core);
-    serde_json::to_value(worker.connection_state_locked(&core)).expect("state")["budget"].clone()
+    serde_json::to_value(worker.connection_state()).expect("state")["budget"].clone()
   };
   let before = state_budget(&worker);
   let mut events = worker.events.subscribe();

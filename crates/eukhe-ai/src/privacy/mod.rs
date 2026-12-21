@@ -53,7 +53,7 @@ use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, Message, SystemContent,
   UserContent, UserContentBlock,
 };
-use futures::StreamExt;
+use futures::{FutureExt as _, StreamExt as _};
 use sha2::{Digest, Sha256};
 
 use crate::utils::event_stream::AssistantMessageEventStream;
@@ -446,34 +446,46 @@ impl TokenMap {
   #[must_use]
   pub fn restore_stream(&self, source: AssistantMessageEventStream) -> AssistantMessageEventStream {
     let out = AssistantMessageEventStream::new();
-    let target = out.clone();
+    let target = out.downgrade();
     let map = self.clone();
     tokio::spawn(async move {
-      let mut events = source.events();
-      while let Some(event) = events.next().await {
-        target.push(match event {
-          AssistantMessageEvent::Done { reason, message } => AssistantMessageEvent::Done {
-            reason,
-            message: map.restore_message(message),
-          },
-          AssistantMessageEvent::Error { reason, error } => AssistantMessageEvent::Error {
-            reason,
-            error: map.restore_message(error),
-          },
-          other @ (AssistantMessageEvent::Start { .. }
-          | AssistantMessageEvent::PromptProgress { .. }
-          | AssistantMessageEvent::TextStart { .. }
-          | AssistantMessageEvent::TextDelta { .. }
-          | AssistantMessageEvent::TextEnd { .. }
-          | AssistantMessageEvent::ThinkingStart { .. }
-          | AssistantMessageEvent::ThinkingDelta { .. }
-          | AssistantMessageEvent::ThinkingEnd { .. }
-          | AssistantMessageEvent::ToolCallStart { .. }
-          | AssistantMessageEvent::ToolCallDelta { .. }
-          | AssistantMessageEvent::ToolCallEnd { .. }) => other,
-        });
+      let forward = async {
+        let mut events = source.events();
+        while let Some(event) = events.next().await {
+          target.push(match event {
+            AssistantMessageEvent::Done { reason, message } => AssistantMessageEvent::Done {
+              reason,
+              message: map.restore_message(message),
+            },
+            AssistantMessageEvent::Error { reason, error } => AssistantMessageEvent::Error {
+              reason,
+              error: map.restore_message(error),
+            },
+            other @ (AssistantMessageEvent::Start { .. }
+            | AssistantMessageEvent::PromptProgress { .. }
+            | AssistantMessageEvent::TextStart { .. }
+            | AssistantMessageEvent::TextDelta { .. }
+            | AssistantMessageEvent::TextEnd { .. }
+            | AssistantMessageEvent::ThinkingStart { .. }
+            | AssistantMessageEvent::ThinkingDelta { .. }
+            | AssistantMessageEvent::ThinkingEnd { .. }
+            | AssistantMessageEvent::ToolCallStart { .. }
+            | AssistantMessageEvent::ToolCallDelta { .. }
+            | AssistantMessageEvent::ToolCallEnd { .. }) => other,
+          });
+        }
+        target.end(
+          source
+            .result()
+            .now_or_never()
+            .map(|message| map.restore_message(message)),
+        );
+      };
+      tokio::select! {
+        biased;
+        () = target.closed() => {},
+        () = forward => {},
       }
-      target.end(None);
     });
     out
   }

@@ -22,6 +22,7 @@ use eukhe_types::pi_ai::{
   Api, AssistantMessageEvent, DoneReason, Model, ModelCost, ProviderId, StopReason,
   TranscriptContext,
 };
+use futures::{FutureExt as _, StreamExt as _};
 use tempfile::TempDir;
 
 use super::{gate_stream_fn, wrap_models_with_admission, AdmissionGate, AdmissionStateSink};
@@ -309,37 +310,90 @@ async fn an_abort_while_queued_fails_the_request_without_a_slot() {
 }
 
 #[tokio::test]
-async fn a_full_queue_fails_the_request_at_once() {
-  let (settings, _dir) = settings(&serde_json::json!({
+async fn a_full_queue_waits_without_sending_or_failing_the_model_request() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let (settings, _dir) = settings(&serde_json::json!({
       "providerMaxInFlight": { "test": 1 },
       "providerMaxQueued": 0,
-  }));
-  let limits_settings = Arc::clone(&settings);
-  let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(
-    Arc::new(AdmissionRegistry::default()),
-    move || limits_settings.manager().get_admission_limits(),
-  )));
+    }));
+    let limits_settings = Arc::clone(&settings);
+    let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(
+      Arc::new(AdmissionRegistry::default()),
+      move || limits_settings.manager().get_admission_limits(),
+    )));
+    let held = admission
+      .acquire(AdmissionRequest {
+        provider_id: "test".to_owned(),
+        priority: AdmissionPriority::Interactive,
+        on_queued: QueuedNotice::new(|| {}),
+      })
+      .await
+      .unwrap();
+    let provider = Arc::new(Provider::default());
+    let (states, mut state) = tokio::sync::watch::channel(None);
+    let sink: AdmissionStateSink = Arc::new(move |current| {
+      let _ = states.send_replace(current);
+    });
+    let gate = AdmissionGate::new(admission, settings, Some(sink));
+    let (started, mut starts) = tokio::sync::mpsc::channel(1);
+    let inner = provider.stream_fn();
+    let row: StreamFn = Arc::new(move |model, context, options| {
+      let stream = inner(model, context, options);
+      started.try_send(()).unwrap();
+      stream
+    });
+    let stream = gate_stream_fn(gate, "test".to_owned(), row);
+    let waiting = call(&stream, "test", ProviderStreamOptions::default());
+    drop(
+      state
+        .wait_for(|state| *state == Some(ModelAdmission::Queued))
+        .await
+        .unwrap(),
+    );
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert!(waiting.result().now_or_never().is_none());
+    drop(held);
+    starts.recv().await.unwrap();
+    provider.finish_one();
+    assert_eq!(waiting.into_result().await.stop_reason, StopReason::Stop);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.peak.load(Ordering::SeqCst), 1);
+  })
+  .await
+  .expect("a saturated queue retains the request until admission");
+}
+
+struct LegacyQueueFull;
+
+impl ProviderAdmission for LegacyQueueFull {
+  fn acquire(
+    &self,
+    request: AdmissionRequest,
+  ) -> impl Future<Output = Result<ModelPermit, AdmissionError>> + Send {
+    std::future::ready(Err(AdmissionError::QueueFull(
+      crate::admission::AdmissionRejected {
+        provider_id: request.provider_id,
+        queue_limit: 0,
+      },
+    )))
+  }
+}
+
+#[tokio::test]
+async fn a_legacy_queue_rejection_has_local_capacity_identity_not_provider_quota() {
+  let (settings, _dir) = settings(&serde_json::json!({ "providerMaxInFlight": { "test": 1 } }));
   let provider = Arc::new(Provider::default());
-  let gate = AdmissionGate::new(admission, settings, None);
-  let stream = gate_stream_fn(gate, "test".to_owned(), provider.stream_fn());
-  let _held = call(&stream, "test", ProviderStreamOptions::default());
-  settle().await;
-  let rejected = call(&stream, "test", ProviderStreamOptions::default())
-    .result()
-    .await;
-  assert_eq!(
-    (rejected.stop_reason, rejected.error_message.as_deref()),
-    (
-      StopReason::Error,
-      Some(
-        "provider admission queue is full for test: 0 requests already wait \
-                 (providerMaxQueued)"
-      )
-    )
+  let gate = AdmissionGate::new(
+    AdmissionHandle::new(Arc::new(LegacyQueueFull)),
+    settings,
+    None,
   );
-  assert!(!eukhe_ai::utils::retry::is_retryable_assistant_error(
-    &rejected
-  ));
+  let stream = gate_stream_fn(gate, "test".to_owned(), provider.stream_fn());
+  let error = call(&stream, "test", ProviderStreamOptions::default())
+    .into_result()
+    .await;
+  assert!(crate::admission::is_admission_capacity_failure(&error));
+  assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
 /// A request that waits for its slot longer than its stream-idle deadline
@@ -391,4 +445,277 @@ async fn a_queue_longer_than_the_idle_deadline_is_not_a_stall() {
     (answered.stop_reason, answered.error_message),
     (StopReason::Stop, None)
   );
+}
+
+#[tokio::test]
+async fn result_only_consumers_receive_explicit_terminal_results() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    for limited in [true, false] {
+      let mut gate = ParkedGate::new(limited);
+      let result = gate.call().into_result();
+      let parked = gate.requests.recv().await.unwrap();
+      let message = faux_assistant_message(
+        "result without events",
+        FauxAssistantMessageOptions {
+          timestamp: Some(0),
+          ..Default::default()
+        },
+      );
+      parked.sink.end(Some(message.clone()));
+      assert_eq!(result.await, message);
+      gate.state(None).await;
+      assert!(gate.requests.try_recv().is_err());
+    }
+  })
+  .await
+  .expect("an explicit inner result is forwarded without requiring an event");
+}
+
+#[derive(Debug)]
+struct ParkedRequest {
+  signal: eukhe_chord::context::AbortSignal,
+  sink: AssistantMessageEventStream,
+}
+
+/// One parked request is observed before the next may enter the provider.
+struct ParkedGate {
+  stream: StreamFn,
+  requests: tokio::sync::mpsc::Receiver<ParkedRequest>,
+  states: tokio::sync::watch::Receiver<Option<ModelAdmission>>,
+  admission: AdmissionHandle,
+  _dir: TempDir,
+}
+
+impl ParkedGate {
+  fn new(limited: bool) -> Self {
+    let document = if limited {
+      serde_json::json!({ "providerMaxInFlight": { "test": 1 } })
+    } else {
+      serde_json::json!({})
+    };
+    let (settings, dir) = settings(&document);
+    let limits_settings = Arc::clone(&settings);
+    let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(
+      Arc::new(AdmissionRegistry::default()),
+      move || limits_settings.manager().get_admission_limits(),
+    )));
+    let (states, state_receiver) = tokio::sync::watch::channel(None);
+    let sink: AdmissionStateSink = Arc::new(move |state| {
+      let _ = states.send_replace(state);
+    });
+    let gate = AdmissionGate::new(admission.clone(), settings, Some(sink));
+    let (started, requests) = tokio::sync::mpsc::channel(1);
+    let provider: StreamFn = Arc::new(move |_, _, options| {
+      let stream = AssistantMessageEventStream::new();
+      started
+        .try_send(ParkedRequest {
+          signal: options
+            .stream
+            .request
+            .signal
+            .expect("the gate owns cancellation"),
+          sink: stream.clone(),
+        })
+        .expect("each provider start is observed before the next");
+      stream
+    });
+    Self {
+      stream: gate_stream_fn(gate, "test".to_owned(), provider),
+      requests,
+      states: state_receiver,
+      admission,
+      _dir: dir,
+    }
+  }
+
+  fn call(&self) -> AssistantMessageEventStream {
+    call(&self.stream, "test", ProviderStreamOptions::default())
+  }
+
+  async fn state(&mut self, expected: Option<ModelAdmission>) {
+    loop {
+      if *self.states.borrow_and_update() == expected {
+        return;
+      }
+      self.states.changed().await.unwrap();
+    }
+  }
+}
+
+impl ParkedRequest {
+  fn finish(&self) {
+    self.sink.push(AssistantMessageEvent::Done {
+      reason: DoneReason::Stop,
+      message: faux_assistant_message(
+        "done",
+        FauxAssistantMessageOptions {
+          timestamp: Some(0),
+          ..Default::default()
+        },
+      ),
+    });
+  }
+}
+
+#[tokio::test]
+async fn dropping_the_sole_consumer_releases_a_parked_provider_slot() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let mut gate = ParkedGate::new(true);
+    let parent = AbortController::new();
+    let mut options = ProviderStreamOptions::default();
+    options.stream.request.signal = Some(parent.signal());
+    let first = call(&gate.stream, "test", options);
+    let events = first.events();
+    drop(first);
+    let parked = gate.requests.recv().await.unwrap();
+    let next = gate.call();
+    drop(events);
+    parked.signal.cancelled().await;
+    let admitted = gate.requests.recv().await.unwrap();
+    assert!(
+      !parent.signal().aborted(),
+      "consumer loss must not abort its caller"
+    );
+    assert!(!admitted.signal.aborted());
+    admitted.finish();
+    assert_eq!(next.result().await.stop_reason, StopReason::Stop);
+    gate.state(None).await;
+    assert!(
+      gate.requests.try_recv().is_err(),
+      "each request is sent only once"
+    );
+  })
+  .await
+  .expect("dropping a parked consumer releases the only provider permit");
+}
+
+#[tokio::test]
+async fn dropping_one_handle_preserves_other_handles_and_event_consumers() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let mut gate = ParkedGate::new(true);
+    let first = gate.call();
+    let handle = first.clone();
+    let mut events = first.events();
+    let parked = gate.requests.recv().await.unwrap();
+    drop(first);
+    parked.finish();
+    assert_eq!(handle.result().await.stop_reason, StopReason::Stop);
+    drop(handle);
+    assert!(matches!(
+      events.next().await,
+      Some(AssistantMessageEvent::Done { .. })
+    ));
+    assert!(events.next().await.is_none());
+    gate.state(None).await;
+    assert!(gate.requests.try_recv().is_err());
+  })
+  .await
+  .expect("remaining handles receive their terminal result and event");
+}
+
+#[tokio::test]
+async fn into_result_retains_admission_until_its_terminal_result() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let mut gate = ParkedGate::new(true);
+    let mut result = Box::pin(gate.call().into_result());
+    assert!((&mut result).now_or_never().is_none());
+    let parked = gate.requests.recv().await.unwrap();
+    let next = gate.call();
+    parked.finish();
+    assert_eq!(result.await.stop_reason, StopReason::Stop);
+    let admitted = gate.requests.recv().await.unwrap();
+    assert!(!admitted.signal.aborted());
+    admitted.finish();
+    assert_eq!(next.into_result().await.stop_reason, StopReason::Stop);
+    gate.state(None).await;
+    assert!(gate.requests.try_recv().is_err());
+  })
+  .await
+  .expect("result-only consumers complete without early cancellation or replay");
+}
+
+#[tokio::test]
+async fn dropping_a_queued_consumer_cancels_acquisition_without_sending() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let mut gate = ParkedGate::new(true);
+    let held = gate
+      .admission
+      .acquire(AdmissionRequest {
+        provider_id: "test".to_owned(),
+        priority: AdmissionPriority::Interactive,
+        on_queued: QueuedNotice::new(|| {}),
+      })
+      .await
+      .unwrap();
+    let waiting = gate.call();
+    gate.state(Some(ModelAdmission::Queued)).await;
+    drop(waiting);
+    gate.state(None).await;
+    assert!(gate.requests.try_recv().is_err());
+    drop(held);
+    let next = gate.call();
+    let admitted = gate.requests.recv().await.unwrap();
+    assert!(
+      !admitted.signal.aborted(),
+      "only the surviving request is sent"
+    );
+    admitted.finish();
+    assert_eq!(next.into_result().await.stop_reason, StopReason::Stop);
+    gate.state(None).await;
+    assert!(gate.requests.try_recv().is_err());
+  })
+  .await
+  .expect("a dropped queued request releases its acquisition and tracker");
+}
+
+#[tokio::test]
+async fn upstream_abort_stops_parked_limited_and_unlimited_streams() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    for limited in [true, false] {
+      let mut gate = ParkedGate::new(limited);
+      let parent = AbortController::new();
+      let mut options = ProviderStreamOptions::default();
+      options.stream.request.signal = Some(parent.signal());
+      let stream = call(&gate.stream, "test", options);
+      let parked = gate.requests.recv().await.unwrap();
+      parent.abort(None);
+      assert_eq!(stream.result().await.stop_reason, StopReason::Aborted);
+      assert!(parked.signal.aborted());
+      gate.state(None).await;
+      let next = gate.call();
+      let admitted = gate.requests.recv().await.unwrap();
+      admitted.finish();
+      assert_eq!(next.into_result().await.stop_reason, StopReason::Stop);
+      gate.state(None).await;
+      assert!(gate.requests.try_recv().is_err());
+    }
+  })
+  .await
+  .expect("caller cancellation propagates during forwarding, not just acquisition");
+}
+
+#[tokio::test]
+async fn dropping_an_unlimited_consumer_releases_its_background_exclusion() {
+  tokio::time::timeout(Duration::from_secs(1), async {
+    let mut gate = ParkedGate::new(false);
+    let stream = gate.call();
+    let parked = gate.requests.recv().await.unwrap();
+    gate.state(Some(ModelAdmission::Generating)).await;
+    drop(stream);
+    parked.signal.cancelled().await;
+    gate.state(None).await;
+    let background = gate
+      .admission
+      .acquire(AdmissionRequest {
+        provider_id: "test".to_owned(),
+        priority: AdmissionPriority::Background,
+        on_queued: QueuedNotice::new(|| {}),
+      })
+      .await
+      .unwrap();
+    drop(background);
+    assert!(gate.requests.try_recv().is_err());
+  })
+  .await
+  .expect("an abandoned unlimited response releases its slot or pending acquire");
 }

@@ -26,7 +26,8 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::daemon_client::{
-  client_event_from_json, DaemonClientEvent, Shared, DIRECT_REQUEST_PREFIX, HELLO_TIMEOUT_MS,
+  client_event_from_json, ConnectionLifetime, DaemonClientEvent, Shared, DIRECT_REQUEST_PREFIX,
+  HELLO_TIMEOUT_MS,
 };
 
 /// TS `DaemonWorkerClient.connect` budget for the worker socket.
@@ -44,26 +45,25 @@ pub(crate) struct DirectLink {
   pub(crate) active_session_id: String,
   /// The worker socket this link is pinned to.
   pub(crate) socket_path: String,
-  /// This link's request-id namespace in the shared pending table: its
-  /// reader's EOF sweep fails only these ids.
-  pub(crate) request_prefix: String,
+  pub(crate) connection: Arc<ConnectionLifetime>,
   writer: mpsc::UnboundedSender<Vec<u8>>,
   alive: Arc<AtomicBool>,
 }
 
 impl DirectLink {
   pub(crate) fn is_alive(&self) -> bool {
-    self.alive.load(Ordering::SeqCst) && !self.writer.is_closed()
+    !self.connection.is_closed() && !self.writer.is_closed()
   }
 
   /// Queue one encoded frame. `false` when the writer pump is gone.
   pub(crate) fn send(&self, frame: Vec<u8>) -> bool {
-    self.writer.send(frame).is_ok()
+    self.is_alive() && self.writer.send(frame).is_ok()
   }
 
-  /// Mark the link dead; the writer pump exits after draining.
+  /// Cancel both pumps and fail this link's requests without draining writes.
   pub(crate) fn close(&self) {
     self.alive.store(false, Ordering::SeqCst);
+    self.connection.close();
   }
 }
 
@@ -122,13 +122,35 @@ impl DirectState {
       .cloned()
   }
 
-  /// Replacing the link or returning to supervisor routing both mark
-  /// the previous link closed before its writer can reach EOF.
-  pub(crate) fn set_link(&self, link: Option<DirectLink>) {
-    let next = link.map(Arc::new);
+  /// Replace the link, closing the previous transport. A completed upgrade
+  /// is rejected when client close already released the event sender.
+  pub(crate) fn set_link(&self, link: Option<DirectLink>) -> bool {
+    let event_tx = self.event_tx.lock().unwrap();
     let mut current = self.link.lock().unwrap();
-    if let Some(previous) = std::mem::replace(&mut *current, next) {
+    if let Some(previous) = current.take() {
       previous.close();
+    }
+    let Some(link) = link else {
+      return false;
+    };
+    if event_tx.is_some() {
+      *current = Some(Arc::new(link));
+      true
+    } else {
+      link.close();
+      false
+    }
+  }
+
+  /// A failed send on an old link cannot dispose a concurrent replacement.
+  pub(crate) fn drop_link(&self, link: &Arc<DirectLink>) {
+    let mut current = self.link.lock().unwrap();
+    if current
+      .as_ref()
+      .is_some_and(|current| Arc::ptr_eq(current, link))
+    {
+      link.close();
+      *current = None;
     }
   }
 
@@ -284,15 +306,28 @@ pub(crate) async fn connect_direct(
     "{DIRECT_REQUEST_PREFIX}{}_",
     shared.next_direct_link.fetch_add(1, Ordering::SeqCst) + 1
   );
+  let connection = Arc::new(ConnectionLifetime::new(
+    Arc::clone(&shared),
+    request_prefix,
+    "the session connection closed",
+  ));
   let alive = Arc::new(AtomicBool::new(true));
+  let writer_connection = Arc::clone(&connection);
   let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Vec<u8>>();
   // Writer pump: one frame at a time, exits when the link closes.
   tokio::spawn(async move {
-    while let Some(frame) = frame_rx.recv().await {
-      if writer.write_all(&frame).await.is_err() || writer.flush().await.is_err() {
-        break;
-      }
+    tokio::select! {
+      biased;
+      () = writer_connection.closed() => {}
+      () = async {
+        while let Some(frame) = frame_rx.recv().await {
+          if writer.write_all(&frame).await.is_err() || writer.flush().await.is_err() {
+            break;
+          }
+        }
+      } => {}
     }
+    writer_connection.close();
     let _ = writer.shutdown().await;
   });
   // Reader pump: responses to the shared pending map, events to the UI.
@@ -301,8 +336,12 @@ pub(crate) async fn connect_direct(
     let event_tx = event_tx.clone();
     let alive = Arc::clone(&alive);
     let active_session_id = active_session_id.clone();
-    let request_prefix = request_prefix.clone();
+    let connection = Arc::clone(&connection);
     tokio::spawn(async move {
+      tokio::select! {
+        biased;
+        () = connection.closed() => {}
+        () = async {
       while let Ok(Some(frame)) = reader.read_frame().await {
         if let Some(FrameHeader {
           outbound_type: Some(OutboundType::Response),
@@ -314,15 +353,13 @@ pub(crate) async fn connect_direct(
           let _ = event_tx.send(event);
         }
       }
-      // The worker socket closed: every request in flight on THIS
-      // link fails now instead of riding out its timeout. A replaced
-      // link's EOF can land after the switched-to link sent its first
-      // request; the namespace keeps that request alive.
-      shared.fail_pending(&request_prefix, "the session connection closed");
-      // An intentional close (client `close`, session switch, link
-      // replacement) marks the link dead before its writer's
-      // shutdown reaches this EOF; only an unmarked exit is the
-      // worker's own death, which arms the re-attach loop.
+        } => {}
+      }
+      // Writer failure, reader EOF and explicit close all terminate both
+      // halves. The connection owns the namespace so a late old pump
+      // cannot fail a replacement link's pending requests.
+      connection.close();
+      // Intentional teardown must not arm the UI's re-attach loop.
       if alive.swap(false, Ordering::SeqCst) {
         let _ = event_tx.send(DaemonClientEvent::DirectLinkLost { active_session_id });
       }
@@ -331,7 +368,7 @@ pub(crate) async fn connect_direct(
   Ok(DirectLink {
     active_session_id,
     socket_path,
-    request_prefix,
+    connection,
     writer: frame_tx,
     alive,
   })

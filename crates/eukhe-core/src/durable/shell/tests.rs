@@ -62,7 +62,7 @@ async fn transcript_of(script: &str, truncation: Truncation) -> (String, Option<
     .run(script, &paths, &eukhe_shell::Unasked, &transcript)
     .await;
   assert_eq!(ran.end, End::Finished { status: 0 });
-  transcript.projection()
+  transcript.projection().await
 }
 
 /// Regression: the output goes through the call's truncation. Under the

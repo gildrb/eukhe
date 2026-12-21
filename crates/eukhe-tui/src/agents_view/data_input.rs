@@ -11,12 +11,6 @@ use super::{
 };
 
 impl AgentsViewMode {
-  /// The unified records the view runs on (reconciled from the live
-  /// roster and the saved catalog).
-  pub(super) fn records(&self) -> Vec<crate::agents_view_state::UnifiedRecord> {
-    reconcile_unified_sessions(&self.roster, &self.saved)
-  }
-
   /// Rebuild rows from the current roster, catalog, and query (TS
   /// `reconcileCatalogs` + `getFilteredRecords`). A scoped run lists the
   /// scope root's subtree with the root's own row excluded (its direct
@@ -30,7 +24,7 @@ impl AgentsViewMode {
     let followed_parent = selected
       .filter(|row| row.kind == RowKind::Subagent)
       .and_then(|row| row.parent_identity.clone());
-    let records = self.records();
+    let records = reconcile_unified_sessions(&self.roster, &self.saved);
     // Scope resolution (TS `resolveAgentsViewScopeFrames`): a frame
     // whose root is gone drops, with the nearest fallback surfaced as a
     // status message.
@@ -155,6 +149,8 @@ impl AgentsViewMode {
       self.end_anchor_wait();
     }
     self.rows = rows;
+    self.action_targets = super::action_targets::ActionTargets::build(&records, &self.roster);
+    self.rebuild_return_targets(&records);
     // The armed confirm only rides a row the list still carries
     // under the session key it armed with: a removed, re-created,
     // or re-keyed row retires it, so the hint always matches a row

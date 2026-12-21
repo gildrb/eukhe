@@ -151,8 +151,10 @@ pub enum StreamName {
   Stderr,
 }
 
-/// Callback receiving streamed output chunks as they arrive.
-pub type StreamCallback = Arc<dyn Fn(&str, StreamName) + Send + Sync>;
+/// An owned chunk and its ordered async consumer. Capacity waits must yield
+/// rather than park the protocol reader's executor thread.
+pub type StreamCallback =
+  Arc<dyn Fn(String, StreamName) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Where a request's stdout and stderr go.
 #[derive(Clone, Default)]

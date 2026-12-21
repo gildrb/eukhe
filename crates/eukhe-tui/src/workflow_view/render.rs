@@ -77,10 +77,10 @@ fn run_panel(
     theme.fg_span(
       ThemeColor::Muted,
       format!(
-        "  {} | {}/{} agents | {running} running | {} done | {} failed | ",
+        "  {} | {} at once | {} spawned | {running} running | {} done | {} failed | ",
         run.size.as_str(),
+        run.concurrency,
         run.spawned,
-        run.max_agents,
         run.done,
         run.failed
       ),

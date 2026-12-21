@@ -290,6 +290,8 @@ pub enum Entry {
   Autonomous = 474,
   /// `bend/ffi_account.bend`: a call.
   Account = 481,
+  /// `bend/ffi_workflow_admission.bend`: a call.
+  WorkflowAdmission = 482,
 }
 
 impl Entry {
@@ -437,6 +439,7 @@ impl Entry {
     Entry::PathOwn,
     Entry::Autonomous,
     Entry::Account,
+    Entry::WorkflowAdmission,
   ];
 
   /// The id `bend/core.bend` dispatches on.

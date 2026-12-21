@@ -14,13 +14,14 @@ use crate::durable::observe::rlm_usage::{
 use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::context::Context;
 use eukhe_chord::delta::Draft;
-use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::ConversationDoc;
+use eukhe_chord::json::{from_json, to_json, JsonValue};
+use eukhe_durable::documents::{ConversationDoc, ConversationDocFamily, DocFamilyDefinition};
 use eukhe_durable::harness::usage::{record_usage, UsageBucket};
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::types::{
-  ConversationId, DocumentReader, EntryId, EntryQuery, LatestFork, SubmissionId, TaskId,
+  ConversationId, DocumentReader, DocumentReaderExt, EntryId, EntryQuery, LatestFork, SubmissionId,
+  TaskId,
 };
 use eukhe_types::input_origin::ChildFailure;
 use eukhe_types::pi_ai::{IndexMap, Usage, UsageCost};
@@ -178,9 +179,9 @@ pub(crate) struct ChildRow {
   /// The workflow phase the child serves, when its spawner named one.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) phase: Option<String>,
-  /// The child's full final answer; kept for silent children only
-  /// (their spawner reads it instead of a report).
-  #[serde(default, skip_serializing_if = "Option::is_none")]
+  /// Legacy full answer embedded by older binaries. Row writes migrate it
+  /// to the task-keyed answer document; roster snapshots keep only previews.
+  #[serde(default, skip_serializing)]
   pub(crate) answer: Option<String>,
   /// The task that serves this child now, after a re-task
   /// ([`super::assign`]): the latest `eukhe.rlm.child` task started on
@@ -326,6 +327,65 @@ pub(crate) static CHILDREN_DOC: ConversationDoc<ChildrenState> = v1_doc(
   LatestFork::Initial,
   Checkpoint::Default,
 );
+
+/// One full result per serving task, separate from the roster so reading
+/// child status does not deserialize or clone all completed results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ChildAnswer {
+  text: String,
+}
+
+static CHILD_ANSWER_DOC: ConversationDocFamily<ChildAnswer, ChildAnswer> =
+  match ConversationDocFamily::define(
+    DocFamilyDefinition {
+      kind: "eukhe.rlm.child-answer",
+      version: 1,
+      initial: |seed| seed,
+      migrate: None,
+      checkpoint_when: None,
+    },
+    LatestFork::Initial,
+  ) {
+    Ok(token) => token,
+    Err(_) => panic!("eukhe.rlm.child-answer has a valid version"),
+  };
+
+/// Persist the canonical full answer in the same commit as settlement.
+pub(crate) async fn tx_put_answer(
+  tx: &Tx,
+  conversation_id: ConversationId,
+  task_id: TaskId,
+  text: String,
+) -> SessionResult<()> {
+  tx.doc_member(
+    &CHILD_ANSWER_DOC,
+    (conversation_id, &task_id.to_string()),
+    &ChildAnswer { text },
+  )
+  .await?;
+  Ok(())
+}
+
+/// Read only this child's current full result. Older records may still
+/// carry that result on their row; a preview is never result data.
+pub(crate) async fn read_answer(
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  row: &ChildRow,
+  cx: &Context,
+) -> SessionResult<Option<String>> {
+  let task_id = row.live_task().to_string();
+  match reader
+    .snapshot(&CHILD_ANSWER_DOC, (conversation_id, task_id.as_str()), cx)
+    .await?
+  {
+    Some(value) => {
+      let answer: ChildAnswer = from_json(&JsonValue::Object(value))?;
+      Ok(Some(answer.text))
+    }
+    None => Ok(row.answer.clone()),
+  }
+}
 
 /// The deterministic identity of the child of task `task_id` in parent
 /// session `parent_session_id`: a rerun of the spawn names the same child.
@@ -509,6 +569,9 @@ pub(crate) async fn tx_put_row(
   conversation_id: ConversationId,
   row: &ChildRow,
 ) -> SessionResult<()> {
+  if let Some(answer) = &row.answer {
+    tx_put_answer(tx, conversation_id, row.live_task(), answer.clone()).await?;
+  }
   tx_rows(tx, conversation_id)
     .await?
     .set(row.task_id.to_string(), to_json(row)?)?;

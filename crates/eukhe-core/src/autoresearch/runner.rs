@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::future::{ready, Future};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -71,9 +72,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Sink for Lines {
-  fn begin(&self, _step: u64, _command: &str) {}
+  async fn begin(&self, _step: u64, _command: &str) {}
 
-  fn output(&self, _step: u64, stream: Stream, bytes: &[u8]) {
+  fn output(&self, _step: u64, stream: Stream, bytes: &[u8]) -> impl Future<Output = ()> + Send {
     if let Err(error) = lock(&self.log).write_all(bytes) {
       lock(&self.write_failed).get_or_insert(error);
     }
@@ -84,14 +85,16 @@ impl Sink for Lines {
       let line: Vec<u8> = buffer.drain(..=end).collect();
       self.send(&line[..end]);
     }
+    ready(())
   }
 
-  fn end(&self, _step: u64, _status: i32) {
+  fn end(&self, _step: u64, _status: i32) -> impl Future<Output = ()> + Send {
     for (_, rest) in lock(&self.partial).drain() {
       if !rest.is_empty() {
         self.send(&rest);
       }
     }
+    ready(())
   }
 }
 

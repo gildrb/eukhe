@@ -14,10 +14,7 @@ use crate::Line;
 #[must_use]
 pub fn size_description(size: WorkflowSize) -> String {
   let limits = size.limits();
-  format!(
-    "{} agents at once, {} in total",
-    limits.concurrency, limits.max_agents
-  )
+  format!("{} agents at once", limits.concurrency)
 }
 
 /// One key press while the picker is open.
@@ -178,14 +175,13 @@ mod tests {
       .iter()
       .map(|line| line.iter().map(|span| span.content.as_str()).collect())
       .collect();
+    assert_eq!(size_description(WorkflowSize::Large), "12 agents at once");
     assert!(
       text.iter().any(|row| row.contains("Workflow Size")),
       "{text:?}"
     );
     assert!(
-      text
-        .iter()
-        .any(|row| row.contains("12 agents at once, 25 in total")),
+      text.iter().any(|row| row.contains("12 agents at once")),
       "{text:?}"
     );
   }

@@ -12,16 +12,16 @@
 //! (`/workflows` cancel) cancels the run's agents, marks the run
 //! cancelled, and hands the cancelled report to a new task that starts in
 //! the `report` phase, which the abort does not reach. A run's end and its
-//! abort return every writing batch's nodes to the session.
+//! abort release batch scopes after all recorded live children stopped.
 
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
-use eukhe_chord::json::to_json;
-use eukhe_durable::codemode::{run_codemode_task, CodemodeToolOptions};
+use eukhe_chord::json::{from_json, to_json};
+use eukhe_durable::codemode::{run_codemode_task, CodemodeToolOptions, CODEMODE_RUN_DOC};
 use eukhe_durable::harness::types::{
-  ConversationHandle, InputSubmissionDraft, Submission, WhenBusy,
+  ConversationHandle, InputSubmissionDraft, Submission, ToolExecutionResult, WhenBusy,
 };
 use eukhe_durable::session::{SessionError, SessionResult, TaskDefinitionRef, Tx};
 use eukhe_durable::tasks::{
@@ -34,10 +34,10 @@ use eukhe_types::pi_ai::UserContent;
 use eukhe_types::workflow::WorkflowRunState;
 use serde::{Deserialize, Serialize};
 
-use super::run_doc::{required_run, tx_put_run, RunRecord};
+use super::run_doc::{no_record, read_runs, required_run, tx_put_run, RunRecord};
 use super::{cancel_agents, return_batches};
 use crate::durable::children::{report_step, Fate, ReportStep};
-use crate::durable::deps::{HarnessCell, HostRequestRegistry, SessionClosing};
+use crate::durable::deps::{HarnessCell, SessionClosing};
 
 /// The task kind.
 pub(crate) const RUN_TASK_KIND: &str = "eukhe.workflow.run";
@@ -52,8 +52,6 @@ pub(crate) struct RunServices {
   pub(crate) harness: HarnessCell,
   /// The session's closing gate: a closing conversation admits no report.
   pub(crate) closing: SessionClosing,
-  /// The `rlm.*` host requests: the return of a batch's nodes.
-  pub(crate) host_requests: HostRequestRegistry,
 }
 
 /// Input of one run task.
@@ -96,7 +94,8 @@ impl RunReport {
     // A run reports only once it ended; a running state cannot reach
     // here and reports as an error.
     let (status, word, retried) = match &record.state {
-      WorkflowRunState::Done => (CellStatus::Ok, "done", !record.problems.is_empty()),
+      WorkflowRunState::Done if record.has_failures() => (CellStatus::Error, "failed", true),
+      WorkflowRunState::Done => (CellStatus::Ok, "done", false),
       WorkflowRunState::Failed { .. } => (CellStatus::Error, "failed", true),
       WorkflowRunState::Cancelled => (CellStatus::Aborted, "cancelled", true),
       WorkflowRunState::Running => (CellStatus::Error, "running", true),
@@ -214,29 +213,81 @@ pub(super) async fn create_background_task(
   .await
 }
 
-/// Stop live agents before returning their nodes. A successful script only returns nodes.
+/// Stop any recorded live children before releasing their batch scopes.
 async fn release_agents(
   services: &RunServices,
   conversation_id: ConversationId,
   run_id: &str,
-  state: &WorkflowRunState,
   cx: &Context,
 ) -> SessionResult<()> {
   let harness = services.harness.require()?;
-  if *state != WorkflowRunState::Done {
-    cancel_agents(&harness, conversation_id, run_id, cx)
-      .await
-      .map_err(|error| SessionError::error(format!("{error:#}")))?;
-  }
-  return_batches(
-    &services.host_requests,
-    &harness,
-    conversation_id,
-    run_id,
-    cx,
+  cancel_agents(&harness, conversation_id, run_id, cx)
+    .await
+    .map_err(|error| SessionError::error(format!("{error:#}")))?;
+  return_batches(&harness, conversation_id, run_id, cx)
+    .await
+    .map_err(|error| SessionError::error(format!("{error:#}")))
+}
+
+/// v3 replays its original body and host signatures. Keep its journal and
+/// start data, but reopen a nominal pre-drain outcome once so queued work
+/// cannot be hidden by code mode's already-completed fast path.
+pub(super) async fn script(
+  services: &RunServices,
+  task: &Running,
+  runtime: &Runtime,
+  code: &str,
+  cx: &Context,
+) -> SessionResult<ToolExecutionResult> {
+  let mut source = super::migration::prepare(code)?;
+  let options = match &mut source {
+    super::migration::Source::Current(_) => Arc::clone(&services.options),
+    super::migration::Source::V3(code) => {
+      let conversation_id = task.conversation_id;
+      let task_id = task.id;
+      let run_id = task_id.to_string();
+      runtime
+        .commit(
+          move |tx, _current| async move {
+            let mut record = required_run(&tx, conversation_id, &run_id).await?;
+            if record.replay_version < super::WORKFLOW_MODULE_VERSION {
+              let codemode = tx.doc(&CODEMODE_RUN_DOC, task_id.erase()).await?;
+              let completed = codemode
+                .get("result")?
+                .map(|stored| -> SessionResult<ToolExecutionResult> {
+                  Ok(from_json(&stored.to_value()?)?)
+                })
+                .transpose()?;
+              record.replay_store_committed =
+                completed.is_some_and(|result| result.is_error != Some(true));
+              codemode.delete("result".to_owned())?;
+              record.replay_version = super::WORKFLOW_MODULE_VERSION;
+              tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
+            }
+            Ok(None)
+          },
+          cx,
+        )
+        .await?;
+      let runs = read_runs(runtime.backend().as_ref(), conversation_id, cx).await?;
+      let run_id = task_id.to_string();
+      let record = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
+      let boundary = if record.replay_store_committed {
+        super::migration::StoreBoundary::Committed
+      } else {
+        super::migration::StoreBoundary::Pending
+      };
+      *code = super::migration::completion_source(code, boundary);
+      super::migration::options(&services.options, record.concurrency)?
+    }
+  };
+  run_codemode_task(
+    options,
+    Arc::clone(runtime.backend()),
+    cx.clone(),
+    source.code(),
   )
   .await
-  .map_err(|error| SessionError::error(format!("{error:#}")))
 }
 
 /// `run`: run the script to its end, then commit the run's end and move
@@ -253,13 +304,7 @@ async fn run(
     return Err(SessionError::error("workflow run phase without its script"));
   };
   let (conversation_id, run_id) = (task.conversation_id, task.id.to_string());
-  let outcome = run_codemode_task(
-    Arc::clone(&services.options),
-    Arc::clone(runtime.backend()),
-    cx.clone(),
-    code,
-  )
-  .await;
+  let outcome = script(&services, &task, &runtime, code, &cx).await;
   if let Some(reason) = runtime.signal().reason() {
     return Err(SessionError::Aborted(reason));
   }
@@ -282,7 +327,7 @@ async fn run(
   } else {
     WorkflowRunState::Done
   };
-  release_agents(&services, conversation_id, &run_id, &state, &cx).await?;
+  release_agents(&services, conversation_id, &run_id, &cx).await?;
   runtime
     .commit(
       move |tx, _current| async move {
@@ -446,14 +491,7 @@ async fn abort(
   let run_id = run.to_string();
   let carried = match task.checkpoint {
     RunCheckpoint::Run => {
-      release_agents(
-        &services,
-        conversation_id,
-        &run_id,
-        &WorkflowRunState::Cancelled,
-        &cx,
-      )
-      .await?;
+      release_agents(&services, conversation_id, &run_id, &cx).await?;
       None
     }
     RunCheckpoint::Report { report, withdrawn } => Some((report, withdrawn)),

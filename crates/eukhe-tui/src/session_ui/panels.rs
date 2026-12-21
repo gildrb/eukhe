@@ -111,18 +111,7 @@ impl SessionUi {
       anchor_ms,
     );
     self.family_generation = self.family_generation.wrapping_add(1);
-    let dock = self.activity_dock_state();
-    // A focused selection must stay on a rendered group: a group
-    // whose lane went away leaves the row, and the selection steps
-    // back to the group that now ends the row.
-    if self.subagents_focused && !dock.groups().contains(&self.activity_group) {
-      self.activity_group = dock.step(self.activity_group, crate::chrome::ActivityDirection::Prev);
-    }
-    view.chrome.activity = Some(crate::chrome::ActivityDock {
-      selected: self.activity_group,
-      focused: self.subagents_focused,
-      ..dock
-    });
+    self.sync_activity_dock(view);
     if let Some(bash_view) = view.bash_view.as_mut() {
       bash_view.apply_activities(crate::bash_view::parse_bash_activities(
         &self.bash_activities,
@@ -251,7 +240,7 @@ impl SessionUi {
       DockFocusSource::Shortcut => {}
     }
     self.subagents_focused = true;
-    self.update_subagent_summary(view);
+    self.sync_activity_dock_focus(view);
     true
   }
 
@@ -261,7 +250,7 @@ impl SessionUi {
   /// session's subtree, anchored on it.
   pub(super) fn open_scoped_agents_view(&mut self, view: &mut AgentView) {
     self.subagents_focused = false;
-    self.update_subagent_summary(view);
+    self.sync_activity_dock_focus(view);
     self.scoped_agents_view = Some(crate::agents_view::AgentsViewScope {
       active_session_id: Some(self.active_session_id.clone()),
       session_id: Some(self.session_id.clone()),
@@ -325,18 +314,43 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// The activity dock follows the scoped heartbeat catalog (TS
-  /// `getTrayHeartbeatLabel` moved into the dock: the tray no longer
-  /// carries a heartbeat count beside the model name).
+  /// Refresh feed-derived dock counts only when a feed lands. Input and
+  /// animation use `sync_activity_dock_focus`, without walking the roster
+  /// or parsing the bash/factory history again.
   pub(crate) fn sync_activity_dock(&mut self, view: &mut AgentView) {
-    let previous = view.chrome.activity.clone();
-    let previous_panel = view.agents_panel.clone();
-    self.update_subagent_summary(view);
-    if previous != view.chrome.activity || previous_panel != view.agents_panel {
+    let dock = self.activity_dock_state();
+    if view.chrome.activity.as_ref() != Some(&dock) {
+      view.chrome.activity = Some(dock);
+      self.dirty = true;
+    }
+    self.sync_activity_dock_focus(view);
+  }
+
+  /// Focus, selection and the loop's countdown can change without a feed
+  /// update. The feed owns every count until its next delivery.
+  pub(crate) fn sync_activity_dock_focus(&mut self, view: &mut AgentView) {
+    let Some(dock) = view.chrome.activity.as_mut() else {
+      return;
+    };
+    if self.subagents_focused && !dock.groups().contains(&self.activity_group) {
+      self.activity_group = dock.step(self.activity_group, crate::chrome::ActivityDirection::Prev);
+    }
+    let loop_label = tray_loop_label(&self.loop_view.status, crate::agents_view_state::now_ms());
+    if dock.selected != self.activity_group
+      || dock.focused != self.subagents_focused
+      || dock.loop_label != loop_label
+    {
+      dock.selected = self.activity_group;
+      dock.focused = self.subagents_focused;
+      dock.loop_label = loop_label;
       self.dirty = true;
     }
   }
 }
+
+#[cfg(test)]
+#[path = "panels/navigation_tests.rs"]
+mod navigation_tests;
 
 /// The retry-episode collapse (SANCTIONED DIVERGENCE from TS, operator
 /// ruling 2026-09-23): pop the trailing failed-attempt error row the

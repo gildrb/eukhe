@@ -609,3 +609,92 @@ fn the_engine_in_the_fingerprint_is_the_locked_rquickjs() {
     .expect("rquickjs in Cargo.lock");
   assert_eq!(super::ENGINE, format!("rquickjs {version}"));
 }
+
+#[test]
+fn store_replay_accepts_only_its_exact_original_fingerprint() {
+  let base = sandbox();
+  let replay = base
+    .with_store_replay_boundary_v1()
+    .expect("versioned store replay");
+  assert!(replay.accepts_fingerprint(base.fingerprint(), replay.fingerprint()));
+  assert!(replay.accepts_fingerprint(replay.fingerprint(), replay.fingerprint()));
+  assert!(!base.accepts_fingerprint(replay.fingerprint(), base.fingerprint()));
+  assert!(!replay.accepts_fingerprint("unknown sandbox", replay.fingerprint()));
+  assert!(!replay.accepts_fingerprint("unknown sandbox", "unknown sandbox"));
+  let other_limit = CodemodeSandbox::new(CodemodeSandboxOptions {
+    memory_limit_bytes: Some(64 * 1024 * 1024),
+  });
+  assert!(!replay.accepts_fingerprint(other_limit.fingerprint(), replay.fingerprint()));
+  assert!(!base.accepts_fingerprint(other_limit.fingerprint(), base.fingerprint()));
+}
+
+#[tokio::test]
+async fn default_sandbox_store_and_visible_api_are_unchanged() {
+  let sandbox = sandbox();
+  let mut run = sandbox
+    .start(
+      r#"store("legacy", "original"); return [load("legacy"), typeof __codemodeStoreBoundaryV1];"#,
+      options(),
+    )
+    .expect("default run");
+  assert_eq!(
+    events(&mut run).await,
+    vec![
+      CodemodeRunEvent::Started {
+        fingerprint: sandbox.fingerprint().to_owned()
+      },
+      CodemodeRunEvent::Finished(CodemodeResult {
+        ending: CodemodeEnding::Completed {
+          value: Some(json(r#"["original","undefined"]"#)),
+          store_writes: CodemodeStoreWrites {
+            set: IndexMap::from([("legacy".to_owned(), json(r#""original""#))]),
+            delete: Vec::new(),
+          },
+        },
+        output: Vec::new(),
+        during: Some(CodemodeDuring { seq: 0, issued: 0 }),
+      }),
+    ]
+  );
+}
+
+#[tokio::test]
+async fn replay_store_boundary_retains_values_and_only_later_write_effects() {
+  let sandbox = sandbox()
+    .with_store_replay_boundary_v1()
+    .expect("store replay");
+  let mut run = sandbox
+    .start(
+      r#"store("legacy", "original");
+store("deleted", undefined);
+__codemodeStoreBoundaryV1();
+const retained = load("legacy");
+store("later", "fresh");
+store("legacy", "original");
+return [retained, load("deleted")];"#,
+      options(),
+    )
+    .expect("versioned run");
+  assert_eq!(
+    events(&mut run).await,
+    vec![
+      CodemodeRunEvent::Started {
+        fingerprint: sandbox.fingerprint().to_owned()
+      },
+      CodemodeRunEvent::Finished(CodemodeResult {
+        ending: CodemodeEnding::Completed {
+          value: Some(json(r#"["original",null]"#)),
+          store_writes: CodemodeStoreWrites {
+            set: IndexMap::from([
+              ("later".to_owned(), json(r#""fresh""#)),
+              ("legacy".to_owned(), json(r#""original""#)),
+            ]),
+            delete: Vec::new(),
+          },
+        },
+        output: Vec::new(),
+        during: Some(CodemodeDuring { seq: 0, issued: 0 }),
+      }),
+    ]
+  );
+}

@@ -66,7 +66,6 @@ from rlm.factory import (
   BACKOFF_MAX_ATTEMPTS,
   EVENT_WINDOW,
   POLL_TIMEOUT_MS,
-  RUN_MAX_CHILDREN_DEFAULT,
   RUN_MAX_PARALLEL_DEFAULT,
   SUBAGENT_NAME_MAX_LENGTH,
   FactoryExecutor,
@@ -220,12 +219,12 @@ class ValidateFactorySpecTest(unittest.TestCase):
     )
 
   def test_node_cap(self) -> None:
-    at_cap = {"nodes": [node(f"n{i}") for i in range(1024)]}
-    self.assertEqual(validate_factory_spec(at_cap), [])
-    over_cap = {"nodes": [node(f"n{i}") for i in range(1025)]}
-    errors = validate_factory_spec(over_cap)
-    self.assertEqual(len(errors), 1)
-    self.assertIn("between 1 and 1024 nodes", errors[0])
+    beyond_former_cap = {"nodes": [node(f"n{i}") for i in range(1025)]}
+    self.assertEqual(validate_factory_spec(beyond_former_cap), [])
+    self.assertEqual(
+      validate_factory_spec({"nodes": []}),
+      ["factory dag must declare at least one node"],
+    )
 
   def test_node_ids(self) -> None:
     for good in ("a", "node-1", "1st-node", "a" * 64):
@@ -389,47 +388,45 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertIn("run failure_policy must be one of", errors[0])
 
   def test_run_max_parallel(self) -> None:
-    for good in (1, 8, 64):
+    for good in (1, 8, 64, 65, 1_000_001):
       self.assertEqual(
         validate_factory_spec({"run": {"max_parallel": good}, "nodes": [node("a")]}), []
       )
-    for bad in (0, 65, -1, 1.5, "8", True):
+    for bad in (0, -1, 1.5, "8", True):
       errors = validate_factory_spec(
         {"run": {"max_parallel": bad}, "nodes": [node("a")]}
       )
-      self.assertEqual(
-        errors, ["run max_parallel must be an integer between 1 and 64"], bad
-      )
+      self.assertEqual(errors, ["run max_parallel must be a positive integer"], bad)
 
   def test_run_max_transitions(self) -> None:
-    for good in (1, 40, 10_000):
+    for good in (1, 40, 10_000, 10_001, 1_000_001):
       self.assertEqual(
         validate_factory_spec({"run": {"max_transitions": good}, "nodes": [node("a")]}),
         [],
       )
-    for bad in (0, -1, 10_001, 1.5, "5", True):
+    for bad in (0, -1, 1.5, "5", True):
       errors = validate_factory_spec(
         {"run": {"max_transitions": bad}, "nodes": [node("a")]}
       )
       self.assertEqual(
         errors,
-        ["run max_transitions must be a positive integer no greater than 10000"],
+        ["run max_transitions must be a positive integer"],
         bad,
       )
 
   def test_run_max_children(self) -> None:
     # The run-wide child budget: total admissions over the run's life.
-    for good in (1, 40, 1_000_000):
+    for good in (1, 40, 1_000_000, 1_000_001):
       self.assertEqual(
         validate_factory_spec({"run": {"max_children": good}, "nodes": [node("a")]}), []
       )
-    for bad in (0, -1, 1_000_001, 1.5, "5", True):
+    for bad in (0, -1, 1.5, "5", True):
       errors = validate_factory_spec(
         {"run": {"max_children": bad}, "nodes": [node("a")]}
       )
       self.assertEqual(
         errors,
-        ["run max_children must be a positive integer no greater than 1000000"],
+        ["run max_children must be a positive integer"],
         bad,
       )
 
@@ -443,13 +440,11 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertIn("node a failure_policy must be one of", errors[0])
 
   def test_retries(self) -> None:
-    for good in (0, 5, 10):
+    for good in (0, 5, 10, 11, 1_000_001):
       self.assertEqual(validate_factory_spec({"nodes": [node("a", retries=good)]}), [])
-    for bad in (-1, 11, 1.5, "2", True):
+    for bad in (-1, 1.5, "2", True):
       errors = validate_factory_spec({"nodes": [node("a", retries=bad)]})
-      self.assertEqual(
-        errors, ["node a retries must be an integer between 0 and 10"], bad
-      )
+      self.assertEqual(errors, ["node a retries must be a non-negative integer"], bad)
 
   def test_depends_on(self) -> None:
     ok = {"nodes": [node("a"), node("b", depends_on=["a"])]}
@@ -506,15 +501,15 @@ class ValidateFactorySpecTest(unittest.TestCase):
     # message instead of treating it as an omitted default.
     self.assertEqual(
       validate_factory_spec({"run": {"max_parallel": None}, "nodes": [node("a")]}),
-      ["run max_parallel must be an integer between 1 and 64"],
+      ["run max_parallel must be a positive integer"],
     )
     self.assertEqual(
       validate_factory_spec({"run": {"max_transitions": None}, "nodes": [node("a")]}),
-      ["run max_transitions must be a positive integer no greater than 10000"],
+      ["run max_transitions must be a positive integer"],
     )
     self.assertEqual(
       validate_factory_spec({"run": {"max_children": None}, "nodes": [node("a")]}),
-      ["run max_children must be a positive integer no greater than 1000000"],
+      ["run max_children must be a positive integer"],
     )
     self.assertEqual(
       validate_factory_spec({"run": {"budget_ms": None}, "nodes": [node("a")]}),
@@ -528,7 +523,7 @@ class ValidateFactorySpecTest(unittest.TestCase):
     )
     self.assertEqual(
       validate_factory_spec({"nodes": [node("a", retries=None)]}),
-      ["node a retries must be an integer between 0 and 10"],
+      ["node a retries must be a non-negative integer"],
     )
     self.assertEqual(
       validate_factory_spec({"nodes": [node("a", budget_ms=None)]}),
@@ -559,7 +554,7 @@ class ValidateFactorySpecTest(unittest.TestCase):
     self.assertEqual(
       validate_factory_machine(machine_nulls),
       [
-        "state a retries must be an integer between 0 and 10",
+        "state a retries must be a non-negative integer",
         "state a max_entries must be an integer >= 1",
       ],
     )
@@ -755,7 +750,7 @@ class ValidateFactorySpecTest(unittest.TestCase):
     }
     self.assertEqual(validate_factory_spec(ok), [])
 
-    for good_max in (1, 256):
+    for good_max in (1, 256, 257, 1_000_001):
       ok_max = {
         "nodes": [
           node("a", outputs=[{"name": "items", "type": "json"}]),
@@ -768,7 +763,7 @@ class ValidateFactorySpecTest(unittest.TestCase):
       }
       self.assertEqual(validate_factory_spec(ok_max), [])
 
-    for bad_max in (0, 257, -1, 1.5, "8", True):
+    for bad_max in (0, -1, 1.5, "8", True):
       bad = {
         "nodes": [
           node("a", outputs=[{"name": "items", "type": "json"}]),
@@ -781,7 +776,7 @@ class ValidateFactorySpecTest(unittest.TestCase):
       }
       errors = validate_factory_spec(bad)
       self.assertEqual(
-        errors, ["node b foreach.max must be an integer between 1 and 256"], bad_max
+        errors, ["node b foreach.max must be a positive integer"], bad_max
       )
 
     wrong_port = {
@@ -885,10 +880,10 @@ class ValidateFactorySpecTest(unittest.TestCase):
 
   def test_collects_multiple_errors(self) -> None:
     dag = {
-      "run": {"max_parallel": 99, "failure_policy": "nope"},
+      "run": {"max_parallel": 0, "failure_policy": "nope"},
       "nodes": [
         node("a", depends_on=["ghost"]),
-        node("b", retries=99),
+        node("b", retries=-1),
         node("c", failure_policy="retry"),
       ],
     }
@@ -897,9 +892,9 @@ class ValidateFactorySpecTest(unittest.TestCase):
       errors,
       [
         "run failure_policy must be one of ['fail_fast', 'continue', 'escalate'], got 'nope'",
-        "run max_parallel must be an integer between 1 and 64",
+        "run max_parallel must be a positive integer",
         "node a depends on unknown node 'ghost'",
-        "node b retries must be an integer between 0 and 10",
+        "node b retries must be a non-negative integer",
         "node c failure_policy must be one of ['fail_fast', 'continue', 'escalate'], got 'retry'",
       ],
     )
@@ -919,8 +914,6 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
         "run": {
           "failure_policy": "continue",
           "max_parallel": 8,
-          "max_transitions": 10,
-          "max_children": 10_000,
         },
         "states": [
           {
@@ -998,15 +991,16 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
     self.assertEqual(result["states"][0]["failure_policy"], "continue")
     self.assertEqual(result["states"][1]["failure_policy"], "escalate")
 
-  def test_max_transitions_defaults_to_ten_per_state_capped(self) -> None:
-    ten_states = {"nodes": [node(f"n{i}") for i in range(10)]}
-    self.assertEqual(
-      canonicalize_factory_spec(ten_states)["run"]["max_transitions"], 100
-    )
-    many_states = {"nodes": [node(f"n{i}") for i in range(1024)]}
-    self.assertEqual(
-      canonicalize_factory_spec(many_states)["run"]["max_transitions"], 10_000
-    )
+  def test_omitted_run_limits_stay_absent_after_canonical_round_trip(self) -> None:
+    for count in (1, 10, 1024):
+      with self.subTest(states=count):
+        canonical = canonicalize_factory_spec(
+          {"nodes": [node(f"n{i}") for i in range(count)]}
+        )
+        persisted = json.loads(json.dumps(canonical))
+        self.assertNotIn("max_transitions", persisted["run"])
+        self.assertNotIn("max_children", persisted["run"])
+        self.assertEqual(canonicalize_factory_spec(persisted), canonical)
 
   def test_deduplicates_depends_on_into_one_transition(self) -> None:
     dag = {
@@ -1049,15 +1043,12 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
         "run": {
           "failure_policy": "continue",
           "max_parallel": 2,
-          "max_transitions": 20,
-          "max_children": 10_000,
           "budget_ms": 5000,
         },
         "states": [
           {
             "id": "seed",
             "entry": True,
-            "max_entries": 1,
             "lifecycle": "task",
             "retries": 0,
             "failure_policy": "continue",
@@ -1084,6 +1075,24 @@ class CanonicalizeFactorySpecTest(unittest.TestCase):
           }
         ],
       },
+    )
+
+  def test_machine_entry_limit_omission_and_explicit_one_survive_round_trip(
+    self,
+  ) -> None:
+    machine = {
+      "states": [state("loop", entry=True)],
+      "transitions": [{"from": "loop", "to": "loop"}],
+    }
+    canonical = canonicalize_factory_spec(machine)
+    persisted = json.loads(json.dumps(canonical))
+    self.assertNotIn("max_entries", persisted["states"][0])
+    self.assertEqual(canonicalize_factory_spec(persisted), canonical)
+    # Old canonical defaults are indistinguishable from user-authored
+    # bounds. An explicit one remains a real constraint, not a migration hint.
+    persisted["states"][0]["max_entries"] = 1
+    self.assertEqual(
+      canonicalize_factory_spec(persisted)["states"][0]["max_entries"], 1
     )
 
   def test_raises_with_joined_errors_on_invalid_input(self) -> None:
@@ -1173,19 +1182,16 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
 
   def test_state_cap(self) -> None:
-    at_cap = {"states": [state(f"s{i}") for i in range(1024)], "transitions": []}
-    at_cap["states"][0]["entry"] = True
-    self.assertEqual(validate_factory_machine(at_cap), [])
-    over_cap = {"states": [state(f"s{i}") for i in range(1025)], "transitions": []}
-    over_cap["states"][0]["entry"] = True
-    self.assertEqual(
-      validate_factory_machine(over_cap),
-      ["factory machine must declare between 1 and 1024 states, got 1025"],
-    )
+    beyond_former_cap = {
+      "states": [state(f"s{i}") for i in range(1025)],
+      "transitions": [],
+    }
+    beyond_former_cap["states"][0]["entry"] = True
+    self.assertEqual(validate_factory_machine(beyond_former_cap), [])
     empty = {"states": [], "transitions": []}
     self.assertEqual(
       validate_factory_machine(empty),
-      ["factory machine must declare between 1 and 1024 states, got 0"],
+      ["factory machine must declare at least one state"],
     )
 
   def test_state_ids(self) -> None:
@@ -1734,11 +1740,11 @@ class ValidateFactoryMachineTest(unittest.TestCase):
         ["state a budget_ms must be a positive integer"],
         bad,
       )
-    for bad in (-1, 11, 1.5, "2", True):
+    for bad in (-1, 1.5, "2", True):
       machine = {"states": [state("a", entry=True, retries=bad)], "transitions": []}
       self.assertEqual(
         validate_factory_machine(machine),
-        ["state a retries must be an integer between 0 and 10"],
+        ["state a retries must be a non-negative integer"],
         bad,
       )
     bad_policy = {
@@ -1761,14 +1767,14 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     )
 
   def test_run_max_transitions(self) -> None:
-    for good in (1, 40, 10_000):
+    for good in (1, 40, 10_000, 10_001, 1_000_001):
       machine = {
         "run": {"max_transitions": good},
         "states": [state("a", entry=True)],
         "transitions": [],
       }
       self.assertEqual(validate_factory_machine(machine), [], good)
-    for bad in (0, -1, 10_001, 1.5, "5", True):
+    for bad in (0, -1, 1.5, "5", True):
       machine = {
         "run": {"max_transitions": bad},
         "states": [state("a", entry=True)],
@@ -1776,7 +1782,7 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       }
       self.assertEqual(
         validate_factory_machine(machine),
-        ["run max_transitions must be a positive integer no greater than 10000"],
+        ["run max_transitions must be a positive integer"],
         bad,
       )
 
@@ -1823,7 +1829,7 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(text_port),
       ["state b foreach.over input 'draft' must have type 'json'"],
     )
-    bad_max = {
+    bad_max: dict[str, Any] = {
       "states": [
         state("a", entry=True, outputs=[{"name": "items", "type": "json"}]),
         state(
@@ -1834,9 +1840,11 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       ],
       "transitions": [{"from": "a", "to": "b"}],
     }
+    self.assertEqual(validate_factory_machine(bad_max), [])
+    bad_max["states"][1]["foreach"]["max"] = 0
     self.assertEqual(
       validate_factory_machine(bad_max),
-      ["state b foreach.max must be an integer between 1 and 256"],
+      ["state b foreach.max must be a positive integer"],
     )
     not_object = {
       "states": [state("a", entry=True, foreach=["bad"])],
@@ -2274,9 +2282,9 @@ class ValidateFactoryMachineTest(unittest.TestCase):
 
   def test_collects_multiple_errors(self) -> None:
     machine = {
-      "run": {"max_parallel": 99, "failure_policy": "nope"},
+      "run": {"max_parallel": 0, "failure_policy": "nope"},
       "states": [
-        {"id": "a", "entry": True, "subagent": "w", "retries": 99},
+        {"id": "a", "entry": True, "subagent": "w", "retries": -1},
         {"id": "b", "subagent": "w", "max_entries": 0},
       ],
       "transitions": [{"from": "a", "to": "ghost"}],
@@ -2285,8 +2293,8 @@ class ValidateFactoryMachineTest(unittest.TestCase):
       validate_factory_machine(machine),
       [
         "run failure_policy must be one of ['fail_fast', 'continue', 'escalate'], got 'nope'",
-        "run max_parallel must be an integer between 1 and 64",
-        "state a retries must be an integer between 0 and 10",
+        "run max_parallel must be a positive integer",
+        "state a retries must be a non-negative integer",
         "state b max_entries must be an integer >= 1",
         "transitions[0] references unknown to-state 'ghost'",
       ],
@@ -2482,7 +2490,7 @@ class CompileFactoryDagTest(unittest.TestCase):
     for bad, expected in (
       ("nope", "factory dag must be a JSON object"),
       ({"nodes": "nope"}, "factory dag requires a nodes list"),
-      ({"nodes": []}, "factory dag must declare between 1 and 1024 nodes, got 0"),
+      ({"nodes": []}, "factory dag must declare at least one node"),
       (
         {"nodes": [node("a", depends_on=["ghost"])]},
         "node a depends on unknown node 'ghost'",
@@ -2508,6 +2516,7 @@ class CompileFactoryDagTest(unittest.TestCase):
           "id": "a",
           "entry": True,
           "subagent": "worker",
+          "max_entries": 1,
           "outputs": [{"name": "o", "type": "text"}],
         },
         {"id": "b", "subagent": "worker", "max_entries": 1, "budget_ms": 1000},
@@ -2531,6 +2540,7 @@ class CompileFactoryDagTest(unittest.TestCase):
           "id": "a",
           "entry": True,
           "subagent": "worker",
+          "max_entries": 1,
           "outputs": [{"name": "o", "type": "text"}],
         },
         {"id": "b", "subagent": "worker", "max_entries": 1},
@@ -2877,14 +2887,14 @@ class FactoryHelpTest(unittest.TestCase):
     self.assertIn("`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains`", flat)
     self.assertIn("over the from-state's latest settle", flat)
     # foreach: one child per item of the named json input, clamped at max.
-    self.assertIn('**foreach**: `{"over": "<input>", "max": 1..256}`', flat)
+    self.assertIn('**foreach**: `{"over": "<input>", "max": <positive integer>}`', flat)
     self.assertIn(
       "expands one entry into one child per item of the named `json` input", flat
     )
     # max_parallel is the run's global budget, not a per-node limit.
     self.assertIn(
-      "`run.max_parallel` (1..64, default 8) is the run's global budget of "
-      "simultaneously running instances",
+      "`run.max_parallel` (positive integer, default 8) is the run's global "
+      "budget of simultaneously running instances",
       flat,
     )
     self.assertIn("not a per-node limit", flat)
@@ -2896,19 +2906,16 @@ class FactoryHelpTest(unittest.TestCase):
       "`stop(run_id)` cancels every running child of the run (idempotent)", flat
     )
     self.assertIn(
-      "`resume(run_id)` continues a paused run and raises on a non-paused one", flat
+      "`resume(run_id)` continues a paused run or retries failed cleanup", flat
     )
 
     # The run/status snippet, as the agent types it.
     self.assertIn('result = await rlm.factory.run("pr-manager")', doc)
     self.assertIn('status = await rlm.factory.status(result["run_id"])', doc)
 
-    # The worked examples bound their emitted payloads — captured answers
-    # are capped previews (~160-200 chars), so an unbounded json payload
-    # would truncate at the cap and fail to bind.
+    # The worked examples retain their explicit user-authored output bounds.
     self.assertIn('findings": ["at most three one-line findings"]', doc)
     self.assertIn("capped at the eight most relevant", doc)
-    self.assertIn("an unbounded payload truncates at the cap and fails to bind", flat)
 
     # The Discovery section ships the machine library as present (this
     # branch merges it): the bundled location, the seed names, the CLI
@@ -3162,6 +3169,7 @@ class FakeHost:
     self.counter = 0
     self.collects = 0
     self.clock = clock
+    self.report_mode = "inbox"
     self.advance_per_run: float = 0.0
     self.outcomes: dict[str, dict[str, Any]] = {}
     self.child_outcomes: dict[str, dict[str, Any]] = {}
@@ -3176,8 +3184,6 @@ class FakeHost:
     self.tree_facts: dict[str, Any] = {
       "writeScope": [""],
       "path": "",
-      "depth": 0,
-      "remaining": 15,
       "free": None,
       "deadlineMs": None,
     }
@@ -3247,6 +3253,8 @@ class FakeHost:
       "rlm.delete_subagent",
       "rlm.run",
       "factory.report",
+      "tree.batch",
+      "tree.batch_end",
     ):
       index = self._call_indices.get(request_type, 0) + 1
       self._call_indices[request_type] = index
@@ -3279,7 +3287,11 @@ class FakeHost:
         raise RuntimeError("429 rate limit exceeded")
       self.counter += 1
       child_id = f"child-{self.counter}"
-      self.children[child_id] = {"name": name, "node": node_id}
+      self.children[child_id] = {
+        "name": name,
+        "node": node_id,
+        "report": payload["kwargs"].get("report", self.report_mode),
+      }
       return {
         "rlm_child_id": child_id,
         "name": name,
@@ -3314,7 +3326,7 @@ class FakeHost:
             name=child["name"],
             status=outcome["status"],
             settled=True,
-            answer=outcome.get("answer"),
+            answer=outcome.get("answer_preview", outcome.get("answer")),
             error=outcome.get("error"),
           )
         )
@@ -3329,7 +3341,6 @@ class FakeHost:
       self.batches[payload["key"]] = len(agents)
       return {
         "key": payload["key"],
-        "nodes": 2 * len(agents) - 1,
         "leaves": [
           {
             "kwargs": {"node": {"path": f"P{ordinal}", "scope": agent["scope"]}},
@@ -3340,10 +3351,16 @@ class FakeHost:
       }
     if request_type == "rlm.answer":
       child = self.children[payload["target"]]
-      outcome = self.outcomes.get(child["node"]) or {"status": "done"}
+      outcome = (
+        self.child_outcomes.get(payload["target"])
+        or self.outcomes.get(child["node"])
+        or {"status": "done", "answer": f"answer-{child['node']}"}
+      )
+      answer = outcome.get("answer")
       return {
         "settled": True,
         "status": outcome["status"],
+        "answer": answer,
         "scopedHandback": {
           "outside": self.outside.get(child["node"], []),
           "conflicts": [],
@@ -3358,7 +3375,9 @@ class FakeHost:
         "conflicts": handback.get("outside", []),
         "settled": len(ended) == self.batches[payload["key"]],
       }
-    if request_type in ("rlm.tree_lend", "rlm.tree_return", "tree.batch_drop"):
+    if request_type == "tree.batch_drop":
+      self.batches.pop(payload["key"], None)
+      self.batch_ends.pop(payload["key"], None)
       return {}
     if request_type == "rlm.delete_subagent":
       target = payload["target"]
@@ -3376,18 +3395,6 @@ class FakeHost:
       self.notices.append(payload)
       return {}
     raise AssertionError(f"unexpected host request type {request_type!r}")
-
-
-class DeleteFailsHost(FakeHost):
-  """FakeHost whose rlm.delete_subagent always raises."""
-
-  async def __call__(
-    self, request_type: str, payload: dict[str, Any] | None = None
-  ) -> dict[str, Any]:
-    if request_type == "rlm.delete_subagent":
-      self.calls.append((request_type, payload or {}))
-      raise RuntimeError("delete_subagent: child already gone")
-    return await super().__call__(request_type, payload)
 
 
 class DeadNoticeHost(FakeHost):
@@ -3689,6 +3696,27 @@ class FactoryExecutorTest(_ExecutorTestCase):
   def node_status(self, status: dict[str, Any], node_id: str) -> dict[str, Any]:
     return next(entry for entry in status["nodes"] if entry["id"] == node_id)
 
+  def writing_foreach(self, **run_fields: Any) -> None:
+    """Three disjoint writers, fed by one completed read-only source."""
+    self.host.outcomes["src"] = {
+      "status": "done",
+      "answer": '```json\n{"items": ["a", "b", "c"]}\n```',
+    }
+    self.store_factory(
+      {
+        "run": {"failure_policy": "continue", "max_parallel": 3, **run_fields},
+        "nodes": [
+          self.node("src", outputs=[{"name": "items", "type": "json"}]),
+          self.node(
+            "fan",
+            inputs=[{"name": "items", "type": "json", "from": "src.items"}],
+            foreach={"over": "items", "max": 3},
+            scope=["docs/{items}.md"],
+          ),
+        ],
+      }
+    )
+
   # -- dry run ---------------------------------------------------------------
 
   @async_test
@@ -3865,11 +3893,9 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_a_writing_foreach_state_starts_one_batch_and_returns_conflicts(
     self,
   ) -> None:
-    # A writing state's instances start together as one batch of the
-    # agent tree, each a leaf over its own rendered files; a read-only
-    # state's child is a help leaf. A write outside an instance's files
-    # comes back on its answer, and the batch's nodes return once every
-    # leaf ended.
+    # Writing scopes are reserved together, but max_parallel=1 launches
+    # the leaves one at a time. Out-of-scope writes remain visible in
+    # the captured answers, and every leaf settles its batch identity.
     self.host.outcomes["src"] = {
       "status": "done",
       "answer": 'Here.\n```json\n{"items": ["a", "b"]}\n```',
@@ -3919,18 +3945,598 @@ class FactoryExecutorTest(_ExecutorTestCase):
       ],
     )
     self.assertEqual(
-      (
-        self.host.calls_of("rlm.tree_lend"),
-        [(p["key"], p["ordinal"]) for p in self.host.calls_of("tree.batch_end")],
-        self.host.calls_of("rlm.tree_return"),
-      ),
-      ([{"key": key, "nodes": 3}], [(key, 1), (key, 2)], [{"key": key}]),
+      [(p["key"], p["ordinal"]) for p in self.host.calls_of("tree.batch_end")],
+      [(key, 1), (key, 2)],
     )
     run = self.executor._runs[result["run_id"]]
     self.assertEqual(
       [instance.answer for instance in run.states["fan"].entries[0].instances],
       ["answer-fan\nConflicts (not applied): README.md"] * 2,
     )
+
+  @async_test
+  async def test_writing_batch_obeys_parallel_backpressure(self) -> None:
+    self.writing_foreach(max_parallel=1)
+    gate = self.host.gate("rlm.collect", 2)
+    entered = self.host.gate_entered("rlm.collect", 2)
+    result = await self.start()
+    await entered.wait()
+    run = self.executor._runs[result["run_id"]]
+    instances = run.states["fan"].entries[0].instances
+    self.assertEqual(
+      [item.status for item in instances], ["running", "pending", "pending"]
+    )
+    self.assertEqual(len(self.host.spawn_calls("fan")), 1)
+    self.assertEqual(self.executor._running_instance_count(run), 1)
+    gate.set()
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual([item.answer for item in instances], ["answer-fan"] * 3)
+    self.assertEqual(len(self.host.calls_of("tree.batch")), 1)
+    self.assertEqual(
+      [payload["ordinal"] for payload in self.host.calls_of("tree.batch_end")],
+      [1, 2, 3],
+    )
+
+  @async_test
+  async def test_reader_holds_writer_parallel_slot_until_settlement(self) -> None:
+    self.store_factory(
+      {
+        "run": {"max_parallel": 1},
+        "nodes": [
+          self.node("reader"),
+          self.node("writer", scope=["docs"]),
+        ],
+      }
+    )
+    gate = self.host.gate("rlm.collect", 1)
+    entered = self.host.gate_entered("rlm.collect", 1)
+    result = await self.start()
+    await entered.wait()
+    self.assertEqual(self.host.spawn_calls("writer"), [])
+    self.assertEqual(self.host.calls_of("tree.batch"), [])
+    gate.set()
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(len(self.host.spawn_calls("writer")), 1)
+
+  @async_test
+  async def test_explicit_child_limit_is_exact_inside_writing_batch(self) -> None:
+    self.writing_foreach(max_children=2)
+    result = await self.start()
+    final = await self.settle(result)
+    run = self.executor._runs[result["run_id"]]
+    self.assertEqual(final["state"], "stopped")
+    self.assertEqual(final["usage"]["spawns"], 2)
+    self.assertEqual(len(self.host.spawn_calls("fan")), 1)
+    self.assertEqual(
+      [item.status for item in run.states["fan"].entries[0].instances],
+      ["cancelled"] * 3,
+    )
+    self.assertEqual(run.states["src"].entries[0].outputs, {"items": ["a", "b", "c"]})
+    self.assertEqual(
+      {payload["ordinal"] for payload in self.host.calls_of("tree.batch_end")},
+      {1, 2, 3},
+    )
+    self.assertEqual(self.host.deleted_targets(), ["child-2"])
+
+  @async_test
+  async def test_writer_admission_failure_never_launches_cancelled_siblings(
+    self,
+  ) -> None:
+    self.writing_foreach()
+    host = self.host
+
+    async def refuse_first_writer(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      if (
+        request_type == "rlm.run"
+        and payload is not None
+        and "node" in payload["kwargs"]
+      ):
+        host.calls.append((request_type, payload))
+        raise RuntimeError("writer admission refused")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", refuse_first_writer):
+      result = await self.start()
+      final = await self.settle(result)
+    run = self.executor._runs[result["run_id"]]
+    self.assertEqual(final["state"], "failed")
+    self.assertEqual(len(host.spawn_calls("fan")), 1)
+    self.assertEqual(
+      [item.status for item in run.states["fan"].entries[0].instances],
+      ["error", "cancelled", "cancelled"],
+    )
+    self.assertEqual(
+      {payload["ordinal"] for payload in host.calls_of("tree.batch_end")},
+      {1, 2, 3},
+    )
+    self.assertTrue(
+      all(item.batch is None for item in run.states["fan"].entries[0].instances)
+    )
+    self.assertEqual(run.states["src"].entries[0].outputs, {"items": ["a", "b", "c"]})
+
+  @async_test
+  async def test_batch_settlement_failure_retains_answer_and_retries_on_resume(
+    self,
+  ) -> None:
+    self.host.outside["writer"] = ["outside.md"]
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+    failed = False
+
+    async def lose_first_ack(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed
+      reply = await host(request_type, payload)
+      if request_type == "tree.batch_end" and not failed:
+        failed = True
+        raise RuntimeError("settlement acknowledgement lost")
+      return reply
+
+    with patch.object(rlm_module, "host_request", lose_first_ack):
+      result = await self.start()
+      failure = await self.settle(result)
+      run = self.executor._runs[result["run_id"]]
+      instance = run.states["writer"].entries[0].instances[0]
+      self.assertEqual(failure["state"], "failed")
+      self.assertIsNotNone(instance.batch)
+      self.assertIsNotNone(instance.leaf)
+      self.assertEqual(instance.leaf_end_state["status"], "done")
+      self.assertEqual(instance.child_id, "child-1")
+      await self.executor.resume(run.run_id)
+      final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(
+      instance.answer, "answer-writer\nConflicts (not applied): outside.md"
+    )
+    self.assertIsNone(instance.batch)
+    self.assertIsNone(instance.leaf)
+    self.assertEqual(len(host.spawn_calls("writer")), 1)
+    first, retried = host.calls_of("tree.batch_end")
+    self.assertEqual(first, retried)
+
+  @async_test
+  async def test_cancelled_leaf_settlement_failure_retries_without_second_delete(
+    self,
+  ) -> None:
+    self.host.outcomes["writer"] = {"status": "running"}
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+    failed = False
+
+    async def fail_first_end(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed
+      if request_type == "tree.batch_end" and not failed:
+        failed = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", fail_first_end):
+      result = await self.start()
+      run = self.executor._runs[result["run_id"]]
+      instance = run.states["writer"].entries[0].instances[0]
+      failure = await self.executor.stop(run.run_id)
+      self.assertEqual(failure["state"], "failed")
+      self.assertEqual(instance.status, "cancelled")
+      self.assertIsNotNone(instance.batch)
+      stopped = await self.executor.stop(run.run_id)
+    self.assertEqual(stopped["state"], "stopped")
+    self.assertIsNone(instance.batch)
+    self.assertEqual(host.deleted_targets(), ["child-1"])
+    self.assertEqual(len(host.calls_of("tree.batch_end")), 2)
+
+  @async_test
+  async def test_stop_does_not_release_in_flight_writer_before_retraction(self) -> None:
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    gate = self.host.gate("rlm.run", 1)
+    entered = self.host.gate_entered("rlm.run", 1)
+    starting = asyncio.create_task(self.start())
+    await entered.wait()
+    [run] = self.executor._runs.values()
+    instance = run.states["writer"].entries[0].instances[0]
+    stopped = await self.executor.stop(run.run_id)
+    self.assertEqual(stopped["state"], "stopped")
+    self.assertIsNotNone(instance.batch)
+    self.assertEqual(self.host.calls_of("tree.batch_end"), [])
+    gate.set()
+    await starting
+    self.assertEqual(instance.status, "cancelled")
+    self.assertIsNone(instance.batch)
+    self.assertEqual(self.host.deleted_targets(), ["child-1"])
+    requests = [kind for kind, _ in self.host.calls]
+    self.assertLess(
+      requests.index("rlm.delete_subagent"), requests.index("tree.batch_end")
+    )
+
+  @async_test
+  async def test_stop_during_batch_planning_releases_only_unstarted_leaves(
+    self,
+  ) -> None:
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    gate = self.host.gate("tree.batch", 1)
+    entered = self.host.gate_entered("tree.batch", 1)
+    starting = asyncio.create_task(self.start())
+    await entered.wait()
+    [run] = self.executor._runs.values()
+    await self.executor.stop(run.run_id)
+    gate.set()
+    await starting
+    self.assertEqual(self.host.calls_of("rlm.run"), [])
+    [ended] = self.host.calls_of("tree.batch_end")
+    self.assertEqual(ended["state"], {"settled": True, "status": "cancelled"})
+    self.assertIsNone(run.states["writer"].entries[0].instances[0].batch)
+
+  @async_test
+  async def test_unlimited_defaults_pass_former_totals_with_scaled_host(self) -> None:
+    self.store_machine(
+      {
+        "states": [
+          state("loop", entry=True, max_entries=22),
+        ],
+        "transitions": [{"from": "loop", "to": "loop"}],
+      }
+    )
+    result = await self.start()
+    run = self.executor._runs[result["run_id"]]
+    # Seed only the accounting history; execute a small real tail past
+    # the former child default and transition ceiling without a slow run.
+    run.spawn_count = 10_000
+    run.transitions_fired = 10_000
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(final["usage"]["spawns"], 10_021)
+    self.assertEqual(final["usage"]["transitions_fired"], 10_021)
+    self.assertNotIn("max_children", final["usage"])
+    self.assertNotIn("max_children", run.machine["run"])
+    self.assertNotIn("max_transitions", run.machine["run"])
+    self.assertTrue(
+      all(entry.answer == "answer-loop" for entry in run.states["loop"].entries)
+    )
+
+  @async_test
+  async def test_explicit_parallel_count_above_former_ceiling_queues_exactly(
+    self,
+  ) -> None:
+    self.store_factory(
+      {
+        "run": {"max_parallel": 65},
+        "nodes": [self.node(f"n{index}") for index in range(66)],
+      }
+    )
+    gate = self.host.gate("rlm.collect", 1)
+    entered = self.host.gate_entered("rlm.collect", 1)
+    result = await self.start()
+    await entered.wait()
+    run = self.executor._runs[result["run_id"]]
+    self.assertEqual(self.executor._running_instance_count(run), 65)
+    self.assertEqual(self.host.spawn_calls("n65"), [])
+    gate.set()
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(final["usage"]["spawns"], 66)
+
+  @async_test
+  async def test_admission_error_survives_failed_leaf_cleanup_without_respawn(
+    self,
+  ) -> None:
+    self.writing_foreach()
+    host = self.host
+    failed_end = False
+
+    async def refuse_writer_and_fail_cleanup(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_end
+      if (
+        request_type == "rlm.run"
+        and payload is not None
+        and "node" in payload["kwargs"]
+      ):
+        host.calls.append((request_type, payload))
+        raise RuntimeError("writer admission refused")
+      if request_type == "tree.batch_end" and not failed_end:
+        failed_end = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", refuse_writer_and_fail_cleanup):
+      result = await self.start()
+      failure = await self.settle(result)
+      run = self.executor._runs[result["run_id"]]
+      first = run.states["fan"].entries[0].instances[0]
+      self.assertEqual(failure["state"], "failed")
+      self.assertEqual(first.admission_error, "writer admission refused")
+      self.assertIsNotNone(first.batch)
+      await self.executor.resume(run.run_id)
+      final = await self.settle(result)
+    self.assertEqual(final["state"], "failed")
+    self.assertEqual(len(host.spawn_calls("fan")), 1)
+    self.assertEqual(
+      [item.status for item in run.states["fan"].entries[0].instances],
+      ["error", "cancelled", "cancelled"],
+    )
+    self.assertTrue(
+      all(item.batch is None for item in run.states["fan"].entries[0].instances)
+    )
+
+  @async_test
+  async def test_cancelled_sibling_cleanup_failure_retains_failed_entry_settle(
+    self,
+  ) -> None:
+    self.writing_foreach()
+    host = self.host
+    failed_end = False
+
+    async def refuse_writer_and_fail_sibling_cleanup(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_end
+      if (
+        request_type == "rlm.run"
+        and payload is not None
+        and "node" in payload["kwargs"]
+      ):
+        host.calls.append((request_type, payload))
+        raise RuntimeError("writer admission refused")
+      if (
+        request_type == "tree.batch_end"
+        and payload is not None
+        and payload["ordinal"] == 2
+        and not failed_end
+      ):
+        failed_end = True
+        host.calls.append((request_type, payload))
+        raise RuntimeError("sibling settlement failed")
+      return await host(request_type, payload)
+
+    with patch.object(
+      rlm_module, "host_request", refuse_writer_and_fail_sibling_cleanup
+    ):
+      result = await self.start()
+      failure = await self.settle(result)
+      run = self.executor._runs[result["run_id"]]
+      entry = run.states["fan"].entries[0]
+      self.assertEqual(failure["state"], "failed")
+      self.assertTrue(entry.is_settle)
+      self.assertIsNotNone(entry.instances[1].batch)
+      await self.executor.resume(run.run_id)
+      final = await self.settle(result)
+    self.assertEqual(final["state"], "failed")
+    self.assertTrue(entry.consumed)
+    self.assertEqual(len(host.spawn_calls("fan")), 1)
+    self.assertTrue(all(item.batch is None for item in entry.instances))
+
+  @async_test
+  async def test_resume_finishes_explicit_limit_cleanup_instead_of_restarting_work(
+    self,
+  ) -> None:
+    self.writing_foreach(max_children=2)
+    host = self.host
+    failed_end = False
+
+    async def fail_first_end(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_end
+      if request_type == "tree.batch_end" and not failed_end:
+        failed_end = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", fail_first_end):
+      result = await self.start()
+      failure = await self.settle(result)
+      run = self.executor._runs[result["run_id"]]
+      self.assertEqual(failure["state"], "failed")
+      resumed = await self.executor.resume(run.run_id)
+    self.assertEqual(resumed["state"], "stopped")
+    self.assertEqual(run.spawn_count, 2)
+    self.assertEqual(len(host.spawn_calls("fan")), 1)
+    self.assertEqual(host.notice_kinds(), ["failed", "max_children_exceeded"])
+    self.assertTrue(
+      all(item.batch is None for item in run.states["fan"].entries[0].instances)
+    )
+
+  @async_test
+  async def test_stop_after_settlement_cleanup_failure_keeps_completed_output(
+    self,
+  ) -> None:
+    self.store_factory(
+      {
+        "nodes": [
+          self.node(
+            "writer", scope=["docs"], outputs=[{"name": "text", "type": "text"}]
+          ),
+        ]
+      }
+    )
+    host = self.host
+    failed_end = False
+
+    async def fail_first_end(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_end
+      if request_type == "tree.batch_end" and not failed_end:
+        failed_end = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", fail_first_end):
+      result = await self.start()
+      failure = await self.settle(result)
+      self.assertEqual(failure["state"], "failed")
+      stopped = await self.executor.stop(result["run_id"])
+    run = self.executor._runs[result["run_id"]]
+    entry = run.states["writer"].entries[0]
+    self.assertEqual(stopped["state"], "stopped")
+    self.assertEqual(entry.status, "done")
+    self.assertEqual(entry.outputs, {"text": "answer-writer"})
+    self.assertEqual(host.deleted_targets(), [])
+    self.assertIsNone(entry.instances[0].batch)
+
+  @async_test
+  async def test_unstarted_plan_drop_failure_preserves_key_and_original_refusal(
+    self,
+  ) -> None:
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+    failed_drop = False
+
+    async def lose_plan_ack_and_first_drop(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_drop
+      if request_type == "tree.batch":
+        await host(request_type, payload)
+        raise RuntimeError("plan acknowledgement lost")
+      if request_type == "tree.batch_drop" and not failed_drop:
+        failed_drop = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", lose_plan_ack_and_first_drop):
+      result = await self.start()
+      run = self.executor._runs[result["run_id"]]
+      instance = run.states["writer"].entries[0].instances[0]
+      self.assertEqual(run.state, "failed")
+      self.assertIsNotNone(instance.unstarted_batch)
+      key, reason = instance.unstarted_batch
+      self.assertEqual(reason, "writing batch refused: plan acknowledgement lost")
+      self.assertIn(key, host.batches)
+      self.assertEqual(host.calls_of("rlm.run"), [])
+      await self.executor.resume(run.run_id)
+      final = await self.settle(result)
+    self.assertEqual(final["state"], "failed")
+    self.assertEqual(instance.error, reason)
+    self.assertIsNone(instance.unstarted_batch)
+    self.assertNotIn(key, host.batches)
+    self.assertEqual(host.calls_of("rlm.run"), [])
+    self.assertEqual(host.calls_of("tree.batch_drop"), [{"key": key}] * 2)
+
+  @async_test
+  async def test_initial_cleanup_failure_retried_during_report_keeps_one_collector(
+    self,
+  ) -> None:
+    self.host.outcomes["writer"] = {"status": "running"}
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+    failed_admission = False
+    failed_end = False
+    report_gate = host.gate("factory.report", 1)
+    report_entered = host.gate_entered("factory.report", 1)
+    collect_gate = host.gate("rlm.collect", 1)
+    collect_entered = host.gate_entered("rlm.collect", 1)
+    active_collects = 0
+    peak_collects = 0
+
+    async def fail_initial_admission_and_cleanup(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed_admission, failed_end, active_collects, peak_collects
+      if request_type == "rlm.run" and not failed_admission:
+        failed_admission = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("429 rate limit exceeded")
+      if request_type == "tree.batch_end" and not failed_end:
+        failed_end = True
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      if request_type == "rlm.collect":
+        active_collects += 1
+        peak_collects = max(peak_collects, active_collects)
+        try:
+          return await host(request_type, payload)
+        finally:
+          active_collects -= 1
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", fail_initial_admission_and_cleanup):
+      starting = asyncio.create_task(self.start())
+      await report_entered.wait()
+      [run] = self.executor._runs.values()
+      await self.executor.resume(run.run_id)
+      await collect_entered.wait()
+      report_gate.set()
+      await starting
+      await yield_loop_turn()
+      await yield_loop_turn()
+      self.assertEqual(peak_collects, 1)
+      collect_gate.set()
+      await self.executor.stop(run.run_id)
+      await run.task
+
+  @async_test
+  async def test_initial_cleanup_failure_returns_terminal_failure_without_waiting(
+    self,
+  ) -> None:
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+
+    async def lose_plan_and_cleanup(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      if request_type == "tree.batch":
+        await host(request_type, payload)
+        raise RuntimeError("plan acknowledgement lost")
+      if request_type == "tree.batch_drop":
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", lose_plan_and_cleanup):
+      result = await self.start()
+    run = self.executor._runs[result["run_id"]]
+    instance = run.states["writer"].entries[0].instances[0]
+    self.assertEqual(result["state"], "failed")
+    self.assertIn("batch store unavailable", result["error"])
+    self.assertIsNone(run.task)
+    self.assertIsNotNone(instance.unstarted_batch)
+    self.assertEqual(host.notice_kinds(), ["failed"])
+    self.assertEqual(host.calls_of("rlm.run"), [])
+    self.assertEqual(len(host.calls_of("tree.batch_drop")), 1)
+
+  @async_test
+  async def test_background_cleanup_failure_finishes_and_retains_completed_output(
+    self,
+  ) -> None:
+    self.store_factory({"nodes": [self.node("writer", scope=["docs"])]})
+    host = self.host
+
+    async def refuse_settlement(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      if request_type == "tree.batch_end":
+        host.calls.append((request_type, payload or {}))
+        raise RuntimeError("batch store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", refuse_settlement):
+      result = await self.start()
+      run = self.executor._runs[result["run_id"]]
+      await run.task
+      status = await self.executor.status(run.run_id)
+    instance = run.states["writer"].entries[0].instances[0]
+    self.assertEqual(status["state"], "failed")
+    self.assertIn("batch store unavailable", status["error"])
+    self.assertTrue(run.task.done())
+    self.assertIsNotNone(instance.batch)
+    self.assertIsNotNone(instance.leaf)
+    self.assertEqual(instance.settlement_result.answer_preview, "answer-writer")
+    self.assertEqual(instance.leaf_end_state["status"], "done")
+    self.assertEqual(host.notice_kinds(), ["failed"])
+    self.assertEqual(len(host.calls_of("tree.batch_end")), 1)
 
   @async_test
   async def test_a_refused_writing_batch_fails_its_instances(self) -> None:
@@ -4272,6 +4878,181 @@ class FactoryExecutorTest(_ExecutorTestCase):
     captured = self.node_status(status, "a")["answer_preview"]
     self.assertEqual(len(captured), ANSWER_CAPTURE_CAP)
     self.assertEqual(captured, long_answer[:ANSWER_CAPTURE_CAP])
+
+  @async_test
+  async def test_full_json_fanout_above_former_limit_queues_with_exact_user_bound(
+    self,
+  ) -> None:
+    items = list(range(258))
+    answer = json.dumps({"items": items})
+    self.host.outcomes["src"] = {
+      "status": "done",
+      "answer": answer,
+      "answer_preview": answer[:160],
+    }
+    self.store_factory(
+      {
+        "run": {"max_parallel": 3},
+        "nodes": [
+          self.node("src", outputs=[{"name": "items", "type": "json"}]),
+          self.node(
+            "fan",
+            subagent={"prompt": "Process {items}."},
+            inputs=[{"name": "items", "type": "json", "from": "src.items"}],
+            foreach={"over": "items", "max": 257},
+          ),
+        ],
+      }
+    )
+    gate = self.host.gate("rlm.collect", 2)
+    entered = self.host.gate_entered("rlm.collect", 2)
+    result = await self.start()
+    await entered.wait()
+    run = self.executor._runs[result["run_id"]]
+    fan = run.states["fan"].entries[0]
+    self.assertEqual(len(fan.instances), 257)
+    self.assertEqual(self.executor._running_instance_count(run), 3)
+    self.assertEqual(sum(item.status == "pending" for item in fan.instances), 254)
+    gate.set()
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(final["usage"]["spawns"], 258)
+    self.assertEqual(
+      [call["prompt"] for call in self.host.spawn_calls("fan")],
+      [f"Process {item}." for item in items[:257]],
+    )
+    self.assertEqual(run.states["src"].entries[0].outputs, {"items": items})
+    self.assertEqual(self.host.calls_of("rlm.answer"), [{"target": "child-1"}])
+    self.assertEqual(self.node_status(final, "src")["answer_preview"], answer[:160])
+
+  @async_test
+  async def test_full_text_and_json_ports_share_one_durable_answer_fetch(self) -> None:
+    answer = "x" * 400 + '\n```json\n{"meta": {"ok": true}}\n```\nTAIL'
+    for report_mode in ("inbox", "silent"):
+      with self.subTest(report_mode=report_mode):
+        self.host.report_mode = report_mode
+        self.host.calls.clear()
+        source_id = f"child-{self.host.counter + 1}"
+        self.host.outcomes["src"] = {
+          "status": "done",
+          "answer": answer,
+          "answer_preview": answer[:160],
+        }
+        self.store_factory(
+          {
+            "nodes": [
+              self.node(
+                "src",
+                outputs=[
+                  {"name": "draft", "type": "text"},
+                  {"name": "meta", "type": "json"},
+                ],
+              ),
+              self.node(
+                "dst",
+                subagent={"prompt": "{draft}\n{meta}"},
+                inputs=[
+                  {"name": "draft", "type": "text", "from": "src.draft"},
+                  {"name": "meta", "type": "json", "from": "src.meta"},
+                ],
+              ),
+            ]
+          },
+          spec_id=report_mode,
+        )
+        result = await self.start(report_mode)
+        final = await self.settle(result)
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(self.host.children[source_id]["report"], report_mode)
+        [downstream] = self.host.spawn_calls("dst")
+        self.assertEqual(downstream["prompt"], answer + '\n{"ok": true}')
+        self.assertEqual(self.host.calls_of("rlm.answer"), [{"target": source_id}])
+        self.assertEqual(self.node_status(final, "src")["answer_preview"], answer[:160])
+
+  @async_test
+  async def test_output_retrieval_failure_never_falls_back_to_display_preview(
+    self,
+  ) -> None:
+    answer = "durable text " * 40
+    self.host.outcomes["src"] = {
+      "status": "done",
+      "answer": answer,
+      "answer_preview": answer[:160],
+    }
+    self.store_factory(
+      {
+        "nodes": [
+          self.node("src", outputs=[{"name": "draft", "type": "text"}]),
+          self.node(
+            "dst",
+            subagent={"prompt": "{draft}"},
+            inputs=[{"name": "draft", "type": "text", "from": "src.draft"}],
+          ),
+        ]
+      }
+    )
+    host = self.host
+
+    async def refuse_answer(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      if request_type == "rlm.answer":
+        raise RuntimeError("answer store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", refuse_answer):
+      result = await self.start()
+      run = self.executor._runs[result["run_id"]]
+      await run.task
+      failure = await self.executor.status(run.run_id)
+    instance = run.states["src"].entries[0].instances[0]
+    self.assertEqual(failure["state"], "failed")
+    self.assertIn("answer store unavailable", failure["error"])
+    self.assertEqual(instance.child_id, "child-1")
+    self.assertIsNotNone(instance.settlement_result)
+    self.assertIsNone(instance.output_answer)
+    self.assertEqual(host.spawn_calls("dst"), [])
+    await self.executor.resume(run.run_id)
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    [downstream] = host.spawn_calls("dst")
+    self.assertEqual(downstream["prompt"], answer)
+
+  @async_test
+  async def test_declared_retries_above_former_ceiling_reach_success(self) -> None:
+    for ordinal in range(1, 12):
+      self.host.child_outcomes[f"child-{ordinal}"] = {
+        "status": "error",
+        "error": "try again",
+      }
+    self.store_factory({"nodes": [self.node("again", retries=11)]})
+    result = await self.start()
+    final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(final["usage"]["spawns"], 12)
+    self.assertEqual(len(self.host.spawn_calls("again")), 12)
+    self.assertEqual(self.node_status(final, "again")["attempts"], 12)
+    self.assertEqual(self.node_status(final, "again")["answer_preview"], "answer-again")
+
+  @async_test
+  async def test_readonly_node_without_outputs_does_not_depend_on_answer_storage(
+    self,
+  ) -> None:
+    self.store_factory({"nodes": [self.node("plain")]})
+    host = self.host
+
+    async def unavailable_answers(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      if request_type == "rlm.answer":
+        raise RuntimeError("answer store unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", unavailable_answers):
+      result = await self.start()
+      final = await self.settle(result)
+    self.assertEqual(final["state"], "done")
+    self.assertEqual(self.node_status(final, "plain")["answer_preview"], "answer-plain")
 
   # -- foreach ----------------------------------------------------------------
 
@@ -5257,33 +6038,41 @@ class FactoryExecutorTest(_ExecutorTestCase):
     )
 
   @async_test
-  async def test_failed_delete_records_cancel_failed_and_cancelled(self) -> None:
-    # A delete that raises still releases the executor's slot, so the
-    # ledger records the failure AND the cancellation (the eval replay
-    # checker keys off cancelled events) while the instance reads
-    # cancelled in the stopped run.
-    failing = DeleteFailsHost(clock=self.clock)
-    patcher = patch.object(rlm_module, "host_request", failing)
-    patcher.start()
-    self.addCleanup(patcher.stop)
-    failing.outcomes["a"] = {"status": "running"}
-    self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]})
-    result = await self.start()
-    await self.wait_until(lambda: failing.collects >= 1)
-    stopped = await rlm_module.rlm.factory.stop(result["run_id"])
-    self.assertEqual(stopped["cancelled"], ["a"])
-    status = await rlm_module.rlm.factory.status(result["run_id"])
-    self.assertEqual(status["state"], "stopped")
-    instance = self.node_status(status, "a")["instances"][0]
-    self.assertEqual(instance["status"], "cancelled")
-    kinds = [(event["kind"], event.get("detail")) for event in status["events"]]
-    self.assertIn(("cancel_failed", None), kinds)
-    self.assertIn(("cancelled", "slot released despite the failed delete"), kinds)
-    # the failure is recorded before the cancellation it explains
-    self.assertLess(
-      kinds.index(("cancel_failed", None)),
-      kinds.index(("cancelled", "slot released despite the failed delete")),
-    )
+  async def test_failed_delete_preserves_writer_ownership_until_retry(self) -> None:
+    self.host.outcomes["a"] = {"status": "running"}
+    self.store_factory({"nodes": [self.node("a", scope=["docs"])]})
+    host = self.host
+    failed = False
+
+    async def fail_first_delete(
+      request_type: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+      nonlocal failed
+      if request_type == "rlm.delete_subagent" and not failed:
+        failed = True
+        host.calls.append((request_type, payload))
+        raise RuntimeError("delete bridge unavailable")
+      return await host(request_type, payload)
+
+    with patch.object(rlm_module, "host_request", fail_first_delete):
+      result = await self.start()
+      run = self.executor._runs[result["run_id"]]
+      instance = run.states["a"].entries[0].instances[0]
+      failure = await self.executor.activity({"action": "stop", "runId": run.run_id})
+      self.assertEqual(failure["state"], "failed")
+      self.assertEqual(host.notice_kinds(), ["failed"])
+      self.assertEqual(instance.status, "running")
+      self.assertEqual(instance.child_id, "child-1")
+      self.assertIsNotNone(instance.batch)
+      self.assertEqual(host.calls_of("tree.batch_end"), [])
+      self.assertEqual(self.all_events_of(result, "cancelled"), [])
+      self.assertEqual(self.executor._running_instance_count(run), 1)
+      stopped = await self.executor.stop(run.run_id)
+    self.assertEqual(stopped["state"], "stopped")
+    self.assertEqual(instance.status, "cancelled")
+    self.assertIsNone(instance.batch)
+    self.assertEqual(len(host.calls_of("tree.batch_end")), 1)
+    self.assertEqual(len(self.all_events_of(result, "cancel_failed")), 1)
 
   @async_test
   async def test_rate_limit_at_admission_defers_to_backoff(self) -> None:
@@ -5760,7 +6549,6 @@ class FactoryExecutorTest(_ExecutorTestCase):
             "id": "tick",
             "entry": True,
             "subagent": "worker",
-            "max_entries": 4,
             "outputs": [{"name": "count", "type": "json"}],
           }
         ],
@@ -5780,6 +6568,32 @@ class FactoryExecutorTest(_ExecutorTestCase):
     self.assertEqual(tick["entries_used"], 3)
     self.assertEqual(len(self.host.spawn_calls("tick")), 3)
     self.assertEqual(status["usage"]["transitions_fired"], 2)
+    self.assertNotIn("max_entries", tick)
+    graph = self.executor.graph(result["run_id"])
+    self.assertNotIn("max_entries", graph["machine"]["states"][0])
+
+  @async_test
+  async def test_unbounded_machine_cycle_runs_until_declared_time_budget(self) -> None:
+    self.clock.advance_per_collect = 0.01
+    self.store_machine(
+      {
+        "run": {"budget_ms": 25},
+        "states": [state("loop", entry=True)],
+        "transitions": [{"from": "loop", "to": "loop"}],
+      }
+    )
+    result = await self.start()
+    final = await self.settle(result)
+    run = self.executor._runs[result["run_id"]]
+    self.assertEqual(final["state"], "stopped")
+    self.assertEqual(final["usage"]["spawns"], 3)
+    self.assertEqual(self.host.notice_kinds(), ["budget_exceeded"])
+    self.assertEqual(
+      [entry.answer for entry in run.states["loop"].entries[:3]],
+      ["answer-loop"] * 3,
+    )
+    self.assertNotIn("max_entries", run.machine["states"][0])
+    self.assertEqual(self.all_events_of(result, "transition_blocked"), [])
 
   @async_test
   async def test_machine_max_transitions_stops_the_run(self) -> None:
@@ -6347,12 +7161,14 @@ class FactoryExecutorTest(_ExecutorTestCase):
   async def test_machine_optional_input_over_a_settled_source_with_no_captured_value_binds_the_null_sentinel(
     self,
   ) -> None:
-    # Review finding (PR #3199), second no-value condition: the source
-    # settled done but captured no value for the declared port (an
-    # empty answer). The optional dependent proceeds on the null
-    # sentinel; only the required dependent over the same valueless
-    # settle fails its entry.
-    self.host.outcomes["src"] = {"status": "done", "answer": ""}
+    # A missing full answer is not an empty text value. Display preview
+    # text cannot supply workflow data: the optional dependent binds the
+    # null sentinel, while the required dependent fails its entry.
+    self.host.outcomes["src"] = {
+      "status": "done",
+      "answer": None,
+      "answer_preview": "display-only preview",
+    }
     self.store_machine(
       {
         "run": {"failure_policy": "continue", "max_parallel": 4},
@@ -6401,6 +7217,51 @@ class FactoryExecutorTest(_ExecutorTestCase):
       req["entries"][0]["error"],
     )
     self.assertEqual(self.host.spawn_calls("req"), [])
+
+  @async_test
+  async def test_empty_full_text_answer_is_present_for_required_and_optional_inputs(
+    self,
+  ) -> None:
+    self.host.outcomes["src"] = {
+      "status": "done",
+      "answer": "",
+      "answer_preview": "display-only preview",
+    }
+    self.store_machine(
+      {
+        "states": [
+          state("src", entry=True, outputs=[{"name": "go", "type": "text"}]),
+          state(
+            "opt",
+            subagent={"prompt": "Proceed {go}."},
+            inputs=[
+              {"name": "go", "type": "text", "from": "src.go", "optional": True},
+            ],
+          ),
+          state(
+            "req",
+            subagent={"prompt": "Proceed {go}."},
+            inputs=[{"name": "go", "type": "text", "from": "src.go"}],
+          ),
+        ],
+        "transitions": [
+          {"from": "src", "to": "opt"},
+          {"from": "src", "to": "req"},
+        ],
+      }
+    )
+    result = await self.start()
+    status = await self.settle(result)
+    run = self.executor._runs[result["run_id"]]
+    self.assertEqual(status["state"], "done")
+    self.assertEqual(run.states["src"].entries[0].outputs, {"go": ""})
+    self.assertEqual(
+      self.node_status(status, "src")["answer_preview"], "display-only preview"
+    )
+    for node_id in ("opt", "req"):
+      [spawn] = self.host.spawn_calls(node_id)
+      self.assertEqual(spawn["prompt"], "Proceed .")
+      self.assertEqual(self.node_status(status, node_id)["status"], "done")
 
   @async_test
   async def test_machine_optional_input_over_a_failed_json_capture_binds_the_null_sentinel(
@@ -6785,11 +7646,9 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     self.assertEqual(machine["run"]["max_parallel"], 4)
     self.assertEqual(machine["run"]["failure_policy"], "continue")
     self.assertEqual(machine["run"]["budget_ms"], 600_000)
-    # the machine block is the validated configuration: the declared
-    # run limits ride it (the fixture declares none, so the canonical
-    # default surfaces).
+    # Only explicitly configured lifetime limits appear in the graph.
     self.assertEqual(machine["run"]["max_transitions"], 40)
-    self.assertEqual(machine["run"]["max_children"], RUN_MAX_CHILDREN_DEFAULT)
+    self.assertNotIn("max_children", machine["run"])
     guarded = next(t for t in machine["transitions"] if t["to"] == "fixing")
     self.assertEqual(guarded["from"], "reviewing")
     self.assertEqual(guarded["when"]["output"], "verdict")
@@ -7233,7 +8092,10 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
     )
     node = row["nodes"][0]
     self.assertIn("entriesUsed", node, "entries_used -> entriesUsed")
-    self.assertIn("maxEntries", node, "max_entries -> maxEntries")
+    bounded_node = next(node for node in row["nodes"] if node["id"] == "reviewing")
+    self.assertEqual(
+      bounded_node["maxEntries"], 4, "explicit max_entries -> maxEntries"
+    )
     self.assertEqual(
       row["machine"]["run"]["maxParallel"],
       4,
@@ -8052,9 +8914,7 @@ class ImportGateTest(unittest.TestCase):
     path = self.write_source(machine_file_text(spec_json=json.dumps(invalid_spec)))
     with self.assertRaises(ValueError) as ctx:
       import_machine(path, target_dir=self.library)
-    self.assertIn(
-      "run max_parallel must be an integer between 1 and 64", str(ctx.exception)
-    )
+    self.assertIn("run max_parallel must be a positive integer", str(ctx.exception))
     self.assertFalse(self.library.exists())
 
   def test_import_rejects_both_forms_and_guaranteed_dead_specs(self) -> None:
@@ -8267,7 +9127,7 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual(listed[0]["description"], "The user machine.")
     self.assertEqual(
       warnings,
-      [f"{invalid}: factory machine must declare between 1 and 1024 states, got 0"],
+      [f"{invalid}: factory machine must declare at least one state"],
     )
     self.assertEqual(
       list_machines(repo_dir=self.repo, user_dir=self.user)[0]["source"], "user"
@@ -8318,9 +9178,7 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertTrue(ctx.exception.broken)
     message = str(ctx.exception)
     self.assertIn(str(invalid), message)
-    self.assertIn(
-      "factory machine must declare between 1 and 1024 states, got 0", message
-    )
+    self.assertIn("factory machine must declare at least one state", message)
     renamed = self.repo / "renamed-dir"
     renamed.mkdir(parents=True)
     (renamed / "MACHINE.md").write_text(
@@ -8545,10 +9403,7 @@ class MachineCliDispatchTest(unittest.TestCase):
     self.assertFalse(result["ok"])
     self.assertFalse((self.agent_home / "machines").exists())
     self.assertTrue(
-      any(
-        "max_parallel must be an integer between 1 and 64" in e
-        for e in result["errors"]
-      ),
+      any("max_parallel must be a positive integer" in e for e in result["errors"]),
       result,
     )
 
@@ -8866,9 +9721,7 @@ class ExportMachineTest(unittest.TestCase):
         name="sweep",
         description="A machine that sweeps.",
       )
-    self.assertIn(
-      "max_parallel must be an integer between 1 and 64", str(ctx.exception)
-    )
+    self.assertIn("max_parallel must be a positive integer", str(ctx.exception))
     self.assertFalse((self.out_dir / "bad.MACHINE.md").exists())
 
 
@@ -9037,9 +9890,7 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
       await rlm_module.rlm.factory.run("sweep")
     message = str(raised.exception)
     self.assertIn("exists but is broken", message)
-    self.assertIn(
-      "factory machine must declare between 1 and 1024 states, got 0", message
-    )
+    self.assertIn("factory machine must declare at least one state", message)
     self.assertIn(str(path), message)
     self.assertNotIn("no library machine with that name", message)
     self.assertEqual(self.host.calls, [])
@@ -9235,10 +10086,19 @@ class ScriptedHost:
                     "duration_ms": 5,
                 })
             return {"results": results}
+        if request_type == "rlm.answer":
+            name = self.children[payload["target"]]
+            return {
+                "status": "done",
+                "settled": True,
+                "answer": self.answer_for(name),
+            }
         if request_type == "rlm.delete_subagent":
             self.children.pop(payload["target"], None)
             return {"outcome": "deleted"}
-        return {}
+        if request_type == "factory.report":
+            return {}
+        raise AssertionError(f"unexpected host request type {request_type!r}")
 
 
 async def main():

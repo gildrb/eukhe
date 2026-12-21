@@ -81,7 +81,83 @@ pub(crate) fn client_command_payload(
   Ok((type_name, payload))
 }
 
+/// Preserve the borrowed frame unless at least one row actually needs removal.
+fn retain_roster_rows(
+  payload: &mut std::borrow::Cow<'_, Value>,
+  field: &str,
+  mut keep: impl FnMut(&Value) -> bool,
+) {
+  let Some(rows) = payload.get(field).and_then(Value::as_array) else {
+    return;
+  };
+  let Some(first_stale) = rows.iter().position(|row| !keep(row)) else {
+    return;
+  };
+  // The clone preserves the array just inspected; rows before first_stale
+  // already passed the predicate while the roster lock was held.
+  if let Some(rows) = payload
+    .to_mut()
+    .get_mut(field)
+    .and_then(Value::as_array_mut)
+  {
+    let mut index = 0;
+    rows.retain(|row| {
+      let retain = index < first_stale || (index > first_stale && keep(row));
+      index += 1;
+      retain
+    });
+  }
+}
+
 impl Supervisor {
+  /// Dispatch may wait for membership, but only the connection's ordered
+  /// writer chooses the snapshot. Changes during that wait are included;
+  /// later pushes cannot overtake the response on this socket.
+  fn prepare_roster_response(&self, value: &mut Value, subscribed: &mut bool) {
+    if value.get("type").and_then(Value::as_str) != Some("response")
+      || value.get("success").and_then(Value::as_bool) != Some(true)
+    {
+      return;
+    }
+    match value.get("command").and_then(Value::as_str) {
+      Some("roster_subscribe") => {
+        value["data"] = json!({ "roster": self.roster.lock().unwrap().entries() });
+        *subscribed = true;
+      }
+      Some("roster_unsubscribe") => *subscribed = false,
+      _ => {}
+    }
+  }
+
+  /// The event ring can contain pushes older than the snapshot just written.
+  /// Replay only identities the store still holds, and only removals still
+  /// absent there. No per-connection backlog or tombstone cache is needed.
+  fn current_roster_push<'a>(&self, payload: &'a Value) -> Option<std::borrow::Cow<'a, Value>> {
+    let mut payload = std::borrow::Cow::Borrowed(payload);
+    let roster = self.roster.lock().unwrap();
+    retain_roster_rows(&mut payload, "changed", |entry| {
+      let Some(id) = entry.get("agentId").and_then(Value::as_str) else {
+        return false;
+      };
+      roster
+        .get(id)
+        .is_some_and(|current| serde_json::to_value(current).as_ref().ok() == Some(entry))
+    });
+    retain_roster_rows(&mut payload, "removed", |id| {
+      id.as_str().is_some_and(|id| roster.get(id).is_none())
+    });
+    let empty = |key| {
+      payload
+        .get(key)
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    };
+    if empty("changed") && empty("removed") && payload.get("resync") != Some(&Value::Bool(true)) {
+      return None;
+    }
+    Some(payload)
+  }
+
   /// Start the stop pass when this connection owns an accepted shutdown.
   /// A failed event write or a disconnect in the response window must not
   /// strand the stop pass; a non-owner connection must not preempt the
@@ -189,10 +265,9 @@ impl Supervisor {
     let tree_subscriptions =
       subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx.clone());
     let attached = subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx);
-    // Roster subscription flag shared with the per-command dispatch
-    // tasks (`roster_subscribe` flips it; the event arm filters pushes).
-    let roster_subscribed: Arc<std::sync::atomic::AtomicBool> =
-      Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Only the writer loop owns subscription state: membership becomes active
+    // at its snapshot response, never while a dispatch is still preparing it.
+    let mut roster_subscribed = false;
     // Per-connection pause-lease state (wave b8): the connection id
     // lease keys embed, the detach epoch, and the detaching sessions.
     let connection = Arc::new(crate::input_pause_lease::ClientConnectionState::new());
@@ -243,7 +318,6 @@ impl Supervisor {
               let effective_client_id = Arc::clone(&effective_client_id);
               let attached = Arc::clone(&attached);
               let tree_subscriptions = Arc::clone(&tree_subscriptions);
-              let roster_subscribed = Arc::clone(&roster_subscribed);
               let connection = Arc::clone(&connection);
               let dispatch_tx = dispatch_tx.clone();
               // The stream clone a mid-handler streaming command
@@ -259,7 +333,6 @@ impl Supervisor {
                           &effective_client_id,
                           &attached,
                           &tree_subscriptions,
-                          &roster_subscribed,
                           &connection,
                           &connection_id,
                           &stream_tx,
@@ -299,9 +372,12 @@ impl Supervisor {
           }
           dispatched = dispatch_rx.recv() => {
               let Some((lines, stop)) = dispatched else { break };
-              for outbound in lines {
-                  let written = match &outbound {
-                      Outbound::Line(value) => write_line(&mut writer, value).await,
+              for mut outbound in lines {
+                  let written = match &mut outbound {
+                      Outbound::Line(value) => {
+                          self.prepare_roster_response(value, &mut roster_subscribed);
+                          write_line(&mut writer, value).await
+                      }
                       Outbound::Raw(line) => write_raw_line(&mut writer, line).await,
                   };
                   if let Err(error) = written {
@@ -331,11 +407,16 @@ impl Supervisor {
                           ClientRouting::BroadcastExcept {
                               connection_id: excluded,
                           } => excluded.as_str() != connection_id.as_str(),
-                          ClientRouting::RosterSubscribers => {
-                              roster_subscribed.load(std::sync::atomic::Ordering::SeqCst)
-                          }
+                          ClientRouting::RosterSubscribers => roster_subscribed,
                       };
-                      if deliver {
+                      let payload = match (&routing, deliver) {
+                          (_, false) => None,
+                          (ClientRouting::RosterSubscribers, true) => {
+                              self.current_roster_push(&payload)
+                          }
+                          (_, true) => Some(std::borrow::Cow::Borrowed(payload.as_ref())),
+                      };
+                      if let Some(payload) = payload {
                           if let Err(error) = write_line(&mut writer, &payload).await {
                               // An event-write failure must not strand an
                               // accepted shutdown: if this connection owns
@@ -512,7 +593,6 @@ impl Supervisor {
     effective_client_id: &Arc<std::sync::Mutex<String>>,
     attached: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
     tree_subscriptions: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
-    roster_subscribed: &Arc<std::sync::atomic::AtomicBool>,
     connection: &Arc<crate::input_pause_lease::ClientConnectionState>,
     connection_id: &str,
     stream: &tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>,
@@ -617,7 +697,6 @@ impl Supervisor {
           &request_client_id,
           attached,
           tree_subscriptions,
-          roster_subscribed,
           connection,
           connection_id,
           command_id,
@@ -644,7 +723,6 @@ impl Supervisor {
     request_client_id: &str,
     attached: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
     tree_subscriptions: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
-    roster_subscribed: &Arc<std::sync::atomic::AtomicBool>,
     connection: &Arc<crate::input_pause_lease::ClientConnectionState>,
     connection_id: &str,
     command_id: String,
@@ -789,7 +867,6 @@ impl Supervisor {
         ))
       }
       DaemonCommand::RosterSubscribe { .. } => {
-        roster_subscribed.store(true, std::sync::atomic::Ordering::SeqCst);
         let response = self.handle_roster_subscribe(&command_id, &type_name).await;
         local_reply(&response)
       }
@@ -827,7 +904,6 @@ impl Supervisor {
         local_reply(&response)
       }
       DaemonCommand::RosterUnsubscribe { .. } => {
-        roster_subscribed.store(false, std::sync::atomic::Ordering::SeqCst);
         let response = Self::handle_roster_unsubscribe(&command_id, &type_name);
         local_reply(&response)
       }
@@ -1621,5 +1697,88 @@ mod tests {
     })
     .await;
     assert!(stopped.is_ok(), "the owned worker was never stopped");
+  }
+
+  #[tokio::test]
+  async fn roster_snapshot_handoff_keeps_newer_rows_and_rejects_queued_stale_pushes() {
+    use crate::supervisor_roster_seed::tests::{
+      drain_roster_pushes, live_child_summary, roster_fixture, roster_row_for_child,
+    };
+    let (dir, supervisor, root, child) = roster_fixture().await;
+    let mut events = supervisor.events.subscribe();
+    let mut summary = live_child_summary(&root, &child);
+    supervisor.write_roster_summary(&summary, Some("w-old"));
+    let old_push = drain_roster_pushes(&mut events).pop().expect("old push");
+    let old_row = roster_row_for_child(&supervisor, "sub-9");
+    let response = supervisor
+      .handle_roster_subscribe("sub", "roster_subscribe")
+      .await;
+    let mut response = response_line(&response);
+
+    // Both frames predate the final response write. The deletion must not
+    // remove the replacement, nor may the old addition restore its old fields.
+    supervisor.roster.lock().unwrap().delete(&old_row.agent_id);
+    supervisor.push_roster_update(Vec::new(), vec![old_row.agent_id.clone()]);
+    let old_removal = drain_roster_pushes(&mut events).pop().expect("old removal");
+    summary["cwd"] = json!("/newer/live/cwd");
+    summary["model"] = json!({ "provider": "new", "modelId": "new-model" });
+    supervisor.write_roster_summary(&summary, Some("w-new"));
+    let new_push = drain_roster_pushes(&mut events).pop().expect("new push");
+
+    let mut subscribed = false;
+    supervisor.prepare_roster_response(&mut response, &mut subscribed);
+    assert!(subscribed);
+    assert_eq!(
+      response["data"]["roster"][0]["summary"]["cwd"],
+      "/newer/live/cwd"
+    );
+    assert_eq!(response["data"]["roster"][0]["workerId"], "w-new");
+    assert!(supervisor.current_roster_push(&old_push).is_none());
+    assert!(supervisor.current_roster_push(&old_removal).is_none());
+    assert_eq!(
+      supervisor.current_roster_push(&new_push).as_deref(),
+      Some(&new_push)
+    );
+    for changed in [
+      vec![
+        old_push["changed"][0].clone(),
+        new_push["changed"][0].clone(),
+      ],
+      vec![
+        new_push["changed"][0].clone(),
+        old_push["changed"][0].clone(),
+      ],
+    ] {
+      let mixed = json!({
+        "type": "roster_update",
+        "changed": changed,
+        "removed": [old_row.agent_id.as_str(), "already-deleted"],
+      });
+      let filtered = supervisor
+        .current_roster_push(&mixed)
+        .expect("current row survives");
+      assert_eq!(filtered["changed"], new_push["changed"]);
+      assert_eq!(filtered["removed"], json!(["already-deleted"]));
+    }
+
+    // A deletion after snapshot capture remains deliverable, and its queued
+    // predecessor cannot resurrect the now-missing row.
+    supervisor.roster.lock().unwrap().delete(&old_row.agent_id);
+    supervisor.push_roster_update(Vec::new(), vec![old_row.agent_id]);
+    let deletion = drain_roster_pushes(&mut events)
+      .pop()
+      .expect("new deletion");
+    assert_eq!(
+      supervisor.current_roster_push(&deletion).as_deref(),
+      Some(&deletion)
+    );
+    assert!(supervisor.current_roster_push(&new_push).is_none());
+    let mut unsubscribe = response_line(&Supervisor::handle_roster_unsubscribe(
+      "unsub",
+      "roster_unsubscribe",
+    ));
+    supervisor.prepare_roster_response(&mut unsubscribe, &mut subscribed);
+    assert!(!subscribed);
+    std::fs::remove_dir_all(dir).expect("remove fixture");
   }
 }

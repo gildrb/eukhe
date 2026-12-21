@@ -2,8 +2,8 @@
 
 A continual-harness ``factory`` entry stores a declarative state machine of
 subagent states in ``arguments["machine"]``: entry states (which declare
-no inputs), guarded transitions between states, and bounded re-entry
-(``max_entries``). The original DAG form in ``arguments["dag"]`` stays as
+no inputs), guarded transitions between states, and optional re-entry
+constraints (``max_entries``). The original DAG form in ``arguments["dag"]`` stays as
 sugar: it compiles to machine form (each node becomes a state entered
 once; a node's full effective dependency set compiles to ONE join
 transition that waits for every predecessor, so fan-in nodes never start
@@ -73,23 +73,11 @@ GUARD_OPS: tuple[str, ...] = (
   "exists",
   "contains",
 )
-MAX_NODES = 1024
-MAX_STATES = MAX_NODES
-MAX_RETRIES = 10
-MAX_PARALLEL_MIN = 1
-MAX_PARALLEL_MAX = 64
-FOREACH_MAX_MIN = 1
-FOREACH_MAX_MAX = 256
-MAX_TRANSITIONS_CAP = 10_000
-MAX_CHILDREN_CAP = 1_000_000
-TRANSITIONS_PER_STATE_DEFAULT = 10
 RUN_FAILURE_POLICY_DEFAULT = "continue"
 RUN_MAX_PARALLEL_DEFAULT = 8
-RUN_MAX_CHILDREN_DEFAULT = 10_000
 NODE_LIFECYCLE_DEFAULT = "task"
 NODE_RETRIES_DEFAULT = 0
 STATE_ENTRY_DEFAULT = False
-STATE_MAX_ENTRIES_DEFAULT = 1
 #: An inline subagent ``name`` labels the spawned children; the host caps
 #: subagent session names at 64 characters (the same limit the generated
 #: label stays under), so a longer configured name is rejected at write
@@ -254,27 +242,9 @@ def _validate_run_fields(run: Any, errors: list[str]) -> int | None:
     errors.append(
       f"run failure_policy must be one of {list(FAILURE_POLICIES)}, got {run.get('failure_policy')!r}"
     )
-  max_parallel = run.get("max_parallel")
-  if "max_parallel" in run and not (
-    _is_int(max_parallel) and MAX_PARALLEL_MIN <= max_parallel <= MAX_PARALLEL_MAX
-  ):
-    errors.append(
-      f"run max_parallel must be an integer between {MAX_PARALLEL_MIN} and {MAX_PARALLEL_MAX}"
-    )
-  max_transitions = run.get("max_transitions")
-  if "max_transitions" in run and not (
-    _is_positive_int(max_transitions) and max_transitions <= MAX_TRANSITIONS_CAP
-  ):
-    errors.append(
-      f"run max_transitions must be a positive integer no greater than {MAX_TRANSITIONS_CAP}"
-    )
-  max_children = run.get("max_children")
-  if "max_children" in run and not (
-    _is_positive_int(max_children) and max_children <= MAX_CHILDREN_CAP
-  ):
-    errors.append(
-      f"run max_children must be a positive integer no greater than {MAX_CHILDREN_CAP}"
-    )
+  for field_name in ("max_parallel", "max_transitions", "max_children"):
+    if field_name in run and not _is_positive_int(run[field_name]):
+      errors.append(f"run {field_name} must be a positive integer")
   return run_budget
 
 
@@ -363,12 +333,8 @@ def _validate_state_fields(
         f"{noun} {ref} budget_ms {budget} exceeds the run budget_ms {run_budget}"
       )
 
-  if "retries" in state and not (
-    _is_int(state.get("retries")) and 0 <= state.get("retries") <= MAX_RETRIES
-  ):
-    errors.append(
-      f"{noun} {ref} retries must be an integer between 0 and {MAX_RETRIES}"
-    )
+  if "retries" in state and not (_is_int(state["retries"]) and state["retries"] >= 0):
+    errors.append(f"{noun} {ref} retries must be a non-negative integer")
 
   if "failure_policy" in state and state.get("failure_policy") not in FAILURE_POLICIES:
     errors.append(
@@ -480,12 +446,8 @@ def _validate_state_fields(
             f"{noun} {ref} foreach.over input {over!r} must have type 'json'"
           )
       foreach_max = foreach.get("max")
-      if not (
-        _is_int(foreach_max) and FOREACH_MAX_MIN <= foreach_max <= FOREACH_MAX_MAX
-      ):
-        errors.append(
-          f"{noun} {ref} foreach.max must be an integer between {FOREACH_MAX_MIN} and {FOREACH_MAX_MAX}"
-        )
+      if not _is_positive_int(foreach_max):
+        errors.append(f"{noun} {ref} foreach.max must be a positive integer")
 
 
 # ---------------------------------------------------------------------------
@@ -552,7 +514,7 @@ def validate_factory_machine(machine: Any) -> list[str]:
   """Dry-run validation for a machine-form factory spec.
 
   Returns a list of human-readable error sentences; an empty list means
-  the machine is valid. Rules: states are 1..1024 with unique slug ids and
+  the machine is valid. Rules: a nonempty states list with unique slug ids and
   at least one entry state; every state requires a subagent and entry
   states declare no inputs; resident states declare no outputs, foreach,
   or outgoing transitions; wait blocks are rejected (the watch host
@@ -576,10 +538,8 @@ def validate_factory_machine(machine: Any) -> list[str]:
   if not isinstance(states, list):
     errors.append("factory machine requires a states list")
     return errors
-  if not 1 <= len(states) <= MAX_STATES:
-    errors.append(
-      f"factory machine must declare between 1 and {MAX_STATES} states, got {len(states)}"
-    )
+  if not states:
+    errors.append("factory machine must declare at least one state")
     return errors
 
   seen_ids: set[str] = set()
@@ -668,13 +628,8 @@ def validate_factory_machine(machine: Any) -> list[str]:
         seen_subagent_names[configured_name] = state_id
     if "entry" in state and not isinstance(state.get("entry"), bool):
       errors.append(f"state {state_id} entry must be a boolean")
-    if "max_entries" in state and not (
-      _is_int(state.get("max_entries"))
-      and state.get("max_entries") >= STATE_MAX_ENTRIES_DEFAULT
-    ):
-      errors.append(
-        f"state {state_id} max_entries must be an integer >= {STATE_MAX_ENTRIES_DEFAULT}"
-      )
+    if "max_entries" in state and not _is_positive_int(state["max_entries"]):
+      errors.append(f"state {state_id} max_entries must be an integer >= 1")
     if state.get("entry") is True and _port_list(state, "inputs"):
       errors.append(f"entry state {state_id} cannot declare inputs")
     # A REQUIRED self-input can never bind: the state's first entry needs
@@ -817,10 +772,8 @@ def compile_factory_dag(dag: Any) -> "tuple[dict[str, Any] | None, list[str]]":
   nodes = dag.get("nodes")
   if not isinstance(nodes, list):
     return None, errors + ["factory dag requires a nodes list"]
-  if not 1 <= len(nodes) <= MAX_NODES:
-    return None, errors + [
-      f"factory dag must declare between 1 and {MAX_NODES} nodes, got {len(nodes)}"
-    ]
+  if not nodes:
+    return None, errors + ["factory dag must declare at least one node"]
 
   seen_ids: set[str] = set()
   nodes_by_id: dict[str, dict[str, Any]] = {}
@@ -878,7 +831,7 @@ def compile_factory_dag(dag: Any) -> "tuple[dict[str, Any] | None, list[str]]":
     state: dict[str, Any] = {
       "id": node["id"],
       "entry": not edges,
-      "max_entries": STATE_MAX_ENTRIES_DEFAULT,
+      "max_entries": 1,
     }
     for key in (
       "subagent",
@@ -939,38 +892,34 @@ def validate_factory_spec(spec: Any) -> list[str]:
 def _canonicalize_machine(machine: dict[str, Any]) -> dict[str, Any]:
   """Apply defaults to a validated machine and normalize it into a clean dict.
 
-  Defaults: run failure_policy 'continue', run max_parallel 8, run
-  max_transitions 10 per state capped at 10000, run max_children 10000,
-  state entry False, state max_entries 1, state lifecycle 'task', state
-  retries 0, state failure_policy copied from the run policy, and
-  transition on 'settled'.
+  Defaults: run failure_policy 'continue', run max_parallel 8,
+  state entry False, state lifecycle 'task', retries 0, state
+  failure_policy copied from the run policy, and transition on 'settled'.
+  Run-wide child/transition limits and machine state entry limits are
+  present only when supplied; compiled DAG nodes explicitly enter once.
   """
-  run_in = machine.get("run") if isinstance(machine.get("run"), dict) else {}
+  run_in = machine.get("run")
+  if not isinstance(run_in, dict):
+    run_in = {}
   run_policy = run_in.get("failure_policy", RUN_FAILURE_POLICY_DEFAULT)
-  states_count = len(machine.get("states") or [])
   run: dict[str, Any] = {
     "failure_policy": run_policy,
     "max_parallel": run_in.get("max_parallel", RUN_MAX_PARALLEL_DEFAULT),
-    "max_transitions": run_in.get(
-      "max_transitions",
-      min(TRANSITIONS_PER_STATE_DEFAULT * states_count, MAX_TRANSITIONS_CAP),
-    ),
-    "max_children": run_in.get("max_children", RUN_MAX_CHILDREN_DEFAULT),
   }
-  if "budget_ms" in run_in:
-    run["budget_ms"] = run_in["budget_ms"]
+  for field_name in ("budget_ms", "max_transitions", "max_children"):
+    if field_name in run_in:
+      run[field_name] = run_in[field_name]
   states_out: list[dict[str, Any]] = []
   for state in machine["states"]:
     state_out: dict[str, Any] = {
       "id": state["id"],
       "entry": bool(state.get("entry", STATE_ENTRY_DEFAULT)),
-      "max_entries": state.get("max_entries", STATE_MAX_ENTRIES_DEFAULT),
       "lifecycle": state.get("lifecycle", NODE_LIFECYCLE_DEFAULT),
       "retries": state.get("retries", NODE_RETRIES_DEFAULT),
       "failure_policy": state.get("failure_policy", run_policy),
       "subagent": copy.deepcopy(state["subagent"]),
     }
-    for key in ("budget_ms", "inputs", "outputs", "foreach", "scope"):
+    for key in ("budget_ms", "max_entries", "inputs", "outputs", "foreach", "scope"):
       if key in state:
         state_out[key] = copy.deepcopy(state[key])
     states_out.append(state_out)
@@ -1126,12 +1075,11 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 ANSWER_CAPTURE_CAP = 200
-"""Local safety cap for captured answers.
+"""Display-only cap for captured answer previews.
 
-``rlm.collect`` already returns previews: the host caps them at 160
-characters (``compactRlmText``). Input binding and every rendered prompt
-therefore work on capped preview text; full child outputs stay in the
-child's own session and are never seen by the executor.
+``rlm.collect`` returns previews, which remain compact in status and
+events. Declared output ports bind from the full durable ``rlm.answer``
+payload instead; display truncation never changes workflow data.
 """
 
 EVENT_WINDOW = 200
@@ -1161,9 +1109,9 @@ GRAPH_EVENTS_TAIL = 40
 """Trailing ledger events a compact (host-lane) graph snapshot carries."""
 
 FACTORY_FRAME_CAP = 262_144
-"""Serialized byte cap on one factory_activity reply frame. A graph for the
-full 1024-state machine cap fits; a snapshot that cannot shrink under the
-cap fails loudly instead of being silently truncated."""
+"""Serialized byte cap on one factory_activity reply frame. A snapshot
+that cannot shrink under the protocol's byte cap fails loudly instead
+of being silently truncated; graph size does not constrain execution."""
 
 ACTIVITY_ACTIONS = ("graph", "status", "watch", "run", "stop", "resume")
 """The host bridge's actions over one factory run, the ``factory_activity``
@@ -1215,7 +1163,7 @@ def _child_name(run_id: str, state_id: str, instance_index: int, attempt: int) -
   the full id: two states sharing a 20-character prefix would otherwise
   produce the same sibling name, and the second admission would fail the
   supervisor's unique-name requirement. The digest is 64-bit (16 hex
-  characters), so even a pathological 1024-state run sharing one prefix
+  characters), so even a large run sharing one prefix
   has a negligible collision chance; the longest name stays under the
   host's 64-character cap.
   """
@@ -1442,6 +1390,10 @@ def _validate_spawn_settings(model: Any, thinking: Any) -> str | None:
   return None
 
 
+class _FactoryCleanupError(RuntimeError):
+  """A host cleanup failed; recorded child and batch identities remain retryable."""
+
+
 @dataclass
 class _NodeInstance:
   """One spawned child of one state entry (a foreach entry has one per item)."""
@@ -1461,6 +1413,7 @@ class _NodeInstance:
   spawned_at: float | None = None
   duration_ms: int | None = None
   answer: str | None = None  # capped collect preview (ANSWER_CAPTURE_CAP)
+  output_answer: str | None = None  # full durable answer for declared output ports
   error: str | None = None
   tool_uses: int = 0
   scope: list[str] | None = (
@@ -1470,6 +1423,16 @@ class _NodeInstance:
   ordinal: int = 0  # the instance's agent ordinal in that batch
   leaf: dict[str, Any] | None = (
     None  # its leaf in that batch: spawn kwargs and task head
+  )
+  admitting: bool = False  # an in-flight spawn still owns its reserved writing leaf
+  # Durable settlement awaiting acknowledgement; never discard on a host error.
+  leaf_end_state: dict[str, Any] | None = None
+  admission_error: str | None = None  # failed admission whose leaf must settle first
+  unstarted_batch: tuple[str, str] | None = (
+    None  # failed plan key and refusal, awaiting drop
+  )
+  settlement_result: Any = (
+    None  # collected result retained through durable leaf cleanup
   )
   conflicts: list[str] = field(default_factory=list)  # paths written outside its scope
 
@@ -1506,7 +1469,8 @@ class _StateRun:
   name: str | None = None  # configured inline subagent name; labels children
   model: str | None = None
   thinking: str | None = None
-  max_entries: int = STATE_MAX_ENTRIES_DEFAULT
+  max_entries: int | None = None
+  has_outputs: bool = False  # immutable declared-data requirement, resolved once
   entries_used: int = 0
   entries: list[_StateEntry] = field(default_factory=list)
   instance_counter: int = 0
@@ -1553,11 +1517,13 @@ class FactoryRun:
   state: str = "running"  # running | stopping | paused | done | failed | stopped
   started_at: float = 0.0
   max_parallel: int = RUN_MAX_PARALLEL_DEFAULT
-  max_transitions: int = MAX_TRANSITIONS_CAP
-  max_children: int = RUN_MAX_CHILDREN_DEFAULT
+  max_transitions: int | None = None
+  max_children: int | None = None
   run_budget_ms: int | None = None
   # Why an escalate failure paused the run; cleared by resume().
   pause_reason: str | None = None
+  cleanup_error: str | None = None  # terminal host failure with retained recovery state
+  pending_halt: tuple[str, str | None, str] | None = None
   states: dict[str, _StateRun] = field(default_factory=dict)
   order: list[str] = field(default_factory=list)
   transitions_from: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -1596,8 +1562,8 @@ class FactoryExecutor:
   """Runs canonicalized state-machine factories through the existing RLM supervisor.
 
   Ownership split: the supervisor owns the children (admission via
-  ``rlm.spawn`` for read-only states and ``tree.batch`` + ``rlm.run`` for
-  writing ones, settlement via ``rlm.collect``, cancellation via
+  ``rlm.run`` (read-only by default; writing states reserve ``tree.batch``
+  leaves first), settlement via ``rlm.collect``, cancellation via
   ``rlm.delete_subagent``); this executor owns the run state in kernel
   memory. Every host call resolves through the module-level ``rlm``
   functions and ``host_request`` at call time, so tests can patch
@@ -1643,7 +1609,7 @@ class FactoryExecutor:
     subagent reference, reporting ALL failures in one ``ValueError`` and
     starting nothing on any failure. The resolved state count and
     ``max_parallel`` are reported in the result; actual admission limits
-    (the agent tree's depth, node and budget bounds, provider rate
+    (scope and user budget constraints, provider rate
     limits) are enforced at spawn time. Admission enters every entry
     state up to ``max_parallel``, records handles, and returns; a
     background asyncio task continues the run, so the calling model turn
@@ -1710,18 +1676,23 @@ class FactoryExecutor:
       state = run.states[state_id]
       if state.spec.get("entry"):
         self._enter_state(run, state, from_state=None)
-    started = await self._spawn_ready(
-      run, generation=run.loop_generation, allow_backoff=False
-    )
-    if self._run_complete(run):
+    generation = run.loop_generation
+    started: list[str] = []
+    try:
+      started = await self._spawn_ready(run, generation=generation, allow_backoff=False)
+    except _FactoryCleanupError as exc:
+      await self._fail_cleanup(run, exc)
+    if run.loop_generation == generation and self._run_complete(run):
       await self._finalize(run)
-    elif run.state == "running":
+    elif self._loop_alive(run, generation):
       # A limit reached during the initial admission ended the run
       # (stopped and reported); no loop starts.
       self._start_loop(run)
     return {
       "run_id": run.run_id,
       "spec_id": run.spec_id,
+      "state": run.state,
+      "error": run.cleanup_error,
       "name": run.name,
       "nodes": len(run.states),
       "max_parallel": run.max_parallel,
@@ -1749,6 +1720,7 @@ class FactoryExecutor:
       "spec_id": run.spec_id,
       "name": run.name,
       "state": run.state,
+      "error": run.cleanup_error,
       "nodes": nodes,
       "events": [dict(event) for event in run.events[-EVENT_WINDOW:]],
       "elapsed_ms": int((self._now_fn() - run.started_at) * 1000),
@@ -1773,22 +1745,29 @@ class FactoryExecutor:
       return {"run_id": run.run_id, "state": run.state, "cancelled": []}
     run.state = "stopping"
     self._touch(run)
-    stopped = await self._halt_nonterminal(run, "run stopped")
-    run.state = "stopped"
-    self._event(
-      run, "run_stopped", detail=f"stopped; {len(stopped)} state(s) cancelled"
-    )
+    try:
+      stopped = await self._complete_halt(run, "stopped", None, "run stopped")
+    except _FactoryCleanupError as exc:
+      await self._fail_cleanup(run, exc)
+      return {
+        "run_id": run.run_id,
+        "state": run.state,
+        "error": run.cleanup_error,
+        "cancelled": [],
+      }
     return {"run_id": run.run_id, "state": "stopped", "cancelled": stopped}
 
   async def resume(self, run_id: str) -> dict[str, Any]:
-    """Resume a run an ``escalate`` failure paused.
+    """Resume an explicitly paused run, or retry a terminal cleanup failure.
 
-    The pause reported to the calling agent; resuming is that agent's
-    decision (or ``stop``). Raises ``ValueError`` when the run is not
-    paused.
+    Cleanup failures finish as failed instead of waiting for a person.
+    Their retained identities permit an optional recovery attempt; ordinary
+    done, stopped, and failed runs cannot be resumed.
     """
     run = self._require_run(run_id)
-    if run.state != "paused":
+    if run.state != "paused" and not (
+      run.state == "failed" and run.cleanup_error is not None
+    ):
       raise ValueError(f"factory run {run_id!r} is {run.state!r}, not paused")
     # Bump the loop generation FIRST: the pause-path control-loop task
     # may still be winding down (an in-flight milestone await). Its
@@ -1796,25 +1775,35 @@ class FactoryExecutor:
     # as a SECOND loop, admitting and settling the same instances
     # alongside the loop started below.
     run.loop_generation += 1
+    generation = run.loop_generation
     run.state = "running"
     run.pause_reason = None
+    run.cleanup_error = None
     self._touch(run)
     self._event(run, "resumed", detail="resumed by caller")
-    # Evaluate settles first: paused runs may still carry transitions to
-    # fire (escalate) before anything can be admitted.
-    await self._evaluate_settles(run)
-    # allow_backoff=False: like run(), resume() must never sleep inside
-    # the calling model turn; rate-limited admissions defer to the loop.
-    started = await self._spawn_ready(
-      run, generation=run.loop_generation, allow_backoff=False
-    )
-    if self._run_complete(run):
+    started: list[str] = []
+    try:
+      if run.pending_halt is not None:
+        target, kind, detail = run.pending_halt
+        await self._complete_halt(run, target, kind, detail)
+      else:
+        await self._drain_leaf_settlements(run)
+        # Evaluate settles first: a paused run may still carry transitions.
+        await self._evaluate_settles(run)
+        # Admission remains nonblocking; backoff belongs to the control loop.
+        started = await self._spawn_ready(
+          run, generation=generation, allow_backoff=False
+        )
+    except _FactoryCleanupError as exc:
+      await self._fail_cleanup(run, exc)
+    if run.loop_generation == generation and self._run_complete(run):
       await self._finalize(run)
-    elif run.state == "running":
+    elif self._loop_alive(run, generation):
       self._start_loop(run)
     return {
       "run_id": run.run_id,
       "state": run.state,
+      "error": run.cleanup_error,
       "started": started,
       "pending": self._pending_state_ids(run),
     }
@@ -1845,7 +1834,6 @@ class FactoryExecutor:
         instance.attempt for entry in state.entries for instance in entry.instances
       ),
       "entries_used": state.entries_used,
-      "max_entries": state.max_entries,
       "entries": [
         {"index": entry.index, "status": entry.status, "error": entry.error}
         for entry in state.entries
@@ -1876,6 +1864,8 @@ class FactoryExecutor:
         if instance.status == "pending"
       ),
     }
+    if state.max_entries is not None:
+      report["max_entries"] = state.max_entries
     if include_answer:
       latest = state.latest_settle()
       if latest is not None and latest.answer:
@@ -1886,15 +1876,17 @@ class FactoryExecutor:
 
   def _usage_report(self, run: FactoryRun) -> dict[str, Any]:
     """The usage block ``status()`` returns; the graph snapshot reuses it."""
-    return {
+    usage = {
       "spawns": run.spawn_count,
       "settled": run.settle_count,
       "tool_uses": run.tool_use_total,
       "max_parallel": run.max_parallel,
-      "max_children": run.max_children,
       "running": self._running_instance_count(run),
       "transitions_fired": run.transitions_fired,
     }
+    if run.max_children is not None:
+      usage["max_children"] = run.max_children
+    return usage
 
   def _last_fired(self, run: FactoryRun) -> list[dict[str, Any]]:
     """The trailing fired transitions (newest firing first, at most
@@ -2206,7 +2198,7 @@ class FactoryExecutor:
       run = self._require_run(run_id)
       already = run.state in ("stopping", "stopped")
       stopped = await self.stop(run_id)
-      if not already:
+      if not already and stopped["state"] == "stopped":
         await self._milestone(run, "stopped", "stopped from the factory view")
       return _wire_payload(stopped)
     return _wire_payload(await self.resume(run_id))
@@ -2288,8 +2280,8 @@ class FactoryExecutor:
       machine=canonical,
       started_at=self._now_fn(),
       max_parallel=run_spec["max_parallel"],
-      max_transitions=run_spec["max_transitions"],
-      max_children=run_spec["max_children"],
+      max_transitions=run_spec.get("max_transitions"),
+      max_children=run_spec.get("max_children"),
       run_budget_ms=run_spec.get("budget_ms"),
     )
     position_of: dict[str, int] = {}
@@ -2305,7 +2297,8 @@ class FactoryExecutor:
         name=name,
         model=model,
         thinking=thinking,
-        max_entries=state_spec.get("max_entries", STATE_MAX_ENTRIES_DEFAULT),
+        max_entries=state_spec.get("max_entries"),
+        has_outputs=bool(state_spec.get("outputs")),
       )
       run.order.append(state_id)
     for transition in canonical.get("transitions") or []:
@@ -2498,7 +2491,7 @@ class FactoryExecutor:
             continue
         target = run.states[transition["to"]]
         from_field = transition["from"]
-        if target.entries_used >= target.max_entries:
+        if target.max_entries is not None and target.entries_used >= target.max_entries:
           if join_signature is not None:
             # Blocked: this source-settle combination is consumed
             # even though the target had no entries left.
@@ -2513,7 +2506,10 @@ class FactoryExecutor:
             **{"from": from_field, "to": target.state_id},
           )
           continue
-        if run.transitions_fired >= run.max_transitions:
+        if (
+          run.max_transitions is not None
+          and run.transitions_fired >= run.max_transitions
+        ):
           await self._stop_at_limit(
             run,
             "max_transitions_exceeded",
@@ -2579,25 +2575,28 @@ class FactoryExecutor:
       if pair is None:
         break
       state, entry, instance = pair
-      # Writing instances start together as one batch of the agent
-      # tree and take no max_parallel slot; read-only ones do.
-      if (
-        instance.scope is None and self._running_instance_count(run) >= run.max_parallel
-      ):
+      if self._running_instance_count(run) >= run.max_parallel:
         break
-      if run.spawn_count >= run.max_children:
+      if run.max_children is not None and run.spawn_count >= run.max_children:
         await self._stop_at_limit(
           run, "max_children_exceeded", f"max_children {run.max_children} reached"
         )
         break
-      if instance.scope is None:
-        outcome = await self._admit(
-          run, state, entry, instance, allow_backoff=allow_backoff
-        )
-      else:
-        outcome = await self._admit_batch(
-          run, state, entry, allow_backoff=allow_backoff
-        )
+      if (
+        instance.scope is not None
+        and instance.leaf is None
+        and instance.admission_error is None
+      ):
+        planned = await self._admit_batch(run, state, entry)
+        if not self._loop_alive(run, generation):
+          break
+        if planned != "admitted":
+          if planned == "stopped":
+            break
+          continue
+      outcome = await self._admit(
+        run, state, entry, instance, allow_backoff=allow_backoff
+      )
       if outcome == "admitted" and state.state_id not in started:
         started.append(state.state_id)
       if outcome == "stopped":
@@ -2630,12 +2629,28 @@ class FactoryExecutor:
     """
     run.state = "stopping"
     self._touch(run)
-    stopped = await self._halt_nonterminal(run, f"run stopped: {detail}")
-    run.state = "stopped"
-    self._event(
-      run, "run_stopped", detail=f"{detail}; {len(stopped)} state(s) cancelled"
-    )
-    await self._milestone(run, kind, detail)
+    await self._complete_halt(run, "stopped", kind, detail)
+
+  async def _complete_halt(
+    self, run: FactoryRun, target: str, kind: str | None, detail: str
+  ) -> list[str]:
+    """Keep terminal intent until every cancellation and leaf cleanup succeeds."""
+    intent = (target, kind, detail)
+    run.pending_halt = intent
+    stopped = await self._halt_nonterminal(run, detail)
+    if run.pending_halt is not intent:
+      return stopped  # a concurrent explicit stop owns the terminal outcome
+    run.pending_halt = None
+    run.state = target
+    run.cleanup_error = None
+    if target == "stopped":
+      summary = "stopped" if kind is None else detail
+      self._event(
+        run, "run_stopped", detail=f"{summary}; {len(stopped)} state(s) cancelled"
+      )
+    if kind is not None:
+      await self._milestone(run, kind, detail)
+    return stopped
 
   async def _prepare_ready_entries(self, run: FactoryRun) -> None:
     """Bind inputs and create instances for every entry whose input
@@ -2790,7 +2805,7 @@ class FactoryExecutor:
         if entry.status != "running":
           continue
         for instance in entry.instances:
-          if instance.status == "pending":
+          if instance.status == "pending" and not instance.admitting:
             return state, entry, instance
     return None
 
@@ -2824,92 +2839,60 @@ class FactoryExecutor:
     ``stop()`` is retracted (deleted and cancelled) instead of
     registered running.
 
-    A read-only state's instance is a help leaf (``rlm.spawn``); a
-    writing state's instance is the leaf ``_admit_batch`` placed in its
-    batch (``rlm.run`` with the leaf's ``node`` kwargs). A writing
-    admission that does not land ends its leaf failed.
+    A read-only state's instance is a help leaf (``rlm.run`` without a
+    ``node``); a writing instance uses the leaf ``_admit_batch`` reserved.
+    Declared outputs read full durable answers independently of report
+    delivery; factory admission never overrides the child's report mode.
     """
-    from . import _spawn_handle_from_payload, host_request, spawn
+    from . import _spawn_handle_from_payload, host_request
+
+    if run.state != "running":
+      return "stopped"
+    if entry.status != "running" or instance.status != "pending":
+      return "failed"
+    if instance.admission_error is not None:
+      return await self._admission_failed(
+        run, state, entry, instance, allow_backoff=allow_backoff
+      )
+    if self._run_budget_exceeded(run):
+      elapsed_ms = int((self._now_fn() - run.started_at) * 1000)
+      await self._stop_at_limit(
+        run,
+        "budget_exceeded",
+        f"run budget_ms {run.run_budget_ms} reached after {elapsed_ms}ms",
+      )
+      return "stopped"
 
     instance.attempt += 1
     child_name = _spawn_label(
       state.name, run.run_id, state.state_id, instance.index, instance.attempt
     )
+    instance.admitting = True
     try:
-      # A factory state's work stays out of the orchestrator's context:
-      # only its compact result comes back.
-      if instance.leaf is None:
-        handle = await spawn(
-          instance.prompt,
-          name=child_name,
-          model=state.model,
-          thinking=state.thinking,
-        )
-      else:
-        kwargs = {"name": child_name, **instance.leaf["kwargs"]}
-        if state.model is not None:
-          kwargs["model"] = state.model
-        if state.thinking is not None:
-          kwargs["thinking"] = state.thinking
-        payload = await host_request(
-          "rlm.run",
-          {"prompt": instance.leaf["head"] + instance.prompt, "kwargs": kwargs},
-        )
-        handle = _spawn_handle_from_payload(payload)
+      kwargs = {"name": child_name}
+      prompt = instance.prompt
+      if instance.leaf is not None:
+        kwargs.update(instance.leaf["kwargs"])
+        prompt = instance.leaf["head"] + prompt
+      if state.model is not None:
+        kwargs["model"] = state.model
+      if state.thinking is not None:
+        kwargs["thinking"] = state.thinking
+      payload = await host_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
+      handle = _spawn_handle_from_payload(payload)
     except RuntimeError as exc:
-      await self._release_leaf(run, state.state_id, entry.index, instance)
-      last_error = str(exc)
-      if _is_rate_limit_error(last_error):
-        if allow_backoff:
-          instance.rate_limit_streak += 1
-          if instance.rate_limit_streak >= BACKOFF_MAX_ATTEMPTS:
-            await self._apply_instance_failure(
-              run,
-              state,
-              entry,
-              instance,
-              f"spawn admission failed: {last_error}",
-              retry=False,
-            )
-            return "failed"
-          delay = min(
-            BACKOFF_BASE_SECONDS * (2 ** (instance.rate_limit_streak - 1)),
-            BACKOFF_CAP_SECONDS,
-          )
-          deadline = self._now_fn() + delay
-          if (
-            run.admission_backoff_until is None
-            or deadline > run.admission_backoff_until
-          ):
-            run.admission_backoff_until = deadline
-          self._event(
-            run,
-            "spawn_backoff",
-            node=state.state_id,
-            entry=entry.index,
-            instance=instance.index,
-            detail=f"rate limited; retrying in {delay:g}s",
-          )
-        else:
-          self._event(
-            run,
-            "spawn_deferred",
-            node=state.state_id,
-            entry=entry.index,
-            instance=instance.index,
-            detail=f"rate limited at admission: {last_error}",
-          )
-        return "deferred"
-      await self._apply_instance_failure(
-        run,
-        state,
-        entry,
-        instance,
-        f"spawn admission failed: {last_error}",
-        retry=False,
+      instance.admitting = False
+      instance.admission_error = str(exc)
+      return await self._admission_failed(
+        run, state, entry, instance, allow_backoff=allow_backoff
       )
-      return "failed"
-    if run.state != "running":
+    finally:
+      instance.admitting = False
+    if (
+      run.state != "running"
+      or entry.status != "running"
+      or instance.status != "pending"
+    ):
       # stop() ran while the spawn was in flight: its cancellation
       # pass could not see this child yet, so retract it here or it
       # would outlive the stopped run under the supervisor.
@@ -2933,25 +2916,96 @@ class FactoryExecutor:
     )
     return "admitted"
 
-  async def _admit_batch(
-    self, run: FactoryRun, state: _StateRun, entry: _StateEntry, *, allow_backoff: bool
+  async def _admission_failed(
+    self,
+    run: FactoryRun,
+    state: _StateRun,
+    entry: _StateEntry,
+    instance: _NodeInstance,
+    *,
+    allow_backoff: bool,
   ) -> str:
-    """Admit a writing state's pending instances of ``entry`` as one
-    writing batch of the agent tree, all or none (``tree.batch``): the
-    harness builds a balanced binary tree over them, each instance a
-    leaf over its own files, and integrates their writes; writes outside
-    an instance's files come back as its conflicts. The batch's nodes
-    are lent from the session (``rlm.tree_lend``) and return once every
-    leaf ended. Then each leaf spawns through ``_admit``. Returns
-    "admitted", "failed", or the first leaf's "deferred"/"stopped".
+    """Apply the original admission error only after its leaf durably settles."""
+    await self._end_leaf(instance, None)
+    last_error = instance.admission_error
+    assert last_error is not None
+    instance.admission_error = None
+    if run.state != "running":
+      return "stopped"
+    if entry.status != "running" or instance.status != "pending":
+      return "failed"
+    if _is_rate_limit_error(last_error):
+      if allow_backoff:
+        instance.rate_limit_streak += 1
+        if instance.rate_limit_streak >= BACKOFF_MAX_ATTEMPTS:
+          await self._apply_instance_failure(
+            run,
+            state,
+            entry,
+            instance,
+            f"spawn admission failed: {last_error}",
+            retry=False,
+          )
+          return "failed"
+        delay = min(
+          BACKOFF_BASE_SECONDS * (2 ** (instance.rate_limit_streak - 1)),
+          BACKOFF_CAP_SECONDS,
+        )
+        deadline = self._now_fn() + delay
+        if (
+          run.admission_backoff_until is None or deadline > run.admission_backoff_until
+        ):
+          run.admission_backoff_until = deadline
+        self._event(
+          run,
+          "spawn_backoff",
+          node=state.state_id,
+          entry=entry.index,
+          instance=instance.index,
+          detail=f"rate limited; retrying in {delay:g}s",
+        )
+      else:
+        self._event(
+          run,
+          "spawn_deferred",
+          node=state.state_id,
+          entry=entry.index,
+          instance=instance.index,
+          detail=f"rate limited at admission: {last_error}",
+        )
+      return "deferred"
+    await self._apply_instance_failure(
+      run,
+      state,
+      entry,
+      instance,
+      f"spawn admission failed: {last_error}",
+      retry=False,
+    )
+    return "failed"
+
+  async def _admit_batch(
+    self, run: FactoryRun, state: _StateRun, entry: _StateEntry
+  ) -> str:
+    """Reserve disjoint writing scopes for the pending unplaced instances.
+
+    Planning is all-or-none; launching is scheduled separately through the
+    same max_parallel queue as readers. Reserved leaves retain ownership
+    until actual settlement or cancellation before admission.
     """
     from . import host_request
 
-    pending = [instance for instance in entry.instances if instance.status == "pending"]
+    pending = [
+      instance
+      for instance in entry.instances
+      if instance.status == "pending" and instance.leaf is None
+    ]
     first = pending[0]
     key = f"factory:{run.run_id}:{state.state_id}:{entry.index}:{first.index}:{first.attempt + 1}"
     try:
       facts = await host_request("rlm.tree_facts", {})
+      if run.state != "running" or entry.status != "running":
+        return "stopped" if run.state != "running" else "failed"
       plan = await host_request(
         "tree.batch",
         {
@@ -2960,18 +3014,13 @@ class FactoryExecutor:
           "agents": [{"scope": instance.scope} for instance in pending],
         },
       )
-      try:
-        await host_request("rlm.tree_lend", {"key": key, "nodes": plan["nodes"]})
-      except RuntimeError:
-        await host_request("tree.batch_drop", {"key": key})
-        raise
     except RuntimeError as exc:
-      for instance in pending:
-        instance.attempt += 1
-        await self._apply_instance_failure(
-          run, state, entry, instance, f"writing batch refused: {exc}", retry=False
-        )
+      # The plan may have committed before its response failed. No
+      # child started: drop that key before applying the entry policy.
+      first.unstarted_batch = (key, f"writing batch refused: {exc}")
+      await self._drop_unstarted_batch(run, state, entry, first)
       return "failed"
+    key = plan["key"]
     self._event(
       run,
       "batch_admitted",
@@ -2982,41 +3031,132 @@ class FactoryExecutor:
     )
     for ordinal, (instance, leaf) in enumerate(zip(pending, plan["leaves"]), start=1):
       instance.batch, instance.ordinal, instance.leaf = key, ordinal, leaf
-    outcome = "admitted"
-    for instance in pending:
-      if run.state != "running":
-        # stop() landed between two leaves: the rest never spawn,
-        # and their leaves end so the batch settles.
-        await self._release_leaf(run, state.state_id, entry.index, instance)
-        outcome = "stopped"
-        continue
-      admitted = await self._admit(
-        run, state, entry, instance, allow_backoff=allow_backoff
+    # A stop can land while planning. Those leaves never started, so
+    # settle their reservations without ever spawning cancelled siblings.
+    await self._drain_leaf_settlements(run)
+    if run.state != "running":
+      return "stopped"
+    return "admitted" if entry.status == "running" else "failed"
+
+  async def _drop_unstarted_batch(
+    self,
+    run: FactoryRun,
+    state: _StateRun,
+    entry: _StateEntry,
+    instance: _NodeInstance,
+  ) -> None:
+    """Release an unstarted plan without losing its refusal or retry identity."""
+    from . import host_request
+
+    pending = instance.unstarted_batch
+    assert pending is not None
+    key, reason = pending
+    try:
+      await host_request("tree.batch_drop", {"key": key})
+    except Exception as exc:
+      raise _FactoryCleanupError(
+        f"{reason}; unstarted batch {key!r} cleanup failed: {exc}"
+      ) from exc
+    instance.unstarted_batch = None
+    if entry.status == "running" and instance.status == "pending":
+      instance.attempt += 1
+      await self._apply_instance_failure(
+        run, state, entry, instance, reason, retry=False
       )
-      if admitted != "admitted" and outcome == "admitted":
-        outcome = admitted
-    return outcome
 
   async def _end_leaf(
     self, instance: _NodeInstance, answer: dict[str, Any] | None
   ) -> None:
-    """Record a writing instance's end in its batch (``tree.batch_end``)
-    from its settled ``rlm.answer`` state (``None``: it never ran or was
-    cancelled): its conflicts, and the batch's nodes back to the
-    session once every leaf ended. A read-only instance has no leaf."""
+    """Durably settle a leaf before discarding its recoverable identity."""
     from . import host_request
 
     if instance.batch is None:
       return
-    key, ordinal = instance.batch, instance.ordinal
-    instance.batch, instance.leaf = None, None
-    state = answer if answer is not None else {"settled": True, "status": "cancelled"}
-    end = await host_request(
-      "tree.batch_end", {"key": key, "ordinal": ordinal, "state": state}
-    )
+    if instance.leaf_end_state is None:
+      instance.leaf_end_state = (
+        answer if answer is not None else {"settled": True, "status": "cancelled"}
+      )
+    try:
+      end = await host_request(
+        "tree.batch_end",
+        {
+          "key": instance.batch,
+          "ordinal": instance.ordinal,
+          "state": instance.leaf_end_state,
+        },
+      )
+    except Exception as exc:
+      raise _FactoryCleanupError(
+        f"writing batch {instance.batch!r} leaf {instance.ordinal} settlement failed: {exc}"
+      ) from exc
     instance.conflicts = [str(path) for path in end.get("conflicts") or []]
-    if end.get("settled"):
-      await host_request("rlm.tree_return", {"key": key})
+    instance.batch = None
+    instance.leaf = None
+    instance.leaf_end_state = None
+
+  async def _drain_leaf_settlements(self, run: FactoryRun) -> None:
+    """Retry collected results and release genuinely unstarted leaves."""
+    for state in run.states.values():
+      for entry in state.entries:
+        for instance in entry.instances:
+          if instance.unstarted_batch is not None:
+            await self._drop_unstarted_batch(run, state, entry, instance)
+          elif instance.settlement_result is not None:
+            await self._settle_collected(
+              run, state, entry, instance, instance.settlement_result
+            )
+          elif instance.leaf_end_state is not None or (
+            instance.status == "cancelled"
+            and instance.child_id is None
+            and not instance.admitting
+          ):
+            await self._end_leaf(instance, instance.leaf_end_state)
+
+  async def _settle_collected(
+    self,
+    run: FactoryRun,
+    state: _StateRun,
+    entry: _StateEntry,
+    instance: _NodeInstance,
+    result: Any,
+  ) -> None:
+    """Keep actual output data until capture and writing settlement succeed."""
+    from . import host_request
+
+    if instance.status != "running":
+      instance.settlement_result = None
+      return
+    needs_outputs = (
+      state.has_outputs and entry.status == "running" and result.status == "done"
+    )
+    if instance.batch is not None or needs_outputs:
+      instance.settlement_result = result
+      answer = instance.leaf_end_state
+      if answer is None:
+        try:
+          answer = await host_request("rlm.answer", {"target": instance.child_id})
+        except Exception as exc:
+          raise _FactoryCleanupError(
+            f"child {instance.child_id!r} output/settlement state unavailable: {exc}"
+          ) from exc
+      if needs_outputs:
+        instance.output_answer = answer.get("answer")
+      if instance.batch is not None:
+        await self._end_leaf(instance, answer)
+    instance.settlement_result = None
+    await self._apply_settlement(run, state, entry, instance, result)
+
+  async def _fail_cleanup(self, run: FactoryRun, error: _FactoryCleanupError) -> None:
+    """Report terminal failure without discarding recoverable child or batch state."""
+    if run.state == "stopped" and run.pending_halt is None:
+      # A spawn may land after stop's visible cancellation pass. If
+      # retracting it fails, resume must finish that stop, not restart work.
+      run.pending_halt = ("stopped", None, "run stopped")
+    run.state = "failed"
+    run.pause_reason = None
+    run.cleanup_error = str(error)
+    self._event(run, "cleanup_failed", error=str(error))
+    await self._milestone(run, "failed", f"cleanup failed: {error}")
 
   # -- settlement, retries, policies ---------------------------------------
 
@@ -3072,6 +3212,12 @@ class FactoryExecutor:
       instance.answer = (
         f"{instance.answer}\n{conflicts}" if instance.answer else conflicts
       )
+      if state.has_outputs:
+        instance.output_answer = (
+          f"{instance.output_answer}\n{conflicts}"
+          if instance.output_answer is not None
+          else conflicts
+        )
       self._event(
         run,
         "conflicts",
@@ -3110,7 +3256,7 @@ class FactoryExecutor:
       self._queue_settle(run, state, entry)
 
   def _entry_answer(self, entry: _StateEntry) -> str | None:
-    """Captured answer for binding: one preview, or all instances joined."""
+    """Display answer: one capped preview, or all instance previews joined."""
     answers = [
       instance.answer
       for instance in entry.instances
@@ -3121,28 +3267,33 @@ class FactoryExecutor:
     return "\n\n".join(answers)
 
   def _capture_outputs(self, state: _StateRun, entry: _StateEntry) -> None:
-    """Capture the state's declared output ports from the entry's answer.
+    """Capture declared ports from full durable answers, never display previews.
 
-    Text ports keep the captured string; json ports parse as in V1
-    binding, with the parse error recorded on the settle so a reader
-    (guard or input binding) fails deterministically instead of
-    re-parsing.
+    JSON parse errors stay on the settle so guards and input binding see
+    the same data failure without re-parsing.
     """
     outputs: dict[str, Any] = {}
     errors: dict[str, str] = {}
-    for out in state.spec.get("outputs") or []:
-      name, port_type = out.get("name"), out.get("type")
-      if port_type == "text":
-        if entry.answer is not None:
-          outputs[name] = entry.answer
-        continue
-      if entry.answer is None:
-        continue
-      parsed, error = _parse_json_output(entry.answer, name)
-      if error is None:
-        outputs[name] = parsed
-      else:
-        errors[name] = error
+    if state.has_outputs:
+      answers = [
+        instance.output_answer
+        for instance in entry.instances
+        if instance.status == "done" and instance.output_answer is not None
+      ]
+      answer = "\n\n".join(answers) if answers else None
+      for out in state.spec["outputs"]:
+        name, port_type = out["name"], out["type"]
+        if port_type == "text":
+          if answer is not None:
+            outputs[name] = answer
+          continue
+        if answer is None:
+          continue
+        parsed, error = _parse_json_output(answer, name)
+        if error is None:
+          outputs[name] = parsed
+        else:
+          errors[name] = error
     entry.outputs = outputs
     entry.output_errors = errors
 
@@ -3181,6 +3332,9 @@ class FactoryExecutor:
     if retry and instance.attempt <= retries and entry.status == "running":
       instance.status = "pending"
       instance.error = None
+      instance.child_id = None
+      instance.output_answer = None
+      instance.spawned_at = None
       self._event(
         run,
         "retry",
@@ -3238,26 +3392,13 @@ class FactoryExecutor:
       # entry's error but do not overwrite the final state.
       return
     if policy == "fail_fast":
-      await self._halt_nonterminal(run, "run failed (fail_fast)")
-      if run.state != "running":
-        return  # stop() landed during the cancellations; it wins
-      cancelled_children = sum(
-        1
-        for other in run.states.values()
-        for other_entry in other.entries
-        for i in other_entry.instances
-        if i.status == "cancelled"
-      )
-      run.state = "failed"
-      await self._milestone(
-        run,
-        "failed",
-        f"state {state.state_id} failed: {reason}; cancelled {cancelled_children} in-flight child(ren)",
-        node=state.state_id,
+      await self._complete_halt(
+        run, "failed", "failed", f"state {state.state_id} failed: {reason}"
       )
     elif policy == "continue":
-      pass  # the entry stays error; dependents see the error settle at binding
+      await self._drain_leaf_settlements(run)
     else:  # escalate: pause and hand the decision to the calling agent
+      await self._drain_leaf_settlements(run)
       run.state = "paused"
       run.pause_reason = reason
       await self._milestone(
@@ -3281,6 +3422,7 @@ class FactoryExecutor:
       )
       or (not run.states[state_id].entries and run.states[state_id].status == "pending")
     ]
+    await self._drain_leaf_settlements(run)
     await self._cancel_running(run)
     for state_id in stopped:
       state = run.states[state_id]
@@ -3310,6 +3452,7 @@ class FactoryExecutor:
                   instance=instance.index,
                   detail="cancelled before admission",
                 )
+    await self._drain_leaf_settlements(run)
     return stopped
 
   async def _retract_admission(
@@ -3323,119 +3466,51 @@ class FactoryExecutor:
     cancelled instead of registered running. Without this the child
     would keep running under the supervisor after a "stopped" run.
     """
+    await self._cancel_instance(run, state.state_id, entry.index, instance)
+
+  async def _cancel_instance(
+    self, run: FactoryRun, state_id: str, entry_index: int, instance: _NodeInstance
+  ) -> None:
+    """Claim a child during deletion; release its writing scope only on success."""
     from . import delete_subagent
 
     child_id = instance.child_id or ""
+    instance.status = "cancelled"
     try:
       await delete_subagent(child_id)
     except Exception as exc:
+      # Restore the live identity and occupied slot. A failed request
+      # proves neither child termination nor safe writing-scope release.
+      instance.status = "running"
       self._event(
         run,
         "cancel_failed",
-        node=state.state_id,
-        entry=entry.index,
+        node=state_id,
+        entry=entry_index,
         instance=instance.index,
         child=child_id,
         error=str(exc),
       )
-      # The slot is released either way, so the ledger must record the
-      # cancellation next to the failure (the eval replay checker keys
-      # off cancelled events, and the instance below reads cancelled).
-      self._event(
-        run,
-        "cancelled",
-        node=state.state_id,
-        entry=entry.index,
-        instance=instance.index,
-        child=child_id,
-        detail="slot released despite the failed delete",
-      )
-    else:
-      self._event(
-        run,
-        "cancelled",
-        node=state.state_id,
-        entry=entry.index,
-        instance=instance.index,
-        child=child_id,
-      )
-    # The child is supervisor-owned; a failed delete leaves it running
-    # there, but the executor treats its slot as released.
-    instance.status = "cancelled"
-    await self._release_leaf(run, state.state_id, entry.index, instance)
+      raise _FactoryCleanupError(
+        f"child {child_id!r} cancellation failed: {exc}"
+      ) from exc
+    self._event(
+      run,
+      "cancelled",
+      node=state_id,
+      entry=entry_index,
+      instance=instance.index,
+      child=child_id,
+    )
+    await self._end_leaf(instance, None)
 
   async def _cancel_running(self, run: FactoryRun) -> None:
-    from . import delete_subagent
-
     for state_id in run.order:
       state = run.states[state_id]
       for entry in state.entries:
         for instance in entry.instances:
-          if instance.status != "running" or instance.child_id is None:
-            continue
-          child_id = instance.child_id
-          # Claim the instance BEFORE the await: a concurrent
-          # cancellation pass (stop() racing fail_fast's cascade, or a
-          # repeated stop) must never issue a duplicate delete for a
-          # child this pass already owns. A failed delete still
-          # releases the slot, so the terminal status is the same
-          # either way, and a settle landing inside the delete window
-          # is dropped instead of applying to a child being torn down.
-          instance.status = "cancelled"
-          try:
-            await delete_subagent(child_id)
-          except Exception as exc:
-            self._event(
-              run,
-              "cancel_failed",
-              node=state_id,
-              entry=entry.index,
-              instance=instance.index,
-              child=child_id,
-              error=str(exc),
-            )
-            # The slot is released either way, so the ledger also
-            # records the cancellation next to the failure (the
-            # eval replay checker keys off cancelled events, and
-            # the instance above already reads cancelled).
-            self._event(
-              run,
-              "cancelled",
-              node=state_id,
-              entry=entry.index,
-              instance=instance.index,
-              child=child_id,
-              detail="slot released despite the failed delete",
-            )
-          else:
-            self._event(
-              run,
-              "cancelled",
-              node=state_id,
-              entry=entry.index,
-              instance=instance.index,
-              child=child_id,
-            )
-          # The child is supervisor-owned; a failed delete leaves it
-          # running there, but the executor treats its slot as released.
-          await self._release_leaf(run, state_id, entry.index, instance)
-
-  async def _release_leaf(
-    self, run: FactoryRun, state_id: str, entry_index: int, instance: _NodeInstance
-  ) -> None:
-    """End a cancelled writing instance's leaf; a host failure is a
-    ledger event (the cancel itself already happened)."""
-    try:
-      await self._end_leaf(instance, None)
-    except Exception as exc:
-      self._event(
-        run,
-        "batch_end_failed",
-        node=state_id,
-        entry=entry_index,
-        instance=instance.index,
-        error=str(exc),
-      )
+          if instance.status == "running" and instance.child_id is not None:
+            await self._cancel_instance(run, state_id, entry.index, instance)
 
   # -- completion ----------------------------------------------------------
 
@@ -3463,6 +3538,10 @@ class FactoryExecutor:
           if not (resident and entry.status == "running"):
             return False
         for instance in entry.instances:
+          if instance.batch is not None and not (
+            resident and instance.status == "running"
+          ):
+            return False
           if instance.status == "pending":
             return False
           if instance.status == "running" and not (
@@ -3516,6 +3595,8 @@ class FactoryExecutor:
 
     try:
       await self._loop_body(run, generation)
+    except _FactoryCleanupError as exc:
+      await self._fail_cleanup(run, exc)
     except asyncio.CancelledError:
       raise
     except Exception as exc:
@@ -3573,10 +3654,7 @@ class FactoryExecutor:
             return
           result = settled.get(instance.child_id or "")
           if result is not None:
-            if instance.batch is not None and instance.status == "running":
-              answer = await host_request("rlm.answer", {"target": instance.child_id})
-              await self._end_leaf(instance, answer)
-            await self._apply_settlement(run, state, entry, instance, result)
+            await self._settle_collected(run, state, entry, instance, result)
         if reply.get("end") == "message":
           # A user message waits for the session's turn: every
           # collect returns at once until the turn reads it, so the
@@ -3677,7 +3755,7 @@ class FactoryExecutor:
       for state in run.states.values()
       for entry in state.entries
       for instance in entry.instances
-      if instance.status == "running"
+      if instance.status == "running" or instance.admitting
     )
 
   def _resident_cap_starved(self, run: FactoryRun) -> bool:
@@ -3839,7 +3917,7 @@ async def stop_factory(run_id: str) -> dict[str, Any]:
 
 
 async def resume_factory(run_id: str) -> dict[str, Any]:
-  """Resume a run an ``escalate`` failure paused."""
+  """Resume an explicitly paused run, or retry a terminal cleanup failure."""
   require_factory_enabled()
   return await default_factory_executor().resume(run_id)
 
@@ -3874,24 +3952,26 @@ def _machine_structure(
   declared order, and edge identity pairs ``from`` (a state id, or a join's
   id list) with ``to``.
   """
-  run_block = machine.get("run") if isinstance(machine.get("run"), dict) else {}
+  run_block = machine.get("run")
+  if not isinstance(run_block, dict):
+    run_block = {}
   run_out: dict[str, Any] = {
     "max_parallel": run_block.get("max_parallel", RUN_MAX_PARALLEL_DEFAULT),
-    "max_transitions": run_block.get("max_transitions", MAX_TRANSITIONS_CAP),
     "failure_policy": run_block.get("failure_policy", RUN_FAILURE_POLICY_DEFAULT),
-    "max_children": run_block.get("max_children", RUN_MAX_CHILDREN_DEFAULT),
   }
-  if "budget_ms" in run_block:
-    run_out["budget_ms"] = run_block["budget_ms"]
+  for field_name in ("budget_ms", "max_transitions", "max_children"):
+    if field_name in run_block:
+      run_out[field_name] = run_block[field_name]
   states_out: list[dict[str, Any]] = []
   for state in machine["states"]:
     row: dict[str, Any] = {
       "id": state["id"],
       "entry": bool(state.get("entry", STATE_ENTRY_DEFAULT)),
       "lifecycle": state.get("lifecycle", NODE_LIFECYCLE_DEFAULT),
-      "max_entries": state.get("max_entries", STATE_MAX_ENTRIES_DEFAULT),
       "retries": state.get("retries", NODE_RETRIES_DEFAULT),
     }
+    if "max_entries" in state:
+      row["max_entries"] = state["max_entries"]
     model, thinking = (resolved or {}).get(state["id"], (None, None))
     subagent = state.get("subagent")
     if isinstance(subagent, dict):
@@ -4994,15 +5074,14 @@ guards select the next state from the reviewer's `verdict`; `fix_report` is
 optional, so the reviewer's first entry binds a null sentinel before the
 fixer ever runs and its re-entry re-binds the real report; `max_entries`
 bounds the loop; `monitoring` reports the checks once and the run ends.
-Both worked examples bound their
-emitted payloads in the prompt — a capped findings list here, a capped
-file list in the review-sweep example — because captured answers are
-capped previews: an unbounded payload truncates at the cap and fails to
-bind.
+Both worked examples keep their explicit output bounds — a capped
+findings list here, a capped file list in review-sweep — to control the
+amount of work and downstream prompt size. Declared output ports bind
+from full durable child answers; only display previews are capped.
 
 ## Authoring reference
 
-- **States**: 1 to 1024, unique ids matching `^[a-z0-9][a-z0-9-]{0,63}$`; at
+- **States**: one or more, unique ids matching `^[a-z0-9][a-z0-9-]{0,63}$`; at
   least one state carries `"entry": true`, and entry states declare no
   inputs. A state's `subagent` is a harness subagent entry id or title (its
   content is the prompt template; `metadata.model`/`metadata.thinking` are
@@ -5052,7 +5131,7 @@ bind.
   back edges validate. The one rule is an entry state somewhere; a dag
   whose every node depends on another compiles to no entry states and is
   rejected.
-- **foreach**: `{"over": "<input>", "max": 1..256}` expands one entry into
+- **foreach**: `{"over": "<input>", "max": <positive integer>}` expands one entry into
   one child per item of the named `json` input (clamped at `max`), each
   child rendered with its item bound as that input; an empty list settles
   the entry with no children.
@@ -5065,26 +5144,27 @@ bind.
   files: `"scope": ["docs/{topic}.md"]` (paths or directories; input
   placeholders render per instance, so each foreach item gets its own
   files). An empty `scope` is refused: `a writing agent needs its files`;
-  residents are read-only. A writing entry's pending instances start
-  together as one batch, all or none, outside `max_parallel`: a balanced
-  binary tree whose pairs the harness merges, each instance's changes
-  landing in its files. Changes outside them are not applied: they come
-  back on the instance's answer as `Conflicts (not applied): <paths>` and
-  as a `conflicts` ledger event. A batch is refused when two instances
-  share a file, a path lies outside this session's scope or in a running
-  batch, or it holds more instances than the remaining tree depth allows
-  (2, 4 or 8); a refused batch fails its instances (no retry).
-- **Bounds and policies**: `run.max_parallel` (1..64, default 8) is the
-  run's global budget of simultaneously running instances — not a
-  per-node limit. `run.max_children` (default 10,000, capped at
-  1,000,000) is the run's global budget of total admissions over its
-  life — foreach expansions and retry re-spawns included (neither
-  `max_parallel` nor `max_transitions` bounds children). Limits bound
-  cost: reaching `run.max_children`, `run.max_transitions` (default 10 per
-  state, capped at 10,000) or `run.budget_ms` ends the run `stopped`
+  residents are read-only. A writing entry's pending instances reserve
+  one batch, all or none: a balanced binary tree whose pairs the harness
+  merges, each instance's changes landing in its files. Launches queue
+  behind `max_parallel`, just like readers. Changes outside their files
+  are not applied: they come back on the instance's answer as
+  `Conflicts (not applied): <paths>` and as a `conflicts` ledger event.
+  A batch is refused when two instances share a file or a path lies
+  outside this session's scope or in another unsettled batch.
+- **Bounds and policies**: `run.max_parallel` (positive integer, default 8)
+  is the run's global budget of simultaneously running instances — not a
+  per-node limit. Optional `run.max_children` and `run.max_transitions`
+  are positive integers with no imposed defaults or ceilings.
+  `max_children` counts total admissions over the run's life, including
+  foreach expansions and retry re-spawns. Reaching an explicit child or
+  transition limit, or `run.budget_ms`, ends the run `stopped`
   (in-flight children cancelled) with a report of what settled and what
-  is left; rerun with a higher limit to go further. Per state:
-  `max_entries` (default 1), `retries` (0..10, same rendered prompt),
+  is left. Cleanup failures finish the run as `failed`, with the error and
+  recoverable child/batch identities retained; they never add a human-wait
+  state. Optional resume retries settlement; stop retries cancellation. Per state:
+  optional positive `max_entries` (no machine default; DAG nodes enter once),
+  `retries` (non-negative integer, default 0, same rendered prompt),
   `budget_ms` (admission to settlement; exceeding it fails the attempt
   without a retry), and `failure_policy` — `continue` (the default: after
   its retries the entry stays errored, dependents run, and the run
@@ -5206,7 +5286,8 @@ watched = await rlm.factory.watch(result["run_id"], 30)
   poll for it: do other work, or end the turn and continue when it
   arrives.
 - `stop(run_id)` cancels every running child of the run (idempotent);
-  `resume(run_id)` continues a paused run and raises on a non-paused one.
+  `resume(run_id)` continues a paused run or retries failed cleanup, and
+  raises on other terminal states.
 - The activity lane the daemon and TUI speak is camelCase on the wire
   (`runId`, `specId`, `timeoutMs`); the kernel API here
   (`rlm.factory.*`) is snake_case.
@@ -5241,10 +5322,9 @@ watched = await rlm.factory.watch(result["run_id"], 30)
 - Every state spawns real children that spend budget. Bound loops with
   `max_entries`, `max_transitions`, and `run.max_children` (total
   admissions).
-- Captured answers are capped previews (about 160 characters) and outputs
-  bind from them: keep declared outputs compact — a small fenced json
-  block or one short line — and let the full answer live in the child's
-  session.
+- Only display answer previews are capped (about 160 characters from
+  collect, at most 200 locally). Declared `text` and `json` outputs read
+  the full durable child answer; previews are never workflow data.
 - Run registries live in kernel memory: a kernel restart loses `status`
   for old runs, but the children keep running under the supervisor
   (`rlm.list_subagents` sees them). Stop runs before restarting, or

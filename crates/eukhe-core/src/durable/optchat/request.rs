@@ -118,9 +118,7 @@ async fn shape(
   let Some(handle) = harness.conversation(conversation, cx).await? else {
     return Ok(messages);
   };
-  let view = handle
-    .context(cx, eukhe_durable::harness::types::ContextOptions::default())
-    .await?;
+  let captured = handle.capture_context(cx).await?;
   // Older builds could pin an oversized view while summaries lagged.
   let pinned = pinned_call(&harness, conversation, cx)
     .await?
@@ -129,6 +127,7 @@ async fn shape(
         <= eukhe_types::daemon::MEMORY_VIEW_CEILING
     });
   let Some(key) = root else {
+    let view = captured.view(cx).await?;
     let call = match pinned {
       Some(call) => call,
       None => pin(chat, &harness, conversation, Pinned::Subagent, cx).await?,
@@ -144,7 +143,7 @@ async fn shape(
       state_rows.contains(&message)
     }));
   };
-  let head = view.head.as_ref().map(|head| head.id);
+  let head = captured.head();
   let call = match pinned {
     // The transcript has the head the view was rendered under: nothing
     // more scrolled out of it, so the view stays byte-identical and
@@ -166,7 +165,8 @@ async fn shape(
       // Everything the log may hold is in it before the view
       // renders; the view keeps only what the transcript no longer
       // holds verbatim.
-      chat.flush().await?;
+      let view = captured.view(cx).await?;
+      chat.flush(cx).await?;
       let logged = read_doc(&harness, &LOGGED_DOC, conversation, cx)
         .await?
         .and_then(|state| state.through);

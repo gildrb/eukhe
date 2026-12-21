@@ -10,8 +10,8 @@ use std::sync::Arc;
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};
 use eukhe_ai::types::StreamOptions;
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
-use eukhe_types::pi_ai::{Message, Model, StopReason, TranscriptContext};
-use futures::StreamExt as _;
+use eukhe_types::pi_ai::{AssistantMessage, Message, Model, StopReason, TranscriptContext};
+use futures::{FutureExt as _, StreamExt as _};
 use serde_json::Value as JsonValue;
 use sha2::{Digest as _, Sha256};
 
@@ -93,25 +93,44 @@ fn observe(
   inner: AssistantMessageEventStream,
 ) -> AssistantMessageEventStream {
   let outer = AssistantMessageEventStream::new();
-  let sink = outer.clone();
+  let sink = outer.downgrade();
   tokio::spawn(async move {
     let mut events = inner.events();
-    while let Some(event) = events.next().await {
-      if let Some(message) = event.terminal_message() {
-        if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+    loop {
+      let event = tokio::select! {
+        biased;
+        () = sink.closed() => {
           recorder.fail_request(&request_id);
-        } else {
-          recorder.finish_request(&request_id);
+          return;
         }
+        event = events.next() => event,
+      };
+      let Some(event) = event else {
+        break;
+      };
+      if let Some(message) = event.terminal_message() {
+        settle_request(&recorder, &request_id, message);
         sink.push(event);
         return;
       }
       sink.push(event);
     }
-    recorder.fail_request(&request_id);
-    sink.end(None);
+    let result = inner.result().now_or_never();
+    match &result {
+      Some(message) => settle_request(&recorder, &request_id, message),
+      None => recorder.fail_request(&request_id),
+    }
+    sink.end(result);
   });
   outer
+}
+
+fn settle_request(recorder: &SemanticEdgeRecorder, request_id: &str, message: &AssistantMessage) {
+  if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+    recorder.fail_request(request_id);
+  } else {
+    recorder.finish_request(request_id);
+  }
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
