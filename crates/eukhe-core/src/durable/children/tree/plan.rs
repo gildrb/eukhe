@@ -13,7 +13,7 @@ use crate::child_workspace::unit_of;
 
 /// The deepest a node may sit below the root.
 pub(crate) const MAX_DEPTH: u64 = 3;
-/// The nodes of one tree, help leaves included: the root's allowance.
+/// The live nodes of one tree, running help leaves included: the root's allowance.
 pub(crate) const MAX_NODES: u64 = 15;
 /// What a child's deadline keeps before its parent's, per level, under a
 /// deadline (for the parent to integrate).
@@ -120,7 +120,19 @@ pub(crate) fn bounds(depth: u64, allowance: u64, given: u64, deadline: Lim) -> B
   }
 }
 
-/// The nodes of `crown`: its tree's and its help leaves.
+/// Retained help records that no longer occupy a live node.
+#[must_use]
+pub(super) fn terminal_help_count(crown: &Crown) -> u64 {
+  let count = crown
+    .helps
+    .iter()
+    .filter(|help| !help.status.is_running())
+    .count();
+  u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// Structural tree nodes plus running help leaves. Terminal help records
+/// stay in the crown for stable indices and spend accounting, not occupancy.
 #[must_use]
 pub(crate) fn size(crown: &Crown) -> u64 {
   fn nodes(node: &Node) -> u64 {
@@ -129,7 +141,9 @@ pub(crate) fn size(crown: &Crown) -> u64 {
       Node::Split { left, right, .. } => 1 + nodes(left) + nodes(right),
     }
   }
-  nodes(&crown.tree) + u64::try_from(crown.helps.len()).unwrap_or(u64::MAX)
+  let running_helps =
+    u64::try_from(crown.helps.len()).unwrap_or(u64::MAX) - terminal_help_count(crown);
+  nodes(&crown.tree) + running_helps
 }
 
 /// The allowances of a split's two children, for a node of `allowance`
