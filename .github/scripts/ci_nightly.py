@@ -253,6 +253,16 @@ def run() -> int:
       [f"{stamp} {sha} skipped: already released as {released.replace(chr(10), ', ')}"]
     )
     return 0
+  if (
+    RELEASE
+    and subprocess.run(
+      [sys.executable, ".github/scripts/release/macos_preflight.py"],
+      cwd=worktree,
+      stdin=subprocess.DEVNULL,
+    ).returncode
+  ):
+    tee([f"{stamp} {sha} FAILED: macOS preflight: no release"])
+    return 1
   previous = subprocess.run(
     ["git", "describe", "--tags", "--abbrev=0", "--match", "eukhe-v*", sha],
     stdout=subprocess.PIPE,
