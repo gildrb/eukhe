@@ -546,13 +546,13 @@ fn frames_match(element: &AxHandle, window: &Window) -> bool {
     .to_owned();
   bounds.is_some_and(|bounds| {
     [
-      (bounds.x, window.bounds.x),
-      (bounds.y, window.bounds.y),
-      (bounds.width, window.bounds.width),
-      (bounds.height, window.bounds.height),
+      (bounds.x, f64::from(window.bounds.x)),
+      (bounds.y, f64::from(window.bounds.y)),
+      (bounds.width, f64::from(window.bounds.width)),
+      (bounds.height, f64::from(window.bounds.height)),
     ]
     .into_iter()
-    .all(|(a, b)| close(a, f64::from(b)))
+    .all(|(a, b)| close(a, b))
   }) && (window.title.is_empty() || title == window.title)
 }
 
