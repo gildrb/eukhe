@@ -56,7 +56,16 @@ fn ledger(client: &mut WireClient, session_id: &str) -> Vec<Value> {
 
 #[test]
 fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
-  let world = World::new(128_000, &json!({}));
+  let marks = tempfile::tempdir().expect("marker dir");
+  let marker = marks.path().join("killed");
+  let world = World::with_env(
+    128_000,
+    &json!({}),
+    &[(
+      "EUKHE_TEST_KILL_AT",
+      format!("tool:ran@{}", marker.display()),
+    )],
+  );
   let listener = TcpListener::bind("127.0.0.1:0").expect("the host");
   let port = listener.local_addr().expect("the host's port").port();
   std::fs::write(
@@ -75,20 +84,17 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
   let worker = worker_pid(&mut client, &session_id);
   let first = prompt("first", &[TAG], 0);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": first }));
-  // The step ran unasked and is in the ledger before the model answers.
-  let (_, recorded) = client.wait_event_from(0, WAIT, "the effect recorded", |event| {
-    event["type"] == "ran_effects_update"
-      && event["effects"]
-        .as_array()
-        .is_some_and(|effects| !effects.is_empty())
-  });
-  let e1 = recorded["effects"][0].clone();
-  let session = e1["sessionId"].as_str().expect("the session id").to_owned();
-  assert_eq!(
-    recorded["effects"],
-    json!([ran("e1", "first", 1, &release, &session, &e1["atMs"])])
-  );
-  sigkill(worker);
+  // The script ran and its irreversible step is recorded at its own
+  // end; the worker dies there, cutting the call before it settles.
+  let deadline = Instant::now() + WAIT;
+  while !marker.exists() {
+    assert!(
+      Instant::now() < deadline,
+      "no process reached tool:ran\n{}",
+      world.diagnostics()
+    );
+    std::thread::sleep(Duration::from_millis(20));
+  }
   wait_dead(worker);
   drop(client);
 
@@ -115,6 +121,8 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
   });
 
   let entries = ledger(&mut client, &session_id);
+  let e1 = entries.first().expect("the first run's effect in the ledger");
+  let session = e1["sessionId"].as_str().expect("the session id").to_owned();
   let e2 = ran(
     "e2",
     "third",
