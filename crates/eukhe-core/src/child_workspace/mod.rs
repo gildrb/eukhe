@@ -563,6 +563,14 @@ fn hand_back_at(
   scope: &[bool],
   claims: &crate::durable::claims::Claims,
 ) -> anyhow::Result<ScopedHandback> {
+  enum Work {
+    Take,
+    Drop,
+    KeepTaken,
+    KeepNothing,
+    Conflicts,
+    Outside,
+  }
   if units.len() != scope.len() {
     anyhow::bail!(
       "a scope of {} entries over {} units",
@@ -591,14 +599,6 @@ fn hand_back_at(
     kept: None,
     patch,
   };
-  enum Work {
-    Take,
-    Drop,
-    KeepTaken,
-    KeepNothing,
-    Conflicts,
-    Outside,
-  }
   let mut planned = Vec::with_capacity(changed.len());
   let mut targets = Vec::new();
   for path in &changed {
@@ -610,9 +610,8 @@ fn hand_back_at(
       match merge::plan(ours.as_ref(), found.as_ref(), theirs.as_ref()) {
         Plan::Keep { taken: true } => Work::KeepTaken,
         Plan::Keep { taken: false } => Work::KeepNothing,
-        Plan::Take if blocked(&parent, path)? => Work::Conflicts,
+        Plan::Take | Plan::Drop if blocked(&parent, path)? => Work::Conflicts,
         Plan::Take => Work::Take,
-        Plan::Drop if blocked(&parent, path)? => Work::Conflicts,
         Plan::Drop => Work::Drop,
         Plan::Clash => Work::Conflicts,
       }
