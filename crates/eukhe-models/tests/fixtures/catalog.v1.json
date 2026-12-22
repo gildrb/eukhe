@@ -726,6 +726,58 @@
       }
     },
     {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "api": "anthropic-messages",
+      "provider": "anthropic",
+      "baseUrl": "https://api.anthropic.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
+      "api": "anthropic-messages",
+      "provider": "anthropic",
+      "baseUrl": "https://api.anthropic.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 2.5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "gpt-5",
       "name": "GPT-5",
       "api": "azure-openai-responses",
@@ -5152,9 +5204,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.14,
-        "output": 0.28,
-        "cacheRead": 0.0028,
+        "input": 0.25,
+        "output": 0.8,
+        "cacheRead": 0.05,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -6684,6 +6736,58 @@
       }
     },
     {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "api": "anthropic-messages",
+      "provider": "opencode",
+      "baseUrl": "https://opencode.ai/zen",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
+      "api": "anthropic-messages",
+      "provider": "opencode",
+      "baseUrl": "https://opencode.ai/zen",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 2.5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "deepseek-v4.1-flash-fast",
       "name": "DeepSeek V4.1 Flash 1214 Fast",
       "api": "openai-completions",
@@ -7869,6 +7973,58 @@
       }
     },
     {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Claude Opus 5.6",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Claude Sonnet 5.6",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 2.5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "baidu/ernie-5.5-flash-preview",
       "name": "ERNIE-5.5-Flash-Preview",
       "api": "openai-completions",
@@ -8546,7 +8702,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 524288,
+      "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
         "xhigh": "xhigh",
@@ -8621,6 +8777,32 @@
         "input": 0.2298,
         "output": 8.991,
         "cacheRead": 0.17205,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": "none"
+      }
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro:tee",
+      "name": "Kimi K3.1 Pro (TEE)",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.4,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -9300,6 +9482,31 @@
       }
     },
     {
+      "id": "subquadratic/subq-savant-1.5",
+      "name": "SubQ Savant 1.5",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.05,
+        "output": 0.25,
+        "cacheRead": 0.005,
+        "cacheWrite": 0
+      },
+      "contextWindow": 4194304,
+      "maxTokens": 32768,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "tencent/hy4",
       "name": "Hy4",
       "api": "openai-completions",
@@ -9807,6 +10014,32 @@
       }
     },
     {
+      "id": "~moonshotai/kimi-pro-latest:tee",
+      "name": "Kimi Pro Latest (TEE)",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.4,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 943718,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": "none"
+      }
+    },
+    {
       "id": "~z-ai/glm-flash-latest:tee",
       "name": "GLM Flash Latest (TEE)",
       "api": "openai-completions",
@@ -10007,6 +10240,58 @@
       }
     },
     {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Claude Opus 5.6",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Claude Sonnet 5.6",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 2.5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "deepseek/deepseek-v4.1-flash-1017",
       "name": "DeepSeek V4.1 Flash 1017",
       "api": "anthropic-messages",
@@ -10132,6 +10417,31 @@
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
+        "max": "max",
+        "off": "none"
+      }
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214-ultrafast",
+      "name": "DeepSeek V4.1 Flash 1214 Ultrafast",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.375,
+        "output": 1.5,
+        "cacheRead": 0.0075,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
         "max": "max",
         "off": "none"
       }
@@ -10983,30 +11293,6 @@
       }
     },
     {
-      "id": "perplexity/sonar",
-      "name": "Sonar",
-      "api": "anthropic-messages",
-      "provider": "vercel-ai-gateway",
-      "baseUrl": "https://ai-gateway.vercel.sh",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 0.25,
-        "output": 2.5,
-        "cacheRead": 0,
-        "cacheWrite": 0.0625
-      },
-      "contextWindow": 127000,
-      "maxTokens": 8000,
-      "thinkingLevelMap": {
-        "xhigh": "xhigh",
-        "off": "none"
-      }
-    },
-    {
       "id": "quiverai/arrow-2.5",
       "name": "Arrow 2.5",
       "api": "anthropic-messages",
@@ -11201,6 +11487,32 @@
     {
       "id": "subquadratic/subq-savant-1.4",
       "name": "SubQ Savant 1.4",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.05,
+        "output": 0.25,
+        "cacheRead": 0.005,
+        "cacheWrite": 0
+      },
+      "contextWindow": 4194304,
+      "maxTokens": 4194304,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "subquadratic/subq-savant-1.5",
+      "name": "SubQ Savant 1.5",
       "api": "anthropic-messages",
       "provider": "vercel-ai-gateway",
       "baseUrl": "https://ai-gateway.vercel.sh",

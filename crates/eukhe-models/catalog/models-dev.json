@@ -7293,6 +7293,40 @@
     ],
     "tool_call": true
    },
+   "claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "claude-sonnet-4-6": {
     "cost": {
      "cache_read": 0.3,
@@ -7389,6 +7423,40 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -7924,6 +7992,44 @@
     ],
     "tool_call": true
    },
+   "claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "provider": {
+     "api": "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "claude-sonnet-4-6": {
     "cost": {
      "cache_read": 0.3,
@@ -8028,6 +8134,44 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "provider": {
+     "api": "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "provider": {
      "api": "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1",
      "npm": "@ai-sdk/anthropic"
@@ -11060,6 +11204,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "min": 1024,
       "type": "budget_tokens"
      }
@@ -11133,6 +11280,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -11172,6 +11322,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -11214,6 +11367,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -11252,6 +11408,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -11289,6 +11448,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -11365,6 +11527,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -12815,6 +12980,7 @@
    },
    "openai/gpt-5.5": {
     "cost": {
+     "cache_read": 0.5,
      "input": 5,
      "output": 30
     },
@@ -19145,6 +19311,43 @@
     ],
     "tool_call": true
    },
+   "claude-opus-5-6@default": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "provider": {
+     "npm": "@ai-sdk/google-vertex/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "claude-opus-5@default": {
     "cost": {
      "cache_read": 0.5,
@@ -19241,6 +19444,43 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "provider": {
+     "npm": "@ai-sdk/google-vertex/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "claude-sonnet-5-6@default": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "provider": {
      "npm": "@ai-sdk/google-vertex/anthropic"
     },
@@ -21367,9 +21607,9 @@
    },
    "Qwen/Qwen3.5-9B": {
     "cost": {
-     "cache_read": 0.0765,
-     "input": 0.085,
-     "output": 0.125
+     "cache_read": 0.066,
+     "input": 0.073,
+     "output": 0.108
     },
     "limit": {
      "context": 262144,
@@ -21618,9 +21858,9 @@
    },
    "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "cost": {
-     "cache_read": 0.0028,
-     "input": 0.14,
-     "output": 0.28
+     "cache_read": 0.05,
+     "input": 0.25,
+     "output": 0.8
     },
     "limit": {
      "context": 1048576,
@@ -21870,8 +22110,8 @@
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.82655,
+     "output": 1.544
     },
     "limit": {
      "context": 1048576,
@@ -22115,9 +22355,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.225
+     "cache_read": 0.045,
+     "input": 0.08,
+     "output": 0.22
     },
     "limit": {
      "context": 262144,
@@ -22607,9 +22847,9 @@
    },
    "moonshotai/Kimi-K3": {
     "cost": {
-     "cache_read": 0.1443,
-     "input": 0.30636,
-     "output": 10.656
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "limit": {
      "context": 1048576,
@@ -27019,6 +27259,44 @@
     ],
     "tool_call": true
    },
+   "claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "provider": {
+     "api": "https://opencode.ai/inference/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "claude-sonnet-4": {
     "cost": {
      "cache_read": 0.3,
@@ -27183,6 +27461,44 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "provider": {
+     "api": "https://opencode.ai/inference/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "provider": {
      "api": "https://opencode.ai/inference/anthropic/v1",
      "npm": "@ai-sdk/anthropic"
@@ -34379,6 +34695,40 @@
     ],
     "tool_call": true
    },
+   "anthropic/claude-opus-5.6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "anthropic/claude-sonnet-4.5": {
     "cost": {
      "cache_read": 0.3,
@@ -34494,6 +34844,40 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "anthropic/claude-sonnet-5.6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -35038,8 +35422,8 @@
    "deepseek/deepseek-v4-pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.79613,
+     "output": 1.5652
     },
     "limit": {
      "context": 1048576,
@@ -36245,9 +36629,9 @@
    },
    "google/gemma-4-26b-a4b-it": {
     "cost": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.225
+     "cache_read": 0.031875,
+     "input": 0.06375,
+     "output": 0.19125
     },
     "limit": {
      "context": 262144,
@@ -37329,7 +37713,7 @@
     },
     "limit": {
      "context": 1048576,
-     "output": 524288
+     "output": 262144
     },
     "modalities": {
      "input": [
@@ -37840,6 +38224,38 @@
      ]
     },
     "name": "Kimi K3.1 Pro",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "moonshotai/kimi-k3.1-pro:tee": {
+    "cost": {
+     "cache_read": 0.4,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 1048576
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "Kimi K3.1 Pro (TEE)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -40754,9 +41170,9 @@
    },
    "qwen/qwen3.5-9b": {
     "cost": {
-     "cache_read": 0.067,
-     "input": 0.075,
-     "output": 0.11
+     "cache_read": 0.066,
+     "input": 0.073,
+     "output": 0.108
     },
     "limit": {
      "context": 262144,
@@ -41834,6 +42250,40 @@
      {
       "type": "effort",
       "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "subquadratic/subq-savant-1.5": {
+    "cost": {
+     "cache_read": 0.005,
+     "input": 0.05,
+     "output": 0.25
+    },
+    "limit": {
+     "context": 4194304,
+     "output": 32768
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "SubQ Savant 1.5",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "minimal",
        "low",
        "medium",
        "high",
@@ -43669,6 +44119,38 @@
      ]
     },
     "name": "Kimi Pro Latest",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "~moonshotai/kimi-pro-latest:tee": {
+    "cost": {
+     "cache_read": 0.4,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 943718
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "Kimi Pro Latest (TEE)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -45695,6 +46177,40 @@
     ],
     "tool_call": true
    },
+   "anthropic/claude-opus-5.6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "anthropic/claude-sonnet-4.5": {
     "cost": {
      "cache_read": 0.3,
@@ -45817,6 +46333,40 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "anthropic/claude-sonnet-5.6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -46583,7 +47133,18 @@
      ]
     },
     "name": "DeepSeek V3.2",
-    "reasoning": false,
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high"
+      ]
+     }
+    ],
     "tool_call": true
    },
    "deepseek/deepseek-v3.2-thinking": {
@@ -46951,6 +47512,42 @@
        "high",
        "max"
       ]
+     }
+    ],
+    "tool_call": true
+   },
+   "deepseek/deepseek-v4.1-flash-1214-ultrafast": {
+    "cost": {
+     "cache_read": 0.0075,
+     "input": 0.375,
+     "output": 1.5
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 1048576
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214 Ultrafast",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "min": 1024,
+      "type": "budget_tokens"
      }
     ],
     "tool_call": true
@@ -47324,7 +47921,17 @@
      ]
     },
     "name": "Nano Banana Pro",
-    "reasoning": false,
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high"
+      ]
+     }
+    ],
     "tool_call": false,
     "type": "image"
    },
@@ -48334,7 +48941,16 @@
     },
     "name": "Mercury 3",
     "reasoning": true,
-    "reasoning_options": [],
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high"
+      ]
+     }
+    ],
     "status": "deprecated",
     "tool_call": true
    },
@@ -51046,7 +51662,7 @@
       "pdf"
      ]
     },
-    "name": "GPT 5.2 ",
+    "name": "GPT-5.2 Pro",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -52533,6 +53149,7 @@
     },
     "modalities": {
      "input": [
+      "text",
       "audio"
      ]
     },
@@ -52821,7 +53438,7 @@
       ]
      }
     ],
-    "tool_call": true
+    "tool_call": false
    },
    "quiverai/arrow-2": {
     "cost": {
@@ -53818,8 +54435,8 @@
    },
    "spacexai/grok-tts": {
     "limit": {
-     "context": 15000,
-     "output": 15000
+     "context": 60000,
+     "output": 0
     },
     "modalities": {
      "input": [
@@ -53976,6 +54593,36 @@
      ]
     },
     "name": "SubQ Savant 1.4",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "subquadratic/subq-savant-1.5": {
+    "cost": {
+     "cache_read": 0.005,
+     "input": 0.05,
+     "output": 0.25
+    },
+    "limit": {
+     "context": 4194304,
+     "output": 4194304
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "SubQ Savant 1.5",
     "reasoning": true,
     "reasoning_options": [
      {
