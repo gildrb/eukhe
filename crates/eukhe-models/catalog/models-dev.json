@@ -2305,6 +2305,40 @@
     ],
     "tool_call": true
    },
+   "global.anthropic.claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6 (Global)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "global.anthropic.claude-sonnet-4-5-20250929-v1:0": {
     "cost": {
      "cache_read": 0.3,
@@ -2433,6 +2467,40 @@
      ]
     },
     "name": "Claude Sonnet 5.5 (Global)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "global.anthropic.claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6 (Global)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -3302,6 +3370,40 @@
      {
       "type": "toggle"
      },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "in.anthropic.claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.11,
+     "cache_write": 2.75,
+     "input": 2.2,
+     "output": 11
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6 (India)",
+    "reasoning": true,
+    "reasoning_options": [
      {
       "type": "effort",
       "values": [
@@ -5671,6 +5773,40 @@
     ],
     "tool_call": true
    },
+   "us.anthropic.claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.22,
+     "cache_write": 5.5,
+     "input": 4.4,
+     "output": 22
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6 (US)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "us.anthropic.claude-sonnet-4-5-20250929-v1:0": {
     "cost": {
      "cache_read": 0.33,
@@ -5799,6 +5935,40 @@
      ]
     },
     "name": "Claude Sonnet 5.5 (US)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "us.anthropic.claude-sonnet-5-6": {
+    "cost": {
+     "cache_read": 0.11,
+     "cache_write": 2.75,
+     "input": 2.2,
+     "output": 11
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6 (US)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -11718,36 +11888,6 @@
      ]
     },
     "name": "DeepSeek V4.1 Flash 1017",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "none",
-       "low",
-       "high",
-       "max"
-      ]
-     }
-    ],
-    "tool_call": true
-   },
-   "deepseek/deepseek-v4-pro": {
-    "cost": {
-     "cache_read": 0.145,
-     "input": 1.74,
-     "output": 3.48
-    },
-    "limit": {
-     "context": 131072,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "DeepSeek V4 Pro",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -21032,8 +21172,8 @@
    "Amazon-FMR/Ergo": {
     "cost": {
      "cache_read": 0.03,
-     "input": 0.9,
-     "output": 2.7
+     "input": 0.878,
+     "output": 2.668
     },
     "limit": {
      "context": 1048576,
@@ -22028,9 +22168,9 @@
    },
    "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "cost": {
-     "cache_read": 0.05,
-     "input": 0.25,
-     "output": 0.8
+     "cache_read": 0.003,
+     "input": 0.14,
+     "output": 0.28
     },
     "limit": {
      "context": 1048576,
@@ -22525,9 +22665,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.031875,
-     "input": 0.06375,
-     "output": 0.19125
+     "cache_read": 0.045,
+     "input": 0.08,
+     "output": 0.22
     },
     "limit": {
      "context": 262144,
@@ -23354,9 +23494,9 @@
    },
    "tencent/Hy4-flash": {
     "cost": {
-     "cache_read": 0.001025,
-     "input": 0.0195,
-     "output": 0.07175
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
     },
     "limit": {
      "context": 1048576,
@@ -33348,6 +33488,41 @@
     ],
     "tool_call": true
    },
+   "kimi-k3.2-flash": {
+    "cost": {
+     "cache_read": 0.006,
+     "cache_write": 0.3,
+     "input": 0.3,
+     "output": 1.2
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 1048576
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "Kimi K3.2 Flash",
+    "provider": {
+     "api": "https://opencode.ai/inference/go/openai/v1"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "longcat-2.0": {
     "cost": {
      "cache_read": 0.006,
@@ -40621,6 +40796,39 @@
      ]
     },
     "name": "Particle-1",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "minimal",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "particle-ai/particle-1:free": {
+    "cost": {
+     "input": 0,
+     "output": 0
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 131072
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "Particle-1 (free)",
     "reasoning": true,
     "reasoning_options": [
      {
