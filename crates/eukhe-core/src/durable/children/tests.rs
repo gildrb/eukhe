@@ -94,6 +94,8 @@ struct FakeState {
   cancels: Vec<RlmChildCancelRequest>,
   deletes: Vec<RlmChildDeleteRequest>,
   outcomes: HashMap<String, RlmChildRunState>,
+  /// When set, a prompt drops the previous outcome, so the new run waits.
+  fresh_prompt: bool,
   usage: HashMap<String, Usage>,
   renames: Vec<RlmRenameRequest>,
   /// The error the next renames answer with (the host refused).
@@ -205,6 +207,9 @@ impl RlmSubagentHost for FakeHost {
 
   fn prompt(&self, request: RlmChildPromptRequest) -> RlmHostFuture<'_, ()> {
     let mut fake = lock(&self.state);
+    if fake.fresh_prompt {
+      fake.outcomes.remove(&request.session_id);
+    }
     // A prompt to a failed child starts its next run, as the daemon's
     // admission does: the watch never reads the old failure again.
     if let Some(state @ RlmChildRunState::Failed { .. }) =

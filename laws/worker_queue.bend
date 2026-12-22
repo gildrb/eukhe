@@ -191,6 +191,73 @@ def any_least_targeted_ok(p: Q.Plan, slots: List<&2, Q.Slot>) -> Bool:
     case Q.Waiting{}:
       True{}
 
+# Work conservation: a started assignment never unblocks a waiting one.
+
+# a Waiting plan at `slots` stays Waiting at `other` (any non-waiting plan
+# or a waiting one at `other`: true)
+def waiting_stays_at(target: Q.Target, +slots: List<&2, Q.Slot>, other: List<&2, Q.Slot>) -> Bool:
+  match target:
+    case Q.Any{}:
+      Bool.or(Bool.not(is_waiting(Q.plan(Q.Any{}, slots))), is_waiting(Q.plan(Q.Any{}, other)))
+    case Q.Fresh{}:
+      Bool.or(Bool.not(is_waiting(Q.plan(Q.Fresh{}, slots))), is_waiting(Q.plan(Q.Fresh{}, other)))
+    case Q.Named{+name}:
+      Bool.or(Bool.not(is_waiting(Q.plan(Q.Named{name}, slots))), is_waiting(Q.plan(Q.Named{name}, other)))
+
+# WC1: no available slot named n remains after n is occupied (any other
+# name: true)
+def occupy_leaves_none(+name: Nat, +slots: List<&2, Q.Slot>) -> Bool:
+  Bool.not(available_named(name, Q.occupy(name, slots)))
+
+# WC2: occupying worker `name` leaves a waiting plan waiting
+def waiting_stays_occupy(+name: Nat, target: Q.Target, +slots: List<&2, Q.Slot>) -> Bool:
+  waiting_stays_at(target, slots, Q.occupy(name, slots))
+
+# WC3: spawning a busy worker leaves a waiting plan waiting
+def waiting_stays_spawn(target: Q.Target, +slots: List<&2, Q.Slot>) -> Bool:
+  waiting_stays_at(target, slots, Q.spawned(slots))
+
+# WC4: the effect of any started plan leaves a waiting plan waiting
+def waiting_stays_apply(plan: Q.Plan, target: Q.Target, +slots: List<&2, Q.Slot>) -> Bool:
+  waiting_stays_at(target, slots, Q.apply(plan, slots))
+
+# LAW worker_queue_occupy_worker_unavailable (WC1): occupying a worker
+# leaves no available slot named n
+# EXCLUDES: an occupancy that keeps the worker available (double booking),
+#   that marks another worker unavailable
+law worker_queue_occupy_worker_unavailable:
+  for +slots: List<&2, Q.Slot>
+  for name: Nat
+  {occupy_leaves_none(name, slots) == True{} : Bool}
+
+# LAW worker_queue_waiting_stays_under_occupy (WC2): a plan Waiting at
+# the slots stays Waiting after a worker is occupied
+# EXCLUDES: occupying a worker making a waiting assignment runnable
+law worker_queue_waiting_stays_under_occupy:
+  for +slots: List<&2, Q.Slot>
+  for name: Nat
+  for target: Q.Target
+  {waiting_stays_occupy(name, target, slots) == True{} : Bool}
+
+# LAW worker_queue_waiting_stays_under_spawn (WC3): a plan Waiting at the
+# slots stays Waiting after a spawned (busy) worker is added
+# EXCLUDES: a spawned worker making a waiting assignment runnable (for
+#   example being added available, or matching a busy worker's name)
+law worker_queue_waiting_stays_under_spawn:
+  for +slots: List<&2, Q.Slot>
+  for target: Q.Target
+  {waiting_stays_spawn(target, slots) == True{} : Bool}
+
+# LAW worker_queue_apply_preserves_waiting (WC4): the slots a started plan
+# leaves keep every Waiting assignment Waiting
+# EXCLUDES: any plan whose slot effect makes another waiting assignment
+#   runnable
+law worker_queue_apply_preserves_waiting:
+  for +slots: List<&2, Q.Slot>
+  for target: Q.Target
+  for plan: Q.Plan
+  {waiting_stays_apply(plan, target, slots) == True{} : Bool}
+
 # Laws
 # ----
 

@@ -1,11 +1,3 @@
-//! Re-task an existing child (`assign`): a new `eukhe.rlm.child` task on
-//! the child of an earlier spawn. It skips the spawn and starts at the
-//! prompt; its own task id names the prompt's idempotency key and its
-//! report's request ids (`rlm:{task}:report:{n}`), so a second task's
-//! report never collides with the first's, and its watch arms the stall
-//! clock for this task only. Between tasks no task watches the child: an
-//! idle child is not stalled.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::to_json;
@@ -23,30 +15,24 @@ use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::Children;
 
 /// One re-task: the prompt, what it is to the child, its base row details
-/// (without the assigned worker name), and main's user entries it hands
-/// over (their images go along).
+/// (without the assigned worker name), and main's user entries it hands over.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Assignment {
-  pub(crate) prompt: String,
+pub(super) struct Assignment {
+  pub(super) prompt: String,
   #[serde(default)]
-  pub(crate) kind: ChildMessageKind,
+  pub(super) kind: ChildMessageKind,
   #[serde(default)]
-  pub(crate) details: Map<String, Value>,
+  pub(super) details: Map<String, Value>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) user_entries: Vec<u64>,
+  pub(super) user_entries: Vec<u64>,
   #[serde(default)]
-  pub(crate) forward_cursor: u64,
-  /// The items of the task's work list; they replace the child's earlier
-  /// list. The child's account (`rlm.items`) stays: an item id it
-  /// accounted for in an earlier task keeps that account.
+  pub(super) forward_cursor: u64,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) items: Vec<String>,
+  pub(super) items: Vec<String>,
 }
 
 impl Assignment {
-  /// The row details of this assignment on `worker`, carrying the worker
-  /// name the task actually ran on.
   pub(super) fn details_on(&self, worker: &str) -> Map<String, Value> {
     let mut details = self.details.clone();
     details.insert("worker".to_owned(), Value::from(worker));
@@ -67,14 +53,11 @@ impl Children {
   }
 }
 
-/// The refusal for a child whose task is still running or owes its
-/// report.
-pub(crate) fn child_busy(name: &str) -> String {
+fn child_busy(name: &str) -> String {
   format!("Agent \"{name}\" is still on its task: wait for its report, or send context or a redirect to the running work")
 }
 
-/// The input of a re-task on `row`: its worker name is the row's actual
-/// name, and the task starts at the prompt phase on the existing child.
+/// The input of a re-task on `row`, starting at its prompt phase.
 pub(super) fn retask_input(
   row: &ChildRow,
   assignment: &Assignment,
@@ -121,8 +104,7 @@ pub(super) fn begin_task(row: &mut ChildRow, task_id: TaskId, prompt: &str) {
   row.label = rlm_child_label(prompt);
 }
 
-/// Create the child task of `assignment` on `row` inside a commit and
-/// reset the row to the new task.
+/// Create the child task of `assignment` on `row` inside a commit.
 pub(super) async fn assign_in_tx(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -140,17 +122,9 @@ pub(super) async fn assign_in_tx(
   Ok(task_id)
 }
 
-/// Start a new watched task on the live child `target` selects in the
-/// calling tool's conversation; answers the new task's id. The child must
-/// be available (no task running, no report owed): a busy child refuses.
-/// The row's re-task fields, and main's hand-over of the user messages
-/// the task carries (`forward_cursor`), land in the commit that admits
-/// the task.
-///
-/// # Errors
-///
-/// No or an ambiguous child, a busy child, or a failed commit.
-pub(crate) async fn assign(
+/// Start a new watched task on the live child `target` selects; the child
+/// must be available.
+pub(super) async fn assign(
   children: &Children,
   api: &Arc<dyn ToolExecutionApi>,
   target: String,

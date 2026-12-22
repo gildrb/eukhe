@@ -832,3 +832,213 @@ async fn a_re_task_replaces_the_items_and_keeps_the_account() {
   );
   opened.harness.close(cx()).await.unwrap();
 }
+
+async fn await_prompts(host: &FakeHost, count: usize) -> std::time::Duration {
+  let start = std::time::Instant::now();
+  while lock(&host.state).prompts.len() < count {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(10),
+      "prompts did not reach {count}"
+    );
+    tokio::time::sleep(std::time::Duration::from_micros(200)).await;
+  }
+  start.elapsed()
+}
+
+async fn wait_queue_len(harness: &Harness, len: usize) {
+  eventually(|| async {
+    worker_queue::read_state(harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .queue
+      .len()
+      == len
+  })
+  .await;
+}
+
+fn fresh_assign() -> JsonObject {
+  let mut params = JsonObject::new();
+  params.insert("fresh".to_owned(), json!(true));
+  params
+}
+
+fn named_assign(worker: &str) -> JsonObject {
+  let mut params = JsonObject::new();
+  params.insert("worker".to_owned(), json!(worker));
+  params
+}
+
+fn prompt_of(host: &FakeHost, index: usize) -> (String, String) {
+  let prompts = &lock(&host.state).prompts;
+  (
+    prompts[index].prompt.clone(),
+    prompts[index].session_id.clone(),
+  )
+}
+
+fn completed() -> RlmChildRunState {
+  RlmChildRunState::Answered {
+    answer_preview: Some("done".to_owned()),
+  }
+}
+
+/// Work conservation: a worker settling takes the oldest queued assignment it
+/// can run in that same commit (skipping assignments pinned to a busy worker),
+/// and no eligible assignment stays queued while a worker is free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settled_worker_takes_the_oldest_eligible_assignment_at_once() {
+  let setup = setup();
+  let host = FakeHost::new();
+  lock(&host.state).fresh_prompt = true;
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  say_with(&setup, &opened, "first", call_tool("worker_assign")).await;
+  await_prompts(&host, 1).await;
+  say_with(
+    &setup,
+    &opened,
+    "second",
+    call_tool_with("worker_assign", fresh_assign()),
+  )
+  .await;
+  await_prompts(&host, 2).await;
+  let first = lock(&host.state).spawns[0].child.session_id.clone();
+  let second = lock(&host.state).spawns[1].child.session_id.clone();
+
+  say_with(
+    &setup,
+    &opened,
+    "third",
+    call_tool_with("worker_assign", named_assign("worker-2")),
+  )
+  .await;
+  wait_queue_len(&opened.harness, 1).await;
+  say_with(&setup, &opened, "fourth", call_tool("worker_assign")).await;
+  wait_queue_len(&opened.harness, 2).await;
+  say_with(&setup, &opened, "fifth", call_tool("worker_assign")).await;
+  wait_queue_len(&opened.harness, 3).await;
+
+  // Worker 1 frees up: the head (pinned to busy worker-2) stays; the next
+  // eligible one runs on worker 1 in the same settle.
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(&first, completed(), None);
+  await_prompts(&host, 3).await;
+  assert_eq!(prompt_of(&host, 2), ("fourth".to_owned(), first.clone()));
+  wait_queue_len(&opened.harness, 2).await;
+
+  // Worker 2 frees up: it takes its own pinned assignment.
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(&second, completed(), None);
+  await_prompts(&host, 4).await;
+  assert_eq!(prompt_of(&host, 3), ("third".to_owned(), second.clone()));
+  wait_queue_len(&opened.harness, 1).await;
+
+  // Worker 1 finishes again: the last queued assignment starts at once.
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(&first, completed(), None);
+  await_prompts(&host, 5).await;
+  assert_eq!(prompt_of(&host, 4), ("fifth".to_owned(), first.clone()));
+  wait_queue_len(&opened.harness, 0).await;
+
+  setup
+    .faux
+    .append_responses(vec![answer("noted"), answer("noted")]);
+  host.settle(&first, completed(), None);
+  host.settle(&second, completed(), None);
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+async fn say_with(setup: &Setup, opened: &Opened, text: &str, step: FauxResponseStep) {
+  setup.faux.append_responses(vec![step, answer("noted")]);
+  say(opened, text).await;
+}
+
+struct Schedule {
+  latencies: Vec<std::time::Duration>,
+  makespan: std::time::Duration,
+}
+
+/// One queued task starts per worker settle; measures the settle-to-prompt
+/// latency and the makespan of draining `queued` tasks over `workers`.
+async fn schedule_measurement(workers: usize, queued: usize) -> Schedule {
+  let setup = setup();
+  let host = FakeHost::new();
+  lock(&host.state).fresh_prompt = true;
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  for index in 0..workers {
+    let params = if index == 0 {
+      JsonObject::new()
+    } else {
+      fresh_assign()
+    };
+    say_with(
+      &setup,
+      &opened,
+      &format!("head {index}"),
+      call_tool_with("worker_assign", params),
+    )
+    .await;
+    await_prompts(&host, index + 1).await;
+  }
+  let sessions: Vec<String> = lock(&host.state)
+    .spawns
+    .iter()
+    .map(|spawn| spawn.child.session_id.clone())
+    .collect();
+  for index in 0..queued {
+    say_with(
+      &setup,
+      &opened,
+      &format!("q{index}"),
+      call_tool("worker_assign"),
+    )
+    .await;
+    wait_queue_len(&opened.harness, index + 1).await;
+  }
+  let start = std::time::Instant::now();
+  let mut latencies = Vec::with_capacity(queued);
+  for index in 0..queued {
+    let worker = &sessions[index % workers];
+    setup.faux.append_responses(vec![answer("noted")]);
+    let released = std::time::Instant::now();
+    host.settle(worker, completed(), None);
+    await_prompts(&host, workers + index + 1).await;
+    assert_eq!(prompt_of(&host, workers + index).0, format!("q{index}"));
+    latencies.push(released.elapsed());
+  }
+  let makespan = start.elapsed();
+  setup
+    .faux
+    .append_responses((0..workers).map(|_| answer("noted")).collect());
+  for session in &sessions {
+    host.settle(session, completed(), None);
+  }
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+  Schedule {
+    latencies,
+    makespan,
+  }
+}
+
+/// Measurement, not a gate: dispatch latency and makespan of a drained worker
+/// queue. Run with `cargo nextest run -p eukhe-core --run-ignored only -E 'test(measure_worker_queue)' --no-capture`.
+#[ignore = "measurement: prints scheduling latency and makespan; not a correctness gate"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn measure_worker_queue_dispatch_latency_and_makespan() {
+  for (workers, queued) in [(1usize, 6usize), (2, 6)] {
+    let schedule = schedule_measurement(workers, queued).await;
+    let mut sorted = schedule.latencies.clone();
+    sorted.sort();
+    let micros = |d: std::time::Duration| d.as_secs_f64() * 1e6;
+    eprintln!(
+      "workers={workers} queued={queued} dispatch_us min={:.0} median={:.0} max={:.0} makespan_ms={:.2}",
+      micros(sorted[0]),
+      micros(sorted[sorted.len() / 2]),
+      micros(*sorted.last().unwrap()),
+      schedule.makespan.as_secs_f64() * 1e3
+    );
+    assert_eq!(schedule.latencies.len(), queued);
+  }
+}

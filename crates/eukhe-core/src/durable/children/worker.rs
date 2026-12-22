@@ -1,29 +1,3 @@
-//! Main's workers (`sessionShape` `main-worker`): main talks
-//! to the user; a persistent worker child does the work. Main reaches its
-//! workers through three tools, and the route of each user message is the
-//! model's choice of tool (no code picks it):
-//!
-//! - `worker_assign {note?, worker?, fresh?}`: a new task. The first one
-//!   creates the worker: an agent tree root (the whole workspace, shared
-//!   with main, which writes nothing; report `inbox`, a chat of its own);
-//!   later ones re-task a settled worker ([`super::assign`]) and reuse it
-//!   before allocating another. `fresh` names another worker (`worker-2`,
-//!   ...) for unrelated work.
-//! - `worker_forward {kind, note?, worker?}`: the user's words for the
-//!   running work, as `context` (fold it in) or `redirect` (re-plan), placed
-//!   at the worker's next boundary (never inside a tool call). A paused tree
-//!   wakes for it. An idle worker gets it as a new task of that kind.
-//! - `worker_status {worker?}`: where each worker stands.
-//!
-//! No tool takes the user's words from the model: the host attaches every
-//! user message main received since its last hand-over, byte for byte, in
-//! order, once (`forward_pick`, the compiled core's `worker` entry; laws
-//! `forward_*`): its text (file references as typed) and its images, the
-//! images of exactly the picked messages after the text, in their order.
-//! The model may add a `note`, sent apart and labeled `[note from main]`.
-//! The hand-over cursor (`eukhe.workers`) moves in the commit that admits
-//! the task, or right after a forward is admitted.
-
 use std::sync::Arc;
 
 use eukhe_ai::typebox::Type;
@@ -66,20 +40,14 @@ use crate::durable::optchat::{user_images, user_text};
 use crate::durable::rlm::optional;
 use crate::durable::tool_contract;
 
-/// `worker_assign`: a new task for a worker.
 pub const WORKER_ASSIGN: &str = "worker_assign";
-/// `worker_forward`: the user's words for the running work.
 pub const WORKER_FORWARD: &str = "worker_forward";
-/// `worker_status`: where each worker stands.
 pub const WORKER_STATUS: &str = "worker_status";
 
-/// The first worker's name.
 const DEFAULT_WORKER: &str = "worker";
-/// The durable identities of the tools' contracts.
 const ASSIGN_VERSION: &str = "worker_assign@1";
 const FORWARD_VERSION: &str = "worker_forward@1";
 const STATUS_VERSION: &str = "worker_status@1";
-/// A page of main's transcript read for the user's messages.
 const MESSAGES_PAGE: usize = 64;
 
 const ASSIGN_DESCRIPTION: &str = "Hand work to your worker as a new task. The user's \
@@ -98,19 +66,14 @@ failed, cancelled, stopped or idle, its task, its last answer, and how many queu
 assignments wait for it, with the queue in arrival order. Read the worker's whole chat \
 with `zoom(\"worker\")`.";
 
-/// One message the user wrote, as main's transcript holds it.
 struct UserWords {
-  /// Its entry id.
   entry: u64,
-  /// Its text, byte for byte (an image stands as `[image: <mime>]`, a
-  /// file reference as the user typed it).
+  /// Text byte for byte; an image stands as `[image: <mime>]`.
   text: String,
-  /// Its images, in order.
   images: Vec<ImageContent>,
 }
 
-/// The images of the user's messages in `entry`, in order: what a task
-/// prompt carries for each user entry it hands over.
+/// The images of the user's messages in `entry`, in order.
 pub(super) fn entry_images(entry: &EntryRecord) -> impl Iterator<Item = ImageContent> + '_ {
   user_contents(entry).flat_map(user_images)
 }
@@ -572,14 +535,10 @@ async fn assign_call(
       length,
       target,
     } => {
-      let place = match &target {
-        QueueTarget::Any => "for the next free worker".to_owned(),
-        QueueTarget::Fresh => "for a fresh worker".to_owned(),
-        QueueTarget::Worker { name } => {
-          details.insert("worker".to_owned(), json!(name));
-          format!("for worker \"{name}\"")
-        }
-      };
+      let place = format!("for {}", target.described());
+      if let QueueTarget::Worker { name } = &target {
+        details.insert("worker".to_owned(), json!(name));
+      }
       details.insert("queued".to_owned(), json!(true));
       details.insert("queuePosition".to_owned(), json!(position));
       details.insert("queueLength".to_owned(), json!(length));

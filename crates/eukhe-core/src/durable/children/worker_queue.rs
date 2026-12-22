@@ -1,14 +1,3 @@
-//! Main's durable assignment queue (`eukhe.workers`, with the hand-over
-//! cursor and the pause state).
-//!
-//! One task runs per worker at a time. An assignment that is eligible for a
-//! free worker starts in the commit that accepts it; one that waits is kept
-//! in queue order (FIFO among assignments eligible for the same worker) with
-//! a stable id. A free worker takes the oldest queued assignment it can run
-//! in the same commit that frees it. The queue holds at most its configured
-//! bound (`workerQueueBound`, default 64): at the bound an offer that cannot
-//! start at once is refused, changing nothing.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -33,77 +22,59 @@ use super::Children;
 use crate::durable::autonomous::{conversation_of, open_doc, read_doc, write_doc};
 use crate::durable::{v1_doc, Checkpoint};
 
-/// Where a queued assignment runs when it reaches the front of the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum QueueTarget {
-  /// Any available worker.
+pub(super) enum QueueTarget {
   Any,
-  /// A new worker, spawned when the queue reaches it.
   Fresh,
-  /// The worker named `name` (or a new worker of that name when it does
-  /// not exist yet).
   Worker { name: String },
 }
 
-/// One accepted assignment waiting for a worker.
+impl QueueTarget {
+  pub(super) fn described(&self) -> String {
+    match self {
+      Self::Any => "the next free worker".to_owned(),
+      Self::Fresh => "a fresh worker".to_owned(),
+      Self::Worker { name } => format!("worker \"{name}\""),
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct QueuedAssignment {
-  pub(crate) id: u64,
-  pub(crate) target: QueueTarget,
-  pub(crate) assignment: Assignment,
-  /// The request anchor of the offer, kept for a worker spawned later.
-  pub(crate) anchor: String,
-  /// The depth bound in force at the offer, kept for a worker spawned
-  /// later.
-  pub(crate) max_depth: u32,
-  /// The worker model configured at the offer, kept for a worker spawned
-  /// later.
+pub(super) struct QueuedAssignment {
+  pub(super) id: u64,
+  pub(super) target: QueueTarget,
+  pub(super) assignment: Assignment,
+  pub(super) anchor: String,
+  pub(super) max_depth: u32,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) worker_model: Option<String>,
-  /// The parent session identity a worker spawned later derives its
-  /// child id from.
-  pub(crate) parent_session_id: String,
+  pub(super) worker_model: Option<String>,
+  pub(super) parent_session_id: String,
 }
 
-/// Main's hand-over and queue state (`eukhe.workers` on the calling
-/// conversation).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct WorkersState {
-  /// The newest user message (its entry id) handed to a worker or
-  /// accepted into the queue.
+pub(super) struct WorkersState {
   #[serde(default)]
-  pub(crate) cursor: u64,
-  /// The user paused the worker tree (`pause_workers`); a resume or a
-  /// forward clears it.
+  pub(super) cursor: u64,
   #[serde(default)]
-  pub(crate) paused: bool,
-  /// Accepted assignments waiting for a worker, in arrival order.
+  pub(super) paused: bool,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) queue: Vec<QueuedAssignment>,
-  /// The highest queue id ever assigned.
+  pub(super) queue: Vec<QueuedAssignment>,
   #[serde(default)]
-  pub(crate) next_id: u64,
+  pub(super) next_id: u64,
 }
 
-pub(crate) static WORKERS_DOC: ConversationDoc<WorkersState> = v1_doc(
-  "eukhe.workers",
-  // A fork's messages were handed over by the conversation it forked.
-  LatestFork::Current,
-  Checkpoint::Default,
-);
+pub(super) static WORKERS_DOC: ConversationDoc<WorkersState> =
+  v1_doc("eukhe.workers", LatestFork::Current, Checkpoint::Default);
 
-/// What one accepted assignment did.
 pub(super) enum OfferOutcome {
-  /// A worker started it at once.
   Assigned {
     name: String,
     task_id: u64,
     created: bool,
   },
-  /// It waits in the queue at `position` (1-based) of `length`.
   Queued {
     position: usize,
     length: usize,
@@ -122,12 +93,7 @@ enum Plan {
   Spawn { name: String },
 }
 
-/// The committed worker state of `conversation_id`.
-///
-/// # Errors
-///
-/// Document read failures.
-pub(crate) async fn read_state(
+pub(super) async fn read_state(
   reader: &(impl eukhe_durable::types::DocumentReader + ?Sized),
   conversation_id: ConversationId,
   cx: &Context,
@@ -139,19 +105,18 @@ pub(crate) async fn read_state(
   )
 }
 
-pub(super) async fn tx_state(
+async fn tx_state(
   tx: &Tx,
   conversation_id: ConversationId,
 ) -> SessionResult<(Draft, WorkersState)> {
   open_doc(tx, &WORKERS_DOC, conversation_id).await
 }
 
-pub(super) fn tx_write_state(draft: &Draft, state: &WorkersState) -> SessionResult<()> {
+fn tx_write_state(draft: &Draft, state: &WorkersState) -> SessionResult<()> {
   write_doc(draft, state)
 }
 
-/// Inside a commit: the user's messages through `cursor` are handed
-/// over. The cursor never moves backwards.
+/// Inside a commit: the user's messages through `cursor` are handed over.
 pub(super) async fn tx_hand_over(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -165,7 +130,6 @@ pub(super) async fn tx_hand_over(
   Ok(())
 }
 
-/// Set the paused flag of the worker tree of `conversation_id`.
 pub(super) async fn set_paused(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -188,15 +152,8 @@ pub(super) async fn set_paused(
     .await
 }
 
-/// Offer `assignment` to `target` on the calling conversation: start it on
-/// an available worker, or keep it in the bounded queue. The hand-over
-/// cursor moves in the commit that accepts the offer (whether it starts or
-/// queues); a refusal changes nothing.
-///
-/// # Errors
-///
-/// The hand-over raced another assignment, the queue is full, the target
-/// worker cannot be resolved, or the commit failed.
+/// Start `assignment` on a worker when `target` resolves to one, else keep
+/// it in the bounded queue; the hand-over cursor moves only when accepted.
 pub(super) async fn offer_assignment(
   children: &Arc<Children>,
   api: &Arc<dyn ToolExecutionApi>,
@@ -246,13 +203,8 @@ pub(super) async fn offer_assignment(
         if !state.paused {
           dispatch_available(&tx, conversation_id, &task, &mut children_state, &mut state).await?;
         }
-        let id = state
-          .next_id
-          .max(state.queue.iter().map(|item| item.id).max().unwrap_or(0))
-          .saturating_add(1);
-        state.next_id = id;
         let item = QueuedAssignment {
-          id,
+          id: allocate_id(&mut state),
           target: target.clone(),
           assignment,
           anchor,
@@ -289,6 +241,15 @@ pub(super) async fn offer_assignment(
     .await
 }
 
+fn allocate_id(state: &mut WorkersState) -> u64 {
+  let id = state
+    .next_id
+    .max(state.queue.iter().map(|item| item.id).max().unwrap_or(0))
+    .saturating_add(1);
+  state.next_id = id;
+  id
+}
+
 fn queue_item(
   state: &mut WorkersState,
   item: QueuedAssignment,
@@ -310,18 +271,14 @@ fn queue_item(
 }
 
 fn queue_full_message(target: &QueueTarget, bound: usize) -> String {
-  let who = match target {
-    QueueTarget::Any => "the next free worker".to_owned(),
-    QueueTarget::Fresh => "a fresh worker".to_owned(),
-    QueueTarget::Worker { name } => format!("worker \"{name}\""),
-  };
   format!(
-    "The worker queue is full ({bound} waiting, its declared bound): {who} has no room now. Wait for a worker's report or send context/redirect to the running work."
+    "The worker queue is full ({bound} waiting, its declared bound): {} has no room now. Wait for a worker's report or send context/redirect to the running work.",
+    target.described()
   )
 }
 
 /// A free worker takes the oldest queued assignment it can run, in the
-/// same commit that freed it. Returns how many assignments started.
+/// same commit that freed it.
 pub(super) async fn dispatch_after_worker(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -341,12 +298,7 @@ pub(super) async fn dispatch_after_worker(
 }
 
 /// Dispatch the queue of `conversation_id` in its own commit (resume,
-/// restart, deletion recovery). Returns how many assignments started.
-///
-/// # Errors
-///
-/// The child task definition is missing, the conversation is gone, or the
-/// commit failed.
+/// restart, deletion recovery).
 pub(crate) async fn dispatch_queued(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -569,11 +521,9 @@ async fn apply_plan(
   }
 }
 
-/// A queued worker task whose host spawn failed returns its assignment to
-/// the front of the queue under its original target, so an accepted
-/// assignment is never lost. Recovery puts it back even if racing offers
-/// filled the queue meanwhile; new offers stay refused until it drains
-/// below the bound.
+/// A queued task whose host spawn failed returns its assignment to the front
+/// of the queue under its original target, even above the bound, so no
+/// accepted assignment is lost.
 pub(super) async fn requeue_failed_spawn(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -585,13 +535,8 @@ pub(super) async fn requeue_failed_spawn(
     return Ok(());
   };
   let (draft, mut state) = tx_state(tx, conversation_id).await?;
-  let id = state
-    .next_id
-    .max(state.queue.iter().map(|item| item.id).max().unwrap_or(0))
-    .saturating_add(1);
-  state.next_id = id;
   let item = QueuedAssignment {
-    id,
+    id: allocate_id(&mut state),
     target,
     assignment: Assignment {
       prompt: input.prompt.clone(),
@@ -611,8 +556,7 @@ pub(super) async fn requeue_failed_spawn(
   Ok(())
 }
 
-/// When the worker row `worker_name` is deleted, queued assignments pinned
-/// to that name become free for any worker; nothing accepted is dropped.
+/// A deleted worker's queued assignments become free for any worker.
 pub(super) async fn retarget_deleted(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -773,6 +717,32 @@ mod tests {
     let before = state.clone();
     assert!(queue_item(&mut state, queued(2, QueueTarget::Any), 0, 1).is_err());
     assert_eq!(state, before);
+  }
+
+  #[test]
+  #[ignore = "measurement: prints scheduler plan cost; not a correctness gate"]
+  fn measure_plan_item_cost() {
+    let children = ChildrenState {
+      children: (1..=8u64)
+        .map(|id| (id.to_string(), worker_row(&format!("w{id}"), id, true)))
+        .collect(),
+    };
+    let queue: Vec<QueuedAssignment> = (1..=64).map(|id| queued(id, QueueTarget::Any)).collect();
+    let rounds = 200usize;
+    let start = std::time::Instant::now();
+    let mut picked = 0usize;
+    for _ in 0..rounds {
+      for item in &queue {
+        if let Some(Plan::Assign { worker }) = plan_item(item, &queue, &children) {
+          picked += worker.len();
+        }
+      }
+    }
+    let per_call = start.elapsed().as_nanos() as f64 / (rounds * queue.len()) as f64;
+    eprintln!(
+      "plan_item with 8 available workers, 64 queued: {per_call:.0} ns/call (picked {picked})"
+    );
+    assert!(picked > 0);
   }
 
   #[test]

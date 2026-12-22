@@ -788,3 +788,491 @@ def wq.named_spawn_go(slots: List<&2, Q.Slot>, +name: Nat)
 
 def Laws.worker_queue_named_spawn_ok(slots, name):
   wq.named_spawn_go(slots, name)
+
+# Work conservation: occupancy and spawning
+# -----------------------------------------
+# PROOF: WC1 follows occupy.go by induction on the slot list (a slot named
+# n becomes unavailable, others keep their availability). WC2 and WC3 use
+# the plan characterisations (WQ2 for Any, the Named scan's Waiting meaning
+# a matching slot and no available match, WQ7 for Fresh): occupying or
+# spawning never adds an available slot and never drops a name, so a
+# waiting plan stays waiting. WC4 is WC2/WC3 by the plan.
+
+def wq.or_false_l(b: Bool) -> {Bool.or(False{}, b) == b : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def wq.or_false_r(a: Bool) -> {Bool.or(a, False{}) == a : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def wq.or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def wq.and_left_false(+a: Bool, +b: Bool, +fa: {a == False{} : Bool}) -> {Bool.and(a, b) == False{} : Bool}:
+  match a:
+    case True{}:
+      Logic.absurd_true({Bool.and(True{}, b) == False{} : Bool}, fa)
+    case False{}:
+      {==}
+
+def wq.or_and_false(a: Bool, b: Bool) -> {Bool.or(Bool.and(a, False{}), b) == b : Bool}:
+  %Equal.sym(Bool, Bool.and(a, False{}), False{}, wq.and_false_r(a)) : {Bool.or(_, b) == b : Bool}
+  wq.or_false_l(b)
+
+def wq.false_of_not(+b: Bool, +h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
+  match b:
+    case True{}:
+      Logic.absurd({True{} == False{} : Bool}, h)
+    case False{}:
+      {==}
+
+def wq.or_false_l_fact(+a: Bool, -b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
+  match a:
+    case True{}:
+      Logic.absurd_true({a == False{} : Bool}, h)
+    case False{}:
+      {==}
+
+def wq.or_false_r_fact(+a: Bool, -b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
+  match a:
+    case True{}:
+      Logic.absurd_true({b == False{} : Bool}, h)
+    case False{}:
+      h
+
+def wq.imp_bool(+a: Bool, -b: Bool, f: {a == True{} : Bool} -> {b == True{} : Bool})
+  -> {Bool.or(Bool.not(a), b) == True{} : Bool}:
+  match a:
+    case True{}:
+      f({==})
+    case False{}:
+      {==}
+
+def wq.imp_false_new(+a: Bool, -b: Bool, up: {a == True{} : Bool} -> {b == True{} : Bool},
+  +fb: {b == False{} : Bool}) -> {a == False{} : Bool}:
+  match a:
+    case True{}:
+      Logic.absurd_true({a == False{} : Bool}, Equal.trans(Bool, True{}, b, False{}, Equal.sym(Bool, b, True{}, up({==})), fb))
+    case False{}:
+      {==}
+
+def wq.named_facts(slots: List<&2, Q.Slot>, +n: Nat, p: Q.Plan, +w: {Laws.is_waiting(p) == True{} : Bool},
+  +nw: {Laws.named_wait_ok(n, p, slots) == True{} : Bool})
+  -> {Bool.and(Laws.named_slot(n, slots), Bool.not(Laws.available_named(n, slots))) == True{} : Bool}:
+  match p:
+    case Q.Assign{worker}:
+      Logic.absurd({Bool.and(Laws.named_slot(n, slots), Bool.not(Laws.available_named(n, slots))) == True{} : Bool}, w)
+    case Q.Spawn{}:
+      Logic.absurd({Bool.and(Laws.named_slot(n, slots), Bool.not(Laws.available_named(n, slots))) == True{} : Bool}, w)
+    case Q.Waiting{}:
+      nw
+
+def wq.fresh_not_waiting(slots: List<&2, Q.Slot>) -> {Laws.is_waiting(Q.plan(Q.Fresh{}, slots)) == False{} : Bool}:
+  {==}
+
+# occupy keeps every name of the list
+def wq.occupy_named_slot_at(same: Bool, +slot_name: Nat, +available: Bool, +targeted: Nat, +later: List<&2, Q.Slot>,
+  +rest: List<&2, Q.Slot>, +x: Nat,
+  +ih: {Laws.named_slot(x, later) == Laws.named_slot(x, rest) : Bool})
+  -> {Laws.named_slot(x, Q.occupy.at(same, slot_name, available, targeted, later)) == Laws.named_slot(x, Con{Q.Slot{slot_name, available, targeted}, rest}) : Bool}:
+  match same:
+    case True{}:
+      %Equal.sym(Bool, Laws.named_slot(x, later), Laws.named_slot(x, rest), ih) : {Bool.or(Nat.is_eq(slot_name, x), _) == Bool.or(Nat.is_eq(slot_name, x), Laws.named_slot(x, rest)) : Bool}
+      {==}
+    case False{}:
+      %Equal.sym(Bool, Laws.named_slot(x, later), Laws.named_slot(x, rest), ih) : {Bool.or(Nat.is_eq(slot_name, x), _) == Bool.or(Nat.is_eq(slot_name, x), Laws.named_slot(x, rest)) : Bool}
+      {==}
+
+def wq.occupy_named_slot_go(+slots: List<&2, Q.Slot>, +n: Nat, +x: Nat)
+  -> {Laws.named_slot(x, Q.occupy.go(n, slots)) == Laws.named_slot(x, slots) : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.occupy_named_slot_at(Nat.is_eq(slot_name, n), slot_name, available, targeted, Q.occupy.go(n, rest), rest, x, wq.occupy_named_slot_go(rest, n, x))
+
+def wq.occupy_named_slot(+slots: List<&2, Q.Slot>, +n: Nat, +x: Nat)
+  -> {Laws.named_slot(x, Q.occupy(n, slots)) == Laws.named_slot(x, slots) : Bool}:
+  wq.occupy_named_slot_go(slots, n, x)
+
+# an available name after occupying was available before
+def wq.occupy_avail_at(same: Bool, +slot_name: Nat, +available: Bool, +targeted: Nat, +later: List<&2, Q.Slot>,
+  +n: Nat, +rest: List<&2, Q.Slot>, +x: Nat,
+  +h: {Laws.available_named(x, Q.occupy.at(same, slot_name, available, targeted, later)) == True{} : Bool},
+  ih: {Laws.available_named(x, later) == True{} : Bool} -> {Laws.available_named(x, rest) == True{} : Bool})
+  -> {Laws.available_named(x, Con{Q.Slot{slot_name, available, targeted}, rest}) == True{} : Bool}:
+  match same:
+    case True{}:
+      +h1 = Equal.trans(Bool, Laws.available_named(x, later),
+        Bool.or(Bool.and(Nat.is_eq(slot_name, x), False{}), Laws.available_named(x, later)), True{},
+        Equal.sym(Bool, Bool.or(Bool.and(Nat.is_eq(slot_name, x), False{}), Laws.available_named(x, later)), Laws.available_named(x, later),
+          wq.or_and_false(Nat.is_eq(slot_name, x), Laws.available_named(x, later))), h)
+      wq.or_r(Bool.and(Nat.is_eq(slot_name, x), available), Laws.available_named(x, rest), ih(h1))
+    case False{}:
+      wq.or_left_right(Bool.and(Nat.is_eq(slot_name, x), available), Laws.available_named(x, later),
+        {Laws.available_named(x, Con{Q.Slot{slot_name, available, targeted}, rest}) == True{} : Bool},
+        fl => wq.or_l(Bool.and(Nat.is_eq(slot_name, x), available), Laws.available_named(x, rest), fl),
+        fr => wq.or_r(Bool.and(Nat.is_eq(slot_name, x), available), Laws.available_named(x, rest), ih(fr)),
+        h)
+
+def wq.occupy_avail_go(+slots: List<&2, Q.Slot>, +n: Nat, +x: Nat,
+  +h: {Laws.available_named(x, Q.occupy.go(n, slots)) == True{} : Bool})
+  -> {Laws.available_named(x, slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.available_named(x, Nil{}) == True{} : Bool}, h)
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.occupy_avail_at(Nat.is_eq(slot_name, n), slot_name, available, targeted, Q.occupy.go(n, rest), n, rest, x, h,
+            late => wq.occupy_avail_go(rest, n, x, late))
+
+def wq.occupy_avail(+slots: List<&2, Q.Slot>, +n: Nat, +x: Nat,
+  +h: {Laws.available_named(x, Q.occupy(n, slots)) == True{} : Bool})
+  -> {Laws.available_named(x, slots) == True{} : Bool}:
+  wq.occupy_avail_go(slots, n, x, h)
+
+# WC1: occupying n leaves no available slot named n
+def wq.occupy_unavailable_at(same: Bool, +n: Nat, +slot_name: Nat, +available: Bool, +targeted: Nat, +later: List<&2, Q.Slot>,
+  +ev: {same == Nat.is_eq(slot_name, n) : Bool},
+  +ih: {Laws.available_named(n, later) == False{} : Bool})
+  -> {Laws.available_named(n, Q.occupy.at(same, slot_name, available, targeted, later)) == False{} : Bool}:
+  match same:
+    case True{}:
+      %Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), False{}), False{}, wq.and_false_r(Nat.is_eq(slot_name, n))) : {Bool.or(_, Laws.available_named(n, later)) == False{} : Bool}
+      %Equal.sym(Bool, Bool.or(False{}, Laws.available_named(n, later)), Laws.available_named(n, later), wq.or_false_l(Laws.available_named(n, later))) : {_ == False{} : Bool}
+      ih
+    case False{}:
+      +iseq_false = Equal.sym(Bool, False{}, Nat.is_eq(slot_name, n), ev)
+      +af = wq.and_left_false(Nat.is_eq(slot_name, n), available, iseq_false)
+      +af_sym = Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), available), False{}, af)
+      %af_sym : {Bool.or(_, Laws.available_named(n, later)) == False{} : Bool}
+      %Equal.sym(Bool, Bool.or(False{}, Laws.available_named(n, later)), Laws.available_named(n, later), wq.or_false_l(Laws.available_named(n, later))) : {_ == False{} : Bool}
+      ih
+
+def wq.occupy_unavailable_go(+slots: List<&2, Q.Slot>, +n: Nat)
+  -> {Laws.available_named(n, Q.occupy.go(n, slots)) == False{} : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.occupy_unavailable_at(Nat.is_eq(slot_name, n), n, slot_name, available, targeted, Q.occupy.go(n, rest), {==}, wq.occupy_unavailable_go(rest, n))
+
+def wq.occupy_unavailable(+slots: List<&2, Q.Slot>, +n: Nat)
+  -> {Laws.available_named(n, Q.occupy(n, slots)) == False{} : Bool}:
+  wq.occupy_unavailable_go(slots, n)
+
+def wq.occupy_unavailable_ok(+slots: List<&2, Q.Slot>, +name: Nat)
+  -> {Laws.occupy_leaves_none(name, slots) == True{} : Bool}:
+  wq.not_of_false(Laws.available_named(name, Q.occupy(name, slots)), wq.occupy_unavailable(slots, name))
+
+def Laws.worker_queue_occupy_worker_unavailable(slots, name):
+  wq.occupy_unavailable_ok(slots, name)
+
+# occupy never creates availability: has_available after implies before
+def wq.has_avail_occupy_at(same: Bool, +slot_name: Nat, +available: Bool, +targeted: Nat, +later: List<&2, Q.Slot>,
+  +n: Nat, +rest: List<&2, Q.Slot>,
+  +h: {Laws.has_available(Q.occupy.at(same, slot_name, available, targeted, later)) == True{} : Bool},
+  ih: {Laws.has_available(later) == True{} : Bool} -> {Laws.has_available(rest) == True{} : Bool})
+  -> {Laws.has_available(Con{Q.Slot{slot_name, available, targeted}, rest}) == True{} : Bool}:
+  match same:
+    case True{}:
+      +h1 = Equal.trans(Bool, Laws.has_available(later), Bool.or(False{}, Laws.has_available(later)), True{},
+        Equal.sym(Bool, Bool.or(False{}, Laws.has_available(later)), Laws.has_available(later), wq.or_false_l(Laws.has_available(later))), h)
+      wq.or_r(available, Laws.has_available(rest), ih(h1))
+    case False{}:
+      wq.or_left_right(available, Laws.has_available(later),
+        {Laws.has_available(Con{Q.Slot{slot_name, available, targeted}, rest}) == True{} : Bool},
+        fa => wq.or_l(available, Laws.has_available(rest), fa),
+        fr => wq.or_r(available, Laws.has_available(rest), ih(fr)),
+        h)
+
+def wq.has_avail_occupy_go(+slots: List<&2, Q.Slot>, +n: Nat,
+  +h: {Laws.has_available(Q.occupy.go(n, slots)) == True{} : Bool})
+  -> {Laws.has_available(slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.has_available(Nil{}) == True{} : Bool}, h)
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.has_avail_occupy_at(Nat.is_eq(slot_name, n), slot_name, available, targeted, Q.occupy.go(n, rest), n, rest, h,
+            late => wq.has_avail_occupy_go(rest, n, late))
+
+def wq.has_avail_occupy(+slots: List<&2, Q.Slot>, +n: Nat,
+  +h: {Laws.has_available(Q.occupy(n, slots)) == True{} : Bool})
+  -> {Laws.has_available(slots) == True{} : Bool}:
+  wq.has_avail_occupy_go(slots, n, h)
+
+# occupying keeps the list non-empty exactly
+def wq.empty_occupy_at(same: Bool, +slot_name: Nat, +available: Bool, +targeted: Nat, +later: List<&2, Q.Slot>)
+  -> {Laws.empty_slots(Q.occupy.at(same, slot_name, available, targeted, later)) == False{} : Bool}:
+  match same:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def wq.empty_occupy_go(+slots: List<&2, Q.Slot>, +n: Nat)
+  -> {Laws.empty_slots(Q.occupy.go(n, slots)) == Laws.empty_slots(slots) : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.empty_occupy_at(Nat.is_eq(slot_name, n), slot_name, available, targeted, Q.occupy.go(n, rest))
+
+def wq.empty_occupy(+slots: List<&2, Q.Slot>, +n: Nat)
+  -> {Laws.empty_slots(Q.occupy(n, slots)) == Laws.empty_slots(slots) : Bool}:
+  wq.empty_occupy_go(slots, n)
+
+# spawning adds a busy slot: availability and emptiness of the list
+def wq.spawned_avail_part(+x: Nat, +slots: List<&2, Q.Slot>)
+  -> {Laws.available_named(x, Q.spawned(slots)) == Laws.available_named(x, slots) : Bool}:
+  wq.or_and_false(Nat.is_eq(0n, x), Laws.available_named(x, slots))
+
+def wq.spawned_avail(+slots: List<&2, Q.Slot>, +x: Nat)
+  -> {Laws.available_named(x, Q.spawned(slots)) == Laws.available_named(x, slots) : Bool}:
+  wq.spawned_avail_part(x, slots)
+
+def wq.spawned_has_avail(+slots: List<&2, Q.Slot>)
+  -> {Laws.has_available(Q.spawned(slots)) == Laws.has_available(slots) : Bool}:
+  wq.or_false_l(Laws.has_available(slots))
+
+# Named: Waiting means a matching slot and no available match
+def wq.seen_wait_step(+n: Nat, same: Bool, +available: Bool, +slot_name: Nat, +targeted: Nat, +rest: List<&2, Q.Slot>,
+  +ev: {same == Nat.is_eq(slot_name, n) : Bool},
+  +na: {Laws.available_named(n, Con{Q.Slot{slot_name, available, targeted}, rest}) == False{} : Bool},
+  ih: {Laws.available_named(n, rest) == False{} : Bool} -> {Laws.is_waiting(Q.named.go(n, rest, True{})) == True{} : Bool})
+  -> {Laws.is_waiting(Q.named.at(same, available, slot_name, Q.named.go(n, rest, Bool.or(same, True{})))) == True{} : Bool}:
+  match same:
+    case True{}:
+      +eq_true = Equal.sym(Bool, True{}, Nat.is_eq(slot_name, n), ev)
+      +h2 = Equal.cong(Bool, Bool, x => Bool.and(x, available), Nat.is_eq(slot_name, n), True{}, eq_true)
+      +na2 = Equal.trans(Bool, Bool.or(available, Laws.available_named(n, rest)),
+        Bool.or(Bool.and(Nat.is_eq(slot_name, n), available), Laws.available_named(n, rest)), False{},
+        Equal.cong(Bool, Bool, b => Bool.or(b, Laws.available_named(n, rest)), available,
+          Bool.and(Nat.is_eq(slot_name, n), available), Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), available), available, h2)),
+        na)
+      +avail_false = wq.or_false_l_fact(available, Laws.available_named(n, rest), na2)
+      +na_rest = wq.or_false_r_fact(available, Laws.available_named(n, rest), na2)
+      %Equal.sym(Bool, available, False{}, avail_false) : {Laws.is_waiting(Q.named.at(True{}, _, slot_name, Q.named.go(n, rest, Bool.or(True{}, True{})))) == True{} : Bool}
+      ih(na_rest)
+    case False{}:
+      +na_rest = wq.or_false_r_fact(Bool.and(Nat.is_eq(slot_name, n), available), Laws.available_named(n, rest), na)
+      ih(na_rest)
+
+def wq.seen_waiting(+slots: List<&2, Q.Slot>, +n: Nat,
+  +na: {Laws.available_named(n, slots) == False{} : Bool})
+  -> {Laws.is_waiting(Q.named.go(n, slots, True{})) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.seen_wait_step(n, Nat.is_eq(slot_name, n), available, slot_name, targeted, rest, {==}, na,
+            late => wq.seen_waiting(rest, n, late))
+
+def wq.blocked_step(+n: Nat, same: Bool, +available: Bool, +slot_name: Nat, +targeted: Nat, +rest: List<&2, Q.Slot>,
+  +ev: {same == Nat.is_eq(slot_name, n) : Bool},
+  +ns: {Laws.named_slot(n, Con{Q.Slot{slot_name, available, targeted}, rest}) == True{} : Bool},
+  +na: {Laws.available_named(n, Con{Q.Slot{slot_name, available, targeted}, rest}) == False{} : Bool},
+  tail: {Laws.named_slot(n, rest) == True{} : Bool} -> {Laws.available_named(n, rest) == False{} : Bool} -> {Laws.is_waiting(Q.named.go(n, rest, False{})) == True{} : Bool})
+  -> {Laws.is_waiting(Q.named.at(same, available, slot_name, Q.named.go(n, rest, Bool.or(same, False{})))) == True{} : Bool}:
+  match same:
+    case True{}:
+      +eq_true = Equal.sym(Bool, True{}, Nat.is_eq(slot_name, n), ev)
+      +h2 = Equal.cong(Bool, Bool, x => Bool.and(x, available), Nat.is_eq(slot_name, n), True{}, eq_true)
+      +na2 = Equal.trans(Bool, Bool.or(available, Laws.available_named(n, rest)),
+        Bool.or(Bool.and(Nat.is_eq(slot_name, n), available), Laws.available_named(n, rest)), False{},
+        Equal.cong(Bool, Bool, b => Bool.or(b, Laws.available_named(n, rest)), available,
+          Bool.and(Nat.is_eq(slot_name, n), available), Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), available), available, h2)),
+        na)
+      +avail_false = wq.or_false_l_fact(available, Laws.available_named(n, rest), na2)
+      +na_rest = wq.or_false_r_fact(available, Laws.available_named(n, rest), na2)
+      %Equal.sym(Bool, available, False{}, avail_false) : {Laws.is_waiting(Q.named.at(True{}, _, slot_name, Q.named.go(n, rest, Bool.or(True{}, False{})))) == True{} : Bool}
+      wq.seen_waiting(rest, n, na_rest)
+    case False{}:
+      +iseq_false = Equal.sym(Bool, False{}, Nat.is_eq(slot_name, n), ev)
+      +ns_eq = wq.named_slot_nomatch_tail(n, slot_name, available, targeted, rest, ev)
+      +ns_rest = Equal.trans(Bool, Laws.named_slot(n, rest), Laws.named_slot(n, Con{Q.Slot{slot_name, available, targeted}, rest}), True{},
+        Equal.sym(Bool, Laws.named_slot(n, Con{Q.Slot{slot_name, available, targeted}, rest}), Laws.named_slot(n, rest), ns_eq), ns)
+      +na_rest = wq.or_false_r_fact(Bool.and(Nat.is_eq(slot_name, n), available), Laws.available_named(n, rest), na)
+      tail(ns_rest)(na_rest)
+
+def wq.named_blocked_waits(+slots: List<&2, Q.Slot>, +n: Nat,
+  +ns: {Laws.named_slot(n, slots) == True{} : Bool},
+  +na: {Laws.available_named(n, slots) == False{} : Bool})
+  -> {Laws.is_waiting(Q.plan(Q.Named{n}, slots)) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.is_waiting(Q.plan(Q.Named{n}, Nil{})) == True{} : Bool}, ns)
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, +available, +targeted}:
+          wq.blocked_step(n, Nat.is_eq(slot_name, n), available, slot_name, targeted, rest, {==}, ns, na,
+            ns2 => na2 => wq.named_blocked_waits(rest, n, ns2, na2))
+
+# Any: Waiting implies no available slot and a non-empty list
+def wq.any_waiting_facts(+slots: List<&2, Q.Slot>,
+  +w: {Laws.is_waiting(Q.plan(Q.Any{}, slots)) == True{} : Bool})
+  -> {Bool.and(Bool.not(Laws.has_available(slots)), Bool.not(Laws.empty_slots(slots))) == True{} : Bool}:
+  Equal.trans(Bool, Laws.waits_when_all_busy(slots), Laws.is_waiting(Q.plan(Q.Any{}, slots)), True{},
+    Equal.sym(Bool, Laws.is_waiting(Q.plan(Q.Any{}, slots)), Laws.waits_when_all_busy(slots), wq.any_not_waiting(slots)), w)
+
+# WC2: Any waits at slots, then waits at occupy
+def wq.any_waiting_imp_occupy(+slots: List<&2, Q.Slot>, +occ: Nat,
+  +w: {Laws.is_waiting(Q.plan(Q.Any{}, slots)) == True{} : Bool})
+  -> {Laws.is_waiting(Q.plan(Q.Any{}, Q.occupy(occ, slots))) == True{} : Bool}:
+  +facts = wq.any_waiting_facts(slots, w)
+  +hf = wq.false_of_not(Laws.has_available(slots),
+    wq.and_l(Bool.not(Laws.has_available(slots)), Bool.not(Laws.empty_slots(slots)), facts))
+  +ef = wq.false_of_not(Laws.empty_slots(slots),
+    wq.and_r(Bool.not(Laws.has_available(slots)), Bool.not(Laws.empty_slots(slots)), facts))
+  +new_hf = wq.imp_false_new(Laws.has_available(Q.occupy(occ, slots)), Laws.has_available(slots),
+    h => wq.has_avail_occupy(slots, occ, h), hf)
+  +new_noh = wq.not_of_false(Laws.has_available(Q.occupy(occ, slots)), new_hf)
+  +new_e_f = Equal.trans(Bool, Laws.empty_slots(Q.occupy(occ, slots)), Laws.empty_slots(slots), False{}, wq.empty_occupy(slots, occ), ef)
+  +new_noe = wq.not_of_false(Laws.empty_slots(Q.occupy(occ, slots)), new_e_f)
+  +new_wait = wq.and_intro(Bool.not(Laws.has_available(Q.occupy(occ, slots))), Bool.not(Laws.empty_slots(Q.occupy(occ, slots))), new_noh, new_noe)
+  Equal.trans(Bool, Laws.is_waiting(Q.plan(Q.Any{}, Q.occupy(occ, slots))), Laws.waits_when_all_busy(Q.occupy(occ, slots)), True{},
+    wq.any_not_waiting(Q.occupy(occ, slots)), new_wait)
+
+def wq.stays_occupy_any(+slots: List<&2, Q.Slot>, +occ: Nat)
+  -> {Bool.or(Bool.not(Laws.is_waiting(Q.plan(Q.Any{}, slots))), Laws.is_waiting(Q.plan(Q.Any{}, Q.occupy(occ, slots)))) == True{} : Bool}:
+  wq.imp_bool(Laws.is_waiting(Q.plan(Q.Any{}, slots)), Laws.is_waiting(Q.plan(Q.Any{}, Q.occupy(occ, slots))),
+    w => wq.any_waiting_imp_occupy(slots, occ, w))
+
+# WC2: a Named plan waiting at slots waits at occupy
+def wq.named_waiting_facts(+slots: List<&2, Q.Slot>, +tname: Nat,
+  +w: {Laws.is_waiting(Q.plan(Q.Named{tname}, slots)) == True{} : Bool})
+  -> {Bool.and(Laws.named_slot(tname, slots), Bool.not(Laws.available_named(tname, slots))) == True{} : Bool}:
+  wq.named_facts(slots, tname, Q.plan(Q.Named{tname}, slots), w, wq.named_wait_go(slots, tname))
+
+def wq.named_waiting_imp_occupy(+slots: List<&2, Q.Slot>, +tname: Nat, +occ: Nat,
+  +w: {Laws.is_waiting(Q.plan(Q.Named{tname}, slots)) == True{} : Bool})
+  -> {Laws.is_waiting(Q.plan(Q.Named{tname}, Q.occupy(occ, slots))) == True{} : Bool}:
+  +facts = wq.named_waiting_facts(slots, tname, w)
+  +ns = wq.and_l(Laws.named_slot(tname, slots), Bool.not(Laws.available_named(tname, slots)), facts)
+  +na = wq.and_r(Laws.named_slot(tname, slots), Bool.not(Laws.available_named(tname, slots)), facts)
+  +naf = wq.false_of_not(Laws.available_named(tname, slots), na)
+  +ns_new = Equal.trans(Bool, Laws.named_slot(tname, Q.occupy(occ, slots)), Laws.named_slot(tname, slots), True{},
+    wq.occupy_named_slot(slots, occ, tname), ns)
+  +new_af = wq.imp_false_new(Laws.available_named(tname, Q.occupy(occ, slots)), Laws.available_named(tname, slots),
+    h => wq.occupy_avail(slots, occ, tname, h), naf)
+  wq.named_blocked_waits(Q.occupy(occ, slots), tname, ns_new, new_af)
+
+def wq.stays_occupy_named(+slots: List<&2, Q.Slot>, +tname: Nat, +occ: Nat)
+  -> {Bool.or(Bool.not(Laws.is_waiting(Q.plan(Q.Named{tname}, slots))), Laws.is_waiting(Q.plan(Q.Named{tname}, Q.occupy(occ, slots)))) == True{} : Bool}:
+  wq.imp_bool(Laws.is_waiting(Q.plan(Q.Named{tname}, slots)), Laws.is_waiting(Q.plan(Q.Named{tname}, Q.occupy(occ, slots))),
+    w => wq.named_waiting_imp_occupy(slots, tname, occ, w))
+
+def wq.stays_occupy(target: Q.Target, +slots: List<&2, Q.Slot>, +occ: Nat)
+  -> {Laws.waiting_stays_occupy(occ, target, slots) == True{} : Bool}:
+  match target:
+    case Q.Any{}:
+      wq.stays_occupy_any(slots, occ)
+    case Q.Fresh{}:
+      {==}
+    case Q.Named{+name}:
+      wq.stays_occupy_named(slots, name, occ)
+
+def Laws.worker_queue_waiting_stays_under_occupy(slots, name, target):
+  wq.stays_occupy(target, slots, name)
+
+# WC3: spawn (a busy slot added in front) keeps a waiting plan waiting
+def wq.any_waiting_imp_spawn(+slots: List<&2, Q.Slot>,
+  +w: {Laws.is_waiting(Q.plan(Q.Any{}, slots)) == True{} : Bool})
+  -> {Laws.is_waiting(Q.plan(Q.Any{}, Q.spawned(slots))) == True{} : Bool}:
+  +facts = wq.any_waiting_facts(slots, w)
+  +hf = wq.false_of_not(Laws.has_available(slots),
+    wq.and_l(Bool.not(Laws.has_available(slots)), Bool.not(Laws.empty_slots(slots)), facts))
+  +new_hf = Equal.trans(Bool, Laws.has_available(Q.spawned(slots)), Laws.has_available(slots), False{}, wq.spawned_has_avail(slots), hf)
+  +new_noh = wq.not_of_false(Laws.has_available(Q.spawned(slots)), new_hf)
+  +new_noe = wq.not_of_false(Laws.empty_slots(Q.spawned(slots)), {==})
+  +new_wait = wq.and_intro(Bool.not(Laws.has_available(Q.spawned(slots))), Bool.not(Laws.empty_slots(Q.spawned(slots))), new_noh, new_noe)
+  Equal.trans(Bool, Laws.is_waiting(Q.plan(Q.Any{}, Q.spawned(slots))), Laws.waits_when_all_busy(Q.spawned(slots)), True{},
+    wq.any_not_waiting(Q.spawned(slots)), new_wait)
+
+def wq.stays_spawn_any(+slots: List<&2, Q.Slot>)
+  -> {Bool.or(Bool.not(Laws.is_waiting(Q.plan(Q.Any{}, slots))), Laws.is_waiting(Q.plan(Q.Any{}, Q.spawned(slots)))) == True{} : Bool}:
+  wq.imp_bool(Laws.is_waiting(Q.plan(Q.Any{}, slots)), Laws.is_waiting(Q.plan(Q.Any{}, Q.spawned(slots))),
+    w => wq.any_waiting_imp_spawn(slots, w))
+
+def wq.named_waiting_imp_spawn(+slots: List<&2, Q.Slot>, +tname: Nat,
+  +w: {Laws.is_waiting(Q.plan(Q.Named{tname}, slots)) == True{} : Bool})
+  -> {Laws.is_waiting(Q.plan(Q.Named{tname}, Q.spawned(slots))) == True{} : Bool}:
+  +facts = wq.named_waiting_facts(slots, tname, w)
+  +ns = wq.and_l(Laws.named_slot(tname, slots), Bool.not(Laws.available_named(tname, slots)), facts)
+  +na = wq.and_r(Laws.named_slot(tname, slots), Bool.not(Laws.available_named(tname, slots)), facts)
+  +naf = wq.false_of_not(Laws.available_named(tname, slots), na)
+  +ns_new = wq.or_r(Nat.is_eq(0n, tname), Laws.named_slot(tname, slots), ns)
+  +new_af = Equal.trans(Bool, Laws.available_named(tname, Q.spawned(slots)), Laws.available_named(tname, slots), False{},
+    wq.spawned_avail(slots, tname), naf)
+  wq.named_blocked_waits(Q.spawned(slots), tname, ns_new, new_af)
+
+def wq.stays_spawn_named(+slots: List<&2, Q.Slot>, +tname: Nat)
+  -> {Bool.or(Bool.not(Laws.is_waiting(Q.plan(Q.Named{tname}, slots))), Laws.is_waiting(Q.plan(Q.Named{tname}, Q.spawned(slots)))) == True{} : Bool}:
+  wq.imp_bool(Laws.is_waiting(Q.plan(Q.Named{tname}, slots)), Laws.is_waiting(Q.plan(Q.Named{tname}, Q.spawned(slots))),
+    w => wq.named_waiting_imp_spawn(slots, tname, w))
+
+def wq.stays_spawn(target: Q.Target, +slots: List<&2, Q.Slot>)
+  -> {Laws.waiting_stays_spawn(target, slots) == True{} : Bool}:
+  match target:
+    case Q.Any{}:
+      wq.stays_spawn_any(slots)
+    case Q.Fresh{}:
+      {==}
+    case Q.Named{+name}:
+      wq.stays_spawn_named(slots, name)
+
+def Laws.worker_queue_waiting_stays_under_spawn(slots, target):
+  wq.stays_spawn(target, slots)
+
+# WC4: the effect of a started plan
+def wq.or_not_self(+a: Bool) -> {Bool.or(Bool.not(a), a) == True{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def wq.stays_same(target: Q.Target, +slots: List<&2, Q.Slot>)
+  -> {Laws.waiting_stays_at(target, slots, slots) == True{} : Bool}:
+  match target:
+    case Q.Any{}:
+      wq.or_not_self(Laws.is_waiting(Q.plan(Q.Any{}, slots)))
+    case Q.Fresh{}:
+      wq.or_not_self(Laws.is_waiting(Q.plan(Q.Fresh{}, slots)))
+    case Q.Named{+name}:
+      wq.or_not_self(Laws.is_waiting(Q.plan(Q.Named{name}, slots)))
+
+def wq.stays_apply(plan: Q.Plan, target: Q.Target, +slots: List<&2, Q.Slot>)
+  -> {Laws.waiting_stays_apply(plan, target, slots) == True{} : Bool}:
+  match plan:
+    case Q.Assign{name}:
+      wq.stays_occupy(target, slots, name)
+    case Q.Spawn{}:
+      wq.stays_spawn(target, slots)
+    case Q.Waiting{}:
+      wq.stays_same(target, slots)
+
+def Laws.worker_queue_apply_preserves_waiting(slots, target, plan):
+  wq.stays_apply(plan, target, slots)
