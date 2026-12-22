@@ -221,9 +221,6 @@ pub(super) enum Admission {
   Help,
   /// A split of this session's crown: the specs are left, then right.
   Split(SplitRequest),
-  /// Main's root: `forward_cursor`: the user messages its task carries
-  /// are handed over in the same commit.
-  Root { forward_cursor: u64 },
   /// A node of a crown the caller keeps.
   External(TreeSpawn),
 }
@@ -369,10 +366,6 @@ fn place_children(
         local: Some(local),
       })
     }
-    Admission::Root { .. } => Ok(Placed {
-      children: vec![(TreeSpawn::root(), named)],
-      local: None,
-    }),
     Admission::External(tree) => Ok(Placed {
       children: vec![(tree.clone(), named)],
       local: None,
@@ -528,9 +521,6 @@ pub(super) async fn admit_spawns(
         }
         if let Some(local) = &local {
           tree::tx_put_local(&tx, conversation_id, local).await?;
-        }
-        if let Admission::Root { forward_cursor } = admission {
-          super::worker::tx_hand_over(&tx, conversation_id, forward_cursor).await?;
         }
         // Each carve leaves the account here, all of them or none,
         // before the commit that starts the children: a refusal
@@ -1018,7 +1008,7 @@ fn admission_failure(task_id: TaskId, state: &TaskState) -> Option<anyhow::Error
 
 /// Wait until the `spawn` phase of `task_id` admitted its child (the row
 /// leaves `spawning`) or the task ended without one.
-async fn wait_for_admission(
+pub(super) async fn wait_for_admission(
   harness: &Harness,
   conversation_id: ConversationId,
   task_id: TaskId,

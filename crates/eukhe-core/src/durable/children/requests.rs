@@ -34,6 +34,7 @@ use super::registry::{
 use super::task::report_request_id;
 use super::wire::{RlmChildResult, RlmDeleteSubagentResult, RlmSubagentActivity, RlmSubagentEntry};
 use super::work_list::Stopped;
+use super::worker_queue;
 use super::Children;
 use crate::durable::deps::{HostCall, HostCallHandler, HostRequestRegistry};
 use crate::durable::rlm::optional;
@@ -414,13 +415,29 @@ pub(super) async fn delete_child_row(
     })
     .await
     .map_err(|error| error.context(format!("kill RLM child \"{target}\"")))?;
-  let deleted = commit(harness, conversation_id, move |tx| async move {
-    tx_update_row(&tx, conversation_id, task_id, |row| {
-      row.mark_deleted(DELETED_BY_PARENT);
+  let deleted = {
+    let worker_name = row.worker.then(|| row.session_name.clone());
+    let worker_task = worker_name
+      .as_ref()
+      .and_then(|_| harness.task_definition(super::task::CHILD_TASK_KIND))
+      .map(|task| task.as_definition_ref());
+    commit(harness, conversation_id, move |tx| async move {
+      if let Some(name) = &worker_name {
+        worker_queue::retarget_deleted(&tx, conversation_id, name).await?;
+      }
+      let row = tx_update_row(&tx, conversation_id, task_id, |row| {
+        row.mark_deleted(DELETED_BY_PARENT);
+      })
+      .await?;
+      if row.worker {
+        if let Some(task) = &worker_task {
+          worker_queue::dispatch_after_worker(&tx, conversation_id, task).await?;
+        }
+      }
+      Ok(row)
     })
-    .await
-  })
-  .await?;
+    .await?
+  };
   Ok(RlmDeleteSubagentResult {
     subagent: entry(&deleted, None, now_ms()),
     outcome: Some("deleted"),
@@ -483,13 +500,14 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
   let requested = Duration::from_millis(
     optional_count(call.data.get("timeout_ms"), "rlm.collect", "timeout_ms")?.unwrap_or_default(),
   );
-  let messages = match optional(call.data.get("ignore_messages"), Value::as_bool, || {
+  let messages = if optional(call.data.get("ignore_messages"), Value::as_bool, || {
     anyhow!("rlm.collect ignore_messages must be a bool")
   })?
   .unwrap_or(false)
   {
-    true => Messages::Ignore,
-    false => Messages::End,
+    Messages::Ignore
+  } else {
+    Messages::End
   };
   let timeout = requested.min(Duration::from_secs(
     eukhe_bend::rules::wait_any::timeout_secs(None),

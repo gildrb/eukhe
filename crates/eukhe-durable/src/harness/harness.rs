@@ -37,7 +37,7 @@ use crate::harness::usage::{add_usage_state, UsageState, USAGE_DOC};
 use crate::harness::util::{harness_closed, scan_all};
 use crate::harness::view::ConversationViews;
 use crate::session::{system_now, Session, SessionError, SessionHooks, SessionResult, Tx};
-use crate::tasks::SettledTask;
+use crate::tasks::{AnyTask, SettledTask};
 use crate::types::{
   AnyTaskRecord, ConversationId, ConversationOwnership, ConversationQuery, ConversationRecord,
   EntryId, Storage, SubmissionId, SubmissionQuery, SubmissionStatus, TaskId, ROOT_CONVERSATION_ID,
@@ -535,6 +535,13 @@ impl Harness {
       .session
       .read_on_line(async move { Ok(storage.task(id, &cx).await?) })
       .boxed()
+  }
+
+  /// The registered task definition named `name` in the current registry
+  /// snapshot.
+  #[must_use]
+  pub fn task_definition(&self, name: &str) -> Option<AnyTask> {
+    self.core.options.registry.snapshot().task(name).cloned()
   }
 
   /// Live tasks and unsettled submissions. Writes nothing and runs no task

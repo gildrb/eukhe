@@ -432,6 +432,11 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   if let Err(error) = super::children::reconcile(&deps.budget, &harness, cx).await {
     tracing::warn!(%error, "giving back the budgets of ended children");
   }
+  // A worker queue written before a crash or restart starts what a free
+  // worker can take now; the resume below schedules the created tasks.
+  if let Err(error) = super::children::dispatch_queued(&harness, main.id(), cx).await {
+    tracing::warn!(%error, "dispatching queued worker assignments");
+  }
   let session = EukheSession {
     harness: harness.clone(),
     root: root.clone(),

@@ -7,7 +7,10 @@
 use eukhe_types::pi_ai::ImageContent;
 
 use super::*;
-use crate::durable::children::host::ChildMessageKind;
+use crate::durable::children::host::PauseAction;
+use crate::durable::children::requests::delete_child_row;
+use crate::durable::children::worker_queue::{self, QueueTarget};
+use crate::durable::children::{pause_workers, ChildMessageKind};
 
 pub(super) fn call_tool(name: &str) -> FauxResponseStep {
   call_tool_with(name, JsonObject::new())
@@ -439,6 +442,224 @@ async fn main_directors_run_on_the_worker() {
       })
       .to_vec()
   );
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_worker_queues_the_next_task_and_runs_it_when_the_first_reports() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("handed")]);
+  say(&opened, "build it").await;
+  eventually(|| async { prompts(&host).len() == 1 }).await;
+  let worker = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the worker");
+
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("queued")]);
+  say(&opened, "then the docs").await;
+  let queued = worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap();
+  assert_eq!(queued.queue.len(), 1);
+  assert_eq!(queued.queue[0].target, QueueTarget::Any);
+  assert_eq!(prompts(&host).len(), 1);
+
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(
+    &worker.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("built".to_owned()),
+    },
+    None,
+  );
+  eventually(|| async { prompts(&host).len() == 2 }).await;
+  assert_eq!(prompts(&host)[1].1, "then the docs");
+  assert_eq!(
+    worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .queue
+      .len(),
+    0
+  );
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_worker_tree_holds_the_queue_until_resume() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("handed")]);
+  say(&opened, "build it").await;
+  eventually(|| async { prompts(&host).len() == 1 }).await;
+  let worker = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the worker");
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(
+    &worker.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("built".to_owned()),
+    },
+    None,
+  );
+  eventually(|| async {
+    row_of(&opened.harness, worker.task_id)
+      .await
+      .is_some_and(|row| row.settled)
+  })
+  .await;
+  opened.root.wait_for_idle(cx()).await.unwrap();
+
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Pause,
+    cx(),
+  )
+  .await
+  .unwrap();
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("queued")]);
+  say(&opened, "then the docs").await;
+  assert_eq!(
+    worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .queue
+      .len(),
+    1
+  );
+  assert_eq!(prompts(&host).len(), 1);
+
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Resume,
+    cx(),
+  )
+  .await
+  .unwrap();
+  eventually(|| async { prompts(&host).len() == 2 }).await;
+  assert_eq!(prompts(&host)[1].1, "then the docs");
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_worker_retargets_its_queue_to_a_fresh_worker() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("handed")]);
+  say(&opened, "build it").await;
+  eventually(|| async { prompts(&host).len() == 1 }).await;
+  let worker = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the worker");
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(
+    &worker.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("built".to_owned()),
+    },
+    None,
+  );
+  eventually(|| async {
+    row_of(&opened.harness, worker.task_id)
+      .await
+      .is_some_and(|row| row.settled)
+  })
+  .await;
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Pause,
+    cx(),
+  )
+  .await
+  .unwrap();
+
+  let mut targeted = JsonObject::new();
+  targeted.insert("worker".to_owned(), json!("worker"));
+  setup.faux.append_responses(vec![
+    call_tool_with("worker_assign", targeted),
+    answer("queued"),
+  ]);
+  say(&opened, "then the docs").await;
+  assert!(matches!(
+    worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .queue[0]
+      .target,
+    QueueTarget::Worker { .. }
+  ));
+
+  delete_child_row(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    "worker",
+    cx(),
+  )
+  .await
+  .unwrap();
+  let after_delete = worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap();
+  assert_eq!(after_delete.queue.len(), 1);
+  assert_eq!(after_delete.queue[0].target, QueueTarget::Any);
+  assert_eq!(prompts(&host).len(), 1);
+
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Resume,
+    cx(),
+  )
+  .await
+  .unwrap();
+  eventually(|| async { prompts(&host).len() == 2 }).await;
+  assert_eq!(prompts(&host)[1].1, "then the docs");
+  assert_eq!(host.spawn_keys().len(), 2);
+  assert!(prompts(&host)
+    .iter()
+    .all(|(_, _, _, row_id)| !row_id.contains(&worker.session_id)));
+  opened.root.wait_for_idle(cx()).await.unwrap();
   opened.harness.close(cx()).await.unwrap();
 }
 

@@ -28,6 +28,7 @@ mod wire;
 mod work;
 mod work_list;
 mod worker;
+mod worker_queue;
 
 pub use budget::{reconcile, relend};
 pub use pause::{PauseView, RunPause, Wake};
@@ -35,6 +36,7 @@ pub use worker::{
   list_workers, pause_own_tree, pause_workers, watch_workers, worker_session_command,
   WorkerUpdates, WORKER_ASSIGN, WORKER_FORWARD, WORKER_STATUS,
 };
+pub(crate) use worker_queue::dispatch_queued;
 
 #[cfg(test)]
 mod tests;

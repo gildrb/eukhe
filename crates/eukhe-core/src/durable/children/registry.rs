@@ -260,6 +260,12 @@ impl ChildRow {
     self.settled && self.status.is_terminal()
   }
 
+  /// Ready to take a new task: its last run ended, its report admission
+  /// committed, and it is not being deleted.
+  pub(super) fn available(&self) -> bool {
+    self.idle() && self.report_submission.is_none() && self.deletion.is_none()
+  }
+
   pub(super) fn unread_result(&self) -> bool {
     self.status.is_terminal() && !self.read
   }

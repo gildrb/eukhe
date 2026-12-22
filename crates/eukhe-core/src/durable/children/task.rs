@@ -33,7 +33,7 @@ use eukhe_bend::{decide, Entry};
 use eukhe_chord::context::{AbortSignal, Context};
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_durable::harness::types::{InputSubmissionDraft, Submission, SubmissionAbort, WhenBusy};
-use eukhe_durable::session::{SessionError, SessionResult, Tx};
+use eukhe_durable::session::{SessionError, SessionResult, TaskDefinitionRef, Tx};
 use eukhe_durable::tasks::{
   define_task, AnyTask, Migrated, NextTaskState, RunningTask, Task, TaskDefinition, TaskRuntime,
 };
@@ -62,6 +62,7 @@ use super::requests::whole_ms;
 use super::tree::{self, End, Local, Slot};
 use super::watch::{get_clock, get_report, verdict, Call, Obs, Report, Vigil, CHILD_POLL_FAILURES};
 use super::work_list::{task_text, HandBack};
+use super::worker_queue;
 use crate::child_workspace::{CheckRun, WorkspaceMode};
 use crate::durable::budget::BudgetGate;
 use crate::durable::deps::{HarnessCell, SessionClosing};
@@ -878,6 +879,33 @@ fn completed(result: ChildStatus) -> Next {
   }
 }
 
+/// The registered `eukhe.rlm.child` task definition of this phase, for
+/// starting the next queued assignment on an idle worker.
+fn worker_task_definition(runtime: &Runtime) -> Option<Arc<dyn TaskDefinitionRef>> {
+  runtime
+    .registry()
+    .task(CHILD_TASK_KIND)
+    .map(AnyTask::as_definition_ref)
+}
+
+/// A worker that just became available takes the oldest queued assignment
+/// in the same commit, unless the parent is closing or the tree is paused.
+async fn dispatch_settled_worker(
+  tx: &Tx,
+  conversation_id: ConversationId,
+  row: &ChildRow,
+  worker_task: Option<&Arc<dyn TaskDefinitionRef>>,
+  closing: &SessionClosing,
+) -> SessionResult<()> {
+  let Some(task) = worker_task else {
+    return Ok(());
+  };
+  if row.worker && row.available() && !closing.begun().await {
+    worker_queue::dispatch_after_worker(tx, conversation_id, task).await?;
+  }
+  Ok(())
+}
+
 fn report_next(report: ChildReport) -> Next {
   NextTaskState::Running {
     checkpoint: ChildCheckpoint::Report {
@@ -1291,6 +1319,8 @@ async fn watch(
   let tick_now = whole_ms(super::requests::now_ms());
   let late = Arc::new(Mutex::new(Vec::new()));
   let late_tasks = Arc::clone(&late);
+  let worker_task = worker_task_definition(&runtime);
+  let closing = services.closing.clone();
   runtime
     .commit(
       move |tx, _current| async move {
@@ -1363,6 +1393,7 @@ async fn watch(
         });
         let next = watched_next(called, seen, poll, now, &mut row, stall)?;
         super::registry::tx_put_row(&tx, conversation_id, &row).await?;
+        dispatch_settled_worker(&tx, conversation_id, &row, worker_task.as_ref(), &closing).await?;
         Ok(Some(next))
       },
       &cx,
@@ -1562,6 +1593,8 @@ async fn report(
       ReportStep::Done => break None,
     });
   };
+  let worker_task = worker_task_definition(&runtime);
+  let closing = services.closing.clone();
   runtime
     .commit(
       move |tx, _current| async move {
@@ -1577,7 +1610,9 @@ async fn report(
           row.report_submission = None;
         })
         .await?;
-        Ok(Some(completed(row.status)))
+        let status = row.status;
+        dispatch_settled_worker(&tx, conversation_id, &row, worker_task.as_ref(), &closing).await?;
+        Ok(Some(completed(status)))
       },
       &cx,
     )
@@ -1679,6 +1714,8 @@ async fn abort(
   let conversation_id = task.conversation_id;
   let usage = row.usage;
   let tree_spawn = input.tree;
+  let worker_task = worker_task_definition(&runtime);
+  let closing = services.closing.clone();
   runtime
     .commit(
       move |tx, _current| async move {
@@ -1728,10 +1765,12 @@ async fn abort(
           row.settled = row.reporter.is_none();
         })
         .await?;
+        let status = row.status;
+        dispatch_settled_worker(&tx, conversation_id, &row, worker_task.as_ref(), &closing).await?;
         Ok(Some(NextTaskState::Terminal {
           outcome: TaskOutcome::Aborted {
             reason: Some(reason.to_owned()),
-            result: Some(row.status),
+            result: Some(status),
           },
         }))
       },
