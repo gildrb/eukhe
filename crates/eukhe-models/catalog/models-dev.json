@@ -2536,6 +2536,7 @@
     "name": "Kimi K3 (Global)",
     "reasoning": true,
     "reasoning_options": [],
+    "status": "deprecated",
     "tool_call": true
    },
    "global.moonshotai.kimi-k3.1": {
@@ -3044,6 +3045,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "global.zai.glm-5.4": {
@@ -3437,6 +3439,7 @@
     "name": "Kimi K3 (India)",
     "reasoning": true,
     "reasoning_options": [],
+    "status": "deprecated",
     "tool_call": true
    },
    "in.moonshotai.kimi-k3.1": {
@@ -6140,6 +6143,7 @@
     "name": "Kimi K3 (US)",
     "reasoning": true,
     "reasoning_options": [],
+    "status": "deprecated",
     "tool_call": true
    },
    "us.moonshotai.kimi-k3.1": {
@@ -6753,6 +6757,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "us.zai.glm-5.4": {
@@ -14044,8 +14049,8 @@
    },
    "@cf/daily-co/phonellm-mini-alpha-2": {
     "cost": {
-     "input": 0.0011,
-     "output": 0.0011
+     "input": 0.06,
+     "output": 0.24
     },
     "limit": {
      "context": 262140,
@@ -14236,24 +14241,6 @@
      ]
     },
     "name": "Llama Guard 3 8B",
-    "reasoning": false,
-    "tool_call": false
-   },
-   "@cf/mistral/mistral-7b-instruct-v0.2-lora": {
-    "cost": {
-     "input": 0,
-     "output": 0.0001
-    },
-    "limit": {
-     "context": 15000,
-     "output": 15000
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "Mistral 7B Instruct V0.2 Lora",
     "reasoning": false,
     "tool_call": false
    },
@@ -15315,7 +15302,7 @@
      "output": 1.2
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 384000
     },
     "modalities": {
@@ -15414,7 +15401,7 @@
      "output": 0.6
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 384000
     },
     "modalities": {
@@ -15447,7 +15434,7 @@
      "output": 4.8
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 384000
     },
     "modalities": {
@@ -15757,7 +15744,7 @@
      "output": 0.6
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 384000
     },
     "modalities": {
@@ -18664,7 +18651,7 @@
     "cost": {
      "cache_read": 0.15,
      "input": 1.5,
-     "output": 9
+     "output": 7.5
     },
     "limit": {
      "context": 1048576,
@@ -21172,8 +21159,8 @@
    "Amazon-FMR/Ergo": {
     "cost": {
      "cache_read": 0.03,
-     "input": 0.878,
-     "output": 2.668
+     "input": 0.869,
+     "output": 2.63
     },
     "limit": {
      "context": 1048576,
@@ -21463,6 +21450,30 @@
        "xhigh",
        "max"
       ]
+     }
+    ],
+    "tool_call": true
+   },
+   "Motif-Technologies/Motif-3": {
+    "cost": {
+     "cache_read": 0.06,
+     "input": 0.3,
+     "output": 1.2
+    },
+    "limit": {
+     "context": 262144,
+     "output": 262144
+    },
+    "modalities": {
+     "input": [
+      "text"
+     ]
+    },
+    "name": "Motif 3",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "toggle"
      }
     ],
     "tool_call": true
@@ -21958,9 +21969,9 @@
    },
    "Qwen/Qwen3.6-35B-A3B": {
     "cost": {
-     "cache_read": 0.035,
+     "cache_read": 0.045,
      "input": 0.1,
-     "output": 0.89
+     "output": 0.88
     },
     "limit": {
      "context": 262144,
@@ -22420,8 +22431,8 @@
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.814586,
+     "output": 1.5581
     },
     "limit": {
      "context": 1048576,
@@ -22540,9 +22551,9 @@
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
     "cost": {
-     "cache_read": 0.001,
-     "input": 0.035,
-     "output": 0.22
+     "cache_read": 0.034,
+     "input": 0.04,
+     "output": 0.08
     },
     "limit": {
      "context": 1048576,
@@ -22665,9 +22676,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.045,
-     "input": 0.08,
-     "output": 0.22
+     "cache_read": 0.0375,
+     "input": 0.075,
+     "output": 0.225
     },
     "limit": {
      "context": 262144,
@@ -23269,9 +23280,9 @@
    },
    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "cost": {
-     "cache_read": 0.06,
-     "input": 0.3,
-     "output": 1.2
+     "cache_read": 0.1,
+     "input": 0.25,
+     "output": 2
     },
     "limit": {
      "context": 262144,
@@ -35799,8 +35810,8 @@
    "deepseek/deepseek-v4-pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.802754,
+     "output": 1.5581
     },
     "limit": {
      "context": 1048576,
@@ -35950,13 +35961,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1214": {
     "cost": {
-     "cache_read": 0.009,
-     "input": 0.034,
-     "output": 0.46
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
     },
     "limit": {
      "context": 1048576,
-     "output": 384000
+     "output": 393216
     },
     "modalities": {
      "input": [
@@ -36968,12 +36979,13 @@
    },
    "google/gemma-3-27b-it": {
     "cost": {
+     "cache_read": 0.04,
      "input": 0.08,
-     "output": 0.16
+     "output": 0.45
     },
     "limit": {
      "context": 131072,
-     "output": 16384
+     "output": 131072
     },
     "modalities": {
      "input": [
@@ -37258,30 +37270,6 @@
        "low",
        "high"
       ]
-     }
-    ],
-    "tool_call": true
-   },
-   "inclusionai/ling-3.0-flash": {
-    "cost": {
-     "cache_read": 0.0042,
-     "input": 0.021,
-     "output": 0.063
-    },
-    "limit": {
-     "context": 262144,
-     "output": 32768
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "Ling 3.0 Flash",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
      }
     ],
     "tool_call": true
@@ -38757,54 +38745,6 @@
      ]
     },
     "name": "Nex-IC",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     }
-    ],
-    "tool_call": true
-   },
-   "nousresearch/hermes-4-405b": {
-    "cost": {
-     "cache_read": 0.2,
-     "input": 1,
-     "output": 3
-    },
-    "limit": {
-     "context": 131072,
-     "output": 117964
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "Hermes 4 405B",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     }
-    ],
-    "tool_call": false
-   },
-   "nvidia/nemotron-3-nano-30b-a3b": {
-    "cost": {
-     "cache_read": 0.012,
-     "input": 0.06,
-     "output": 0.24
-    },
-    "limit": {
-     "context": 262144,
-     "output": 262144
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "Nemotron 3 Nano 30B A3B",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -43647,13 +43587,13 @@
    },
    "z-ai/glm-5.1": {
     "cost": {
-     "cache_read": 0.1794,
-     "input": 0.966,
-     "output": 3.036
+     "cache_read": 0.2,
+     "input": 1.25,
+     "output": 4
     },
     "limit": {
      "context": 204800,
-     "output": 128000
+     "output": 65535
     },
     "modalities": {
      "input": [
@@ -44157,13 +44097,13 @@
    },
    "~deepseek/deepseek-flash-latest": {
     "cost": {
-     "cache_read": 0.009,
-     "input": 0.034,
-     "output": 0.46
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
     },
     "limit": {
      "context": 1048576,
-     "output": 943718
+     "output": 393216
     },
     "modalities": {
      "input": [
