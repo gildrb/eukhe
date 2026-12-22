@@ -301,3 +301,71 @@ fn click(desktop: &Desktop, window: &Window, node: &eukhe_desktop::FoundNode) {
     }],
   ));
 }
+
+#[test]
+#[ignore = "needs Xvfb, an AT-SPI bus and the GTK 3 fixture: run tests/fixtures/run-linux-live.sh"]
+fn cancelled_type_step_releases_keys() {
+  use std::sync::Arc;
+  const ITERATIONS: usize = 20;
+  let desktop = Arc::new(open());
+  let window = fixture_window(&desktop);
+  observe_fixture(&desktop, &window);
+  let entry = find(&desktop, "textfield", None)
+    .pop()
+    .unwrap_or_else(|| panic!("the entry"));
+  click(&desktop, &window, &entry);
+  let value = |desktop: &Desktop| -> String {
+    find(desktop, "textfield", None)
+      .pop()
+      .and_then(|node| node.value)
+      .unwrap_or_default()
+  };
+  let mut stuck = 0;
+  for index in 0..ITERATIONS {
+    let acting = Arc::clone(&desktop);
+    let selector = fixture();
+    let text = "a".repeat(1500);
+    let handle = thread::spawn(move || {
+      acting.exec(Takeover::Refuse).act(
+        selector,
+        vec![Step::Type {
+          text,
+          into: KeyTarget::Focused,
+        }],
+      )
+    });
+    thread::sleep(Duration::from_millis(200 + ((index * 7) % 22) as u64));
+    desktop.cancel();
+    let result = handle
+      .join()
+      .unwrap_or_else(|_| panic!("act thread panicked"));
+    let interrupted = match &result {
+      Ok(report) => report
+        .steps
+        .iter()
+        .any(|effect| matches!(effect, Effect::Unverifiable { .. })),
+      Err(_) => true,
+    };
+    assert!(interrupted, "cancel did not stop the step: {result:?}");
+    thread::sleep(Duration::from_secs(3));
+    let before = value(&desktop);
+    thread::sleep(Duration::from_secs(1));
+    let after = value(&desktop);
+    if before == after {
+      println!("iter {index}: stable {} bytes", before.len());
+    } else {
+      stuck += 1;
+      println!(
+        "iter {index}: grew {} -> {} bytes",
+        before.len(),
+        after.len()
+      );
+    }
+  }
+  println!("stuck {stuck}/{ITERATIONS}");
+  Arc::try_unwrap(desktop)
+    .map_err(|_| "desktop still shared")
+    .unwrap()
+    .close()
+    .unwrap_or_else(|error| panic!("close: {error}"));
+}
