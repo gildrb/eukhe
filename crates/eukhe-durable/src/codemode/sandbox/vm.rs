@@ -13,9 +13,9 @@
 //! finished: after `Done` or `Crash` it stays alive until the host sends
 //! `Stop` (or drops its command sender).
 //!
-//! `stop` is polled by `QuickJS` while the script runs and here between
-//! batches of promise jobs; set, it throws an uncatchable error in the
-//! script, which surfaces as `Crash`.
+//! `stop` is polled by `QuickJS` while the script runs and while promise
+//! jobs execute; set, it throws an uncatchable error in the script, which
+//! surfaces as `Crash`.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -40,9 +40,6 @@ pub(super) const HOST_SOURCE: &str = include_str!("host.js");
 pub(super) const PRELUDE_SOURCE: &str = include_str!("prelude.js");
 /// Versioned, opt-in store-delta boundary; the original prelude stays frozen.
 pub(super) const STORE_BOUNDARY_V1_SOURCE: &str = include_str!("store-replay/v1.js");
-
-/// Promise jobs run between two `stop` polls while draining the job queue.
-const JOBS_PER_POLL: u64 = 50;
 
 /// Intrinsics of the VM: everything `QuickJS` has except `WeakRef` and
 /// `FinalizationRegistry` (collection timing would be observable) and
@@ -227,6 +224,7 @@ struct Counters {
 struct Vm {
   api: Persistent<Object<'static>>,
   context: Context,
+  #[expect(dead_code, reason = "held after the context for drop order")]
   runtime: Runtime,
 }
 
@@ -457,18 +455,15 @@ fn decode_bridge(text: &str, counters: &Counters) -> Result<VmMessage, BridgeDec
 /// Run queued jobs, then fail a script that waits on nothing that can ever
 /// resume it.
 fn drain(vm: &Vm, stop: &AtomicBool) -> Result<(), VmError> {
-  let mut jobs: u64 = 0;
-  while vm.runtime.is_job_pending() {
-    // A job only fails for uncatchable errors, such as an interrupt.
-    vm.runtime
-      .execute_pending_job()
-      .map_err(|_| VmError::PromiseJob)?;
-    jobs += 1;
-    if jobs.is_multiple_of(JOBS_PER_POLL) && stop.load(Ordering::SeqCst) {
-      return Err(VmError::Interrupted);
-    }
-  }
   vm.context.with(|ctx| {
+    // A job only fails for uncatchable errors, such as an interrupt.
+    ctx.drain_jobs().map_err(|_| {
+      if stop.load(Ordering::SeqCst) {
+        VmError::Interrupted
+      } else {
+        VmError::PromiseJob
+      }
+    })?;
     let api = restore(&ctx, &vm.api)?;
     call_api::<_, Value>(&ctx, &api, "stalled", ()).map(drop)
   })

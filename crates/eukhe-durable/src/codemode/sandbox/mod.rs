@@ -38,7 +38,7 @@ use super::types::{
 
 /// The engine the VM runs, part of the fingerprint. Kept in step with
 /// `Cargo.lock` by a test.
-const ENGINE: &str = "rquickjs 0.14.0";
+const ENGINE: &str = "rquickjs 0.15.0";
 
 /// Bumped whenever the VM glue changes what a deterministic script observes
 /// beyond what the fingerprint's other parts (engine, glue hash, limits)

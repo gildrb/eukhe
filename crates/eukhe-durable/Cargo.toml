@@ -44,7 +44,7 @@ indexmap = "2"
 # pi-codemode: deterministic (it runs only when the host delivers a result,
 # with no I/O or timers), so a script replays after a restart. Bundles and
 # builds QuickJS-ng with `cc`. MIT.
-rquickjs = "0.14"
+rquickjs = "0.15"
 # codemode/output: decode `image()` data to save it (TS `atob`). Already in the
 # graph through eukhe-ai. MIT OR Apache-2.0.
 base64 = "0.22"
