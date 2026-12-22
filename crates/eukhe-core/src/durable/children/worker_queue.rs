@@ -248,6 +248,7 @@ pub(super) async fn offer_assignment(
           .next_id
           .max(state.queue.iter().map(|item| item.id).max().unwrap_or(0))
           .saturating_add(1);
+        state.next_id = id;
         let item = QueuedAssignment {
           id,
           target: target.clone(),
@@ -294,9 +295,7 @@ fn queue_item(
   if state.queue.len() >= WORKER_QUEUE_BOUND {
     return Err(SessionError::error(queue_full_message(&item.target)));
   }
-  let id = item.id;
   let target = item.target.clone();
-  state.next_id = id;
   state.cursor = state.cursor.max(forward_cursor);
   state.queue.push(item);
   let length = state.queue.len();
@@ -607,47 +606,90 @@ mod tests {
     }
   }
 
+  fn worker_row(name: &str, task_id: u64, available: bool) -> ChildRow {
+    ChildRow {
+      task_id,
+      rlm_child_id: format!("sub-{task_id}"),
+      session_id: format!("session-{task_id}"),
+      session_name: name.to_owned(),
+      label: name.to_owned(),
+      started_at: 0.0,
+      status: if available {
+        ChildStatus::Done
+      } else {
+        ChildStatus::Running
+      },
+      active_session_id: None,
+      session_dir: None,
+      model: None,
+      answer_preview: None,
+      error: None,
+      failure: None,
+      replied_since_task: false,
+      deletion: None,
+      settled: available,
+      read: false,
+      report_submission: None,
+      usage: None,
+      progress: None,
+      reporter: None,
+      handback: None,
+      phase: None,
+      answer: None,
+      task: None,
+      worker: true,
+      acceptance: None,
+      patch: None,
+      stopped: None,
+    }
+  }
+
+  fn queued(id: u64, target: QueueTarget) -> QueuedAssignment {
+    QueuedAssignment {
+      id,
+      target,
+      assignment: assignment("wait"),
+      anchor: "call-1".to_owned(),
+      max_depth: 2,
+      worker_model: None,
+      parent_session_id: "parent-session".to_owned(),
+    }
+  }
+
   #[test]
   fn a_fresh_worker_name_skips_live_names_and_starts_at_worker() {
     let children = ChildrenState {
-      children: [(
-        "1".to_owned(),
-        ChildRow {
-          task_id: 1,
-          rlm_child_id: "sub-1".to_owned(),
-          session_id: "session-1".to_owned(),
-          session_name: "worker".to_owned(),
-          label: "one".to_owned(),
-          started_at: 0.0,
-          status: ChildStatus::Running,
-          active_session_id: None,
-          session_dir: None,
-          model: None,
-          answer_preview: None,
-          error: None,
-          failure: None,
-          replied_since_task: false,
-          deletion: None,
-          settled: false,
-          read: false,
-          report_submission: None,
-          usage: None,
-          progress: None,
-          reporter: None,
-          handback: None,
-          phase: None,
-          answer: None,
-          task: None,
-          worker: true,
-          acceptance: None,
-          patch: None,
-          stopped: None,
-        },
-      )]
-      .into_iter()
-      .collect(),
+      children: [("1".to_owned(), worker_row("worker", 1, false))]
+        .into_iter()
+        .collect(),
     };
     assert_eq!(fresh_worker_name(&children), "worker-2");
+  }
+
+  #[test]
+  fn any_worker_choice_takes_the_least_targeted_then_the_lowest_id() {
+    let first = worker_row("worker", 1, true);
+    let second = worker_row("worker-2", 2, true);
+    let busy = worker_row("worker-3", 3, false);
+    let workers = [&first, &second, &busy];
+    let targeted_twice: Vec<QueuedAssignment> = (1..=2)
+      .map(|id| {
+        queued(
+          id,
+          QueueTarget::Worker {
+            name: "worker".to_owned(),
+          },
+        )
+      })
+      .collect();
+    assert_eq!(
+      pick_available_worker(&workers, &targeted_twice).map(|row| row.session_name.as_str()),
+      Some("worker-2")
+    );
+    assert_eq!(
+      pick_available_worker(&workers, &[]).map(|row| row.session_name.as_str()),
+      Some("worker")
+    );
   }
 
   #[test]
@@ -676,25 +718,16 @@ mod tests {
 
   #[test]
   fn a_full_queue_refuses_an_assignment_without_changing_the_queue() {
-    let queued = |id: u64| QueuedAssignment {
-      id,
-      target: QueueTarget::Any,
-      assignment: assignment("wait"),
-      anchor: "call-1".to_owned(),
-      max_depth: 2,
-      worker_model: None,
-      parent_session_id: "parent-session".to_owned(),
-    };
     let mut state = WorkersState {
       cursor: 1,
       paused: false,
       queue: (1..=u64::try_from(WORKER_QUEUE_BOUND).unwrap())
-        .map(queued)
+        .map(|id| queued(id, QueueTarget::Any))
         .collect(),
       next_id: u64::try_from(WORKER_QUEUE_BOUND).unwrap(),
     };
     let before = state.clone();
-    let refused = queue_item(&mut state, queued(before.next_id + 1), 9);
+    let refused = queue_item(&mut state, queued(before.next_id + 1, QueueTarget::Any), 9);
     assert!(refused.is_err());
     assert_eq!(state, before);
   }
