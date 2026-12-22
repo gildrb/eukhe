@@ -540,6 +540,47 @@ async fn a_scoped_hand_back_applies_only_the_childs_scope() {
   );
 }
 
+#[tokio::test]
+async fn a_conflict_does_not_claim_the_parents_conflicting_path() {
+  let dir = tempfile::tempdir().unwrap();
+  let parent = dir.path().join("parent");
+  write(&parent, "a.txt", "a0");
+  write(&parent, "c.txt", "c0");
+  let workspace = ChildWorkspace::at(dir.path().join("ws"));
+  workspace.create(&parent, &[]).await.unwrap();
+  write(&workspace.tree(), "a.txt", "a-child");
+  write(&workspace.tree(), "c.txt", "c-child");
+  write(&parent, "c.txt", "c-parent");
+  let peer = crate::durable::claims::Claims::new(dir.path(), "peer");
+  peer.claim(&[parent.join("c.txt")]).unwrap();
+  let (units, scope) = whole();
+  let handback = workspace
+    .hand_back_scoped(dir.path(), &units, &scope)
+    .await
+    .unwrap();
+  assert_eq!(
+    (
+      handback.taken,
+      handback.conflicts,
+      fs::read_to_string(parent.join("a.txt")).unwrap()
+    ),
+    (names(&["a.txt"]), names(&["c.txt"]), "a-child".to_owned())
+  );
+  peer.release();
+}
+
+#[test]
+fn a_vanished_source_never_removes_the_destination() {
+  let dir = tempfile::tempdir().unwrap();
+  let target = dir.path().join("a.txt");
+  fs::write(&target, "parent").unwrap();
+  let error = files::replace(&dir.path().join("missing"), &target).unwrap_err();
+  assert_eq!(
+    (error.kind(), fs::read_to_string(&target).unwrap()),
+    (std::io::ErrorKind::NotFound, "parent".to_owned())
+  );
+}
+
 /// A scoped hand-back a crash cut (one in-scope path replaced, one
 /// out-of-scope path kept) runs again to the result of an uncut one.
 #[tokio::test]
@@ -565,11 +606,7 @@ async fn a_scoped_hand_back_cut_by_a_crash_runs_again_to_the_same_result() {
   // The cut run replaced src/a.rs, removed src/gone.rs and kept
   // docs/d.md, then the process died before its record.
   files::replace(&cut.tree().join("src/a.rs"), &cut_parent.join("src/a.rs")).unwrap();
-  files::replace(
-    &cut.tree().join("src/gone.rs"),
-    &cut_parent.join("src/gone.rs"),
-  )
-  .unwrap();
+  files::remove(&cut_parent.join("src/gone.rs")).unwrap();
   files::replace(
     &cut.tree().join("docs/d.md"),
     &cut.root().join(CONFLICTS).join("docs/d.md"),

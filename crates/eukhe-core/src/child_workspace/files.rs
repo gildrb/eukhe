@@ -159,10 +159,11 @@ fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> 
   ))
 }
 
-/// Put `from`'s content (or no file, when `from` has none) at `to` in one
-/// step: a copy beside `to` renamed over it, or a removal. A crash leaves
-/// `to` old or new, never half written; the copy's name is the same in
-/// every run, so the run after a crash removes the copy it left.
+/// Put `from`'s content at `to` in one step: a copy beside `to` renamed
+/// over it. A crash leaves `to` old or new, never half written; the
+/// copy's name is the same in every run, so the run after a crash removes
+/// the copy it left. A source that vanished is an error, never a removal
+/// of `to`.
 pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
   let (dir, name) = destination(to)?;
   let mut staged_name = OsStr::new(".").to_os_string();
@@ -179,8 +180,29 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
       }
       fs::rename(&staged, to)
     }
-    Copied::Skipped => if_present(fs::remove_file(to)).map(drop),
+    Copied::Skipped => Err(io::Error::new(
+      io::ErrorKind::NotFound,
+      format!(
+        "source {} vanished before it could be copied",
+        from.display()
+      ),
+    )),
   }
+}
+
+/// Remove `to` when it is a file or symlink; a target left as a
+/// directory is an error.
+pub(super) fn remove(to: &Path) -> io::Result<()> {
+  if let Some(meta) = if_present(fs::symlink_metadata(to))? {
+    if meta.is_dir() {
+      return Err(io::Error::new(
+        io::ErrorKind::IsADirectory,
+        format!("{} is a directory", to.display()),
+      ));
+    }
+    fs::remove_file(to)?;
+  }
+  Ok(())
 }
 
 /// Which paths a walk lists.
