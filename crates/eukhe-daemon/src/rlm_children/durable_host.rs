@@ -87,6 +87,19 @@ fn kill_child(selector: &str, rest: Map<String, Value>) -> DaemonCommand {
   }
 }
 
+/// The claims owner a child's hand-back acts for: its parent session, so
+/// the parent's own live claims do not refuse it. Without a persisted
+/// parent session id no claims exist to share.
+fn handback_claim_owner(this: &SupervisorChildSessionsInner) -> String {
+  this
+    .identity
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .session_id
+    .clone()
+    .unwrap_or_else(|| "child hand-back".to_owned())
+}
+
 /// The `rlm.rename` refusal for a selector outside this session's family.
 const NOT_OWN_FAMILY: &str =
   "rlm.rename can only rename the current session or one of its direct children";
@@ -950,7 +963,12 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       // The integration waits for no check: the checks run after it
       // (`check`), in the copies it leaves.
       let handback = workspace
-        .hand_back_scoped(&this.agent_dir, &request.units, &request.scope)
+        .hand_back_scoped_for(
+          &this.agent_dir,
+          &handback_claim_owner(&this),
+          &request.units,
+          &request.scope,
+        )
         .await
         .with_context(|| {
           format!(
@@ -1004,7 +1022,12 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       };
       // The hand-back's record (a repeat returns it, taking nothing).
       let handback = workspace
-        .hand_back_scoped(&this.agent_dir, &request.units, &request.scope)
+        .hand_back_scoped_for(
+          &this.agent_dir,
+          &handback_claim_owner(&this),
+          &request.units,
+          &request.scope,
+        )
         .await
         .with_context(|| {
           format!(

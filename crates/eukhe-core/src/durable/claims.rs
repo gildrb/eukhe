@@ -100,11 +100,11 @@ impl Claims {
       return Ok(());
     }
     let _gate = self.scan(mine, |session, held| {
+      if session == self.session {
+        return Ok(());
+      }
       for path in &added {
-        if let Some(other) = held
-          .iter()
-          .find(|p| p.starts_with(path) || path.starts_with(p))
-        {
+        if let Some(other) = claimed_by(&held, path) {
           bail!(
             "Write refused: session {} claims {}. {GUIDANCE}",
             quoted(&session),
@@ -213,6 +213,12 @@ impl Claims {
     }
     Ok((!text.is_empty()).then_some(text))
   }
+}
+
+fn claimed_by<'a>(held: &'a [PathBuf], path: &Path) -> Option<&'a PathBuf> {
+  held
+    .iter()
+    .find(|claimed| claimed.starts_with(path) || path.starts_with(claimed))
 }
 
 fn quoted(value: &str) -> String {

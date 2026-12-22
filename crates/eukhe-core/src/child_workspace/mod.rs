@@ -368,8 +368,33 @@ impl ChildWorkspace {
     units: &[String],
     scope: &[bool],
   ) -> anyhow::Result<ScopedHandback> {
-    let (root, units, scope) = (self.root.clone(), units.to_vec(), scope.to_vec());
-    let claims = crate::durable::claims::Claims::new(agent_dir, "child hand-back");
+    self
+      .hand_back_scoped_for(agent_dir, "child hand-back", units, scope)
+      .await
+  }
+
+  /// [`Self::hand_back_scoped`] under the claim owner `owner`: the parent
+  /// session's own claims do not refuse its child's hand-back, another
+  /// session's do.
+  ///
+  /// # Errors
+  ///
+  /// As [`Self::hand_back_scoped`].
+  #[tracing::instrument(skip(self, units, scope), fields(root = %self.root.display(), owner))]
+  pub async fn hand_back_scoped_for(
+    &self,
+    agent_dir: &Path,
+    owner: &str,
+    units: &[String],
+    scope: &[bool],
+  ) -> anyhow::Result<ScopedHandback> {
+    let (root, units, scope, owner) = (
+      self.root.clone(),
+      units.to_vec(),
+      scope.to_vec(),
+      owner.to_owned(),
+    );
+    let claims = crate::durable::claims::Claims::new(agent_dir, &owner);
     tokio::task::spawn_blocking(move || hand_back_at(&root, &units, &scope, &claims)).await?
   }
 
@@ -624,7 +649,9 @@ fn hand_back_at(
     planned.push((path, work));
   }
   // Claim only the paths this hand-back mutates: a conflict or a kept
-  // parent file is reported without taking a claim.
+  // parent file is reported without taking a claim. The hand-back's
+  // owner is its parent session, so the parent's own claims do not
+  // refuse it; another session's claim does.
   claims.claim(&targets)?;
   for (path, work) in planned {
     let name = path.to_string_lossy().into_owned();

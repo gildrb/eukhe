@@ -12,6 +12,7 @@ use super::{
   CheckRun, ChildWorkspace, GitView, Listing, ScopedHandback, TreeStamp, WorkspaceDrift, BASE,
   CONFLICTS, HANDBACK,
 };
+use crate::durable::claims::Claims;
 use eukhe_types::daemon::agent_tree::CheckPhase;
 
 /// A check report nobody reads.
@@ -417,6 +418,41 @@ async fn a_hand_back_takes_the_childs_changes_and_reports_conflicts() {
     ),
     ((true, false), false, parent)
   );
+}
+
+/// The parent session's own claim on a path does not refuse its child's
+/// hand-back; another session's claim still does.
+#[tokio::test]
+async fn a_parent_sessions_claim_does_not_refuse_its_childs_hand_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let parent = dir.path().join("parent");
+  write(&parent, "a.txt", "a0");
+  write(&parent, "b.txt", "b0");
+  let workspace = ChildWorkspace::at(dir.path().join("ws"));
+  workspace.create(&parent, &[]).await.unwrap();
+  write(&workspace.tree(), "a.txt", "a-child");
+  write(&workspace.tree(), "b.txt", "b-child");
+  let owner = Claims::new(dir.path(), "parent session");
+  owner.claim(&[parent.join("a.txt")]).unwrap();
+  let (units, scope) = whole();
+  let handback = workspace
+    .hand_back_scoped_for(dir.path(), "parent session", &units, &scope)
+    .await
+    .unwrap();
+  assert_eq!(
+    (handback, snapshot(&parent)),
+    (
+      ScopedHandback {
+        taken: names(&["a.txt", "b.txt"]),
+        outside: Vec::new(),
+        conflicts: Vec::new(),
+        kept: None,
+        patch: vec![Some(1)],
+      },
+      files_of(&[("a.txt", "a-child"), ("b.txt", "b-child")]),
+    )
+  );
+  drop(owner);
 }
 
 /// Two children change a Rust file with doc comments: the hand-back moves
