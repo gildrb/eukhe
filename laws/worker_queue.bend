@@ -223,8 +223,8 @@ def waiting_stays_apply(plan: Q.Plan, target: Q.Target, +slots: List<&2, Q.Slot>
 
 # LAW worker_queue_occupy_worker_unavailable (WC1): occupying a worker
 # leaves no available slot named n
-# EXCLUDES: an occupancy that keeps the worker available (double booking),
-#   that marks another worker unavailable
+# EXCLUDES: an occupancy that leaves a slot named n available (a no-op or
+#   wrong-name occupancy, double booking worker n)
 law worker_queue_occupy_worker_unavailable:
   for +slots: List<&2, Q.Slot>
   for name: Nat
@@ -232,7 +232,8 @@ law worker_queue_occupy_worker_unavailable:
 
 # LAW worker_queue_waiting_stays_under_occupy (WC2): a plan Waiting at
 # the slots stays Waiting after a worker is occupied
-# EXCLUDES: occupying a worker making a waiting assignment runnable
+# EXCLUDES: occupying a worker making a waiting assignment runnable (a
+#   freed slot, a dropped busy slot)
 law worker_queue_waiting_stays_under_occupy:
   for +slots: List<&2, Q.Slot>
   for name: Nat
@@ -241,8 +242,8 @@ law worker_queue_waiting_stays_under_occupy:
 
 # LAW worker_queue_waiting_stays_under_spawn (WC3): a plan Waiting at the
 # slots stays Waiting after a spawned (busy) worker is added
-# EXCLUDES: a spawned worker making a waiting assignment runnable (for
-#   example being added available, or matching a busy worker's name)
+# EXCLUDES: a spawned worker making a waiting assignment runnable (added
+#   available, or existing slots dropped)
 law worker_queue_waiting_stays_under_spawn:
   for +slots: List<&2, Q.Slot>
   for target: Q.Target
@@ -250,8 +251,8 @@ law worker_queue_waiting_stays_under_spawn:
 
 # LAW worker_queue_apply_preserves_waiting (WC4): the slots a started plan
 # leaves keep every Waiting assignment Waiting
-# EXCLUDES: any plan whose slot effect makes another waiting assignment
-#   runnable
+# EXCLUDES: a plan effect that makes a waiting assignment runnable, and a
+#   Waiting branch that alters the slots
 law worker_queue_apply_preserves_waiting:
   for +slots: List<&2, Q.Slot>
   for target: Q.Target
