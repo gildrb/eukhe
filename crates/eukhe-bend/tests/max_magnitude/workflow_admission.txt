@@ -1,0 +1,10 @@
+# an admission without a lifetime pool: the largest key, rows of the
+# largest key, and limits at their largest; oversized Nats are refused
+call 0,0,{MAX},0,
+call 0,0,{MAX},2,{MAX},0,{MAX},5,
+call 0,1,2,{MAX},2,{MAX},0,{MAX},5,
+call 1,{MAX},{MAX},
+call 1,{MAX},0,
+call 1,{U32MAX},{U32MAX},
+refuse 0,0,{LONG},0,
+refuse 1,{MAX},{LONG},

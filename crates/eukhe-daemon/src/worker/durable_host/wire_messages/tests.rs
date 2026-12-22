@@ -494,7 +494,7 @@ fn metadata_counts_match_wire_roles_and_tool_calls() {
     ),
     record(
       "pi.system",
-      Some(json!({ "role": "system", "content": "system" })),
+      Some(json!({ "role": "system", "content": "system", "timestamp": 4 })),
       None,
     ),
   ];

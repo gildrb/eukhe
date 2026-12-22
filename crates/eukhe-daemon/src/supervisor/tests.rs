@@ -520,9 +520,15 @@ async fn adoption_settles_then_seeds_the_roster_once() {
     .await;
 
   // Adoption adopts nothing (the descriptor dir is empty) and hands
-  // back the boot seed task; the seed publishes the anchored family.
+  // back the boot seed task; the seed publishes membership, then its
+  // detached hydration publishes the durable display fields.
+  let mut events = supervisor.events.subscribe();
   supervisor.adopt_persisted_workers().await;
   crate::supervisor_roster_seed::tests::drain_pending_seeds_for_tests(&supervisor).await;
+  let membership = crate::supervisor_roster_seed::tests::next_roster_push(&mut events).await;
+  let hydrated = crate::supervisor_roster_seed::tests::next_roster_push(&mut events).await;
+  assert_eq!(membership["changed"][0]["seededCwd"], true);
+  assert_eq!(hydrated["changed"][0]["summary"]["cwd"], "/the/real/cwd");
   let row = supervisor
     .roster
     .lock()

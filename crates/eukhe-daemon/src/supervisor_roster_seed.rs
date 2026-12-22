@@ -582,7 +582,7 @@ pub(crate) mod tests {
     }
   }
 
-  async fn next_roster_push(
+  pub(crate) async fn next_roster_push(
     events: &mut tokio::sync::broadcast::Receiver<(ClientRouting, Arc<Value>)>,
   ) -> Value {
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
