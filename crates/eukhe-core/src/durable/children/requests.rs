@@ -468,6 +468,8 @@ fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
 /// next action ends the wait (T10): a queued message first, then the
 /// first result that arrived. A wait the message ended answers
 /// `end: "message"` and leaves the children running, their reports owed.
+/// `ignore_messages: true` keeps the wait on the children until they
+/// settle or the timeout passes, ignoring queued parent inputs.
 /// `arrived` names the waited children settled and unread when the wait
 /// ended. An abort of the turn that stops the waiting cell (Esc) cancels
 /// the children it waited on ([`cancel_waited`]) and fails the wait.
@@ -481,6 +483,14 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
   let requested = Duration::from_millis(
     optional_count(call.data.get("timeout_ms"), "rlm.collect", "timeout_ms")?.unwrap_or_default(),
   );
+  let messages = match optional(call.data.get("ignore_messages"), Value::as_bool, || {
+    anyhow!("rlm.collect ignore_messages must be a bool")
+  })?
+  .unwrap_or(false)
+  {
+    true => Messages::Ignore,
+    false => Messages::End,
+  };
   let timeout = requested.min(Duration::from_secs(
     eukhe_bend::rules::wait_any::timeout_secs(None),
   ));
@@ -512,6 +522,7 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     &live,
     deadline,
     call.signal.as_ref(),
+    messages,
   )
   .await?;
   if waited == Waited::Stopped {
@@ -522,7 +533,7 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     // A stop that is no abort request (a closing session signals the
     // call without marking it) leaves the children running; the wait
     // goes on as before it.
-    waited = wait_for_verdicts(&harness, conversation_id, &live, deadline, None).await?;
+    waited = wait_for_verdicts(&harness, conversation_id, &live, deadline, None, messages).await?;
   }
   let state = read_children(&harness, conversation_id, &cx()).await?;
   let rows: Vec<&ChildRow> = live
@@ -594,6 +605,17 @@ async fn mark_read<'a>(
   Ok(())
 }
 
+/// Whether a queued input for the parent ends an `rlm.collect` wait
+/// (`end: "message"`, T10) or the wait goes on until its children settle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Messages {
+  /// A queued input ends the wait with `end: "message"`.
+  End,
+  /// The wait ignores queued inputs and returns only when the children
+  /// reach their verdicts or the deadline passes.
+  Ignore,
+}
+
 /// How [`wait_for_verdicts`] ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waited {
@@ -621,6 +643,7 @@ async fn wait_for_verdicts(
   task_ids: &[TaskId],
   deadline: tokio::time::Instant,
   stop: Option<&AbortSignal>,
+  messages: Messages,
 ) -> anyhow::Result<Waited> {
   if task_ids.is_empty() || tokio::time::Instant::now() >= deadline {
     return Ok(Waited::Over);
@@ -657,8 +680,12 @@ async fn wait_for_verdicts(
       let Some(task_id) = pending else {
         return anyhow::Ok(Waited::Over);
       };
+      let message = match messages {
+        Messages::Ignore => false,
+        Messages::End => message_queued(harness, conversation_id).await?,
+      };
       let view = View {
-        message: message_queued(harness, conversation_id).await?,
+        message,
         arrived,
         own_work: false,
       };

@@ -11,7 +11,6 @@
 use std::collections::{btree_map, HashMap};
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
 
 use eukhe_bend::wire::{WireError, Writer};
 use eukhe_bend::Entry;
@@ -1071,7 +1070,6 @@ async fn settled_state(
   })
   .await?;
   let mut state = found;
-  let pace = Duration::from_millis(500);
   loop {
     if is_settled(&state) {
       return Ok(Ok(state));
@@ -1079,22 +1077,19 @@ async fn settled_state(
     if let Some(error) = aborted(cx) {
       return Err(error);
     }
-    let started = tokio::time::Instant::now();
     state = match answer_after(
       "rlm.collect",
-      json!({ "targets": [name], "timeout_ms": COLLECT_WAIT_MS }),
+      json!({
+        "targets": [name],
+        "timeout_ms": COLLECT_WAIT_MS,
+        "ignore_messages": true
+      }),
     )
     .await
     {
       Ok(state) => state,
       Err(error) => return Ok(Err(AgentFailure::Host(error))),
     };
-    // A collect that answers at once (its row settled, the answer not
-    // yet kept, or a user message waits for the session's turn): pace
-    // the polls.
-    if started.elapsed() < pace && !is_settled(&state) {
-      tokio::time::sleep(pace).await;
-    }
   }
 }
 

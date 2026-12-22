@@ -18,6 +18,7 @@ use super::*;
 pub(super) struct HeldSpawn {
   collected: Mutex<Option<Value>>,
   read_back: Mutex<Option<Value>>,
+  ignore_messages: AtomicBool,
   read: tokio::sync::Notify,
   gate: tokio::sync::Notify,
 }
@@ -50,7 +51,11 @@ pub(super) fn spawn_collect_hold_tool(
         })
         .await
         .unwrap();
-        let targets = json!({ "targets": [handle["rlm_child_id"]], "timeout_ms": 30_000 });
+        let targets = json!({
+          "targets": [handle["rlm_child_id"]],
+          "timeout_ms": 30_000,
+          "ignore_messages": held.ignore_messages.load(Ordering::SeqCst),
+        });
         let collected = collect(HostCall {
           data: targets.clone(),
           cell_source_code: None,
@@ -242,6 +247,75 @@ async fn a_user_message_ends_the_wait_and_the_child_reports_later() {
             row.session_name
         )]
     );
+  assert_eq!(
+    user_texts(&opened.root, "how is it going?").await,
+    ["how is it going?"]
+  );
+  opened.harness.close(cx()).await.unwrap();
+}
+
+/// `ignore_messages: true` keeps `rlm.collect` waiting on the child even
+/// when a parent input is queued; the message stays queued while the
+/// child runs to its verdict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ignore_messages_waits_for_the_child_to_settle() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  opened.held.ignore_messages.store(true, Ordering::SeqCst);
+  setup.faux.append_responses(vec![
+    call_spawn_collect_hold(),
+    answer("heard"),
+    answer("noted"),
+  ]);
+  submit_input(&opened, "go").await;
+  eventually(|| async { !host.prompt_keys().is_empty() }).await;
+  submit_input(&opened, "how is it going?").await;
+  eventually(|| async {
+    opened
+      .harness
+      .inspect(cx())
+      .await
+      .unwrap()
+      .submissions
+      .iter()
+      .any(|submission| {
+        submission.conversation_id == ROOT_CONVERSATION_ID
+          && submission.request_id.is_none()
+          && submission.state.status() == SubmissionStatus::Queued
+      })
+  })
+  .await;
+  assert!(
+    lock(&opened.held.collected).is_none(),
+    "collect returned while the child ran"
+  );
+  let row = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the spawn admitted a child");
+  host.settle(
+    &row.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("found it".to_owned()),
+    },
+    None,
+  );
+  eventually(|| async { lock(&opened.held.collected).is_some() }).await;
+  let collected = lock(&opened.held.collected).clone().unwrap();
+  assert_eq!(
+    (&collected["end"], &collected["results"][0]["status"]),
+    (&Value::Null, &json!("done")),
+    "{collected}"
+  );
+  opened.held.gate.notify_one();
+  let task = TaskId::<Value>::from_number(row.task_id);
+  opened.harness.wait_for_task(task, cx()).await.unwrap();
+  opened.root.wait_for_idle(cx()).await.unwrap();
   assert_eq!(
     user_texts(&opened.root, "how is it going?").await,
     ["how is it going?"]
