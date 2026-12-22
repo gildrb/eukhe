@@ -1,16 +1,10 @@
-//! The worker's park behavior (the old turn runner's park arm): the
-//! settled-child kernel release (TS #2483's `canPassivateSettledSession`)
-//! and the whole-worker idle passivation (TS `idleEvictionMinutes`,
-//! worker-driven). Every run end parks the worker — the `park_notify`
-//! wake — and each park re-checks both: a parent-owned child with no
-//! work releases its kernel (the next kernel use revives it from the
-//! flushed snapshot), and an idle unattached root session under a live
-//! threshold asks the supervisor for the graceful stop. Both read the one
-//! work set ([`super::run_gate::background_work`]): a running kernel
-//! `bash()` handle or detached cell holds the release as it holds the
-//! stop, and its settlement wakes a run whose end parks again. Both are
-//! best-effort: a rejected or failed ask leaves the worker resident and
-//! the next park re-arms.
+//! The worker's park behavior: the settled-child kernel release and the
+//! whole-worker idle passivation (`idleEvictionMinutes`). Every run end
+//! parks the worker; each park re-checks both — a parent-owned child with
+//! no work releases its kernel, and an idle unattached session (root or
+//! child) past the threshold asks the supervisor for the graceful stop.
+//! Both read the one work set: running background work holds them, and its
+//! settlement wakes a run whose end parks again.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,10 +87,6 @@ impl ParkGates {
       && (run == RunPark::Held || (!self.busy && !self.queued))
       && !self.bash
   }
-
-  fn idle_root(self) -> bool {
-    !self.child && self.parked_for(RunPark::Free)
-  }
 }
 
 /// Where the session's run stands for the kernel release.
@@ -143,22 +133,18 @@ impl Activity {
   }
 }
 
-/// The idle-eviction window of one park (TS's `idleEvictionMinutes`
-/// consumer): `Some(remaining)` when the park state holds and the setting
-/// is a live threshold, `None` otherwise (attached sessions, `"off"`, a
-/// held pause, and a child worker stay parked without a timer — the
-/// child's residency is the kernel release's business). A session its
-/// client left for another one (`/new`, `/resume`: a left session is not
-/// kept running) waits at most [`LEFT_SESSION_GRACE`], counted from
-/// the leave or its last run end, whichever is later; work holds it as it
-/// holds any idle session.
+/// The idle-eviction window of one park: `Some(remaining)` when the
+/// session is parked and the setting is a live threshold, `None` for an
+/// attached session, `"off"`, or a held pause. A child the parent left
+/// waits the same window as a root. A left session waits at most
+/// [`LEFT_SESSION_GRACE`], counted from the leave or its last run end.
 pub(crate) fn idle_window(
   gates: ParkGates,
   activity: Activity,
   now_ms: u64,
   eviction: IdleEviction,
 ) -> Option<Duration> {
-  if !gates.idle_root() {
+  if !gates.parked_for(RunPark::Free) {
     return None;
   }
   let IdleEviction::Minutes(minutes) = eviction else {
@@ -227,11 +213,20 @@ pub(crate) async fn passivation_loop(context: ParkContext) {
         () = context.park_notify.notified() => {}
         () = tokio::time::sleep(remaining) => {
             maybe_request_idle_passivation(&context, cwd.clone()).await;
-            context.park_notify.notified().await;
+            // A refused or unreachable ask (a restarting supervisor, a
+            // fresh-snapshot gate) leaves the worker resident; retry on a
+            // bounded pause since nothing else wakes an idle session.
+            tokio::select! {
+                () = context.park_notify.notified() => {}
+                () = tokio::time::sleep(IDLE_RETRY_PAUSE) => {}
+            }
         }
     }
   }
 }
+
+/// How long a resident worker waits after a fire before asking again.
+const IDLE_RETRY_PAUSE: Duration = Duration::from_secs(30);
 
 /// The settled-child kernel release of one park (best-effort: a failed
 /// dispose leaves nothing behind — the entry is gone either way, so a
@@ -295,7 +290,8 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
       core.active_session_id.clone(),
     )
   };
-  if !gates.idle_root() || has_registered_job(&context.scheduled, &active_session_id) {
+  if !gates.parked_for(RunPark::Free) || has_registered_job(&context.scheduled, &active_session_id)
+  {
     return;
   }
   // The work the core does not show (a background job, an unsettled
@@ -418,10 +414,10 @@ mod tests {
     );
   }
 
-  /// The idle window arms only for a parked root under a live
-  /// threshold, and measures from the last activity.
+  /// The idle window arms for a parked session, root or child, under a
+  /// live threshold, and measures from the last activity.
   #[test]
-  fn the_idle_window_arms_for_a_parked_root() {
+  fn the_idle_window_arms_for_a_parked_session() {
     let parked = gates(0, 0, false, false);
     let active = |last_ms| Activity {
       last_ms,
@@ -447,8 +443,8 @@ mod tests {
       Some(Duration::from_mins(5)),
       "a fresh park arms the whole window"
     );
-    // A child, a pause, or an attached client stays parked without a
-    // timer.
+    // A child waits the same window as a root; a pause or an attached
+    // client stays parked without a timer.
     assert_eq!(
       idle_window(
         gates(0, 1, false, false),
@@ -456,7 +452,7 @@ mod tests {
         0,
         IdleEviction::Minutes(5)
       ),
-      None
+      Some(Duration::from_mins(5))
     );
     assert_eq!(
       idle_window(
@@ -480,8 +476,7 @@ mod tests {
 
   /// F5: a session its client left for another one (`/new`) is released
   /// after the left grace, counted from the leave or its last run end,
-  /// whichever is later; work, an `"off"` threshold, or a child keeps
-  /// it as before.
+  /// whichever is later; work or an `"off"` threshold keeps it as before.
   #[test]
   fn a_left_session_waits_only_the_left_grace() {
     let parked = gates(0, 0, false, false);
@@ -514,7 +509,7 @@ mod tests {
         Some(Duration::ZERO),
         Some(Duration::from_secs(20)),
         None,
-        None,
+        Some(Duration::ZERO),
         None,
       )
     );
