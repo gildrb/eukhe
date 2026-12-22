@@ -204,11 +204,20 @@ fn failure(sent: Sent, detail: impl Into<Detail>) -> Error {
   }
 }
 
-/// One gesture's sending: what went out, and the step's checks between.
+/// A key or button the gesture put down and has not brought up yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Down {
+  Key(Keycode),
+  Button(u8),
+}
+
+/// One gesture's sending: what went out, what is still down and the step's
+/// checks between. Dropping it releases what it pressed and flushes.
 struct Gesture<'a> {
   xtest: Xtest<'a>,
   delivery: &'a Delivery<'a>,
   sent: Sent,
+  down: Vec<Down>,
 }
 
 impl<'a> Gesture<'a> {
@@ -217,31 +226,55 @@ impl<'a> Gesture<'a> {
       xtest,
       delivery,
       sent: Sent::Nothing,
+      down: Vec::new(),
     }
   }
 
   /// The step's check before a press, then the press.
-  fn press(&mut self, send: impl FnOnce(Xtest<'a>) -> Result<(), XError>) -> Result<(), Error> {
+  fn press(&mut self, input: Down) -> Result<(), Error> {
     self.delivery.before_press(self.sent)?;
     self.sent = Sent::Some;
-    send(self.xtest).map_err(|error| landed(&error))
+    match input {
+      Down::Key(code) => self.xtest.key(true, code),
+      Down::Button(button) => self.xtest.button(true, button),
+    }
+    .map_err(|error| landed(&error))?;
+    self.down.push(input);
+    Ok(())
   }
 
-  /// A release or motion: never refused, since a held key must come up.
-  fn release(&self, send: impl FnOnce(Xtest<'a>) -> Result<(), XError>) -> Result<(), Error> {
-    send(self.xtest).map_err(|error| self.failed(&error))
+  fn send_release(&self, input: Down) -> Result<(), XError> {
+    match input {
+      Down::Key(code) => self.xtest.key(false, code),
+      Down::Button(button) => self.xtest.button(false, button),
+    }
+  }
+
+  /// A release: once sent, the input is no longer held.
+  fn release(&mut self, input: Down) -> Result<(), Error> {
+    self
+      .send_release(input)
+      .map_err(|error| self.failed(&error))?;
+    if let Some(index) = self.down.iter().rposition(|down| *down == input) {
+      self.down.remove(index);
+    }
+    Ok(())
   }
 
   fn failed(&self, error: &XError) -> Error {
     failure(self.sent, error.to_string())
   }
 
-  fn pause(&self, duration: Duration) -> Result<(), Error> {
+  fn flush(&self) -> Result<(), Error> {
     self
       .xtest
       .conn
       .flush()
-      .map_err(|error| self.failed(&XError::from(error)))?;
+      .map_err(|error| self.failed(&XError::from(error)))
+  }
+
+  fn pause(&self, duration: Duration) -> Result<(), Error> {
+    self.flush()?;
     match self.delivery.token().wait(duration) {
       Ok(()) => Ok(()),
       Err(_) => self.delivery.before_press(self.sent),
@@ -258,7 +291,7 @@ impl<'a> Gesture<'a> {
     let mut held = 0;
     let mut result = Ok(());
     for code in modifiers {
-      result = self.press(|xtest| xtest.key(true, *code));
+      result = self.press(Down::Key(*code));
       if result.is_err() {
         break;
       }
@@ -268,7 +301,7 @@ impl<'a> Gesture<'a> {
       result = body(self);
     }
     for code in modifiers[..held].iter().rev() {
-      let released = self.release(|xtest| xtest.key(false, *code));
+      let released = self.release(Down::Key(*code));
       result = result.and(released);
     }
     result
@@ -276,23 +309,16 @@ impl<'a> Gesture<'a> {
 
   /// Presses, holds and releases one input, releasing even when the hold
   /// fails.
-  fn press_release(
-    &mut self,
-    press: impl FnOnce(Xtest<'a>) -> Result<(), XError>,
-    release: impl FnOnce(Xtest<'a>) -> Result<(), XError>,
-  ) -> Result<(), Error> {
-    self.press(press)?;
+  fn press_release(&mut self, input: Down) -> Result<(), Error> {
+    self.press(input)?;
     let held = self.pause(PRESS_HOLD);
-    let released = self.release(release);
+    let released = self.release(input);
     held.and(released)
   }
 
   /// Taps `code`: press, hold, release.
   fn tap(&mut self, code: Keycode) -> Result<(), Error> {
-    self.press_release(
-      |xtest| xtest.key(true, code),
-      |xtest| xtest.key(false, code),
-    )
+    self.press_release(Down::Key(code))
   }
 
   fn click(&mut self, button: u8, count: u8) -> Result<(), Error> {
@@ -300,16 +326,51 @@ impl<'a> Gesture<'a> {
       if index > 0 {
         self.pause(CLICK_GAP)?;
       }
-      self.press_release(
-        |xtest| xtest.button(true, button),
-        |xtest| xtest.button(false, button),
-      )?;
+      self.press_release(Down::Button(button))?;
     }
     Ok(())
   }
 
-  fn finish(&self) -> Result<(), Error> {
+  /// Releases everything still down, in reverse order, and flushes the
+  /// connection.
+  fn settle(&mut self) -> Result<(), Error> {
+    let down = std::mem::take(&mut self.down);
+    let mut first = None;
+    for input in down.into_iter().rev() {
+      if let Err(error) = self
+        .send_release(input)
+        .map_err(|error| self.failed(&error))
+      {
+        if first.is_none() {
+          first = Some(error);
+        }
+      }
+    }
+    let flushed = self.flush();
+    match (first, flushed) {
+      (Some(error), _) => Err(error),
+      (None, flushed) => flushed,
+    }
+  }
+
+  fn finish(&mut self) -> Result<(), Error> {
+    self.settle()?;
     self.xtest.sync().map_err(|error| self.failed(&error))
+  }
+
+  /// The step's check before a press, then the motion.
+  fn motion(&mut self, at: (i16, i16)) -> Result<(), Error> {
+    self.delivery.before_press(self.sent)?;
+    self.sent = Sent::Some;
+    self.xtest.motion(at).map_err(|error| landed(&error))
+  }
+}
+
+impl Drop for Gesture<'_> {
+  fn drop(&mut self) {
+    // A cancelled step has no caller to return an error to; its releases
+    // and flush still go out.
+    let _ = self.settle();
   }
 }
 
@@ -566,7 +627,7 @@ fn gesture(
   modifiers: &[Keycode],
 ) -> Result<(), Error> {
   let mut gesture = Gesture::new(xtest, delivery);
-  gesture.press(|xtest| xtest.motion(at))?;
+  gesture.motion(at)?;
   gesture.holding(modifiers, |gesture| match event {
     PointerEvent::Click {
       button: which,
