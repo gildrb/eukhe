@@ -951,13 +951,20 @@ fn watched_next(
   let (why, reports) = match call {
     // Each failed poll in a row doubles the pause.
     Call::Watches(vigil) => {
+      // A long poll that ended without a settle already waited its slice;
+      // only failed polls back off before the next one.
+      let delay = if vigil.failures == 0 {
+        0.0
+      } else {
+        WATCH_POLL_INTERVAL_MS * 2_f64.powf(f64::from(vigil.failures))
+      };
       return Ok(NextTaskState::Running {
         checkpoint: ChildCheckpoint::Watch {
           poll: poll + 1,
-          next_poll_at: now + WATCH_POLL_INTERVAL_MS * 2_f64.powf(f64::from(vigil.failures)),
+          next_poll_at: now + delay,
           vigil,
         },
-      })
+      });
     }
     Call::Reports(report) => (Some(report), true),
     Call::Settles(why) => (why, false),
