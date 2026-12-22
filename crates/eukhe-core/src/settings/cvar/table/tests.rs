@@ -23,6 +23,7 @@ fn populated() -> Settings {
     default_model: Some("m".into()),
     subagent_default_model: Some("m".into()),
     worker_model: Some("m".into()),
+    worker_queue_bound: Some(1),
     session_shape: Some("single".into()),
     recent_models: Some(vec![]),
     auxiliary_model: Some("m".into()),

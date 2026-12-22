@@ -5,8 +5,8 @@
 //! free worker starts in the commit that accepts it; one that waits is kept
 //! in queue order (FIFO among assignments eligible for the same worker) with
 //! a stable id. A free worker takes the oldest queued assignment it can run
-//! in the same commit that frees it. The queue holds at most
-//! [`WORKER_QUEUE_BOUND`] assignments: at the bound an offer that cannot
+//! in the same commit that frees it. The queue holds at most its configured
+//! bound (`workerQueueBound`, default 64): at the bound an offer that cannot
 //! start at once is refused, changing nothing.
 
 use std::sync::Arc;
@@ -32,9 +32,6 @@ use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn, CHILD_TA
 use super::Children;
 use crate::durable::autonomous::{conversation_of, open_doc, read_doc, write_doc};
 use crate::durable::{v1_doc, Checkpoint};
-
-/// The declared bound of the worker assignment queue (mode: refuse).
-pub(crate) const WORKER_QUEUE_BOUND: usize = 64;
 
 /// Where a queued assignment runs when it reaches the front of the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +212,11 @@ pub(super) async fn offer_assignment(
     .await?
     .unwrap_or(children.services.rlm_max_depth);
   let worker_model = children.services.settings.manager().get_worker_model();
+  let queue_bound = children
+    .services
+    .settings
+    .manager()
+    .get_worker_queue_bound();
   let parent_session_id = children.services.parent_session_id.clone();
   let child_depth = children.services.rlm_depth + 1;
   let task = children.task.as_definition_ref();
@@ -259,7 +261,7 @@ pub(super) async fn offer_assignment(
           parent_session_id,
         };
         let outcome = if state.paused {
-          queue_item(&mut state, item, forward_cursor)?
+          queue_item(&mut state, item, forward_cursor, queue_bound)?
         } else if let Some(plan) = plan_item(&item, &state.queue, &children_state) {
           let dispatched = apply_plan(
             &tx,
@@ -277,7 +279,7 @@ pub(super) async fn offer_assignment(
             created: dispatched.created,
           }
         } else {
-          queue_item(&mut state, item, forward_cursor)?
+          queue_item(&mut state, item, forward_cursor, queue_bound)?
         };
         tx_write_state(&draft, &state)?;
         Ok(outcome)
@@ -291,9 +293,10 @@ fn queue_item(
   state: &mut WorkersState,
   item: QueuedAssignment,
   forward_cursor: u64,
+  bound: usize,
 ) -> SessionResult<OfferOutcome> {
-  if state.queue.len() >= WORKER_QUEUE_BOUND {
-    return Err(SessionError::error(queue_full_message(&item.target)));
+  if state.queue.len() >= bound {
+    return Err(SessionError::error(queue_full_message(&item.target, bound)));
   }
   let target = item.target.clone();
   state.cursor = state.cursor.max(forward_cursor);
@@ -306,14 +309,14 @@ fn queue_item(
   })
 }
 
-fn queue_full_message(target: &QueueTarget) -> String {
+fn queue_full_message(target: &QueueTarget, bound: usize) -> String {
   let who = match target {
     QueueTarget::Any => "the next free worker".to_owned(),
     QueueTarget::Fresh => "a fresh worker".to_owned(),
     QueueTarget::Worker { name } => format!("worker \"{name}\""),
   };
   format!(
-    "The worker queue is full ({WORKER_QUEUE_BOUND} waiting, its declared bound): {who} has no room now. Wait for a worker's report or send context/redirect to the running work."
+    "The worker queue is full ({bound} waiting, its declared bound): {who} has no room now. Wait for a worker's report or send context/redirect to the running work."
   )
 }
 
@@ -514,6 +517,7 @@ async fn apply_plan(
         worker: true,
         accept: None,
         items: item.assignment.items.clone(),
+        queue_target: Some(item.target.clone()),
       };
       let task_id = tx
         .create_task(
@@ -565,6 +569,48 @@ async fn apply_plan(
   }
 }
 
+/// A queued worker task whose host spawn failed returns its assignment to
+/// the front of the queue under its original target, so an accepted
+/// assignment is never lost. Recovery puts it back even if racing offers
+/// filled the queue meanwhile; new offers stay refused until it drains
+/// below the bound.
+pub(super) async fn requeue_failed_spawn(
+  tx: &Tx,
+  conversation_id: ConversationId,
+  input: &ChildTaskInput,
+  parent_session_id: &str,
+  max_depth: u32,
+) -> SessionResult<()> {
+  let Some(target) = input.queue_target.clone() else {
+    return Ok(());
+  };
+  let (draft, mut state) = tx_state(tx, conversation_id).await?;
+  let id = state
+    .next_id
+    .max(state.queue.iter().map(|item| item.id).max().unwrap_or(0))
+    .saturating_add(1);
+  state.next_id = id;
+  let item = QueuedAssignment {
+    id,
+    target,
+    assignment: Assignment {
+      prompt: input.prompt.clone(),
+      kind: input.kind,
+      details: input.details.clone().unwrap_or_default(),
+      user_entries: input.user_entries.clone(),
+      forward_cursor: 0,
+      items: input.items.clone(),
+    },
+    anchor: input.spawned_by_request_id.clone().unwrap_or_default(),
+    max_depth: input.max_depth.unwrap_or(max_depth),
+    worker_model: input.model.clone(),
+    parent_session_id: parent_session_id.to_owned(),
+  };
+  state.queue.insert(0, item);
+  tx_write_state(&draft, &state)?;
+  Ok(())
+}
+
 /// When the worker row `worker_name` is deleted, queued assignments pinned
 /// to that name become free for any worker; nothing accepted is dropped.
 pub(super) async fn retarget_deleted(
@@ -594,6 +640,8 @@ mod tests {
   use eukhe_chord::json::{from_json, JsonValue};
 
   use super::*;
+
+  const DEFAULT_WORKER_QUEUE_BOUND: usize = 64;
 
   fn assignment(prompt: &str) -> Assignment {
     Assignment {
@@ -717,17 +765,33 @@ mod tests {
   }
 
   #[test]
+  fn a_configured_bound_limits_the_waiting_queue() {
+    let mut state = WorkersState::default();
+    assert!(queue_item(&mut state, queued(1, QueueTarget::Any), 0, 0).is_err());
+    assert_eq!(state.queue.len(), 0);
+    assert!(queue_item(&mut state, queued(1, QueueTarget::Any), 0, 1).is_ok());
+    let before = state.clone();
+    assert!(queue_item(&mut state, queued(2, QueueTarget::Any), 0, 1).is_err());
+    assert_eq!(state, before);
+  }
+
+  #[test]
   fn a_full_queue_refuses_an_assignment_without_changing_the_queue() {
     let mut state = WorkersState {
       cursor: 1,
       paused: false,
-      queue: (1..=u64::try_from(WORKER_QUEUE_BOUND).unwrap())
+      queue: (1..=u64::try_from(DEFAULT_WORKER_QUEUE_BOUND).unwrap())
         .map(|id| queued(id, QueueTarget::Any))
         .collect(),
-      next_id: u64::try_from(WORKER_QUEUE_BOUND).unwrap(),
+      next_id: u64::try_from(DEFAULT_WORKER_QUEUE_BOUND).unwrap(),
     };
     let before = state.clone();
-    let refused = queue_item(&mut state, queued(before.next_id + 1, QueueTarget::Any), 9);
+    let refused = queue_item(
+      &mut state,
+      queued(before.next_id + 1, QueueTarget::Any),
+      9,
+      DEFAULT_WORKER_QUEUE_BOUND,
+    );
     assert!(refused.is_err());
     assert_eq!(state, before);
   }

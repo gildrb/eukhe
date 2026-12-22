@@ -97,6 +97,7 @@ pub(super) fn retask_input(
     worker: row.worker,
     accept: None,
     items: assignment.items.clone(),
+    queue_target: None,
   }
 }
 

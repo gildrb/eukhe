@@ -495,6 +495,9 @@ pub struct Settings {
   pub subagent_default_model: Option<String>,
   /// `workerModel`: the worker's model (`sessionShape` `main-worker`).
   pub worker_model: Option<String>,
+  /// `workerQueueBound`: how many worker assignments may wait for a free
+  /// worker (default 64; `0` refuses a task that cannot start at once).
+  pub worker_queue_bound: Option<u32>,
   /// `sessionShape`: `single` or `main-worker`.
   pub session_shape: Option<String>,
   pub recent_models: Option<Vec<String>>,

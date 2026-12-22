@@ -570,6 +570,83 @@ async fn a_paused_worker_tree_holds_the_queue_until_resume() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_queued_spawn_returns_its_assignment_to_the_queue() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Pause,
+    cx(),
+  )
+  .await
+  .unwrap();
+  let mut fresh = JsonObject::new();
+  fresh.insert("fresh".to_owned(), json!(true));
+  setup.faux.append_responses(vec![
+    call_tool_with("worker_assign", fresh),
+    answer("queued"),
+  ]);
+  say(&opened, "build it").await;
+  assert_eq!(
+    worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .queue
+      .len(),
+    1
+  );
+  lock(&host.state).spawn_error = Some("host down".to_owned());
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Resume,
+    cx(),
+  )
+  .await
+  .unwrap();
+  eventually(|| async {
+    let queue = worker_queue::read_state(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap();
+    let children = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap();
+    host.spawn_keys().len() == 1
+      && queue.queue.len() == 1
+      && queue.queue[0].target == QueueTarget::Fresh
+      && children.children.is_empty()
+  })
+  .await;
+  lock(&host.state).spawn_error = None;
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Pause,
+    cx(),
+  )
+  .await
+  .unwrap();
+  pause_workers(
+    &opened.harness,
+    host.as_ref(),
+    ROOT_CONVERSATION_ID,
+    PauseAction::Resume,
+    cx(),
+  )
+  .await
+  .unwrap();
+  eventually(|| async { prompts(&host).len() == 1 }).await;
+  assert_eq!(prompts(&host)[0].1, "build it");
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_a_worker_retargets_its_queue_to_a_fresh_worker() {
   let setup = setup();
   let host = FakeHost::new();

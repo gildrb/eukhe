@@ -3,7 +3,7 @@
 import Base
 import ../spec/agents/worker_queue.bend as Q
 
-# (WQ1-WQ7) The durable worker assignment queue
+# (WQ1-WQ8) The durable worker assignment queue
 # ---------------------------------------------
 # spec/agents/worker_queue.bend: the plan of one accepted assignment,
 # against the durable queue's live worker slots of
@@ -19,11 +19,8 @@ import ../spec/agents/worker_queue.bend as Q
 #     available.
 # R6 (WQ6): a Named Spawn has no slot of that name.
 # R7 (WQ7): Fresh always Spawns.
-#
-# Not stated: a least-targeted fairness law for Any. The model's Any picks
-# the first available slot in list order while `Slot.targeted` is carried
-# for a least-loaded choice; the requirement's minimal-targeted property
-# does not hold for that model, so WQ8 is omitted rather than weakened.
+# R8 (WQ8): an Assign of Any names an available slot with the smallest
+#     targeted count among available slots (ties allowed).
 
 # Spec helpers
 # ------------
@@ -133,6 +130,67 @@ def named_spawn_ok(n: Nat, p: Q.Plan, slots: List<&2, Q.Slot>) -> Bool:
     case Q.Waiting{}:
       True{}
 
+# an available slot named n has targeted count count
+def has_available_named_targeted(+n: Nat, +count: Nat, slots: List<&2, Q.Slot>) -> Bool:
+  match slots:
+    case Nil{}:
+      False{}
+    case Con{s, rest}:
+      match s:
+        case Q.Slot{slot_name, available, targeted}:
+          match available:
+            case False{}:
+              has_available_named_targeted(n, count, rest)
+            case True{}:
+              Bool.or(
+                Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count)),
+                has_available_named_targeted(n, count, rest))
+
+# no available slot has a targeted count less than limit
+def no_available_less(+limit: Nat, slots: List<&2, Q.Slot>) -> Bool:
+  match slots:
+    case Nil{}:
+      True{}
+    case Con{s, rest}:
+      match s:
+        case Q.Slot{slot_name, available, targeted}:
+          match available:
+            case False{}:
+              no_available_less(limit, rest)
+            case True{}:
+              Bool.and(Bool.not(Nat.is_lt(targeted, limit)), no_available_less(limit, rest))
+
+# R8: some available slot named n has a targeted count no available slot
+# in the full list is below
+def min_named_available.from(+n: Nat, +full: List<&2, Q.Slot>, slots: List<&2, Q.Slot>) -> Bool:
+  match slots:
+    case Nil{}:
+      False{}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, available, +targeted}:
+          match available:
+            case False{}:
+              min_named_available.from(n, full, rest)
+            case True{}:
+              Bool.or(
+                Bool.and(Nat.is_eq(slot_name, n), no_available_less(targeted, full)),
+                min_named_available.from(n, full, rest))
+
+def min_named_available(+n: Nat, +slots: List<&2, Q.Slot>) -> Bool:
+  min_named_available.from(n, slots, slots)
+
+# R8: an Assign is the requested minimal-targeted name (any other plan:
+# true)
+def any_least_targeted_ok(p: Q.Plan, slots: List<&2, Q.Slot>) -> Bool:
+  match p:
+    case Q.Assign{name}:
+      min_named_available(name, slots)
+    case Q.Spawn{}:
+      True{}
+    case Q.Waiting{}:
+      True{}
+
 # Laws
 # ----
 
@@ -190,3 +248,12 @@ law worker_queue_named_spawn_ok:
 law worker_queue_fresh_always_spawns:
   for +slots: List<&2, Q.Slot>
   {Q.plan(Q.Fresh{}, slots) == Q.Spawn{} : Q.Plan}
+
+# LAW worker_queue_any_least_targeted (WQ8): an Any Assign names an
+# available slot whose targeted count is minimal among available slots
+# (ties may be broken either way; the model keeps the earlier slot)
+# EXCLUDES: choosing a more-loaded available worker while a less-loaded
+#   one is available, assigning a slot that is not available
+law worker_queue_any_least_targeted:
+  for +slots: List<&2, Q.Slot>
+  {any_least_targeted_ok(Q.plan(Q.Any{}, slots), slots) == True{} : Bool}

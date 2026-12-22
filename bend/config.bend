@@ -498,6 +498,7 @@ def rules() -> List<&2, Rule>:
     Rule{["tts"], Proj{Pref{}}},
     Rule{["stt"], Proj{Pref{}}},
     Rule{["subagentMaxConcurrency"], Proj{Limit{}}},
+    Rule{["workerQueueBound"], Proj{Limit{}}},
     Rule{["subagentStallMs"], Proj{Limit{}}},
     Rule{["toolBlockingBudgetMs"], Proj{Limit{}}},
     Rule{["maxToolRounds"], Proj{Limit{}}},

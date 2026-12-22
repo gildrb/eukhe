@@ -1,12 +1,13 @@
 # eukhe: the proofs of area worker_queue
 #
-# PROOF: WQ1, WQ2 and WQ3 hold by induction on the slot list: an
-# available head is assigned at once and an available tail keeps the
-# invariant; a busy head is skipped without changing availability or
-# emptiness; an empty list is Spawn. WQ7 is plan's Fresh arm. The Named
-# laws follow named.go by induction on the slot list and on its seen flag,
-# relating each head's match and availability to named_slot and
-# available_named.
+# PROOF: WQ1, WQ2, WQ3 and WQ8 follow the scan invariant of any.go
+# (wq.pick_ok) by induction on the slot list: None means no slot is
+# available; Picked names an available slot with its targeted count and no
+# available slot has a lower count. keep_pick_ok compares the head count
+# with the tail pick (head on ties) and preserves minimality. An empty list
+# is Spawn. WQ7 is plan's Fresh arm. The Named laws follow named.go by
+# induction on the slot list and on its seen flag, relating each head's
+# match and availability to named_slot and available_named.
 
 import Base
 import ../../spec/agents/worker_queue.bend as Q
@@ -46,24 +47,359 @@ def wq.avail_busy_head(n: Nat, slot_name: Nat, targeted: Nat, rest: List<&2, Q.S
   %Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), False{}), False{}, wq.and_false_r(Nat.is_eq(slot_name, n))) : {Bool.or(_, Laws.available_named(n, rest)) == Laws.available_named(n, rest) : Bool}
   {==}
 
-# Any: WQ1-WQ3
-# ------------
+# Bool and Nat aids
+# -----------------
 
-# a plan assigning an available slot keeps that fact when a busy head is
-# skipped
-def wq.assign_busy_head(p: Q.Plan, slot_name: Nat, targeted: Nat, rest: List<&2, Q.Slot>)
-  -> {Laws.assign_names_available(p, Con{Q.Slot{slot_name, False{}, targeted}, rest}) == Laws.assign_names_available(p, rest) : Bool}:
-  match p:
-    case Q.Assign{worker}:
-      wq.avail_busy_head(worker, slot_name, targeted, rest)
-    case Q.Spawn{}:
-      {==}
-    case Q.Waiting{}:
+# Bool.and == True splits
+def wq.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
+  match a:
+    case False{}:
+      e
+    case True{}:
       {==}
 
-# any.go, until an available slot, assigns an available slot or has none
-def wq.any_go_assign(slots: List<&2, Q.Slot>)
-  -> {Laws.assign_names_available(Q.any.go(slots), slots) == True{} : Bool}:
+def wq.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
+  match a:
+    case False{}:
+      Logic.absurd({b == True{} : Bool}, e)
+    case True{}:
+      e
+
+# a true left or right side makes the or true
+def wq.or_l(a: Bool, -b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      Logic.absurd({Bool.or(False{}, b) == True{} : Bool}, h)
+
+def wq.or_r(a: Bool, +b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      h
+
+# both sides true make and true
+def wq.and_intro(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool})
+  -> {Bool.and(a, b) == True{} : Bool}:
+  %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
+  eb
+
+# false makes not true
+def wq.not_of_false(b: Bool, e: {b == False{} : Bool}) -> {Bool.not(b) == True{} : Bool}:
+  match b:
+    case True{}:
+      Logic.absurd_true({Bool.not(True{}) == True{} : Bool}, e)
+    case False{}:
+      {==}
+
+# no number is below itself
+def wq.lt_irrefl(k: Nat) -> {Nat.is_lt(k, k) == False{} : Bool}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      wq.lt_irrefl(p)
+
+# equal numbers are Nat-equal
+def wq.eq_of_is_eq(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+q:
+      Logic.absurd({0n == 1n+q : Nat}, h)
+    case 1n+p 0n:
+      Logic.absurd({1n+p == 0n : Nat}, h)
+    case 1n+p 1n+q:
+      Equal.cong(Nat, Nat, n => 1n+n, p, q, wq.eq_of_is_eq(p, q, h))
+
+# Any selection aids
+# ------------------
+
+# an or that is true comes from a true left side or a true right side
+def wq.or_left_right(+x: Bool, -y: Bool, G: Type,
+  fx: {x == True{} : Bool} -> G,
+  fy: {y == True{} : Bool} -> G,
+  h: {Bool.or(x, y) == True{} : Bool}) -> G:
+  match x:
+    case True{}:
+      fx({==})
+    case False{}:
+      fy(h)
+
+# lift a true or through implications on both sides
+def wq.or_lift(+a: Bool, x: Bool, -y: Bool, +z: Bool,
+  fx: {x == True{} : Bool} -> {a == True{} : Bool},
+  fy: {y == True{} : Bool} -> {z == True{} : Bool},
+  h: {Bool.or(x, y) == True{} : Bool}) -> {Bool.or(a, z) == True{} : Bool}:
+  match x:
+    case True{}:
+      wq.or_l(a, z, fx({==}))
+    case False{}:
+      wq.or_r(a, z, fy(h))
+
+# no number is below itself
+def wq.not_lt_self(+n: Nat) -> {Bool.not(Nat.is_lt(n, n)) == True{} : Bool}:
+  wq.not_of_false(Nat.is_lt(n, n), wq.lt_irrefl(n))
+
+# a < b and b <= c give a < c
+def wq.lt_le_trans(a: Nat, b: Nat, c: Nat,
+  +ab: {Nat.is_lt(a, b) == True{} : Bool},
+  +bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
+  match a b c:
+    case 0n 0n c:
+      Logic.absurd({Nat.is_lt(0n, c) == True{} : Bool}, ab)
+    case 0n 1n+q 0n:
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, bc)
+    case 0n 1n+q 1n+r:
+      {==}
+    case 1n+p 0n c:
+      Logic.absurd({Nat.is_lt(1n+p, c) == True{} : Bool}, ab)
+    case 1n+p 1n+q 0n:
+      Logic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, bc)
+    case 1n+p 1n+q 1n+r:
+      wq.lt_le_trans(p, q, r, ab, bc)
+
+# b <= c and not a < c give not a < b
+def wq.not_lt_mono(+a: Nat, +b: Nat, +c: Nat,
+  +bc: {Nat.is_le(b, c) == True{} : Bool},
+  +h: {Bool.not(Nat.is_lt(a, c)) == True{} : Bool}) -> {Bool.not(Nat.is_lt(a, b)) == True{} : Bool}:
+  match a b c:
+    case 0n 0n c:
+      {==}
+    case 0n 1n+q 0n:
+      Logic.absurd({Bool.not(Nat.is_lt(0n, 1n+q)) == True{} : Bool}, bc)
+    case 0n 1n+q 1n+r:
+      h
+    case 1n+p 0n c:
+      {==}
+    case 1n+p 1n+q 0n:
+      Logic.absurd({Bool.not(Nat.is_lt(1n+p, 1n+q)) == True{} : Bool}, bc)
+    case 1n+p 1n+q 1n+r:
+      wq.not_lt_mono(p, q, r, bc, h)
+
+# a <= b is false means a is not below b
+def wq.not_lt_of_not_le(a: Nat, b: Nat,
+  +h: {Nat.is_le(a, b) == False{} : Bool}) -> {Bool.not(Nat.is_lt(a, b)) == True{} : Bool}:
+  match a b:
+    case 0n 0n:
+      Logic.absurd_true({Bool.not(Nat.is_lt(0n, 0n)) == True{} : Bool}, h)
+    case 0n 1n+q:
+      Logic.absurd_true({Bool.not(Nat.is_lt(0n, 1n+q)) == True{} : Bool}, h)
+    case 1n+p 0n:
+      {==}
+    case 1n+p 1n+q:
+      wq.not_lt_of_not_le(p, q, h)
+
+# rewrite a no_available_less claim across equal limits
+def wq.no_less_rewrite(slots: List<&2, Q.Slot>, +limit1: Nat, +limit2: Nat,
+  +eq: {limit2 == limit1 : Nat},
+  +h: {Laws.no_available_less(limit2, slots) == True{} : Bool})
+  -> {Laws.no_available_less(limit1, slots) == True{} : Bool}:
+  %eq : {Laws.no_available_less(_, slots) == True{} : Bool}
+  h
+
+# if no slot is available then no available slot is below any limit
+def wq.no_less_of_no_available(slots: List<&2, Q.Slot>, +limit: Nat,
+  +h: {Bool.not(Laws.has_available(slots)) == True{} : Bool})
+  -> {Laws.no_available_less(limit, slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, rest}:
+      match s:
+        case Q.Slot{slot_name, available, targeted}:
+          match available:
+            case False{}:
+              wq.no_less_of_no_available(rest, limit, h)
+            case True{}:
+              Logic.absurd({Laws.no_available_less(limit, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool}, h)
+
+# no available slot below limit2 and limit <= limit2: none below limit
+def wq.no_less_mono(slots: List<&2, Q.Slot>, +limit: Nat, +limit2: Nat,
+  +le: {Nat.is_le(limit, limit2) == True{} : Bool},
+  +h: {Laws.no_available_less(limit2, slots) == True{} : Bool})
+  -> {Laws.no_available_less(limit, slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{slot_name, available, +targeted}:
+          match available:
+            case False{}:
+              wq.no_less_mono(rest, limit, limit2, le, h)
+            case True{}:
+              +hl = wq.and_l(Bool.not(Nat.is_lt(targeted, limit2)), Laws.no_available_less(limit2, rest), h)
+              +hr = wq.and_r(Bool.not(Nat.is_lt(targeted, limit2)), Laws.no_available_less(limit2, rest), h)
+              +nl = wq.not_lt_mono(targeted, limit, limit2, le, hl)
+              +nr = wq.no_less_mono(rest, limit, limit2, le, hr)
+              wq.and_intro(Bool.not(Nat.is_lt(targeted, limit)), Laws.no_available_less(limit, rest), nl, nr)
+
+# an available head with matching name and count witnesses the target
+def wq.has_targeted_head(+n: Nat, +count: Nat, +slot_name: Nat, +targeted: Nat, +rest: List<&2, Q.Slot>,
+  +hs: {Nat.is_eq(slot_name, n) == True{} : Bool},
+  +ht: {Nat.is_eq(targeted, count) == True{} : Bool})
+  -> {Laws.has_available_named_targeted(n, count, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool}:
+  +both = wq.and_intro(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count), hs, ht)
+  wq.or_l(Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count)),
+    Laws.has_available_named_targeted(n, count, rest), both)
+
+# a matching available tail keeps the targeted witness under an available head
+def wq.has_targeted_rest(+n: Nat, +count: Nat, +slot_name: Nat, +targeted: Nat, +rest: List<&2, Q.Slot>,
+  +hr: {Laws.has_available_named_targeted(n, count, rest) == True{} : Bool})
+  -> {Laws.has_available_named_targeted(n, count, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool}:
+  wq.or_r(Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count)),
+    Laws.has_available_named_targeted(n, count, rest), hr)
+
+# a targeted available slot is an available slot of that name
+def wq.avail_of_targeted(slots: List<&2, Q.Slot>, +n: Nat, +count: Nat,
+  +h: {Laws.has_available_named_targeted(n, count, slots) == True{} : Bool})
+  -> {Laws.available_named(n, slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.available_named(n, Nil{}) == True{} : Bool}, h)
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, available, +targeted}:
+          match available:
+            case False{}:
+              +ih = wq.avail_of_targeted(rest, n, count, h)
+              %Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), False{}), False{}, wq.and_false_r(Nat.is_eq(slot_name, n))) : {Bool.or(_, Laws.available_named(n, rest)) == True{} : Bool}
+              ih
+            case True{}:
+              +res = wq.or_lift(Nat.is_eq(slot_name, n),
+                Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count)),
+                Laws.has_available_named_targeted(n, count, rest),
+                Laws.available_named(n, rest),
+                hs => wq.and_l(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, count), hs),
+                hr => wq.avail_of_targeted(rest, n, count, hr),
+                h)
+              %Equal.sym(Bool, Bool.and(Nat.is_eq(slot_name, n), True{}), Nat.is_eq(slot_name, n), wq.and_true_r(Nat.is_eq(slot_name, n))) : {Bool.or(_, Laws.available_named(n, rest)) == True{} : Bool}
+              res
+
+# a targeted available slot makes the queue have an available slot
+def wq.has_available_of_targeted(slots: List<&2, Q.Slot>, +n: Nat, +count: Nat,
+  +h: {Laws.has_available_named_targeted(n, count, slots) == True{} : Bool})
+  -> {Laws.has_available(slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.has_available(Nil{}) == True{} : Bool}, h)
+    case Con{s, rest}:
+      match s:
+        case Q.Slot{slot_name, available, targeted}:
+          match available:
+            case False{}:
+              wq.has_available_of_targeted(rest, n, count, h)
+            case True{}:
+              {==}
+
+# the witness a minimal-targeted claim needs, given the head match is true
+def wq.min_head_case(+full: List<&2, Q.Slot>, +rest: List<&2, Q.Slot>, +n: Nat, +t: Nat, +slot_name: Nat, +targeted: Nat,
+  +he: {Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, t)) == True{} : Bool},
+  +ml: {Laws.no_available_less(t, full) == True{} : Bool})
+  -> {Laws.min_named_available.from(n, full, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool}:
+  +hs = wq.and_l(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, t), he)
+  +ht = wq.and_r(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, t), he)
+  +eq = Equal.sym(Nat, targeted, t, wq.eq_of_is_eq(targeted, t, ht))
+  +nl = wq.no_less_rewrite(full, targeted, t, eq, ml)
+  +head = wq.and_intro(Nat.is_eq(slot_name, n), Laws.no_available_less(targeted, full), hs, nl)
+  wq.or_l(Bool.and(Nat.is_eq(slot_name, n), Laws.no_available_less(targeted, full)),
+    Laws.min_named_available.from(n, full, rest), head)
+
+# the witness a minimal-targeted claim needs, given the tail already has it
+def wq.min_rest_case(+full: List<&2, Q.Slot>, +rest: List<&2, Q.Slot>, +n: Nat, +t: Nat, +slot_name: Nat, +targeted: Nat,
+  +min_rest: {Laws.min_named_available.from(n, full, rest) == True{} : Bool})
+  -> {Laws.min_named_available.from(n, full, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool}:
+  wq.or_r(Bool.and(Nat.is_eq(slot_name, n), Laws.no_available_less(targeted, full)),
+    Laws.min_named_available.from(n, full, rest), min_rest)
+
+# a targeted available slot with no available lower count witnesses
+# min_named_available
+def wq.min_of_parts(slots: List<&2, Q.Slot>, +full: List<&2, Q.Slot>, +n: Nat, +t: Nat,
+  +occ: {Laws.has_available_named_targeted(n, t, slots) == True{} : Bool},
+  +ml: {Laws.no_available_less(t, full) == True{} : Bool})
+  -> {Laws.min_named_available.from(n, full, slots) == True{} : Bool}:
+  match slots:
+    case Nil{}:
+      Logic.absurd({Laws.min_named_available.from(n, full, Nil{}) == True{} : Bool}, occ)
+    case Con{s, +rest}:
+      match s:
+        case Q.Slot{+slot_name, available, +targeted}:
+          match available:
+            case False{}:
+              wq.min_of_parts(rest, full, n, t, occ, ml)
+            case True{}:
+              wq.or_left_right(
+                Bool.and(Nat.is_eq(slot_name, n), Nat.is_eq(targeted, t)),
+                Laws.has_available_named_targeted(n, t, rest),
+                {Laws.min_named_available.from(n, full, Con{Q.Slot{slot_name, True{}, targeted}, rest}) == True{} : Bool},
+                he => wq.min_head_case(full, rest, n, t, slot_name, targeted, he, ml),
+                hr => wq.min_rest_case(full, rest, n, t, slot_name, targeted,
+                  wq.min_of_parts(rest, full, n, t, hr, ml)),
+                occ)
+
+# The scan invariant: a pick names an available slot with that count, no
+# available slot has a lower count, and None means no slot is available
+def wq.pick_ok(+slots: List<&2, Q.Slot>, pick: Q.Pick) -> Bool:
+  match pick:
+    case Q.NoPick{}:
+      Bool.not(Laws.has_available(slots))
+    case Q.Picked{+name, +targeted}:
+      Bool.and(Laws.has_available_named_targeted(name, targeted, slots),
+        Laws.no_available_less(targeted, slots))
+
+# a busy head leaves the scan invariant unchanged
+def wq.pick_ok_busy_head(rest: List<&2, Q.Slot>, +slot_name: Nat, +targeted: Nat, pick: Q.Pick,
+  +ih: {wq.pick_ok(rest, pick) == True{} : Bool})
+  -> {wq.pick_ok(Con{Q.Slot{slot_name, False{}, targeted}, rest}, pick) == True{} : Bool}:
+  match pick:
+    case Q.NoPick{}:
+      ih
+    case Q.Picked{name, targeted_pick}:
+      ih
+
+# keeping the head candidate against a tail pick preserves and improves the
+# invariant
+def wq.keep_pick_ok(+rest: List<&2, Q.Slot>, +name: Nat, +targeted: Nat, +rest_name: Nat, +rest_targeted: Nat,
+  le: Bool, +ev: {Nat.is_le(targeted, rest_targeted) == le : Bool},
+  +ht_rest: {Laws.has_available_named_targeted(rest_name, rest_targeted, rest) == True{} : Bool},
+  +nl_rest: {Laws.no_available_less(rest_targeted, rest) == True{} : Bool})
+  -> {wq.pick_ok(Con{Q.Slot{name, True{}, targeted}, rest}, Q.any.pick(name, targeted, rest_name, rest_targeted, le)) == True{} : Bool}:
+  match le:
+    case True{}:
+      +ht = wq.has_targeted_head(name, targeted, name, targeted, rest, wq.eq_refl(name), wq.eq_refl(targeted))
+      +nlr = wq.no_less_mono(rest, targeted, rest_targeted, ev, nl_rest)
+      +nlf = wq.and_intro(Bool.not(Nat.is_lt(targeted, targeted)), Laws.no_available_less(targeted, rest), wq.not_lt_self(targeted), nlr)
+      wq.and_intro(Laws.has_available_named_targeted(name, targeted, Con{Q.Slot{name, True{}, targeted}, rest}),
+        Laws.no_available_less(targeted, Con{Q.Slot{name, True{}, targeted}, rest}), ht, nlf)
+    case False{}:
+      +ht = wq.has_targeted_rest(rest_name, rest_targeted, name, targeted, rest, ht_rest)
+      +nlt = wq.not_lt_of_not_le(targeted, rest_targeted, ev)
+      +nlf = wq.and_intro(Bool.not(Nat.is_lt(targeted, rest_targeted)), Laws.no_available_less(rest_targeted, rest), nlt, nl_rest)
+      wq.and_intro(Laws.has_available_named_targeted(rest_name, rest_targeted, Con{Q.Slot{name, True{}, targeted}, rest}),
+        Laws.no_available_less(rest_targeted, Con{Q.Slot{name, True{}, targeted}, rest}), ht, nlf)
+
+# an available head keeps the scan invariant
+def wq.any_go_head_pick_ok(+rest: List<&2, Q.Slot>, +name: Nat, +targeted: Nat, pick: Q.Pick,
+  +ih: {wq.pick_ok(rest, pick) == True{} : Bool})
+  -> {wq.pick_ok(Con{Q.Slot{name, True{}, targeted}, rest}, Q.any.keep(name, targeted, pick)) == True{} : Bool}:
+  match pick:
+    case Q.NoPick{}:
+      +ht = wq.has_targeted_head(name, targeted, name, targeted, rest, wq.eq_refl(name), wq.eq_refl(targeted))
+      +nl_rest = wq.no_less_of_no_available(rest, targeted, ih)
+      +nl_full = wq.and_intro(Bool.not(Nat.is_lt(targeted, targeted)), Laws.no_available_less(targeted, rest), wq.not_lt_self(targeted), nl_rest)
+      wq.and_intro(Laws.has_available_named_targeted(name, targeted, Con{Q.Slot{name, True{}, targeted}, rest}),
+        Laws.no_available_less(targeted, Con{Q.Slot{name, True{}, targeted}, rest}), ht, nl_full)
+    case Q.Picked{+rest_name, +rest_targeted}:
+      +ht_rest = wq.and_l(Laws.has_available_named_targeted(rest_name, rest_targeted, rest), Laws.no_available_less(rest_targeted, rest), ih)
+      +nl_rest = wq.and_r(Laws.has_available_named_targeted(rest_name, rest_targeted, rest), Laws.no_available_less(rest_targeted, rest), ih)
+      wq.keep_pick_ok(rest, name, targeted, rest_name, rest_targeted, Nat.is_le(targeted, rest_targeted), {==}, ht_rest, nl_rest)
+
+# any.go returns a pick satisfying the scan invariant
+def wq.any_go_pick_ok(slots: List<&2, Q.Slot>)
+  -> {wq.pick_ok(slots, Q.any.go(slots)) == True{} : Bool}:
   match slots:
     case Nil{}:
       {==}
@@ -71,39 +407,47 @@ def wq.any_go_assign(slots: List<&2, Q.Slot>)
       match s:
         case Q.Slot{+name, available, +targeted}:
           match available:
-            case True{}:
-              %Equal.sym(Bool, Nat.is_eq(name, name), True{}, wq.eq_refl(name)) : {Bool.or(Bool.and(_, True{}), Laws.available_named(name, rest)) == True{} : Bool}
-              {==}
             case False{}:
-              %Equal.sym(Bool, Laws.assign_names_available(Q.any.go(rest), Con{Q.Slot{name, False{}, targeted}, rest}), Laws.assign_names_available(Q.any.go(rest), rest), wq.assign_busy_head(Q.any.go(rest), name, targeted, rest)) : {_ == True{} : Bool}
-              wq.any_go_assign(rest)
+              wq.pick_ok_busy_head(rest, name, targeted, Q.any.go(rest), wq.any_go_pick_ok(rest))
+            case True{}:
+              wq.any_go_head_pick_ok(rest, name, targeted, Q.any.go(rest), wq.any_go_pick_ok(rest))
 
-# Any assigns an available slot
+# an Any pick that Assigns names an available slot
+def wq.pick_assign_ok(+slots: List<&2, Q.Slot>, pick: Q.Pick,
+  +ok: {wq.pick_ok(slots, pick) == True{} : Bool})
+  -> {Laws.assign_names_available(Q.any.plan(pick), slots) == True{} : Bool}:
+  match pick:
+    case Q.NoPick{}:
+      {==}
+    case Q.Picked{+name, +targeted}:
+      +ht = wq.and_l(Laws.has_available_named_targeted(name, targeted, slots), Laws.no_available_less(targeted, slots), ok)
+      wq.avail_of_targeted(slots, name, targeted, ht)
+
+# WQ1: Any assigns an available slot
 def wq.any_assign(slots: List<&2, Q.Slot>)
   -> {Laws.assign_names_available(Q.any(slots), slots) == True{} : Bool}:
   match slots:
     case Nil{}:
       {==}
-    case Con{s, rest}:
-      wq.any_go_assign(Con{s, rest})
+    case Con{+s, +rest}:
+      wq.pick_assign_ok(Con{s, rest}, Q.any.go(Con{s, rest}), wq.any_go_pick_ok(Con{s, rest}))
 
 def Laws.worker_queue_any_assign_available(slots):
   wq.any_assign(slots)
 
-# any.go waits exactly when no slot is available
-def wq.any_go_waiting(slots: List<&2, Q.Slot>)
-  -> {Laws.is_waiting(Q.any.go(slots)) == Bool.not(Laws.has_available(slots)) : Bool}:
-  match slots:
-    case Nil{}:
+# an Any plan on a non-empty list waits exactly when no slot is available
+def wq.pick_not_waiting(+s: Q.Slot, +rest: List<&2, Q.Slot>, pick: Q.Pick,
+  +ok: {wq.pick_ok(Con{s, rest}, pick) == True{} : Bool})
+  -> {Laws.is_waiting(Q.any.plan(pick)) == Laws.waits_when_all_busy(Con{s, rest}) : Bool}:
+  match pick:
+    case Q.NoPick{}:
+      %Equal.sym(Bool, Bool.not(Laws.has_available(Con{s, rest})), True{}, ok) : {True{} == Bool.and(_, Bool.not(Laws.empty_slots(Con{s, rest}))) : Bool}
       {==}
-    case Con{s, rest}:
-      match s:
-        case Q.Slot{name, available, targeted}:
-          match available:
-            case True{}:
-              {==}
-            case False{}:
-              wq.any_go_waiting(rest)
+    case Q.Picked{+name, +targeted}:
+      +ht = wq.and_l(Laws.has_available_named_targeted(name, targeted, Con{s, rest}), Laws.no_available_less(targeted, Con{s, rest}), ok)
+      +hv = wq.has_available_of_targeted(Con{s, rest}, name, targeted, ht)
+      %Equal.sym(Bool, Laws.has_available(Con{s, rest}), True{}, hv) : {False{} == Bool.and(Bool.not(_), Bool.not(Laws.empty_slots(Con{s, rest}))) : Bool}
+      {==}
 
 # Any waits exactly when the list is non-empty and all slots are busy
 def wq.any_not_waiting(slots: List<&2, Q.Slot>)
@@ -111,33 +455,19 @@ def wq.any_not_waiting(slots: List<&2, Q.Slot>)
   match slots:
     case Nil{}:
       {==}
-    case Con{s, +rest}:
-      match s:
-        case Q.Slot{name, available, targeted}:
-          match available:
-            case True{}:
-              {==}
-            case False{}:
-              %Equal.sym(Bool, Bool.and(Bool.not(Laws.has_available(rest)), True{}), Bool.not(Laws.has_available(rest)), wq.and_true_r(Bool.not(Laws.has_available(rest)))) : {Laws.is_waiting(Q.any.go(rest)) == _ : Bool}
-              wq.any_go_waiting(rest)
+    case Con{+s, +rest}:
+      wq.pick_not_waiting(s, rest, Q.any.go(Con{s, rest}), wq.any_go_pick_ok(Con{s, rest}))
 
 def Laws.worker_queue_any_never_waits_when_free(slots):
   wq.any_not_waiting(slots)
 
-# any.go never spawns
-def wq.any_go_not_spawn(slots: List<&2, Q.Slot>)
-  -> {Laws.is_spawn(Q.any.go(slots)) == False{} : Bool}:
-  match slots:
-    case Nil{}:
+# an Any pick plan is never Spawn
+def wq.any_plan_not_spawn(pick: Q.Pick) -> {Laws.is_spawn(Q.any.plan(pick)) == False{} : Bool}:
+  match pick:
+    case Q.NoPick{}:
       {==}
-    case Con{s, rest}:
-      match s:
-        case Q.Slot{name, available, targeted}:
-          match available:
-            case True{}:
-              {==}
-            case False{}:
-              wq.any_go_not_spawn(rest)
+    case Q.Picked{name, targeted}:
+      {==}
 
 # Any spawns exactly on an empty slot list
 def Laws.worker_queue_any_spawns_iff_empty(slots):
@@ -145,7 +475,26 @@ def Laws.worker_queue_any_spawns_iff_empty(slots):
     case Nil{}:
       {==}
     case Con{s, rest}:
-      wq.any_go_not_spawn(Con{s, rest})
+      wq.any_plan_not_spawn(Q.any.go(Con{s, rest}))
+
+# WQ8: an Any Assign names a minimal-targeted available slot
+def wq.pick_least_ok(+slots: List<&2, Q.Slot>, pick: Q.Pick,
+  +ok: {wq.pick_ok(slots, pick) == True{} : Bool})
+  -> {Laws.any_least_targeted_ok(Q.any.plan(pick), slots) == True{} : Bool}:
+  match pick:
+    case Q.NoPick{}:
+      {==}
+    case Q.Picked{+name, +targeted}:
+      +ht = wq.and_l(Laws.has_available_named_targeted(name, targeted, slots), Laws.no_available_less(targeted, slots), ok)
+      +nl = wq.and_r(Laws.has_available_named_targeted(name, targeted, slots), Laws.no_available_less(targeted, slots), ok)
+      wq.min_of_parts(slots, slots, name, targeted, ht, nl)
+
+def Laws.worker_queue_any_least_targeted(slots):
+  match slots:
+    case Nil{}:
+      {==}
+    case Con{+s, +rest}:
+      wq.pick_least_ok(Con{s, rest}, Q.any.go(Con{s, rest}), wq.any_go_pick_ok(Con{s, rest}))
 
 # WQ7: Fresh always spawns
 def Laws.worker_queue_fresh_always_spawns(slots):

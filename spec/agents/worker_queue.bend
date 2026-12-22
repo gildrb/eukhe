@@ -1,7 +1,7 @@
 # worker_queue (spec): the durable worker assignment queue of a conversation,
 # restated without the Rust code
 # (crates/eukhe-core/src/durable/children/worker_queue.rs). The laws of area
-# worker_queue (laws/worker_queue.bend) state WQ1-WQ7 of the assignment
+# worker_queue (laws/worker_queue.bend) state WQ1-WQ8 of the assignment
 # policy with the helpers below. A spec: the shipped Rust code never calls it.
 #
 # WQ1: an Assign of Any names an available slot.
@@ -12,10 +12,14 @@
 #      available.
 # WQ6: a Named Spawn has no slot of that name.
 # WQ7: Fresh always Spawns.
+# WQ8: an Assign of Any names an available slot with the smallest targeted
+#      count among available slots (the model keeps the earlier slot on a
+#      tie; tie order is not part of WQ8).
 #
 # A slot's `targeted` count records how many queued assignments target that
-# worker. It is carried for a least-targeted choice; Any in this model picks
-# the first available slot in list order, so no fairness law is stated here.
+# worker. Any chooses the available slot with the smallest targeted count
+# (WQ8); ties are allowed to go either way, though this model keeps the
+# earlier slot.
 
 import Base
 
@@ -35,28 +39,62 @@ type Plan is Data:
   Spawn{}
   Waiting{}
 
-# The first available slot of a non-empty list; none free: Waiting
-def any.go(slots: List<&2, Slot>) -> Plan:
+# What an Any scan found: no available slot, or the available slot with the
+# least targeted count so far (earlier slot on a tie)
+type Pick is Data:
+  NoPick{}
+  Picked{name: Nat, targeted: Nat}
+
+# The winner of the head candidate and the tail pick: head_le says the
+# head's targeted count is at most the tail pick's count
+def any.pick(name: Nat, targeted: Nat, rest_name: Nat, rest_targeted: Nat, head_le: Bool) -> Pick:
+  match head_le:
+    case True{}:
+      Picked{name, targeted}
+    case False{}:
+      Picked{rest_name, rest_targeted}
+
+# The better of head candidate `name`/`targeted` and the pick of the tail:
+# the head wins ties because it comes earlier in list order
+def any.keep(+name: Nat, +targeted: Nat, pick: Pick) -> Pick:
+  match pick:
+    case NoPick{}:
+      Picked{name, targeted}
+    case Picked{rest_name, +rest_targeted}:
+      any.pick(name, targeted, rest_name, rest_targeted, Nat.is_le(targeted, rest_targeted))
+
+# Scan the slots: None when no slot is available, else the available slot
+# with the least targeted count (earlier slot on a tie)
+def any.go(slots: List<&2, Slot>) -> Pick:
   match slots:
     case Nil{}:
-      Waiting{}
+      NoPick{}
     case Con{s, rest}:
       match s:
         case Slot{name, available, targeted}:
           match available:
             case True{}:
-              Assign{name}
+              any.keep(name, targeted, any.go(rest))
             case False{}:
               any.go(rest)
 
-# An assignment for any worker: an available slot, else a fresh worker when
-# no slot exists, else Waiting
+# Turn an Any scan result into a plan
+def any.plan(pick: Pick) -> Plan:
+  match pick:
+    case NoPick{}:
+      Waiting{}
+    case Picked{name, targeted}:
+      Assign{name}
+
+# An assignment for any worker: the available slot with the least targeted
+# count (earlier slot on a tie), else a fresh worker when no slot exists,
+# else Waiting
 def any(slots: List<&2, Slot>) -> Plan:
   match slots:
     case Nil{}:
       Spawn{}
     case Con{s, rest}:
-      any.go(Con{s, rest})
+      any.plan(any.go(Con{s, rest}))
 
 # A matching scan step: same says slot_name equals name, later the scan of
 # the rest with its seen flag updated

@@ -58,7 +58,6 @@ use super::registry::{read_children, ChildRow, ChildStatus, CHILDREN_DOC};
 use super::spawn::wait_for_admission;
 use super::worker_queue::{
   self, read_state, set_paused, tx_hand_over, OfferOutcome, QueueTarget, WORKERS_DOC,
-  WORKER_QUEUE_BOUND,
 };
 use super::Children;
 use crate::durable::autonomous::conversation_of;
@@ -532,6 +531,11 @@ async fn assign_call(
   let handed = hand_over(&harness, &*api, note, &cx).await?;
   let from = handed.from;
   let count = handed.messages.len();
+  let queue_bound = children
+    .services
+    .settings
+    .manager()
+    .get_worker_queue_bound();
   let base_details = handed.details(ChildMessageKind::Task, None);
   let assignment = handed.assignment(ChildMessageKind::Task, &base_details, items);
   let outcome =
@@ -579,9 +583,9 @@ async fn assign_call(
       details.insert("queued".to_owned(), json!(true));
       details.insert("queuePosition".to_owned(), json!(position));
       details.insert("queueLength".to_owned(), json!(length));
-      details.insert("queueBound".to_owned(), json!(WORKER_QUEUE_BOUND));
+      details.insert("queueBound".to_owned(), json!(queue_bound));
       format!(
-        "Queued {count} user message(s) {place} as a new task (position {position} of {length}, bound {WORKER_QUEUE_BOUND}); it starts when a worker is free and its report comes back as a message."
+        "Queued {count} user message(s) {place} as a new task (position {position} of {length}, bound {queue_bound}); it starts when a worker is free and its report comes back as a message."
       )
     }
   };
@@ -700,11 +704,17 @@ async fn forward_call(
 }
 
 async fn status_call(
+  children: Arc<Children>,
   params: Value,
   api: Arc<dyn ToolExecutionApi>,
   cx: Context,
 ) -> SessionResult<ToolExecutionResult> {
   let only = optional_text(&params, "worker")?;
+  let queue_bound = children
+    .services
+    .settings
+    .manager()
+    .get_worker_queue_bound();
   let conversation_id = api.conversation_id();
   let state = read_state(&*api, conversation_id, &cx).await?;
   let paused = state.paused;
@@ -754,7 +764,7 @@ async fn status_call(
     .collect();
   let queue = json!({
       "paused": paused,
-      "bound": WORKER_QUEUE_BOUND,
+      "bound": queue_bound,
       "length": waiting.len(),
       "waiting": waiting,
   });
@@ -774,6 +784,7 @@ async fn status_call(
 pub(super) fn worker_tools(children: &Arc<Children>) -> Vec<Arc<ToolRegistration>> {
   let assign_children = Arc::clone(children);
   let forward_children = Arc::clone(children);
+  let status_children = Arc::clone(children);
   let note = || Type::optional(Type::string());
   let worker = || Type::optional(Type::string());
   vec![
@@ -811,7 +822,7 @@ pub(super) fn worker_tools(children: &Arc<Children>) -> Vec<Arc<ToolRegistration
       WORKER_STATUS,
       STATUS_DESCRIPTION,
       tool_contract::parameters(1, [("worker", worker())]),
-      status_call,
+      move |params, api, cx| status_call(Arc::clone(&status_children), params, api, cx),
     )),
   ]
 }

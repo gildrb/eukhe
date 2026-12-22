@@ -552,6 +552,7 @@ def cf_guarded() -> List<&2, List<&2, String>>:
   [
     ["maxToolRounds"],
     ["subagentMaxConcurrency"],
+    ["workerQueueBound"],
     ["subagentStallMs"],
     ["toolBlockingBudgetMs"],
     ["directors"],
@@ -937,6 +938,7 @@ def cf_rules() -> List<&2, Cf.Rule>:
     cf_rule(["tts"], Cf.Pref{}),
     cf_rule(["stt"], Cf.Pref{}),
     cf_rule(["subagentMaxConcurrency"], Cf.Limit{}),
+    cf_rule(["workerQueueBound"], Cf.Limit{}),
     cf_rule(["subagentStallMs"], Cf.Limit{}),
     cf_rule(["toolBlockingBudgetMs"], Cf.Limit{}),
     cf_rule(["maxToolRounds"], Cf.Limit{}),

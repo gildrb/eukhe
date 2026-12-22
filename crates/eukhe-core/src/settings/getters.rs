@@ -292,6 +292,13 @@ impl SettingsManager {
       .selector
   }
 
+  /// `workerQueueBound`: how many worker assignments may wait for a free
+  /// worker (`0`: none wait; a task that cannot start at once is refused).
+  #[must_use]
+  pub fn get_worker_queue_bound(&self) -> usize {
+    saturating_usize(self.cvars().nat(&table::WORKER_QUEUE_BOUND))
+  }
+
   /// `sessionShape` is `main-worker`: a root session talks and hands its
   /// work to a persistent worker child.
   #[must_use]

@@ -110,6 +110,8 @@ declarations! {
     SUBAGENT_DEFAULT_MODEL: "subagentDefaultModel" Local [persist] Text("");
     /// The worker's model (`sessionShape` `main-worker`); `""`: main's model.
     WORKER_MODEL: "workerModel" Local [persist] Text("");
+    /// How many `worker_assign` tasks may wait for a free worker.
+    WORKER_QUEUE_BOUND: "workerQueueBound" Local [persist] Nat(64);
     /// The session shape (docs/usage.md, main and worker). `single` until the
     /// eval shows `main-worker` equal or better (the user decides the default).
     SESSION_SHAPE: "sessionShape" Local [persist] Choice(SESSION_SHAPES, "single");

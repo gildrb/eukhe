@@ -455,6 +455,7 @@ pub(super) async fn admit_spawns(
             worker: spec.worker,
             accept: spec.kwargs.accept,
             items: spec.items,
+            queue_target: None,
           };
           let task_id = tx
             .create_task(

@@ -229,6 +229,10 @@ pub(crate) struct ChildTaskInput {
   /// hands back stopped while one is not accounted done.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) items: Vec<String>,
+  /// Set on a worker task dispatched from the durable queue: a spawn
+  /// failure returns its assignment to the queue under this target.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) queue_target: Option<super::worker_queue::QueueTarget>,
 }
 
 #[expect(
@@ -670,6 +674,9 @@ async fn spawn(
 ) -> SessionResult<()> {
   let (task_id, identity) = served_child(&services, &task);
   let row = require_row(&runtime, task.conversation_id, task_id, &cx).await?;
+  let requeue_input = task.input.queue_target.as_ref().map(|_| task.input.clone());
+  let parent_session_id = services.parent_session_id.clone();
+  let spawn_max_depth = task.input.max_depth.unwrap_or(services.rlm_max_depth);
   // Exactly once (spec O1, O7): the task and its row are the intent; the
   // host dedupes a repeat of the spawn on its idempotency key and the
   // child's identity, so a spawn a restart repeats creates one child.
@@ -723,6 +730,16 @@ async fn spawn(
           Err(error) => {
             tx_remove_row(&tx, conversation_id, task_id).await?;
             tx_settle(&tx, conversation_id, tree.as_ref(), None, &End::Cancelled).await?;
+            if let Some(input) = &requeue_input {
+              super::worker_queue::requeue_failed_spawn(
+                &tx,
+                conversation_id,
+                input,
+                &parent_session_id,
+                spawn_max_depth,
+              )
+              .await?;
+            }
             Ok(Some(Next::Terminal {
               outcome: TaskOutcome::Failed {
                 error: TaskOutcomeError {
