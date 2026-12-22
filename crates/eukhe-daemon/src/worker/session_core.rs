@@ -82,9 +82,9 @@ pub(crate) struct SessionCore {
   /// The wall-clock ms of this session's last activity (run end);
   /// zero before any.
   pub(crate) last_activity_ms: u64,
-  /// The wall-clock ms its last attached client left the session for
-  /// another one (a `detach` with reason `switch`); cleared by the
-  /// next attach. Such a session's idle window is the short left grace.
+  /// The wall-clock ms its last attached client left the session (closed
+  /// or switched); cleared by the next attach. Such a session's idle window
+  /// is the short leave grace.
   pub(crate) left_at_ms: Option<u64>,
   /// The last broadcast queue snapshot: `session_action_update` fires
   /// only when the projection changed.

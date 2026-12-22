@@ -989,3 +989,32 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
     "the resumed snapshot carries the left session's turn: {messages}"
   );
 }
+
+/// A root whose last client simply disconnects (the window closed; no
+/// `detach` with reason `switch`) releases its worker after the leave
+/// grace, not after the 90-minute idle threshold: an idle unattached
+/// session does not stay resident.
+#[tokio::test]
+async fn a_root_whose_client_disconnects_releases_its_worker_once_idle() {
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let script = write_faux_script(dir.path(), "closed", &json!([{ "text": "done" }]));
+
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let session = {
+    let (mut client, _hello) = Client::connect(&socket);
+    let (session, _durable) =
+      create_attached(&mut client, "closed", dir.path(), &sessions_dir, &script);
+    session
+  };
+  let pid = worker_pid(&agent_dir, &session).expect("the worker's pid");
+  wait_gone(
+    pid,
+    Duration::from_secs(120),
+    "the idle disconnected session",
+  )
+  .await;
+}

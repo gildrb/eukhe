@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::types::{InputSubmission, ScanOrder, SubmissionQuery, SubmissionState};
-use eukhe_types::daemon::{DaemonClientKind, DaemonWorkerCommand, DetachReason};
+use eukhe_types::daemon::{DaemonClientKind, DaemonWorkerCommand};
 use serde::Deserialize as _;
 
 /// Result of one connection's authentication command.
@@ -1539,13 +1539,20 @@ impl Worker {
   }
 
   /// Drop `ids` from the core's attached/editor sets unless another live
-  /// connection still holds them, then notify the editor permissions.
+  /// connection still holds them, then notify the editor permissions. When
+  /// the last attached client leaves, the session is marked left so its
+  /// idle window shrinks to the leave grace.
   fn release_attached_clients(&self, core: &mut super::SessionCore, ids: &[String]) {
+    let had_attached = !core.attached_client_ids.is_empty();
     for id in ids {
       if !self.held_elsewhere(id) {
         core.attached_client_ids.retain(|entry| entry != id);
         core.editor_client_ids.retain(|entry| entry != id);
       }
+    }
+    if had_attached && core.attached_client_ids.is_empty() {
+      core.left_at_ms = Some(crate::util::now_ms());
+      self.park_notify.notify_one();
     }
     self.editor_permissions.detached(core);
   }
@@ -1607,20 +1614,7 @@ impl Worker {
     // id keeps its own hold - the same set-membership rule the
     // registry's release applies).
     self.release_attached_clients(&mut core, std::slice::from_ref(&client_id));
-    // The last client left the session for another one: the idle
-    // window shrinks to the left grace (the park re-arms it now).
-    let left = core.attached_client_ids.is_empty()
-      && payload
-        .get("reason")
-        .and_then(|reason| DetachReason::deserialize(reason).ok())
-        == Some(DetachReason::Switch);
-    if left {
-      core.left_at_ms = Some(crate::util::now_ms());
-    }
     drop(core);
-    if left {
-      self.park_notify.notify_one();
-    }
     response_success(None, "detach", None)
   }
 }
