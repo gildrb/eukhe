@@ -450,7 +450,7 @@ fn tree_line(place: &TreePlace) -> String {
   // repository whose one commit is the copy at their start.
   let (node, copy) = match place.role {
     TreeRole::Help => {
-      return "Agent tree: you are a read-only help agent: never write files. Use `workflow` to delegate further read-only work; keep every delegated write scope empty.".to_string()
+      return "Agent tree: you are a read-only help agent: never write files. Use `workflow` to delegate further read-only work; keep every delegated write scope empty. A read-only help agent has no shell (no network, no tests); an agent that needs a shell must be given a small write scope, such as a report file.".to_string()
     }
     TreeRole::Root => ("the root".to_string(), ""),
     TreeRole::Left | TreeRole::Right | TreeRole::Integrator => (
@@ -828,7 +828,7 @@ mod tests {
     }
     assert_eq!(
       line(&place(TreeRole::Help, &[], "L")).as_deref(),
-      Some("Agent tree: you are a read-only help agent: never write files. Use `workflow` to delegate further read-only work; keep every delegated write scope empty.")
+      Some("Agent tree: you are a read-only help agent: never write files. Use `workflow` to delegate further read-only work; keep every delegated write scope empty. A read-only help agent has no shell (no network, no tests); an agent that needs a shell must be given a small write scope, such as a report file.")
     );
     let root = crate::durable::children::root_place();
     let mut options = base_options();
