@@ -11502,6 +11502,44 @@
     ],
     "tool_call": true
    },
+   "anthropic/claude-opus-5.6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "provider": {
+     "api": "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_ID}/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "anthropic/claude-sonnet-4.6": {
     "cost": {
      "cache_read": 0.3,
@@ -11606,6 +11644,44 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "provider": {
+     "api": "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_ID}/anthropic/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "anthropic/claude-sonnet-5.6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "provider": {
      "api": "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_ID}/anthropic/v1",
      "npm": "@ai-sdk/anthropic"
@@ -13828,8 +13904,8 @@
    },
    "@cf/daily-co/phonellm-mini-alpha-2": {
     "cost": {
-     "input": 0.06,
-     "output": 0.24
+     "input": 0.0011,
+     "output": 0.0011
     },
     "limit": {
      "context": 262140,
@@ -14020,6 +14096,24 @@
      ]
     },
     "name": "Llama Guard 3 8B",
+    "reasoning": false,
+    "tool_call": false
+   },
+   "@cf/mistral/mistral-7b-instruct-v0.2-lora": {
+    "cost": {
+     "input": 0,
+     "output": 0.0001
+    },
+    "limit": {
+     "context": 15000,
+     "output": 15000
+    },
+    "modalities": {
+     "input": [
+      "text"
+     ]
+    },
+    "name": "Mistral 7B Instruct V0.2 Lora",
     "reasoning": false,
     "tool_call": false
    },
@@ -15779,9 +15873,9 @@
    },
    "accounts/fireworks/routers/glm-5p3-flash-ultrafast": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.15,
-     "output": 0.5
+     "cache_read": 0.075,
+     "input": 0.375,
+     "output": 1.25
     },
     "limit": {
      "context": 1048576,
@@ -16977,6 +17071,44 @@
     ],
     "tool_call": true
    },
+   "claude-opus-5.6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Opus 5.6",
+    "provider": {
+     "api": "https://api.githubcopilot.com/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "claude-sonnet-4.6": {
     "cost": {
      "cache_read": 0.3,
@@ -17077,6 +17209,44 @@
      ]
     },
     "name": "Claude Sonnet 5.5",
+    "provider": {
+     "api": "https://api.githubcopilot.com/v1",
+     "npm": "@ai-sdk/anthropic"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "claude-sonnet-5.6": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "input": 2,
+     "output": 10
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Claude Sonnet 5.6",
     "provider": {
      "api": "https://api.githubcopilot.com/v1",
      "npm": "@ai-sdk/anthropic"
@@ -20861,7 +21031,7 @@
   "models": {
    "Amazon-FMR/Ergo": {
     "cost": {
-     "cache_read": 0.0297,
+     "cache_read": 0.03,
      "input": 0.9,
      "output": 2.7
     },
@@ -21607,9 +21777,9 @@
    },
    "Qwen/Qwen3.5-9B": {
     "cost": {
-     "cache_read": 0.066,
-     "input": 0.073,
-     "output": 0.108
+     "cache_read": 0.0765,
+     "input": 0.085,
+     "output": 0.125
     },
     "limit": {
      "context": 262144,
@@ -22110,8 +22280,8 @@
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.82655,
-     "output": 1.544
+     "input": 0.888188,
+     "output": 1.5082
     },
     "limit": {
      "context": 1048576,
@@ -22261,8 +22431,8 @@
    },
    "dphn/Dolphin-Mistral-24B-Venice-Edition": {
     "cost": {
-     "input": 0.2,
-     "output": 0.9
+     "input": 0.1,
+     "output": 0.45
     },
     "limit": {
      "context": 128000,
@@ -22355,9 +22525,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.045,
-     "input": 0.08,
-     "output": 0.22
+     "cache_read": 0.031875,
+     "input": 0.06375,
+     "output": 0.19125
     },
     "limit": {
      "context": 262144,
@@ -23184,9 +23354,9 @@
    },
    "tencent/Hy4-flash": {
     "cost": {
-     "cache_read": 0.0015,
-     "input": 0.035,
-     "output": 0.1405
+     "cache_read": 0.001025,
+     "input": 0.0195,
+     "output": 0.07175
     },
     "limit": {
      "context": 1048576,
@@ -23653,6 +23823,38 @@
      ]
     },
     "name": "Kimi K3.1 Pro Highspeed",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "k3.2-flash": {
+    "cost": {
+     "cache_read": 0,
+     "cache_write": 0,
+     "input": 0,
+     "output": 0
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 1048576
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "Kimi K3.2 Flash",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -35066,8 +35268,8 @@
    },
    "cognitivecomputations/dolphin-mistral-24b-venice-edition": {
     "cost": {
-     "input": 0.2,
-     "output": 0.9
+     "input": 0.1,
+     "output": 0.45
     },
     "limit": {
      "context": 128000,
@@ -35422,8 +35624,8 @@
    "deepseek/deepseek-v4-pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.79613,
-     "output": 1.5652
+     "input": 0.888188,
+     "output": 1.5082
     },
     "limit": {
      "context": 1048576,
@@ -35573,9 +35775,9 @@
    },
    "deepseek/deepseek-v4.1-flash-1214": {
     "cost": {
-     "cache_read": 0.0165,
+     "cache_read": 0.009,
      "input": 0.034,
-     "output": 0.6
+     "output": 0.46
     },
     "limit": {
      "context": 1048576,
@@ -36610,12 +36812,13 @@
    },
    "google/gemma-3-4b-it": {
     "cost": {
-     "input": 0.05,
-     "output": 0.1
+     "cache_read": 0.02,
+     "input": 0.04,
+     "output": 0.05
     },
     "limit": {
      "context": 131072,
-     "output": 16384
+     "output": 131072
     },
     "modalities": {
      "input": [
@@ -36629,9 +36832,9 @@
    },
    "google/gemma-4-26b-a4b-it": {
     "cost": {
-     "cache_read": 0.031875,
-     "input": 0.06375,
-     "output": 0.19125
+     "cache_read": 0.0375,
+     "input": 0.075,
+     "output": 0.225
     },
     "limit": {
      "context": 262144,
@@ -40249,9 +40452,8 @@
    },
    "openai/gpt-oss-120b": {
     "cost": {
-     "cache_read": 0.0185,
-     "input": 0.037,
-     "output": 0.17
+     "input": 0.09,
+     "output": 0.36
     },
     "limit": {
      "context": 131072,
@@ -41170,9 +41372,9 @@
    },
    "qwen/qwen3.5-9b": {
     "cost": {
-     "cache_read": 0.066,
-     "input": 0.073,
-     "output": 0.108
+     "cache_read": 0.0765,
+     "input": 0.085,
+     "output": 0.125
     },
     "limit": {
      "context": 262144,
@@ -43343,9 +43545,9 @@
    },
    "z-ai/glm-5.3-flash": {
     "cost": {
-     "cache_read": 0.041,
-     "input": 0.042,
-     "output": 0.184
+     "cache_read": 0.02,
+     "input": 0.11,
+     "output": 0.6
     },
     "limit": {
      "context": 1048576,
@@ -43747,9 +43949,9 @@
    },
    "~deepseek/deepseek-flash-latest": {
     "cost": {
-     "cache_read": 0.0165,
+     "cache_read": 0.009,
      "input": 0.034,
-     "output": 0.6
+     "output": 0.46
     },
     "limit": {
      "context": 1048576,
@@ -44371,9 +44573,9 @@
    },
    "~z-ai/glm-flash-latest": {
     "cost": {
-     "cache_read": 0.041,
-     "input": 0.042,
-     "output": 0.184
+     "cache_read": 0.02,
+     "input": 0.11,
+     "output": 0.6
     },
     "limit": {
      "context": 1048576,
