@@ -124,7 +124,7 @@ def build(sha: str, scratch: Path) -> Path:
     "run",
     "-i",
     "--platform=linux/amd64",
-    f"--cpus={os.cpu_count() or 8}",
+    "--cpus=8",
     "--memory=32g",
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
