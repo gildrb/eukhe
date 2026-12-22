@@ -208,9 +208,16 @@ pub enum WorkerRunState {
   Running,
   /// Its tree is paused: nothing new starts until a resume or a message.
   Paused,
-  /// No task: it waits for the next one.
+  /// No task: accepted from an older daemon; this build reports the
+  /// outcome of the last task instead.
   Idle,
-  /// Its session was stopped or deleted.
+  /// Its last task answered with nothing left.
+  Finished,
+  /// Its last task ended in failure.
+  Failed,
+  /// Its last task was cancelled or aborted.
+  Cancelled,
+  /// Its last task stopped with items left of its work list.
   Stopped,
 }
 

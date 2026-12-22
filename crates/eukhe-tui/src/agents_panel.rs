@@ -214,7 +214,10 @@ impl AgentsPanel {
   ) -> Self {
     let mut workers = std::collections::HashMap::new();
     for worker in sources.workers {
-      if worker.state != WorkerRunState::Stopped {
+      if matches!(
+        worker.state,
+        WorkerRunState::Running | WorkerRunState::Paused | WorkerRunState::Idle
+      ) {
         workers
           .entry(worker.active_session_id.as_str())
           .or_insert(worker.state);
@@ -739,7 +742,14 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
   match row.worker {
     Some(WorkerRunState::Paused) => line.push(Span::styled("  paused", warning)),
     Some(WorkerRunState::Idle) => line.push(Span::styled("  idle", muted)),
-    Some(WorkerRunState::Running | WorkerRunState::Stopped) | None => {}
+    Some(
+      WorkerRunState::Running
+      | WorkerRunState::Finished
+      | WorkerRunState::Failed
+      | WorkerRunState::Cancelled
+      | WorkerRunState::Stopped,
+    )
+    | None => {}
   }
   if let Some(indicator) = indicator {
     line.push(Span::styled(

@@ -50,12 +50,6 @@ impl ChildrenState {
     self.children.values().filter(|row| !row.settled)
   }
 
-  pub(super) fn running_root(&self) -> Option<&ChildRow> {
-    self
-      .live()
-      .find(|row| row.worker && !row.status.is_terminal())
-  }
-
   pub(super) fn select(&self, target: &str, kind: &str) -> anyhow::Result<Option<&ChildRow>> {
     resolve(self.live(), target).selected(target, kind)
   }

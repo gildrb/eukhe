@@ -4,11 +4,11 @@
 //! model's choice of tool (no code picks it):
 //!
 //! - `worker_assign {note?, worker?, fresh?}`: a new task. The first one
-//!   creates the worker: the agent tree's root (the whole workspace, shared
+//!   creates the worker: an agent tree root (the whole workspace, shared
 //!   with main, which writes nothing; report `inbox`, a chat of its own);
-//!   later ones re-task it ([`super::assign`]) when it is idle. One root
-//!   runs at a time: `fresh` names another worker (`worker-2`, ...) for
-//!   unrelated work once the running one settled.
+//!   later ones re-task a settled worker ([`super::assign`]) and reuse it
+//!   before allocating another. `fresh` names another worker (`worker-2`,
+//!   ...) for unrelated work.
 //! - `worker_forward {kind, note?, worker?}`: the user's words for the
 //!   running work, as `context` (fold it in) or `redirect` (re-plan), placed
 //!   at the worker's next boundary (never inside a tool call). A paused tree
@@ -56,7 +56,7 @@ use super::host::{
   RlmChildPromptRequest, RlmSubagentHost,
 };
 use super::pause::RunPause;
-use super::registry::{read_children, ChildRow, CHILDREN_DOC};
+use super::registry::{read_children, ChildRow, ChildStatus, CHILDREN_DOC};
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
 use super::Children;
 use crate::durable::autonomous::{conversation_of, read_doc};
@@ -94,9 +94,9 @@ the worker's running task, placed between its tool calls (never interrupting one
 `kind`: `context` (information or an idea to fold in; the worker keeps its course) or \
 `redirect` (a change of course; the worker re-plans). `note` adds your own words, \
 labeled as yours. A paused worker wakes for it.";
-const STATUS_DESCRIPTION: &str = "Where each worker stands: running, paused, idle or \
-stopped, its task, and its last answer. Read the worker's whole chat with \
-`zoom(\"worker\")`.";
+const STATUS_DESCRIPTION: &str = "Where each worker stands: running, paused, finished, \
+failed, cancelled, stopped or idle, its task, and its last answer. Read the worker's whole \
+chat with `zoom(\"worker\")`.";
 
 /// Main's hand-over state (`eukhe.workers` on the calling conversation).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,12 +326,18 @@ async fn worker_rows(
 
 /// Where a worker row stands, `paused` when main paused the tree.
 fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
-  if row.idle() {
-    WorkerRunState::Idle
-  } else if paused && !row.status.is_terminal() {
-    WorkerRunState::Paused
-  } else {
-    WorkerRunState::Running
+  if paused && !row.status.is_terminal() {
+    return WorkerRunState::Paused;
+  }
+  if !row.settled {
+    return WorkerRunState::Running;
+  }
+  match row.status {
+    ChildStatus::Spawning | ChildStatus::Running => WorkerRunState::Running,
+    ChildStatus::Done => WorkerRunState::Finished,
+    ChildStatus::Stopped => WorkerRunState::Stopped,
+    ChildStatus::Error => WorkerRunState::Failed,
+    ChildStatus::Cancelled => WorkerRunState::Cancelled,
   }
 }
 
@@ -525,11 +531,13 @@ pub async fn worker_session_command(
   cx: &Context,
 ) -> anyhow::Result<Option<String>> {
   let rows = worker_rows(reader, conversation_id, cx).await?;
-  let Some(row) = rows
-    .iter()
-    .find(|row| row.session_name == DEFAULT_WORKER)
-    .or_else(|| rows.first())
-  else {
+  let active = rows.iter().find(|row| !row.idle());
+  let row = active
+    .filter(|row| row.session_name == DEFAULT_WORKER)
+    .or(active)
+    .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
+    .or_else(|| rows.first());
+  let Some(row) = row else {
     return Ok(None);
   };
   host
@@ -590,9 +598,19 @@ async fn assign_call(
   let harness = children.harness.require()?;
   let conversation_id = api.conversation_id();
   let rows = worker_rows(&*api, conversation_id, &cx).await?;
-  let name = optional_text(&params, "worker")?
-    .or_else(|| fresh.then(|| fresh_name(&rows)))
-    .unwrap_or_else(|| DEFAULT_WORKER.to_owned());
+  let requested = optional_text(&params, "worker")?;
+  let name = match requested {
+    Some(name) => name,
+    None if fresh => fresh_name(&rows),
+    None => match rows.iter().find(|row| row.idle()) {
+      Some(row) => row.session_name.clone(),
+      None => rows
+        .iter()
+        .find(|row| row.session_name == DEFAULT_WORKER)
+        .or_else(|| rows.first())
+        .map_or_else(|| DEFAULT_WORKER.to_owned(), |row| row.session_name.clone()),
+    },
+  };
   let handed = hand_over(&harness, &*api, note, &cx).await?;
   let details = handed.details(ChildMessageKind::Task, &name);
   let count = handed.messages.len();
@@ -611,8 +629,9 @@ async fn assign_call(
         worker: true,
         items,
       };
-      // The worker is the agent tree's root: the whole workspace,
-      // one at a time.
+      // Each worker is a root of the agent tree over the shared
+      // workspace; claims and hashline rebase keep concurrent writers
+      // apart.
       admit_spawns(
         &children,
         Some(&api),
@@ -662,10 +681,20 @@ async fn forward_call(
     }
   };
   let note = optional_text(&params, "note")?;
-  let name = optional_text(&params, "worker")?.unwrap_or_else(|| DEFAULT_WORKER.to_owned());
   let harness = children.harness.require()?;
   let conversation_id = api.conversation_id();
   let rows = worker_rows(&*api, conversation_id, &cx).await?;
+  let requested = optional_text(&params, "worker")?;
+  let name = match requested {
+    Some(name) => name,
+    None => rows
+      .iter()
+      .find(|row| !row.idle() && row.session_name == DEFAULT_WORKER)
+      .or_else(|| rows.iter().find(|row| !row.idle()))
+      .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
+      .or_else(|| rows.first())
+      .map_or_else(|| DEFAULT_WORKER.to_owned(), |row| row.session_name.clone()),
+  };
   let Some(row) = rows.iter().find(|row| row.session_name == name) else {
     return Err(SessionError::error(format!(
       "No worker named \"{name}\" yet: hand work over with {WORKER_ASSIGN}"

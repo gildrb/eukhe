@@ -81,8 +81,9 @@ impl SessionUi {
   }
 
   /// Follow main's roster row: the workers it lists, and the pane on
-  /// the first one that is not stopped (a new worker gets a pane and its
-  /// watch attach; a pane whose worker left goes, its watch detached).
+  /// the first active one -- running, paused or idle -- else the pane
+  /// of a finished one (a new worker gets a pane and its watch attach;
+  /// a pane whose worker is no longer listed goes, its watch detached).
   pub(super) fn sync_workers(&mut self, view: &mut AgentView) {
     let workers = self.roster_workers();
     self.set_workers(workers, view);
@@ -93,9 +94,15 @@ impl SessionUi {
     let shown = self
       .workers
       .iter()
-      .find(|worker| worker.state != WorkerRunState::Stopped)
+      .find(|worker| {
+        matches!(
+          worker.state,
+          WorkerRunState::Running | WorkerRunState::Paused | WorkerRunState::Idle
+        )
+      })
       .or_else(|| {
-        // A stopped worker keeps its pane (it says `stopped`).
+        // A worker that is no longer active keeps its pane (it says its
+        // outcome).
         view.worker_pane.as_ref().and_then(|pane| {
           self
             .workers

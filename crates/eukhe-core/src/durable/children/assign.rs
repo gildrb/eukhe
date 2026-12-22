@@ -17,7 +17,6 @@ use super::host::ChildMessageKind;
 use super::notice::rlm_child_label;
 use super::registry::{resolve, tx_children, tx_put_row, ChildStatus, Resolved};
 use super::requests::cx;
-use super::spawn::root_running;
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::Children;
 
@@ -93,10 +92,6 @@ pub(crate) async fn assign(
         };
         if !row.idle() {
           return Err(SessionError::error(child_busy(&row.session_name)));
-        }
-        // A worker is the agent tree's root: one runs at a time.
-        if let Some(root) = row.worker.then(|| state.running_root()).flatten() {
-          return Err(SessionError::error(root_running(&root.session_name)));
         }
         let label = rlm_child_label(&assignment.prompt);
         let input = ChildTaskInput {

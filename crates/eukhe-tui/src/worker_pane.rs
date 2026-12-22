@@ -443,6 +443,9 @@ impl WorkerPane {
       WorkerRunState::Running => ("running", ThemeColor::Success),
       WorkerRunState::Paused => ("paused", ThemeColor::Warning),
       WorkerRunState::Idle => ("idle", ThemeColor::Muted),
+      WorkerRunState::Finished => ("finished", ThemeColor::Success),
+      WorkerRunState::Failed => ("failed", ThemeColor::Error),
+      WorkerRunState::Cancelled => ("cancelled", ThemeColor::Dim),
       WorkerRunState::Stopped => ("stopped", ThemeColor::Dim),
     };
     vec![

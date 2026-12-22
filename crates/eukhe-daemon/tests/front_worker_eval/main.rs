@@ -612,9 +612,12 @@ fn run_into(
         let rows = wire.messages(&main)?;
         answers.observe(&rows);
         let workers = wire.workers(&main)?;
-        let settled = workers
-          .iter()
-          .all(|(_, state)| state == "idle" || state == "stopped");
+        let settled = workers.iter().all(|(_, state)| {
+          matches!(
+            state.as_str(),
+            "finished" | "failed" | "cancelled" | "stopped" | "idle"
+          )
+        });
         let reported = rows.iter().any(|message| {
           (message["role"] == "user" || message["role"] == "custom")
             && !ours.iter().any(|text| text_of(message) == *text)

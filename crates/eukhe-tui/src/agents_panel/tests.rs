@@ -212,6 +212,14 @@ fn the_worker_row_shows_running_paused_or_idle() {
   );
   let (states, _) = title(&[worker("e", WorkerRunState::Stopped)]);
   assert_eq!(states, vec![None; 5]);
+  for state in [
+    WorkerRunState::Finished,
+    WorkerRunState::Failed,
+    WorkerRunState::Cancelled,
+  ] {
+    let (states, _) = title(&[worker("e", state)]);
+    assert_eq!(states, vec![None; 5], "{state:?}");
+  }
 }
 
 /// Every running family member maps to its row, nested in tree order:

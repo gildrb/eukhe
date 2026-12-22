@@ -6,7 +6,8 @@
 //! - `rlm.run` (`rlm.spawn`) asks a read-only help leaf in the shared
 //!   workspace; with a `node` kwarg it spawns a node of a crown the caller
 //!   keeps itself (a workflow's batch).
-//! - Main's `worker_assign` creates the tree's root (one at a time).
+//! - Main's `worker_assign` creates a tree root; multiple workers may run
+//!   concurrently over the shared workspace.
 //! - `rlm.tree_facts` serves a caller that keeps its own crown.
 //!
 //! The compiled core decides each admission
@@ -41,7 +42,6 @@ use super::host::{ChildMessageKind, RlmChildVerdict};
 use super::notice::rlm_child_label;
 use super::registry::{
   child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildRow, ChildStatus,
-  ChildrenState,
 };
 use super::requests::{
   commit, conversation_of, cx, list_argument, now_ms, optional_count, trimmed, watch_children,
@@ -221,8 +221,8 @@ pub(super) enum Admission {
   Help,
   /// A split of this session's crown: the specs are left, then right.
   Split(SplitRequest),
-  /// Main's root: one at a time; `forward_cursor`: the user messages
-  /// its task carries are handed over in the same commit.
+  /// Main's root: `forward_cursor`: the user messages its task carries
+  /// are handed over in the same commit.
   Root { forward_cursor: u64 },
   /// A node of a crown the caller keeps.
   External(TreeSpawn),
@@ -233,13 +233,6 @@ pub(super) enum Admission {
 struct Placed {
   children: Vec<(TreeSpawn, Option<BudgetLimits>)>,
   local: Option<Local>,
-}
-
-/// The refusal of a second root while one runs.
-pub(super) fn root_running(name: &str) -> String {
-  format!(
-        "the agent tree's root {name} is still running: one root per workspace at a time; worker_forward reaches it"
-    )
 }
 
 /// The crown of a session at `place` before its first split or help.
@@ -316,7 +309,6 @@ fn place_children(
   admission: &Admission,
   local: Option<&Local>,
   facts: &Gathered,
-  rows: &ChildrenState,
   named: Option<BudgetLimits>,
 ) -> Result<Placed, String> {
   let local_at = |place: &TreePlace| {
@@ -377,15 +369,10 @@ fn place_children(
         local: Some(local),
       })
     }
-    Admission::Root { .. } => {
-      if let Some(root) = rows.running_root() {
-        return Err(root_running(&root.session_name));
-      }
-      Ok(Placed {
-        children: vec![(TreeSpawn::root(), named)],
-        local: None,
-      })
-    }
+    Admission::Root { .. } => Ok(Placed {
+      children: vec![(TreeSpawn::root(), named)],
+      local: None,
+    }),
     Admission::External(tree) => Ok(Placed {
       children: vec![(tree.clone(), named)],
       local: None,
@@ -452,7 +439,7 @@ pub(super) async fn admit_spawns(
         }
         let named = specs.first().and_then(|spec| spec.kwargs.budget);
         let previous = tree::tx_local(&tx, conversation_id).await?;
-        let placed = place_children(&admission, previous.as_ref(), &facts, &state, named)
+        let placed = place_children(&admission, previous.as_ref(), &facts, named)
           .map_err(SessionError::error)?;
         let mut local = placed.local;
         let mut task_ids = Vec::with_capacity(specs.len());

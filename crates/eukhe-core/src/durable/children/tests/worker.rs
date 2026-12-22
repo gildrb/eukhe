@@ -176,10 +176,71 @@ async fn assign_creates_then_re_tasks_the_worker_with_the_users_words_once() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// The worker is the agent tree's root: the whole workspace, shared with
-/// main; a second root while it runs is refused naming it.
+/// A finished worker reports its outcome, not idle, and the next task
+/// re-tasks it instead of spawning another.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_worker_is_the_one_root_while_it_runs() {
+async fn a_finished_worker_reports_finished_and_the_next_task_reuses_it() {
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("handed")]);
+  say(&opened, "build it").await;
+  let worker = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the worker");
+  eventually(|| async { !prompts(&host).is_empty() }).await;
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(
+    &worker.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("built".to_owned()),
+    },
+    None,
+  );
+  eventually(|| async {
+    row_of(&opened.harness, worker.task_id)
+      .await
+      .is_some_and(|row| row.settled)
+  })
+  .await;
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  let listed = crate::durable::children::list_workers(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap();
+  assert_eq!(
+    listed.iter().map(|row| row.state).collect::<Vec<_>>(),
+    vec![eukhe_types::daemon::WorkerRunState::Finished]
+  );
+
+  setup
+    .faux
+    .append_responses(vec![call_tool("worker_assign"), answer("handed again")]);
+  say(&opened, "now the docs").await;
+  let rows: Vec<String> = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .map(|row| row.session_name.clone())
+    .collect();
+  assert_eq!(
+    (rows, host.spawn_keys().len(), prompts(&host).len()),
+    (vec!["worker".to_owned()], 1, 2)
+  );
+  opened.harness.close(cx()).await.unwrap();
+}
+
+/// A fresh worker is another root: the first worker keeps its task while
+/// the second starts on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fresh_worker_runs_beside_a_busy_one() {
   let setup = setup();
   let host = FakeHost::new();
   let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
@@ -191,7 +252,7 @@ async fn the_worker_is_the_one_root_while_it_runs() {
   fresh.insert("fresh".to_owned(), json!(true));
   setup.faux.append_responses(vec![
     call_tool_with("worker_assign", fresh),
-    answer("refused"),
+    answer("started"),
   ]);
   say(&opened, "and something else").await;
   let rows: Vec<String> = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
@@ -205,8 +266,8 @@ async fn the_worker_is_the_one_root_while_it_runs() {
   assert_eq!(
     (rows, host.spawn_keys().len(), spawn.tree, spawn.workspace),
     (
-      vec!["worker".to_owned()],
-      1,
+      vec!["worker".to_owned(), "worker-2".to_owned()],
+      2,
       Some(crate::durable::children::tree::root_place()),
       crate::child_workspace::WorkspaceMode::Shared,
     )
