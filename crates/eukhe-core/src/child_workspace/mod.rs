@@ -77,6 +77,9 @@ use merge::Plan;
 
 const MANIFEST: &str = "manifest.json";
 const HANDBACK: &str = "handback.json";
+/// The paths a hand-back finished, written after each one; a crash
+/// resumes after them, and the final record removes it.
+const HANDBACK_PROGRESS: &str = "handback.progress.json";
 const BASE: &str = "base";
 const TREE: &str = "tree";
 const CONFLICTS: &str = "conflicts";
@@ -609,6 +612,10 @@ fn hand_back_at(
   }
   let (base, tree) = (root.join(BASE), root.join(TREE));
   let changed = changes(&base, &tree)?;
+  let mut done: BTreeSet<String> = read_json::<Vec<String>>(&root.join(HANDBACK_PROGRESS))?
+    .unwrap_or_default()
+    .into_iter()
+    .collect();
   let patch = unit_patch(units, &changed);
   let overlay = agent_tree::overlay(&vec![None; units.len()], &patch, scope);
   let applies = |path: &Path| {
@@ -655,34 +662,44 @@ fn hand_back_at(
   claims.claim(&targets)?;
   for (path, work) in planned {
     let name = path.to_string_lossy().into_owned();
+    let already = done.contains(&name);
     let child = tree.join(path);
     let target = parent.join(path);
     match work {
       Work::Take => {
-        files::replace(&child, &target)?;
-        handback.taken.push(name);
+        if !already {
+          files::replace(&child, &target)?;
+        }
+        handback.taken.push(name.clone());
       }
       Work::Drop => {
-        files::remove(&target)?;
-        handback.taken.push(name);
+        if !already {
+          files::remove(&target)?;
+        }
+        handback.taken.push(name.clone());
       }
-      Work::KeepTaken => handback.taken.push(name),
+      Work::KeepTaken => handback.taken.push(name.clone()),
       Work::KeepNothing => {}
       Work::Conflicts | Work::Outside => {
-        if files::content(&child)?.is_some() {
+        if !already && files::content(&child)?.is_some() {
           let into = conflicts.get_or_insert_with(|| root.join(CONFLICTS));
           files::replace(&child, &into.join(path))?;
         }
         if matches!(work, Work::Conflicts) {
-          handback.conflicts.push(name);
+          handback.conflicts.push(name.clone());
         } else {
-          handback.outside.push(name);
+          handback.outside.push(name.clone());
         }
       }
+    }
+    if !already {
+      done.insert(name);
+      write_json(&root.join(HANDBACK_PROGRESS), &done)?;
     }
   }
   handback.kept = conflicts.map(|dir| dir.to_string_lossy().into_owned());
   write_json(&root.join(HANDBACK), &handback)?;
+  files::if_present(fs::remove_file(root.join(HANDBACK_PROGRESS)))?;
   Ok(handback)
 }
 
@@ -690,6 +707,7 @@ fn hand_back_at(
 /// leave `tree` a symlink to the parent's workspace. Idempotent.
 fn finish(root: &Path, parent: &Path) -> io::Result<()> {
   let tree = root.join(TREE);
+  files::if_present(fs::remove_file(root.join(HANDBACK_PROGRESS)))?;
   for dir in [&root.join(BASE), &tree] {
     if files::if_present(fs::symlink_metadata(dir))?.is_some_and(|meta| meta.is_dir()) {
       fs::remove_dir_all(dir)?;

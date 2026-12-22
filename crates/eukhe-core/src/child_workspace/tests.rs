@@ -10,7 +10,7 @@ use super::trust::{config_root, trusted_dirs, trusted_value, TRUSTED_CONFIG_PATH
 use super::{
   files, run_check, tool_env, unit_of, unit_patch, CheckConfig, CheckOutcome, CheckReport,
   CheckRun, ChildWorkspace, GitView, Listing, ScopedHandback, TreeStamp, WorkspaceDrift, BASE,
-  CONFLICTS, HANDBACK,
+  CONFLICTS, HANDBACK, HANDBACK_PROGRESS,
 };
 use crate::durable::claims::Claims;
 use eukhe_types::daemon::agent_tree::CheckPhase;
@@ -453,6 +453,37 @@ async fn a_parent_sessions_claim_does_not_refuse_its_childs_hand_back() {
     )
   );
   drop(owner);
+}
+
+/// A hand-back resumes after the paths its journal recorded and removes
+/// the journal once the final record lands.
+#[tokio::test]
+async fn a_hand_back_resumes_after_its_journal_and_removes_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let parent = dir.path().join("parent");
+  write(&parent, "a.txt", "a0");
+  write(&parent, "b.txt", "b0");
+  let workspace = ChildWorkspace::at(dir.path().join("ws"));
+  workspace.create(&parent, &[]).await.unwrap();
+  write(&workspace.tree(), "a.txt", "a-child");
+  write(&workspace.tree(), "b.txt", "b-child");
+  write(&parent, "a.txt", "a-child");
+  fs::write(workspace.root().join(HANDBACK_PROGRESS), r#"["a.txt"]"#).unwrap();
+  let (units, scope) = whole();
+  let handback = workspace
+    .hand_back_scoped(dir.path(), &units, &scope)
+    .await
+    .unwrap();
+  assert_eq!(
+    handback.taken,
+    names(&["a.txt", "b.txt"]),
+    "a journaled path is reported as taken"
+  );
+  assert_eq!(
+    snapshot(&parent),
+    files_of(&[("a.txt", "a-child"), ("b.txt", "b-child")])
+  );
+  assert!(!workspace.root().join(HANDBACK_PROGRESS).exists());
 }
 
 /// Two children change a Rust file with doc comments: the hand-back moves
