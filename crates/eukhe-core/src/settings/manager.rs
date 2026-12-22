@@ -1383,11 +1383,11 @@ mod tests {
       })
       .get_idle_eviction()
     };
-    assert_eq!(eviction(None), IdleEviction::Minutes(90));
+    assert_eq!(eviction(None), IdleEviction::Minutes(15));
     assert_eq!(eviction(Some(serde_json::json!("off"))), IdleEviction::Off);
     assert_eq!(
       eviction(Some(serde_json::json!(0))),
-      IdleEviction::Minutes(90)
+      IdleEviction::Minutes(15)
     );
     assert_eq!(
       eviction(Some(serde_json::json!(45))),

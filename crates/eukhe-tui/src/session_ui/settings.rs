@@ -246,7 +246,7 @@ impl SessionUi {
       values.auto_resize_images = true;
       values.skill_commands = true;
       values.builtin_skills = true;
-      values.idle_eviction_minutes = "90".to_string();
+      values.idle_eviction_minutes = "15".to_string();
       values.mermaid = "streaming".to_string();
       values.chat_detail = "overview".to_string();
       values.workflow_size = "medium".to_string();

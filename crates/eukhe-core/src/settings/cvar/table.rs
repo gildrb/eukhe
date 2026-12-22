@@ -149,7 +149,7 @@ declarations! {
     BUDGET_PRESETS: "budget.presets" Global [] Json;
     /// A whole number of minutes, or `off`/`none`; the load names any other
     /// value.
-    IDLE_EVICTION_MINUTES: "idleEvictionMinutes" Global [replicate] NatOrOff(90);
+    IDLE_EVICTION_MINUTES: "idleEvictionMinutes" Global [replicate] NatOrOff(15);
     /// A whole number of days, or `off`/`none`; the load names any other
     /// value.
     SESSION_ARCHIVE_MAX_AGE_DAYS: "sessionArchiveMaxAgeDays" Global [] NatOrOff(30);

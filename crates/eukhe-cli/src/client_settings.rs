@@ -527,7 +527,7 @@ mod tests {
     // The TS defaults read first.
     assert!(settings.show_images());
     assert!(!settings.quiet_startup());
-    assert_eq!(settings.idle_eviction_minutes(), "90");
+    assert_eq!(settings.idle_eviction_minutes(), "15");
     assert_eq!(settings.mermaid_rendering_mode(), "streaming");
     assert_eq!(settings.tree_filter_mode(), "user-only");
     assert!(settings.warnings_anthropic_extra_usage());
