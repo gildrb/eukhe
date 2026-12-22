@@ -4792,3 +4792,4 @@ import ./proof/account/account_entry_refuses.bend as PAccountEntryRefuses
 import ./proof/account/account_entry_example.bend as PAccountEntryExample
 import ./proof/autonomous/autonomous_asks_iff.bend as PAutonomousAsksIff
 import ./proof/autonomous/autonomous_finishes_iff.bend as PAutonomousFinishesIff
+import ./proof/worker_queue/base.bend as PWorkerQueue

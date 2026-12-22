@@ -230,3 +230,4 @@ import ./laws/undo.bend as Undo
 import ./laws/restart_turn.bend as RestartTurn
 import ./laws/work_left.bend as WorkLeft
 import ./laws/autonomous.bend as Autonomous
+import ./laws/worker_queue.bend as WorkerQueue
