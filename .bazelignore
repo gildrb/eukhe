@@ -1,0 +1,4 @@
+target
+.cache
+crates/eukhe-sdk/ts/node_modules
+crates/eukhe-dashboard/ui/node_modules

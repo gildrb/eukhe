@@ -1,0 +1,90 @@
+"""Shared rules for eukhe's Rust packages.
+
+The package's Cargo manifest is the dependency source: external crates come
+from crate_universe (`all_crate_deps`), while workspace dependencies stay
+explicit labels in each BUILD file because crate_universe does not model
+path dependencies. Production library sources exclude test-only modules so
+a test edit does not invalidate and rebuild a production crate.
+"""
+
+load("@crates//:defs.bzl", "all_crate_deps", "crate_edition")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+VERSION = "0.10.0"
+
+_SRC_EXCLUDE = [
+    "src/main.rs",
+    "src/bin/**",
+    "src/**/tests.rs",
+    "src/**/tests/**",
+    "src/**/*_tests.rs",
+]
+
+_COMPILE_DATA_EXCLUDE = [
+    "src/**/*.rs",
+    "tests/**",
+    "build.rs",
+    "Cargo.toml",
+    "BUILD.bazel",
+]
+
+_TEST_SUPPORT = "tests/support/**"
+
+def _package():
+    return native.package_name()
+
+def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], build_script = False, **kwargs):
+    """Build a workspace Rust library from its production sources."""
+    package = _package()
+    all_deps = deps + ([":build_script"] if build_script else []) + all_crate_deps(
+        normal = True,
+        package_name = package,
+    )
+    if compile_data == None:
+        compile_data = native.glob(["**/*"], exclude = _COMPILE_DATA_EXCLUDE, allow_empty = True)
+    rust_library(
+        name = name,
+        srcs = native.glob(["src/**/*.rs"], exclude = _SRC_EXCLUDE),
+        crate_name = name,
+        edition = crate_edition(package_name = package),
+        deps = all_deps,
+        compile_data = compile_data + extra_compile_data,
+        visibility = ["//visibility:public"],
+        **kwargs
+    )
+    native.filegroup(
+        name = "test_support",
+        srcs = native.glob([_TEST_SUPPORT], allow_empty = True),
+        visibility = ["//visibility:public"],
+    )
+
+def eukhe_rust_binary(name, srcs, deps = [], crate_name = None, **kwargs):
+    """Build a Rust binary from a package's manifest dependencies."""
+    package = _package()
+    rust_binary(
+        name = name,
+        srcs = srcs,
+        crate_name = crate_name,
+        edition = crate_edition(package_name = package),
+        deps = deps + all_crate_deps(normal = True, package_name = package),
+        visibility = ["//visibility:public"],
+        **kwargs
+    )
+
+def eukhe_build_script(name = "build_script", deps = [], data = [], compile_data = [], use_cc_toolchain = False):
+    """Build a Cargo build script from the package's build-dependencies."""
+    package = _package()
+    cargo_build_script(
+        name = name,
+        srcs = ["build.rs"],
+        edition = crate_edition(package_name = package),
+        version = VERSION,
+        rustc_env = {"CARGO_PKG_VERSION": VERSION},
+        deps = deps + all_crate_deps(build = True, package_name = package),
+        data = data,
+        compile_data = compile_data,
+        build_script_env = {"EUKHE_BAZEL": "1"},
+        use_cc_toolchain = use_cc_toolchain,
+        tags = ["manual"],
+    )

@@ -16,6 +16,12 @@ filegroup(
         ],
         exclude = [
             "crates/eukhe-sdk/ts/**",
+            "crates/*/tests/**",
+            "crates/*/benches/**",
+            "crates/*/examples/**",
+            "crates/*/src/**/tests/**",
+            "crates/*/src/**/tests.rs",
+            "crates/*/src/**/*_tests.rs",
             "**/target/**",
             "**/node_modules/**",
         ],
