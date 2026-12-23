@@ -1,11 +1,3 @@
-//! The transcript's role gutter: the one place a row's indent and its
-//! mark come from. Columns are 0-based. The user header's `>` sits at
-//! column 1 and its text at column 3. Every row inside a turn (thinking,
-//! tool, injected, usage footer) hangs its mark at column 3. Agent text
-//! sits at column 5. Quoted bodies sit behind a dim `| ` bar: the
-//! expanded thinking's at column 3, tool output's at column 6. A wrapped
-//! row keeps its body column.
-
 use crate::glyphs;
 use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};

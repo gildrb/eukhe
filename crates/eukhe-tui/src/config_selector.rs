@@ -1,10 +1,3 @@
-//! The resource-configuration modal (TS `ConfigSelectorComponent`): a
-//! filterable, grouped checkbox list over session resources with Space to
-//! toggle and Esc to close. Data comes from the caller as flat rows; this
-//! module owns filtering, selection, and the terminal loop, and renders
-//! through the shared menu-panel grammar (the search field, the marker
-//! rows, the scroll and hint status rows) into the inline live area.
-
 use anyhow::Result;
 use crossterm::event::{Event, KeyEvent};
 use crossterm::terminal::{self};
@@ -528,19 +521,9 @@ fn run_selector_surface(
   on_toggle: &mut dyn FnMut(&str, bool) -> Result<()>,
 ) -> Result<()> {
   crossterm::style::force_color_output(true);
-  // A panic anywhere between the mount below and the deliberate
-  // teardown must still hand the terminal back whole (the same
-  // unwind-guard contract the session surface arms).
   let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
-  // A pending Ctrl+S stop must lift before the first frame: Linux lifts
-  // it when the raw write's `cfmakeraw` clears IXON, xnu does not, so
-  // the explicit lift follows the raw write (see the flow e2e's launch
-  // route).
   terminal::enable_raw_mode()?;
   eukhe_types::platform::terminal::restart_output();
-  // The selector surface owns the same enhanced-key modes as the session
-  // (TS `ProcessTerminal.start`): a pasted filter query arrives as one
-  // chunk instead of per-line keystrokes.
   crate::enhanced_keys::enable(&mut std::io::stdout())?;
   let (columns, rows) = terminal::size()?;
   let mut term = crate::screen_mode::SurfaceTerminal::new(options.screen_mode, columns, rows);
@@ -620,10 +603,6 @@ fn handle_key_event(
   key: KeyEvent,
   kb: &KeybindingsManager,
 ) -> Option<SelectorAction> {
-  // TS #2493: ctrl+c is a keybinding, not a literal - the exit rides
-  // `app.clear` and the close rides `tui.select.cancel` (whose default
-  // includes ctrl+c), so remapping either re-routes the key here too
-  // instead of leaving a hard-coded ctrl+c exit ahead of the table.
   let id = key_event_to_id(&key)?;
   selector.handle_key(&id, kb)
 }

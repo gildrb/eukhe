@@ -1,17 +1,3 @@
-//! The kernel restore notices a view shows (`ipython_state_restored`).
-//!
-//! A worker that boots a kernel over a namespace snapshot stores one
-//! restore notice in the session. Each attach (a reconnect, a worker
-//! restart, a session rebind) and each transcript refetch rebuilds the
-//! transcript from every stored message. The view records each restore
-//! notice it shows and does not show a recorded notice again. Thus each
-//! restore shows its notice once, after any number of attaches.
-//!
-//! The rule runs as compiled Bend: `bend/notice.bend`, a stepper behind
-//! `bend/ffi_notice.bend` whose state (the record) stays in the Bend heap;
-//! `laws/notice.bend` pins it. This file only spells each message (its
-//! role, or its custom kind and stored timestamp) and each ask on the wire.
-
 use eukhe_bend::wire::{read_bool, Writer};
 use eukhe_bend::{expect_core, Entry, Stepper};
 use eukhe_types::session::AgentMessage;

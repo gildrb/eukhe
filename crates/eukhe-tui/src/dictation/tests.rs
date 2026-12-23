@@ -3,7 +3,6 @@ use std::sync::Mutex;
 
 use super::*;
 
-/// A recorder that waits for `stop`, then writes `pcm` as the take.
 struct FakeRecorder {
   pcm: Vec<u8>,
 }
@@ -18,7 +17,6 @@ impl Recorder for FakeRecorder {
   }
 }
 
-/// A transcriber that reads the take back: its text names the samples.
 struct FakeTranscriber;
 
 impl Transcriber for FakeTranscriber {
@@ -43,8 +41,6 @@ fn backends(recorder: impl Recorder + 'static) -> Dictation {
   }
 }
 
-/// What one update shows: its take, and its event with a failure as the
-/// error row's text.
 #[derive(Debug, PartialEq, Eq)]
 enum Shown {
   Transcribing,
@@ -52,7 +48,6 @@ enum Shown {
   Failed(String),
 }
 
-/// Every update of take 1 until the task ends.
 async fn updates_of(
   task: tokio::task::JoinHandle<()>,
   mut updates: mpsc::UnboundedReceiver<DictationUpdate>,
@@ -124,8 +119,6 @@ async fn a_hold_take_ends_when_the_key_repeats_stop() {
   );
 }
 
-/// A recorder that fails: the take reports the reason and never
-/// transcribes.
 struct BrokenRecorder;
 
 impl Recorder for BrokenRecorder {
@@ -151,8 +144,6 @@ async fn a_recorder_failure_ends_the_take_with_its_reason() {
   );
 }
 
-/// A recorder that reports its WAV path, then records until it is
-/// dropped; the drop sets `dropped`.
 struct EndlessRecorder {
   started: Mutex<Option<oneshot::Sender<PathBuf>>>,
   dropped: Arc<AtomicBool>,
@@ -243,9 +234,6 @@ fn missing(name: &str) -> RecorderProgram {
   }
 }
 
-/// Runs the subprocess recorder with `programs`, the stop never sent:
-/// the result (a failure as the error row's text), and the WAV file when
-/// one was written.
 async fn record_programs(programs: Vec<RecorderProgram>) -> (Result<(), String>, Option<Vec<u8>>) {
   let dir = tempfile::tempdir().expect("temp dir");
   let wav = dir.path().join("take.wav");

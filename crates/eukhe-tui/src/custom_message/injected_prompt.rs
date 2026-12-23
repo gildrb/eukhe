@@ -1,29 +1,3 @@
-//! Injected-prompt rows (TS `InjectedPromptMessageComponent`): the kind's
-//! header line, plus the guttered markdown body in the expanded view.
-//! Decode maps each custom type to its kind (TS `isInjectedPromptMessage`);
-//! the render ports each header shape and the expand contract.
-//!
-//! The RLM child status notices left this class (the operator's 2026-10-01
-//! directive: "the factory child status notices should be like subagent
-//! messages not user messages" -- a spawned child's exit status is
-//! child-originated mail, so those rows render in the `agent_message`
-//! class now, superseding the 2026-09-23 diamond-row divergence): the
-//! kinds here are the engine-injected turn prompts only -- the heartbeat
-//! prompt, the goal context, the kernel-state restore, the
-//! skills-unavailable report, and the engine continuations.
-//!
-//! The engine continuations (the Director's reminders, autonomous
-//! continuations, the quota and compaction resumes) arrive as hidden
-//! custom messages; each shows as one dim `[<label>] <first line>` row at
-//! the step column, the whole body at `all`. Goal prompts and engine
-//! bookkeeping (`harness_digest`, refine results) stay hidden.
-//!
-//! Second divergence (operator directive 2026-09-23): the heartbeat prompt
-//! row renders the `o` clock glyph -- the unified activity dock's
-//! Heartbeats group icon (`chrome.rs::render_activity_dock`) -- where the
-//! TS binary still renders a heart. The TS side is expected to
-//! adopt the same glyph.
-
 use super::custom_content_text;
 use super::render::{card_rows, markdown_card, truncate_text};
 use crate::chat::Detail;
@@ -388,9 +362,6 @@ pub(crate) fn render_injected_prompt(
   let muted = theme.fg_style(ThemeColor::Muted);
   let dim = theme.fg_style(ThemeColor::Dim);
   let accent = theme.fg_style(ThemeColor::Accent);
-  // TS `InjectedPromptMessageComponent.updateDisplay`: the header always
-  // renders; the expanded form adds the markdown body below it (the
-  // kernel-state row stays header-only).
   let header: Line = match &row.kind {
     InjectedPromptKind::Heartbeat { schedule } => vec![
       // The o clock (the dock's Heartbeats icon), not the TS heart:
@@ -694,11 +665,6 @@ mod tests {
       let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 60, true);
       assert_eq!(flat(&rows[1]).trim_end(), format!(" {label}"));
     }
-    // A long objective truncates to the TS budget with the default
-    // `...` ellipsis, after whitespace collapsing. TS `metaText`
-    // truncates only the objective (70 columns); the rendered row
-    // adds the 1-column inset plus the 20-column
-    // `Goal continuation - ` prefix for a 91-wide line.
     let objective = format!("{} tail", "word ".repeat(15));
     let row = InjectedPromptRow {
       kind: InjectedPromptKind::Goal {

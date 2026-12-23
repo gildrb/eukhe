@@ -1,14 +1,3 @@
-//! The main session's workers from the interface (docs/interface.md,
-//! "Worker pane"): the workers main's roster row lists, the live pane on
-//! the first one (a watch attach), the pane keys, and pause and resume
-//! (`/pause`, `/resume`, Esc twice within [`PAUSE_ESCAPE_WINDOW`] while a
-//! worker runs).
-//!
-//! Pause and resume are the daemon's (`pause_workers` /
-//! `resume_workers`): a pause lets the running model request and tool
-//! calls finish and starts nothing new; nothing is killed. The interface
-//! only asks and shows the answer.
-
 use eukhe_types::daemon::{DaemonClientKind, SessionWorker, WorkerRunState};
 use serde::Deserialize;
 use serde_json::{Map, Value};

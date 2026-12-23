@@ -1,9 +1,3 @@
-//! The startup open's failure routes: a refused or slow open hands the
-//! pane to the agents view with the failure as its status line (the
-//! session-picker fallback); a daemon that never came up shows its error
-//! in the frame; every other failure ends the surface and returns the
-//! error.
-
 use super::{
   mpsc, AgentView, ExitGuard, InteractiveOutcome, Renderer, Result, SessionSelection, SurfaceExit,
   UiInput,
@@ -90,10 +84,6 @@ pub(super) fn finish_failed_open(
   renderer: Renderer,
   view: &AgentView,
 ) -> Result<InteractiveOutcome> {
-  // The unknown-session check matches the daemon's RAW refusal message
-  // exactly - it must name this attach's own selector - so a selector
-  // that happens to contain the phrase could not forge the refusal
-  // (and vice versa).
   let unknown_session = match selection {
     SessionSelection::Attach(selector) => {
       let expected = format!("Unknown active session: {selector}");

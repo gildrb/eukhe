@@ -1,10 +1,3 @@
-//! The one-row summary every native tool card leads with, on the step
-//! gutter: `ok bash  <argument summary> - <result summary> - <duration>`
-//! (`x` on failure, the working icon while running), and the rows that hang
-//! below it at the tool quote column: a failed call's output, the expanded
-//! arguments as `key: value` rows, and the expanded output behind a dim
-//! `| ` bar.
-
 use serde_json::Value;
 
 use super::ipython_details::format_duration;
@@ -265,9 +258,6 @@ pub(super) fn output_rows(
 /// [`FAILED_HEAD_LINES`] and last [`FAILED_TAIL_LINES`] lines, with a
 /// `... +N lines (Ctrl+O)` row between them for the lines left out.
 pub(super) fn failed_output_rows(rows: &mut Vec<Element>, text: &str, theme: &Theme, width: usize) {
-  // One output line stays one row at the default detail: an overlong line
-  // (a `$ <command>` echo of a multi-kilobyte script) shows capped here;
-  // its full text hangs below the row at the expanded detail.
   let body_width = Gutter::ToolQuote.body_width(width);
   let lines = text.split('\n');
   let count = lines.clone().count();

@@ -1,15 +1,3 @@
-//! The inline menu panel: the ONE menu component every picker and
-//! completion surface renders through. The inline paths of TS
-//! `menu-panel.ts` -- the bordered search field, the `>`-marker menu rows
-//! with right-aligned trailing segments (muted or status-colored), the
-//! shared truncate/pad budgeting -- plus the status rows every menu frame
-//! shares: the `(n/m)` scroll indicator, the no-match row, and the key
-//! hint row. The `/model` picker, the `/mcp` connections view, the
-//! provider selectors, the activity panel, and the editor's
-//! slash-command/file completion dropdown all compose these primitives,
-//! so selection highlight, padding, and status rows read as one visual
-//! grammar across every menu.
-
 use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line};
@@ -321,9 +309,6 @@ fn render_input_field(
   let mut line: Line = vec![Span::raw(" "), Span::raw(FIELD_PROMPT)];
   if value.is_empty() {
     if focused {
-      // The empty input renders its caret (a reversed space); the dim
-      // placeholder trails it, so the field keeps the same left edge
-      // as the rows below it.
       line.push(Span::styled(
         " ".to_string(),
         crate::style::Style::default().add_modifier(crate::style::Modifier::REVERSED),
@@ -862,10 +847,6 @@ mod tests {
       theme.bg_color(crate::theme::ThemeBg::SelectedBg),
       "the theme computes no selection"
     );
-    // The ONE shared selection style keeps the same contract: with
-    // no band color resolvable, it falls back to the onboarding
-    // wash, so a selected heartbeat/shell row never reads as
-    // unselected.
     let fallback = theme.highlight_wash();
     assert_eq!(theme.selection_row_style().bg, Some(fallback));
     for washed in [
@@ -927,9 +908,6 @@ mod tests {
       MenuSegment::muted("mid"),
       MenuSegment::muted("end"),
     ];
-    // At a narrow width the front segments drop off until the joined
-    // cluster fits the budget (width 12 -> inner 10 -> budget 5: only
-    // "end" survives).
     assert_eq!(trailing_width(&segments, 12), 3);
     // Wide rows keep every segment.
     assert_eq!(trailing_width(&segments, 60), 32);

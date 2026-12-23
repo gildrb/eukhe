@@ -1,50 +1,32 @@
-//! Headless e2e for the `/plugins` command (TS `handlePluginsCommand` ->
-//! `showServiceCatalogPicker`): the command opens the external-services
-//! catalog view (this client's merged `/mcp` view over the daemon's
-//! resolved `services` cards) and an argument prefills the search field.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod mock_supervisor;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use mock_supervisor::MockSupervisor;
 
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 mod plan;
 
 use eukhe_tui::interactive::HeadlessStep;
-use headless::options;
 use serde_json::{json, Value};
 
 impl MockSupervisor {
-  /// Serve one connection: attach an empty session, then answer the
-  /// loop's requests (the roster carries two catalog services).
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -117,8 +99,6 @@ impl MockSupervisor {
   }
 }
 
-/// The daemon roster: two catalog services (the resolved `services` cards
-/// the catalog picker renders).
 fn roster_data(id: &str) -> Value {
   json!({
       "type": "response",
@@ -149,9 +129,6 @@ fn roster_data(id: &str) -> Value {
 
 use plan::run_plan;
 
-/// `/plugins` opens the catalog view over the daemon's resolved services
-/// (this client's merged `/mcp` view): the search field and every service
-/// card render.
 #[test]
 fn plugins_opens_the_catalog_view() {
   let steps = vec![
@@ -171,9 +148,6 @@ fn plugins_opens_the_catalog_view() {
   );
 }
 
-/// `/plugins <query>` (TS `showServiceCatalogPicker(initialSearch)`)
-/// opens the view with the search prefilled: the matching row stays and
-/// the non-matching one is filtered out.
 #[test]
 fn plugins_argument_prefills_the_search() {
   let steps = vec![

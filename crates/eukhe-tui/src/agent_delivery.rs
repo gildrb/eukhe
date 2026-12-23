@@ -1,9 +1,3 @@
-//! Delivering one user message to another agent of the family: the
-//! agents view's reply box and the main prompt's `@name message` share
-//! it. A generating target is steered, an idle one gets a plain prompt
-//! (its next turn), and a saved target without a live runtime resumes
-//! into the daemon first (`create` with the resume config).
-
 use serde_json::Value;
 
 use eukhe_client::daemon_client::{CommandFailed, DaemonClient};
@@ -111,9 +105,6 @@ pub(crate) async fn deliver_agent_message(
     else {
       return Err(DeliveryError::NoSessionFile);
     };
-    // The resumed session runs in THIS pane: the create carries the
-    // client's Herdr pane identity like every create (a client
-    // outside a Herdr pane sends nothing -- the wire keeps its shape).
     let client_env = {
       let env = eukhe_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
       (!env.is_empty()).then_some(env)

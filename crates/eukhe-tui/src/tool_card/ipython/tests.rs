@@ -22,7 +22,6 @@ fn cell_card(code: &str, details: Value, is_error: bool, partial: bool) -> ToolC
   }
 }
 
-/// `card` with `text` as its result content.
 fn with_text(mut card: ToolCallCard, text: &str) -> ToolCallCard {
   if let Some(result) = card.result.as_mut() {
     result.content = vec![json!({ "type": "text", "text": text })];
@@ -57,8 +56,6 @@ fn done_cell_summary_line() {
   );
 }
 
-/// A session stored before the tool became `python` names its cells
-/// `ipython`: they render as the same Python cell card.
 #[test]
 fn a_stored_ipython_cell_renders_as_the_python_card() {
   let card = with_text(
@@ -150,9 +147,6 @@ fn expanded_error_cell_shows_traceback() {
 
 #[test]
 fn sent_agent_messages_render_below_the_code() {
-  // TS `renderSentAgentMessages`: the receipt summary renders below
-  // the code with a blank separator, the body opens up in the
-  // expanded view.
   let details = json!({
       "status": "ok",
       "durationMs": 3,
@@ -202,10 +196,6 @@ fn sent_agent_messages_render_below_the_code() {
 
 #[test]
 fn sent_agent_message_receipts_share_the_viewer_relative_arrow() {
-  // Both receipt kinds (delivered and queued) render the same shared
-  // `Agent message` label with the outgoing `up` arrow (the operator's
-  // 2026-09-25 directive); the counterpart falls back name -> active
-  // session id -> session id -> unknown.
   for delivery in ["delivered", "queued"] {
     let details = json!({
         "status": "ok",
@@ -321,9 +311,6 @@ fn partial_cell_shows_waiting_for_output() {
   );
 }
 
-/// A cell that detached names its job on the summary line; a call that
-/// waits on another cell's job names that job while it waits; the job a
-/// waiting call names is the one the turn's loader row shows.
 #[test]
 fn the_summary_line_names_the_cells_job() {
   let summary = |details: Value, partial: bool| {

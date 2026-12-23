@@ -1,12 +1,6 @@
-//! The live tool-card fold (the streamed tool-call card lifecycle: create-on-identify,
-//! settle on execution start/end, the failed-frame sweep) and the assistant
-//! message decode family (the ordered visible parts, the error rows, the
-//! superseded-attempt ruling) - moved with their concern.
 use super::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView, Value};
 use eukhe_types::ai::{AssistantContentBlock, StopReason};
 
-/// Matching cards, newest invocation first. A sweep takes the newest
-/// even if aborted; streamed and execution frames need a live invocation.
 fn matching_cards<'a>(
   chat: &'a mut [ChatEntry],
   id: &'a str,
@@ -79,15 +73,7 @@ pub fn settle_pending_tool_cards<S: std::hash::BuildHasher + Default>(
   text: &str,
 ) {
   for tool_call_id in pending.drain() {
-    // Every drained id records as aborted -- late frames for a call that
-    // never created a card land on nothing the same way (TS removed the
-    // pending-map entry, and a late `tool_execution_start` finds no
-    // component to re-create).
     aborted.insert(tool_call_id.clone());
-    // The settle targets the newest card carrying the id: a re-armed
-    // invocation pushed its own card, and the older settled card keeps
-    // the previous sweep's result (TS's pending map only ever holds the
-    // current component).
     let newest = matching_cards(&mut view.chat, &tool_call_id).next();
     if let Some((index, card)) = newest {
       card.result = Some(ToolResultView {
@@ -167,7 +153,6 @@ pub fn is_superseded_attempt_row(entry: &ChatEntry) -> bool {
   )
 }
 
-/// Both the turn outcome and the assistant row show this provider failure.
 pub(super) fn provider_error(message: &eukhe_types::ai::AssistantMessage) -> &str {
   message
     .error_message
@@ -205,12 +190,6 @@ pub fn assistant_error_row(
 #[must_use]
 pub fn assistant_value_to_entries(message: &eukhe_types::ai::AssistantMessage) -> Vec<ChatEntry> {
   let (blocks, tool_calls) = assistant_message_parts(message);
-  // TS `AssistantMessageComponent.rebuild`: an abort renders its error row
-  // inside the message; a provider error renders only without tool calls
-  // (their cards carry the failure). The component exists for every
-  // assistant message (`message_start` creates one), so a content-less
-  // failed provider attempt still folds into its own error row (TS
-  // `buildConversationComponents` pushes the component unconditionally).
   let error = assistant_error_row(message, &tool_calls);
   let mut entries = Vec::new();
   if !blocks.is_empty() || error.is_some() {

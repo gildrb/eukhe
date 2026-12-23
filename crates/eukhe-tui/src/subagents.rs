@@ -1,9 +1,3 @@
-//! The subagent-family data layer shared by the session view's summary box
-//! and the agents view's scoped mode: which roster entries descend from a
-//! session, and how their statuses classify. Pure functions over roster
-//! entries (the supervisor's `roster_subscribe` wire form); the wire
-//! classification vocabulary lives in eukhe-types.
-
 use serde_json::Value;
 
 use eukhe_types::daemon::agent_roster::{
@@ -241,9 +235,6 @@ pub fn descendant_positions_with_depth<'a>(
     }
   }
   let root_keys = parent.identity_parts();
-  // The binding owner at the root is the session's own roster row; a
-  // session missing from the roster it subscribed to keeps subagent-only
-  // links.
   let root_owner = summaries
     .iter()
     .copied()

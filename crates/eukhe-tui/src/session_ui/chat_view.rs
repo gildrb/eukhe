@@ -1,11 +1,3 @@
-//! The open-time chat-view fetch (`OptChat` spec section 10: "On start, print the view,
-//! so you see what the agent sees"): every session open -- new, resume,
-//! switch, reconnect -- asks the daemon for the chat memory's view in the
-//! background, off the first-paint path, and the landed view joins the
-//! transcript as the collapsed `chat_view_block` row. The same fetch reads
-//! the memory's status (`get_memory`) to seed the status line's `mem`
-//! gauge.
-
 use eukhe_types::daemon::{
   ChatViewReply, ChatViewSnapshot, MemoryReply, MemoryStatusSnapshot, CHAT_VIEW_CAPABILITY,
   MEMORY_CAPABILITY,

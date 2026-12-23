@@ -1,7 +1,3 @@
-//! The transcript rows: the settled predicate that decides when an entry
-//! moves into scrollback, one entry's rows at its position, and the
-//! transcript tail (pending bash cards, loaders, side pane).
-
 use super::AgentView;
 use crate::activity::{AgentActivity, TurnPhase};
 use crate::chat::{render_loader, ChatEntry};
@@ -35,9 +31,6 @@ impl AgentView {
       | ChatEntry::ChatView(_)
       | ChatEntry::Swarm(_)
       | ChatEntry::TurnFooter(_) => true,
-      // A message settles once it stopped streaming and its pace
-      // shows all its text; a failed one only once an entry
-      // follows it.
       ChatEntry::Assistant(message) => {
         !message.streaming
           && self.pace_drained(index)
@@ -124,10 +117,6 @@ impl AgentView {
 
   pub(super) fn render_transcript_tail(&self, width: usize) -> Vec<Line> {
     let mut tail: Vec<Line> = Vec::new();
-    // In-flight bash output for the current turn renders ABOVE the
-    // execution indicator (TS `pendingMessagesContainer` sits between
-    // the chat rows and the status area) and flushes into the
-    // transcript when the turn settles.
     if !self.pending_bash.is_empty() {
       // TS `keyText("tui.select.cancel")`: every key of the
       // binding joins the hint ("Esc/Ctrl+C").
@@ -144,16 +133,6 @@ impl AgentView {
         ));
       }
     }
-    // The indicator row above the composer follows the session's
-    // activity (`crate::activity`): a running turn always shows one
-    // loader row with its elapsed time -- the retry countdown while
-    // the provider retry loop waits (TS `stopWorkingLoader` +
-    // `retryLoader`), the compaction loader while a compaction runs
-    // (TS `startCompactionLoader`), the working loader otherwise
-    // (held up past the turn's end while its answer's text still
-    // shows at its pace) -- and a quota-parked session names its
-    // wake time instead of reading as idle. Background work rides
-    // the dock's counts.
     match self.activity() {
       AgentActivity::Working { .. } => {
         let elapsed = self.loader_row().map_or(0, |working| working.elapsed_secs);
@@ -178,12 +157,6 @@ impl AgentView {
             &self.theme,
             width,
           ));
-          // The live streamed-summary block (the operator's
-          // "stream the compacted summary" feature): under the
-          // loader row, the expanded view renders the summary as
-          // the compaction model generates it -- one delta at a
-          // time -- nested on the branch grammar like the
-          // expanded summary row that settles it.
           tail.extend(crate::compaction_row::render_compaction_stream(
             compaction,
             self.detail.tool_output_expanded(),
@@ -193,10 +166,6 @@ impl AgentView {
         } else if let Some(working) = self.loader_row() {
           tail.extend(render_loader(working, self.pulse_frame, &self.theme, width));
         }
-        // The jobs the turn runs or waits on: a long wait on a
-        // detached cell never reads as a bare `Executing`. The
-        // rows' own one-space margin plus two puts it under the
-        // loader's label.
         if let Some(jobs) = self.turn_jobs_label(crate::agents_view_state::now_ms()) {
           tail.extend(crate::chat::render_text_rows(
             &format!("  {jobs}"),
@@ -233,13 +202,6 @@ impl AgentView {
       }
       AgentActivity::Background { .. } | AgentActivity::Idle => {}
     }
-    // The side-question pane (TS `sideQuestionContainer`): a scroll-area
-    // component under the status area, not a dock row -- it hugs the
-    // transcript tail, so the frame's slack (a short transcript against
-    // a bottom-pinned dock) lands between the pane and the editor like
-    // TS, never inside the pane. TS mounts the pane behind a `Spacer(1)`
-    // (`sideQuestionContainer.addChild(new Spacer(1))`), so one blank
-    // row precedes the component's own leading blank.
     if let Some(pane) = &self.side_pane {
       tail.push(Vec::new());
       tail.extend(pane.render(

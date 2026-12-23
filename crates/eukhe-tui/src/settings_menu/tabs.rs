@@ -1,16 +1,3 @@
-//! The `/settings` menu's tabs: the grouping of the settings rows and
-//! the tab strip that navigates them. Claude Code's `/config` groups
-//! its settings into categories (Model & Reasoning, Editor &
-//! Interaction, Output & Display, ...); ours adapts the same grouping to
-//! our own settings rows, rendered inline through the shared
-//! menu-panel grammar -- one `N Name` strip row under the search field,
-//! the active tab white bold (the settings page's own selection styling,
-//! the operator's 2026-09-28 ruling), the rest muted.
-//!
-//! The layout is the single source of the grouping: every settings row
-//! id rides exactly one tab (pinned by the settings menu's partition
-//! test), and the menu resolves it to row indices once at construction.
-
 use super::SettingsMenuRow;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;

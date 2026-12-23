@@ -1,12 +1,3 @@
-//! Transcript component rendering: status rows, the user-message block,
-//! assistant messages (markdown text, thinking as one summary row, and
-//! their error rows), and the working loader line. Every row of a turn
-//! takes its indent and mark from the role gutter (`crate::rows::Gutter`);
-//! the blank rows between entries follow the transcript's step rule
-//! (`crate::view` rows: a blank before a user prompt, before each step of
-//! a turn, and before the reply, none inside a step). Tool-call cards live
-//! in `crate::tool_card`.
-
 mod geometry;
 
 use crate::snapshot::RetryStartReason;
@@ -312,11 +303,6 @@ pub fn render_text_rows(text: &str, style: Style, width: usize) -> Vec<Line> {
   let row_count = wrapped.len();
   let mut out = Vec::new();
   for (index, line) in wrapped.into_iter().enumerate() {
-    // The TS Text component prepends the margin outside the styled
-    // content: the margin itself keeps the default foreground. Wrapped
-    // rows keep the ANSI state open through their trailing padding (the
-    // closing reset lands on the final wrapped row), so continuation
-    // rows pad with the row style.
     let mut row: Line = vec![Span::raw(" ")];
     row.extend(
       line
@@ -373,12 +359,6 @@ pub fn render_user_block(
       .into_iter()
       .map(|span| Span::styled(span.content, bg.patch(span.style)))
       .collect();
-    // The user block colors everything `userMessageText` on the block
-    // background; markdown structure (wrapping) is kept, its own colors
-    // are not. The masked placeholders restore to their token colors
-    // over that base, and the link affordance survives the restyle:
-    // the underlined label keeps the underline, the URL bracket keeps
-    // the dim link slot.
     let restyled: Line = line
       .into_iter()
       .map(|span| {
@@ -459,9 +439,6 @@ pub fn render_assistant(
           crate::rows::Gutter::Text.body_col(),
         ));
       }
-      // The default is the block's one summary row: the expanded
-      // text was the transcript's wall (operator, 2026-12-09). `all`
-      // -- the explicit show-everything level -- opens it.
       MessageBlock::Thinking(text) if detail == Detail::All => {
         out.extend(render_thinking_block(text, theme, &md, width, cache));
       }
@@ -480,11 +457,6 @@ pub fn render_assistant(
     if has_visible_content {
       out.push(spacer());
     }
-    // TS `createErrorComponent`: an error whose text ends with the
-    // login-recovery suffix renders as one merged inline line. The rows
-    // hang in the step gutter like every row of the turn: the error
-    // behind its `x` mark, the turn's end report behind the warning
-    // `!`.
     let merged = crate::error_summary::format_inline_login_recovery_message(error);
     out.extend(step_marked(
       crate::error_summary::render_collapsible_error(
@@ -498,9 +470,6 @@ pub fn render_assistant(
       Span::styled(crate::glyphs::FAIL, theme.fg_style(ThemeColor::Error)),
       width,
     ));
-    // A failed (not aborted) answer always reports how its turn ended
-    // under its error, in every detail mode: the turn ended without an
-    // answer, and the row says so.
     if !message.aborted {
       if let Some(report) = crate::error_summary::failure_report(error, None) {
         out.extend(step_marked(
@@ -518,9 +487,6 @@ pub fn render_assistant(
       }
     }
   }
-  // Zone markers on message bodies without tool calls (TS
-  // `AssistantMessageComponent.render`: tool-call messages return
-  // unmarked).
   if !message.has_tool_calls {
     crate::osc133::mark_message(&mut out);
   }
@@ -601,11 +567,6 @@ pub(crate) fn render_markdown_block(
   for line in rendered {
     let mut row: Line = vec![Span::styled(" ".to_string(), Style::default())];
     row.extend(line);
-    // TS pads every markdown row with unstyled spaces after the row's
-    // closing 39m reset (tmux trims them); padding never carries the
-    // content style, or a dangling SGR prefix survives the trim on rows
-    // whose content style differs from the body color (code rows, blank
-    // space rows).
     out.push(pad_to(row, width, Style::default()));
   }
   out
@@ -685,11 +646,6 @@ pub fn render_loader(
   let mut row: Line = vec![Span::styled(" ".to_string(), Style::default())];
   row.push(Span::styled(spinner.to_string(), accent));
   if !message.is_empty() {
-    // The gap between the spinner and the label is unstyled (TS's
-    // `Loader` builds `${renderedFrame} ${messageColorFn(message)}`:
-    // the plain space sits between chalk's two colored runs, so the
-    // emitted row resets to default fg there instead of carrying the
-    // label color over the gap).
     row.push(Span::raw(" ".to_string()));
     row.push(Span::styled(message, muted));
   }

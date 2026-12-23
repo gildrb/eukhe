@@ -1,7 +1,5 @@
 use crate::fuzzy::FuzzyQuery;
 use eukhe_types::ai::Model;
-/// Match quality for the scored search (TS `ModelSearchMatchQuality`;
-/// lower sorts first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MatchQuality {
   ExactShortId,
@@ -10,13 +8,11 @@ pub(super) enum MatchQuality {
   Fuzzy,
 }
 
-/// One scored search match.
 pub(super) struct SearchMatch {
   pub(super) quality: MatchQuality,
   pub(super) score: f64,
 }
 
-/// TS `normalizeModelSearchText`: lowercase, drop separator runs.
 fn normalize_search_text(value: &str) -> Vec<char> {
   value
     .to_lowercase()
@@ -25,13 +21,9 @@ fn normalize_search_text(value: &str) -> Vec<char> {
     .collect()
 }
 
-/// One model's normalized search fields (TS `getModelSearchFields`),
-/// built once per catalog load so a keystroke only scores.
 #[derive(Debug)]
 pub(super) struct SearchFields {
-  /// The short id, the id, `provider/id`, the name, and the provider.
   fields: [Vec<char>; 5],
-  /// Every field's `' '`/`'/'`/`'_'`/`'-'` pieces, non-empty.
   tokens: Vec<Vec<char>>,
 }
 
@@ -58,14 +50,12 @@ impl SearchFields {
   }
 }
 
-/// A normalized search query, built once per keystroke.
 pub(super) struct SearchQuery {
   normalized: Vec<char>,
   tokens: Vec<FuzzyQuery>,
 }
 
 impl SearchQuery {
-  /// `None` when nothing searchable remains after normalization.
   pub(super) fn new(query: &str) -> Option<Self> {
     let normalized = normalize_search_text(query);
     let tokens: Vec<FuzzyQuery> = query
@@ -78,7 +68,6 @@ impl SearchQuery {
   }
 }
 
-/// TS `scoreModelSearch`.
 pub(super) fn score_model_search(
   fields: &SearchFields,
   query: &SearchQuery,

@@ -1,8 +1,6 @@
 use super::*;
 use crate::command_paths::PathMenu;
 
-/// `command_rows` skips the menu call where `menu_lists_none` holds: the
-/// menu lists no children there, for every path of the table.
 #[test]
 fn the_skipped_menu_lists_no_children() {
   let provider = CombinedAutocompleteProvider::from_registry(std::path::PathBuf::from("/tmp"));

@@ -1,7 +1,3 @@
-//! The data concern (moved with its concern): the cron-job wire shape, the catalog
-//! rows, the scope/sort vocabulary, and the label/countdown helpers the view and the
-//! columns render from.
-
 use super::Value;
 
 /// One cron job as the view needs it (TS `AgentCronJob`), parsed from the
@@ -136,10 +132,6 @@ pub struct HeartbeatEntry {
 /// is missing: rows without a parseable id drop, matching the
 /// supervisor's own id-keyed merge.
 pub fn parse_heartbeat_job(job: &Value) -> Option<HeartbeatJob> {
-  // Every daemon-supplied string renders somewhere in the view (the
-  // table cells, the subtitle, the detail pairs): control characters
-  // scrub at the parse boundary -- an ANSI/OSC sequence in catalog data
-  // can never execute terminal control operations when rendered.
   let text = |field: &str| {
     job
       .get(field)

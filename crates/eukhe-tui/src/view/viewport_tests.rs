@@ -24,8 +24,6 @@ fn text(rows: &[Line]) -> Vec<String> {
   rows.iter().map(crate::app::plain_row).collect()
 }
 
-/// The transcript window of one fullscreen frame: the rows above the
-/// dock (no toasts in these views).
 fn window(view: &mut AgentView) -> Vec<String> {
   let frame = view.compose_fullscreen(WIDTH, HEIGHT);
   assert_eq!(frame.live.len(), HEIGHT);
@@ -172,8 +170,6 @@ fn a_transcript_that_fits_never_scrolls() {
   assert!(follow[all.len()..].iter().all(String::is_empty));
 }
 
-/// The transcript text the frame paints reversed (the selection's
-/// highlight; the dock's cursor is not the transcript's).
 fn reversed(view: &mut AgentView) -> String {
   let frame = view.compose_fullscreen(WIDTH, HEIGHT);
   let dock = view.compose_dock(WIDTH).0.len();
@@ -190,9 +186,6 @@ fn reversed(view: &mut AgentView) -> String {
     .collect()
 }
 
-/// A drag paints the model's range over the rows it covers and its
-/// release copies the same text; Esc clears the highlight and is spent,
-/// a second Esc is not.
 #[test]
 fn a_drag_highlights_and_esc_clears_it() {
   use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
@@ -236,12 +229,10 @@ fn a_drag_highlights_and_esc_clears_it() {
   assert_eq!(view.selection_key(&esc), SelectionKey::Pass);
 }
 
-/// A frame tall enough to keep the whole transcript in view.
 const TALL: usize = 60;
 
 const ANSWER: &str = "The answer is forty two.\n\nIt holds for every case we tried.";
 
-/// One tall frame's transcript rows and the text it paints reversed.
 fn tall(view: &mut AgentView) -> (Vec<String>, String) {
   let frame = view.compose_fullscreen(WIDTH, TALL);
   let dock = view.compose_dock(WIDTH).0.len();
@@ -260,7 +251,6 @@ fn tall(view: &mut AgentView) -> (Vec<String>, String) {
   (text(rows), lit)
 }
 
-/// The screen cell of `needle`'s first glyph in `shown`.
 fn cell_of(shown: &[String], needle: &str) -> (u16, u16) {
   let y = shown
     .iter()
@@ -270,8 +260,6 @@ fn cell_of(shown: &[String], needle: &str) -> (u16, u16) {
   (u16::try_from(col).unwrap(), u16::try_from(y).unwrap())
 }
 
-/// Drag in a tall frame from `from`'s first glyph through `to`'s last
-/// and release: the text the release copies.
 fn select(view: &mut AgentView, from: &str, to: &str) -> String {
   use crossterm::event::{MouseButton, MouseEventKind};
   let (shown, _) = tall(view);
@@ -286,7 +274,6 @@ fn select(view: &mut AgentView, from: &str, to: &str) -> String {
     .expect("the release copies")
 }
 
-/// The copy key (`tui.editor.copySelection`, Cmd+C).
 fn copy_key(view: &mut AgentView) -> SelectionKey {
   use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
   view.selection_key(&KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER))
@@ -302,7 +289,6 @@ fn assistant(blocks: Vec<crate::chat::MessageBlock>, streaming: bool) -> ChatEnt
   }))
 }
 
-/// A bash card still running, `output` streamed so far.
 fn running_bash(output: &str) -> ChatEntry {
   ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
     id: "call-1".to_string(),
@@ -319,7 +305,6 @@ fn running_bash(output: &str) -> ChatEntry {
   }))
 }
 
-/// The transcript row `needle` is on.
 fn row_of(view: &mut AgentView, needle: &str) -> usize {
   transcript(view)
     .iter()
@@ -327,11 +312,6 @@ fn row_of(view: &mut AgentView, needle: &str) -> usize {
     .expect("in the transcript")
 }
 
-/// A selection in a finished answer keeps its text while the rows
-/// around it change (`all`, so tool output shows): a running tool card
-/// above it streams more output, the next message's thinking and text
-/// stream in below, and an entry arrives. The highlight stays on the
-/// same text and the copy key copies the same text.
 #[test]
 fn a_selection_keeps_its_text_while_rows_around_it_change() {
   use crate::chat::MessageBlock::{Text, Thinking};
@@ -377,9 +357,6 @@ fn a_selection_keeps_its_text_while_rows_around_it_change() {
   assert_eq!(tall(&mut view).1, lit, "the copy key keeps it shown");
 }
 
-/// Rows above the selection inside its own entry: the expanded thinking
-/// above an answer grows (`all`), and the selection moves with the
-/// answer's text.
 #[test]
 fn a_selection_moves_with_its_text_inside_its_entry() {
   use crate::chat::MessageBlock::{Text, Thinking};
@@ -410,8 +387,6 @@ fn a_selection_moves_with_its_text_inside_its_entry() {
   assert_eq!(copy_key(&mut view), SelectionKey::Copy(copied));
 }
 
-/// A change of the selected text itself clears the selection: nothing is
-/// lit, and the copy key goes to the app.
 #[test]
 fn a_selection_clears_when_its_text_is_replaced() {
   use crate::chat::MessageBlock::Text;
@@ -431,10 +406,6 @@ fn a_selection_clears_when_its_text_is_replaced() {
   assert_eq!(copy_key(&mut view), SelectionKey::Pass);
 }
 
-/// A press over a window that follows the bottom holds it still until
-/// the release: output that arrives meanwhile does not move the rows
-/// under the pointer, so the drag selects what was under it. The
-/// release lets the window follow again.
 #[test]
 fn a_held_press_holds_a_following_window() {
   use crossterm::event::{MouseButton, MouseEventKind};

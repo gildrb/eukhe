@@ -1,42 +1,25 @@
-//! Headless e2e for skills-as-slash-commands (TS `interactive-mode.ts`
-//! `createBaseAutocompleteProvider`): the session's `get_commands`
-//! response enumerates the installed skills into the slash menu — the
-//! name, the description, and the source label (`#user`, `#project`, …)
-//! — so typing `/` surfaces them exactly like the TS product.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::{UnixListener, UnixStream};
+mod headless;
+mod supervisor_wire;
+use supervisor_wire::{write_json, write_session_event};
+
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
 use anyhow::Result;
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 mod plan;
 
@@ -47,13 +30,7 @@ use serde_json::{json, Value};
 
 struct MockSupervisor {
   listener: UnixListener,
-  /// Every recorded `prompt` request payload (the bare-skill guard
-  /// proof: a blocked submission never reaches the wire).
   prompt_requests: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
-  /// Hold the `get_commands` answer until the client's
-  /// `cycle_thinking_level` request (a key the plan presses): the
-  /// catalog then lands at a point the plan chooses, not at the
-  /// fetch's own pace.
   hold_commands: bool,
 }
 
@@ -66,8 +43,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one connection: attach an empty session, then answer the
-  /// loop's requests.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
@@ -162,9 +137,6 @@ impl MockSupervisor {
                 "success": true,
             }),
           );
-          // A minimal streamed turn: a wrongly-sent prompt
-          // still settles (a regression fails on the
-          // recorder, not on a wedged settle gate).
           write_session_event(&mut writer, &json!({ "type": "turn_start" }));
           write_session_event(
             &mut writer,
@@ -211,20 +183,6 @@ impl MockSupervisor {
   }
 }
 
-fn write_session_event(writer: &mut UnixStream, event: &Value) {
-  write_json(
-    writer,
-    &json!({
-        "type": "session_event",
-        "activeSessionId": "s1",
-        "event": event,
-    }),
-  );
-}
-
-/// TS `createAgentConnectionCommands`: the skills ride the command
-/// catalog as `skill:<name>` entries with their description and source
-/// info.
 fn commands_data(id: &str) -> Value {
   json!({
       "type": "response",
@@ -250,9 +208,6 @@ fn commands_data(id: &str) -> Value {
   })
 }
 
-/// A minimal settings seam for the harness: every getter returns its TS
-/// default, writes succeed without persistence. The skill-commands flag
-/// starts at the TS default (true), not `bool::default`.
 struct StubSettings {
   enable_skill_commands: std::sync::Mutex<bool>,
 }
@@ -421,9 +376,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
 
 use plan::run_plan;
 
-/// The same plan run with the mock's prompt recorder: the frames plus
-/// every `prompt` request that reached the daemon (the guard's wire
-/// proof — a blocked submission stays off the wire).
 fn run_plan_with_prompts(steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -452,10 +404,6 @@ fn run_plan_with_prompts(steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) 
   (outcome.frames, prompts)
 }
 
-/// Typing `/skill:<prefix>` surfaces the installed skill as a slash
-/// command: the menu row names it (`skill:web-search`), carries its
-/// description, and shows the source label from the source info
-/// (`#user`).
 #[test]
 fn skill_commands_surface_in_the_slash_menu() {
   let steps = vec![
@@ -480,9 +428,6 @@ fn skill_commands_surface_in_the_slash_menu() {
   assert!(all.contains("#user"), "the source label renders: {all}");
 }
 
-/// The TS default (`enableSkillCommands: true`) applies when the
-/// composition root supplies no settings seam at all — an embedded run
-/// without `/settings` still lists the skills.
 #[test]
 fn skills_surface_without_a_settings_seam() {
   std::env::remove_var("TMUX");
@@ -518,8 +463,6 @@ fn skills_surface_without_a_settings_seam() {
   );
 }
 
-/// The `enableSkillCommands` setting gates the skill list (TS default
-/// true; off hides them from the autocomplete).
 #[test]
 fn disabled_skill_commands_stay_out_of_the_menu() {
   use eukhe_tui::client_settings::ClientSettings;
@@ -560,11 +503,6 @@ fn disabled_skill_commands_stay_out_of_the_menu() {
   );
 }
 
-/// The catalog lands under an open menu (the user typed right after the
-/// start, the `get_commands` answer came later): the menu stays open
-/// and lists the skill. The mock holds the catalog until the plan's
-/// Shift+Tab (`cycle_thinking_level`, a key the open menu does not
-/// take), so the menu is open first on every run.
 #[test]
 fn a_catalog_landing_under_an_open_menu_keeps_it_open() {
   std::env::remove_var("TMUX");
@@ -621,7 +559,6 @@ fn a_catalog_landing_under_an_open_menu_keeps_it_open() {
   );
 }
 
-/// One plain Enter key event (the completion apply, then the submit).
 fn enter() -> crossterm::event::KeyEvent {
   crossterm::event::KeyEvent::new(
     crossterm::event::KeyCode::Enter,
@@ -629,11 +566,6 @@ fn enter() -> crossterm::event::KeyEvent {
   )
 }
 
-/// A bare `/skill:<name>` submission (the Tab-Enter completion flow)
-/// never reaches the daemon: the guard restores the draft into the
-/// editor, the notice names the fix, and the prompt recorder stays
-/// empty (the incident class — a bare invocation expanding into the
-/// skill's protocol with no task — is blocked at the client).
 #[test]
 fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
   let (frames, prompts) = run_plan_with_prompts(vec![
@@ -666,11 +598,6 @@ fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
   );
 }
 
-/// The recovery is ONE step (the restored draft keeps the argument
-/// position): after the guard's notice, typing the request and
-/// submitting sends the command WITH the request — the trailing space
-/// survives, so the keystrokes become args instead of gluing onto the
-/// command name.
 #[test]
 fn the_bare_skill_guard_restores_into_the_argument_position() {
   let (frames, prompts) = run_plan_with_prompts(vec![
@@ -699,10 +626,6 @@ fn the_bare_skill_guard_restores_into_the_argument_position() {
   );
 }
 
-/// A completed skill invocation with the request typed after it sends
-/// normally: the completion lands in the argument position (the
-/// trailing space), the typed request follows, and the daemon receives
-/// the command with its args — the with-args path is unchanged.
 #[test]
 fn a_completed_skill_with_args_sends_the_command_and_request() {
   let (frames, prompts) = run_plan_with_prompts(vec![

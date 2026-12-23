@@ -1,7 +1,3 @@
-//! The chat memory in the interactive client: `/memory` opens the memory
-//! tree (dated, labelled, expandable lines fetched level by level in the
-//! background). Live updates move the status gauge in place.
-
 use eukhe_types::daemon::{MemoryTreeReply, MemoryUpdate, MemoryZoom, MEMORY_TREE_CAPABILITY};
 
 use super::chat_view::fetch;

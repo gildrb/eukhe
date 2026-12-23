@@ -35,9 +35,6 @@ fn summary(id: &str, name: &str, parent: &str) -> Value {
   })
 }
 
-/// The lead session `p1` with two children (`worker-1` generating,
-/// `worker-2` done) and a grandchild under `worker-1` that shares the
-/// name `worker-2`; the roster lists the grandchild before its parent.
 fn roster() -> Vec<Value> {
   let mut busy = summary("c1", "worker-1", "p1");
   busy["isStreaming"] = json!(true);

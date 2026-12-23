@@ -1,42 +1,3 @@
-//! The queued-message strip above the prompt dock (TS
-//! `updatePendingMessagesDisplay`): the picked-up prompt whose turn is
-//! still preparing renders as the "Starting" row (TS #2063), then every
-//! human-typed steering/follow-up
-//! message parked behind the running turn renders as a preview row - dim,
-//! with the TS prompt-highlight styling on top (a leading slash command
-//! in accent, `@path`/`--flag` argument tokens in their own colors) - with
-//! one hint row below them. The queued internal prompts (heartbeat fires,
-//! agent messages, engine continuations, background-command notices) condense
-//! into the single counted row instead of preview rows, so the strip
-//! stays about what the user typed (the condensed row renders after the
-//! human previews). The strip is empty (renders nothing) when
-//! the queue is empty, so delivered messages make it disappear.
-//!
-//! The condensation is a SANCTIONED DIVERGENCE from TS (operator request,
-//! Kevin 2026-09-24, queue-condensed-display; per-origin counts refined
-//! 2026-09-25): TS renders every internal prompt as its own preview row
-//! too; Rust renders one counted row naming each origin with its own
-//! plural-correct count - "1 agent message, 1 heartbeat, and 1 other
-//! internal prompt queued" - so the visual queue prioritizes
-//! human-inserted prompts. Every queued item carries the typed
-//! [`InputOrigin`] its producer set; the strip classifies by it, never by
-//! the text, so a user-typed prompt that merely looks like a notice stays
-//! the human row it is.
-//!
-//! The browse affordances TS gives the strip (TS `QueueSelection`,
-//! alt+up/alt+down to pick a parked message, ctrl+alt+arrows to reorder,
-//! Enter to steer the edit, the follow-up key to park it) still walk
-//! every queued item, internal prompts included (the full queue stays
-//! inspectable; the selection state is owned by the session UI and
-//! projected to the view as the dimmed browse header), but the EDIT
-//! affordances apply to the user-origin items only (operator directive
-//! 2026-09-28: "humans should only be editing the human sent and queued
-//! messages" - a human edit of a harness prompt can mis-steer the
-//! agent, the system owns them): internal items render the header's
-//! read-only phrasing and the edit/reorder/delete gates refuse them.
-//! That gate is another SANCTIONED DIVERGENCE from TS (TS's queue edit
-//! surface edits any projected item).
-
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{pad_line, truncate_line};
 use crate::Line;
@@ -266,10 +227,6 @@ pub fn render_queue(
     return Vec::new();
   }
   let mut rows = vec![Vec::new()];
-  // The preparing turn's prompt renders first (TS #2063: a queued
-  // prompt leaves its lane at pickup, and its own pre-turn work can
-  // hold it out of the conversation for a while -- the "Starting" row
-  // keeps it visible there until the turn begins).
   if let Some(starting) = queue.starting.as_deref() {
     rows.push(preview_row(theme, STARTING_LABEL, starting, width));
   }
@@ -361,9 +318,6 @@ fn preview_row(theme: &Theme, label: &str, message: &str, width: usize) -> Line 
   line.extend(crate::prompt_highlight::style_queued_message_preview(
     theme, text, label,
   ));
-  // The right pad keeps the row at the full width like TS
-  // (`lineWithPadding + paddingNeeded`), so 1 left pad + content cut to
-  // `width - 1` leaves the trailing space.
   pad_line(
     truncate_line(&line, width.saturating_sub(1), crate::glyphs::ELLIPSIS),
     width,

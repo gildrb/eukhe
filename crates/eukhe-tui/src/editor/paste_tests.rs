@@ -1,6 +1,3 @@
-//! Paste-marker behavior tests: ports of the TS `editor.test.ts`
-//! "Paste marker atomic behavior" and paste-snapshot suites.
-
 use super::*;
 use wrap::{segment_with_markers, word_wrap_line};
 
@@ -153,9 +150,6 @@ fn multiple_markers_in_the_same_line_stay_atomic() {
 #[test]
 fn typed_marker_like_text_is_not_atomic() {
   let mut e = ed();
-  // The chars-shaped head avoids typing "+" before the term-keys lane's
-  // literal-plus decode fix lands; the shape is the same for the
-  // atomicity property under test.
   let fake_marker = "[paste #99 500 chars]";
   for ch in fake_marker.chars() {
     e.handle_input(&ch.to_string());
@@ -292,10 +286,6 @@ fn only_well_formed_registered_markers_expand() {
   paste_with_marker(&mut e, 20); // registers [paste #1]
   let content = paste_content(&e, 1);
 
-  // Edited look-alikes, an unregistered id, and a longer id whose head
-  // contains `#1` all stay literal; the three well-formed registered
-  // shapes expand (TS builds one regex per registered id, so
-  // `[paste #1` never swallows the head of `[paste #10]`).
   e.set_text("[paste #1 junk] [paste #10] [paste #1] [paste #1 +5 lines] [paste #1 12 chars]");
   assert_eq!(
     e.get_expanded_text(),
@@ -314,10 +304,6 @@ fn paste_content(e: &Editor, id: usize) -> String {
 
 #[test]
 fn oversized_marker_re_wraps_visually_and_wrap_resumes_after_it() {
-  // TS `wordWrapLine` atomic cases: the marker stays one logical segment
-  // but re-wraps visually at grapheme granularity, and wrapping resumes
-  // normally after it (all through the editor's marker-aware
-  // segmentation).
   let marker = "[paste #1 +20 lines]";
   let line = format!("A{marker}B");
   let segments = segment_with_markers(&line, &|_| true);

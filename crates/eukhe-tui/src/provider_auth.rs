@@ -1,17 +1,3 @@
-//! Provider auth management (`/login`, `/logout`): the TS providers
-//! selector (`OAuthSelectorComponent` in its inline mode) plus the
-//! command contract
-//! the composition root implements (TS `ProviderAuthFlows`:
-//! `getLoginProviderOptions` / `getLogoutProviderOptions` / the login
-//! flows / `runLogout`). The TUI owns the panel, the search, and the
-//! API-key prompt; credential storage and the OAuth flows live above this
-//! crate.
-//!
-//! The menu rule: a row whose login flow this build does not carry is
-//! marked inline BEFORE selection (dimmed, the "not available"
-//! annotation) and Enter is inert -- no row dead-ends in an
-//! after-selection error wall.
-
 use std::pin::Pin;
 
 use crate::fuzzy::fuzzy_filter;
@@ -518,9 +504,6 @@ impl ProviderAuthSelector {
         };
         AuthSelectorAction::None
       }
-      // The menu rule: an unavailable row shows its dead-end state
-      // inline and Enter never starts a flow that would error-wall
-      // after selection.
       AuthFlow::TerminalFlow if !provider.available => AuthSelectorAction::None,
       AuthFlow::TerminalFlow => AuthSelectorAction::Login {
         provider,
@@ -555,16 +538,8 @@ impl ProviderAuthSelector {
   /// with the handler.
   pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
-    // The logout selector and the API-key prompt keep their framed
-    // header (the rule, the title, the subtitle); the login menu
-    // matches the /model and /mcp pickers (the operator's
-    // 2026-09-25 directive): the search bar is the frame's first
-    // row -- no header block, no leading blank.
     let framed = self.is_logout() || !matches!(self.mode, Mode::List);
     if framed {
-      // TS `MenuPanel` inline chrome: the borderMuted rule and the
-      // muted one-space title (no leading blank -- the content's own
-      // `startContent` blank opens the body).
       lines.push(vec![theme.fg_span(
         ThemeColor::BorderMuted,
         crate::glyphs::RULE.repeat(width.max(1)),
@@ -579,10 +554,6 @@ impl ProviderAuthSelector {
       }
     }
     match &self.mode {
-      // TS `showApiKeyLoginDialog` -> `showPrompt("Enter API key:")`:
-      // the section-title prompt, the plain `> ` field, the blank
-      // between field and actions, and the auth-actions row last --
-      // no bottom rule.
       Mode::Prompt { input, .. } => {
         lines.push(Vec::new());
         lines.push(vec![
@@ -631,9 +602,6 @@ impl ProviderAuthSelector {
         continue;
       };
       let selected = index == self.selected;
-      // An unavailable row renders dimmed (the menu rule: the
-      // missing flow is stated inline, not answered after
-      // selection).
       let label = format!("{} - {}", provider.name, provider.auth_type.label());
       let primary = if provider.available {
         vec![crate::Span::raw(label)]
@@ -699,9 +667,6 @@ impl ProviderAuthSelector {
         crate::glyphs::RULE.repeat(width.max(1)),
       )]);
     } else {
-      // One blank line of spacing below the shortcuts (the pickers'
-      // grammar): the hint is the frame's last content row, never
-      // a rule.
       lines.push(Vec::new());
     }
     lines
@@ -978,12 +943,6 @@ mod tests {
 
   #[test]
   fn the_panel_renders_the_ts_chrome() {
-    // The login menu matches the /model and /mcp pickers (the
-    // operator's 2026-09-25 directive): the frame opens with the
-    // search field itself (its top rule, the placeholder row, its
-    // bottom rule) -- no header block, no leading blank -- the rows
-    // follow, and the hint is the last content row with one blank
-    // under it.
     let mut selector = ProviderAuthSelector::new(AuthSelectorKind::Login, vec![openai(), linear()]);
     selector.render(&theme(), 80, &kb());
     let rows = selector.render(&theme(), 80, &kb());

@@ -1,20 +1,13 @@
-//! Headless e2e for the advertised `/heartbeat` command (TS
-//! `handleHeartbeatCommand`): the client parses it and drives the session's
-//! own heartbeat over `heartbeat_get` / `heartbeat_set` /
-//! `heartbeat_update`, answering with the TS status rows -- never the
-//! `is not available in this client yet` note.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use supervisor_wire::write_json;
-
-mod headless;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
@@ -23,8 +16,6 @@ use serde_json::{json, Value};
 
 const NEXT_RUN: &str = "2026-11-09T12:01:00.000Z";
 
-/// The daemon's heartbeat job for a `heartbeat_set` (the worker's
-/// `create_heartbeat`: the default delivery is steer).
 fn heartbeat_job(command: &Value) -> Value {
   json!({
       "id": "hb-1",
@@ -44,9 +35,6 @@ fn heartbeat_job(command: &Value) -> Value {
   })
 }
 
-/// The mock supervisor: the hello, `attach`, and a one-heartbeat store
-/// behind `heartbeat_get` / `heartbeat_set` / `heartbeat_update`; an
-/// empty success for everything else. Returns every command it got.
 fn serve(listener: &UnixListener) -> Vec<Value> {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -159,10 +147,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// `/heartbeat every 1m say hi` sets the session's heartbeat through
-/// `heartbeat_set`; bare `/heartbeat` shows it; pause, resume and stop go
-/// through `heartbeat_update`; a missing instruction is the TS usage
-/// error, sent nowhere.
 #[test]
 fn the_heartbeat_command_drives_the_session_heartbeat() {
   std::env::remove_var("TMUX");

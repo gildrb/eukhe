@@ -1,11 +1,3 @@
-//! The `/model` hub's inline model selector: the TS `ModelSelectorComponent` inline
-//! panel -- a bordered "Search models" field over `>`-marker rows that carry
-//! effort squares and a right-aligned `current * provider` trailing, a
-//! price-detail block for the selection, and the model/effort key hint.
-//! The daemon supplies the catalog (bundled fallback) with each model's
-//! offered thinking levels; this module owns ordering, filtering, effort
-//! state, and the inline geometry, and computes no ladder of its own.
-
 mod render;
 
 use std::collections::{HashMap, HashSet};
@@ -227,9 +219,6 @@ impl ModelPicker {
       picker.scope = ModelScope::Scoped;
     }
     picker.filter_models();
-    // TS `loadModels` (:373-375): the current model re-selects inside
-    // the active list (the scoped view orders by the session's
-    // scope, not the catalog's sort).
     picker.select_current_or_top();
     picker
   }
@@ -282,9 +271,6 @@ impl ModelPicker {
     if key == "ctrl+c" {
       return ModelPickerAction::Cancel;
     }
-    // TS model-selector `handleInput` checks the scope toggle first (:704). It
-    // toggles only with scoped entries (else the key is a no-op), re-filters,
-    // and re-selects the current model, else the top (TS `setScope`).
     let matches = kb.matcher(key);
     if matches("app.model.toggleScope") || kb.matches_option_composed(key, "app.model.toggleScope")
     {
@@ -360,9 +346,6 @@ impl ModelPicker {
       Some(self.viewport_rows),
       8,
       self.filtered.len(),
-      // The frame's fixed rows plus the scope row when the session
-      // has scoped models (TS `reservedRows` counts `scopeRows`,
-      // model-selector.ts:807).
       4 + usize::from(self.has_scoped_models()) + detail_rows,
       1,
     )
@@ -378,9 +361,6 @@ impl ModelPicker {
       5
     };
     let detail_rows = base_rows + metric_rows;
-    // The fixed floor is the search field (3), the scroll row (1),
-    // the hint (1), and the trailing blank (1): the detail block
-    // needs that plus its own rows to render at all.
     if self.viewport_rows >= 6 + detail_rows {
       detail_rows
     } else {

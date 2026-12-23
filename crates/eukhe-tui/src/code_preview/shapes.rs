@@ -1,7 +1,3 @@
-//! The shapes the code preview reads. They run in the compiled Bend core
-//! (`bend/preview_shapes.bend`, entry `bend/ffi_shape.bend`;
-//! `laws/preview_shapes.bend`), not as Rust regexes.
-
 use crate::text_shapes::TextShape;
 
 /// One shape of the code preview. Its discriminant is its global shape id

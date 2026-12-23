@@ -1,8 +1,3 @@
-//! The `/workflows size` inline picker: the dynamic workflow sizes
-//! (`small`, `medium`, `large`) over the inline-picker component, the
-//! `/effort` picker's seam. Enter applies the picked size through the
-//! caller (the `workflow.size` setting); Esc cancels.
-
 use eukhe_types::workflow::WorkflowSize;
 
 use crate::config_selector::{ConfigSelector, SelectorKind, SelectorRow};

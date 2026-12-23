@@ -1,23 +1,15 @@
-//! Headless e2e for the chat memory in the inline client: the status
-//! line's `mem` gauge seeds from the open-time `get_memory`, `/memory`
-//! opens the memory tree (the status header and one dated, labelled row
-//! per view line), Right drills a one-message line down to its message
-//! and a summary line down to its two halves, pushed `memory_update`s
-//! move the gauge (its size and the working marker) and never make a
-//! transcript row, and arguments answer the usage.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 mod settled;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
@@ -31,8 +23,6 @@ use serde_json::{json, Value};
 const HEADER: &str = " memory: 43 messages, view 87.2 KB / 128.0 KB (floor 64.0 KB), 2 lines, \
                       2 unsummarized, 1 compaction running, model anthropic/claude-haiku-4-5";
 
-/// The gauge after the two pushed summaries: the newest view size; no
-/// request is open, so no working marker.
 const LIVE_GAUGE: &str = "mem 91K/128K";
 
 const OCT_1: &str = "2026-10-01T09:00:00.000+02:00";
@@ -67,8 +57,6 @@ fn tree_node(
   })
 }
 
-/// One `get_memory_tree` level: the view's two lines, the two halves of
-/// `0+32`, or the message under `32+1`.
 fn tree_level(node: &Value) -> Value {
   let level = if node.is_null() {
     json!({ "kind": "lines", "nodes": [
@@ -107,10 +95,6 @@ fn tree_level(node: &Value) -> Value {
   json!({ "tree": { "status": status(), "node": node, "level": level } })
 }
 
-/// Serve one connection: the hello (with the `memory` and `memory_tree`
-/// lanes), the attach snapshot, the open-time `get_memory` status,
-/// `get_memory_tree` (the `0+32` expansion followed by two pushed
-/// `memory_update`s), and an empty success for everything else.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -194,8 +178,6 @@ fn key(code: KeyCode) -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
-/// The tree's rows in `frame`: the rows between the status header's blank
-/// and the key hint, trailing padding trimmed.
 fn tree_rows(frame: &str) -> Vec<String> {
   let lines: Vec<&str> = frame.lines().map(str::trim_end).collect();
   let header = lines

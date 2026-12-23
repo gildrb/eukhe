@@ -1,13 +1,3 @@
-//! The in-app interactive terminal pane: a real PTY child rendered inside
-//! the terminal UI so interactive commands (for example `nh os switch`) run
-//! without leaving the session. The chat and thread stay visible around the
-//! pane, and F12 force-kills the child's process group and closes the pane.
-//!
-//! The PTY itself lives in the TUI process. `eukhe` re-executes itself as
-//! the child helper ([`HELPER_ARG`]) so the child can become a session
-//! leader and claim its PTY slave as the controlling terminal through safe
-//! `nix`/`rustix` calls; no `unsafe` is needed in eukhe code.
-
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -382,10 +372,6 @@ fn spawn_child(
       .arg(cwd.as_os_str())
       .arg(shell)
       .args(shell_args)
-      // The helper calls setsid to create its own process group; making
-      // it a group leader first would make setsid fail with EPERM.
-      // Stderr stays inherited so helper setup errors are visible; the
-      // helper dup2s it onto the PTY slave before exec.
       .stdin(Stdio::null())
       .stdout(Stdio::null())
       .stderr(Stdio::inherit())

@@ -1,8 +1,3 @@
-//! The argument text of a slash command at the keys
-//! (`eukhe_types::slash_arguments`): its rows open as it is typed, Tab
-//! completes the token and opens the next place's rows, Enter runs a
-//! line typed in full, and the ghost hint names what a place expects.
-
 use eukhe_types::slash_arguments::LiveValues;
 
 use super::{Editor, EditorEvent};

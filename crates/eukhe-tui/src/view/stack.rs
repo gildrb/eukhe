@@ -1,10 +1,3 @@
-//! The vertical stack of the live area (rule 4; model
-//! `bend/screen.bend` section 4, `vstack`): children one under the other
-//! from the top of the viewport, clipped to its height. No child is drawn
-//! outside the viewport, no two overlap, and children that fit are drawn
-//! whole. The placement runs as the Bend model, one call of the compiled
-//! core (`bend/ffi_screen.bend`, law `screen_ffi_answers_spelled`).
-
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_bend::Entry;
 

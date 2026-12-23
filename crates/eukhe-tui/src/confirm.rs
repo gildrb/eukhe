@@ -1,8 +1,3 @@
-//! The yes/no confirm selector: the shared menu grammar (the `>` marker
-//! rows and the key-hint status row every picker renders with) over the
-//! title, the message as its description lines, and a small option list
-//! that answers the pending question.
-
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{hint_row, key_hint, menu_row};
 use crate::theme::{Theme, ThemeColor};

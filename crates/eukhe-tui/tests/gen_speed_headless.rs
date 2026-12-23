@@ -1,31 +1,22 @@
-//! Headless e2e for the status line's generation speed
-//! (`terminal.showSpeed`): a mock supervisor plays a scripted provider
-//! turn with timed events -- the prefill wait, the server's prompt progress
-//! (llama.cpp), streamed deltas, and the settled message with its usage and
-//! stream marks -- and the frames show each phase: `prefill <elapsed>s`,
-//! `prefill p/n tokens`, `decode N tok/s`, then the exact summary.
 // - the casts: timestamps in ms fit an i64 for centuries.
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
+
+mod headless;
+use headless::options;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-mod headless;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
 use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::{json, Value};
 
-/// The summary the settled message gives: 6,144 uncached prompt tokens
-/// over a 2 s TTFT, 100 tokens after the first over 2 s of decode.
 const SUMMARY: &str = "prefill 3072 tok/s (TTFT 2.0s) - decode 50.0 tok/s";
 
 type Writer = Arc<Mutex<UnixStream>>;
@@ -51,9 +42,6 @@ fn now_ms() -> i64 {
     .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Serve one connection: attach an empty session; each prompt plays the
-/// scripted turn on its own thread so requests keep their answers; a
-/// `cvar` line answers `terminal.showSpeed` off.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let writer: Writer = Arc::new(Mutex::new(stream.try_clone().expect("clone mock socket")));
@@ -128,7 +116,6 @@ fn usage(input: u64, cache_read: u64, output: u64) -> Value {
   })
 }
 
-/// A streaming message: no usage yet.
 fn assistant(text: &str, timestamp: i64) -> Value {
   json!({
       "role": "assistant",
@@ -142,10 +129,6 @@ fn assistant(text: &str, timestamp: i64) -> Value {
   })
 }
 
-/// The scripted provider turn: 600 ms of prefill, the server's progress,
-/// 600 ms more, then a delta every 100 ms for 800 ms, each carrying the
-/// worker's count of the output so far, then the settled message with its
-/// usage and stream marks.
 fn play_turn(writer: &Writer) {
   let event = |payload: Value| {
     write_json(
@@ -214,7 +197,6 @@ fn wait_render(needle: &str) -> HeadlessStep {
   }
 }
 
-/// The status line row of `frame` that shows the speed, trimmed.
 fn speed_row(frame: &str, needle: &str) -> Option<String> {
   frame
     .lines()
@@ -222,10 +204,6 @@ fn speed_row(frame: &str, needle: &str) -> Option<String> {
     .map(|line| line.trim().to_string())
 }
 
-/// Each phase shows on the status line in turn: the prefill clock, the
-/// server's progress, the live decode rate (no TTFT yet), and the exact
-/// summary from the usage and the stream marks, which stays after the
-/// turn.
 #[test]
 fn the_status_line_shows_prefill_progress_decode_and_the_summary() {
   let frames = run_plan(vec![
@@ -265,8 +243,6 @@ fn the_status_line_shows_prefill_progress_decode_and_the_summary() {
   );
 }
 
-/// `/toggle terminal.showSpeed` off hides the segment at once: the turn
-/// after it shows no phase and no summary.
 #[test]
 fn show_speed_off_hides_the_segment() {
   let frames = run_plan(vec![

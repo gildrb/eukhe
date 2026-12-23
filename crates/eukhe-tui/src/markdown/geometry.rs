@@ -1,5 +1,3 @@
-//! The span-wrapping row sink and the block-spacing rule shared by the
-//! Markdown renderer.
 use super::BlockKind;
 use crate::style::Style;
 use crate::{Line, Span};

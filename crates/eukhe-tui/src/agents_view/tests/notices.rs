@@ -1,6 +1,3 @@
-//! The notice panel: multi-line notices render as the dismissible panel,
-//! single-line ones stay on the status line.
-
 use super::*;
 
 /// One mode over the given notice (the previous run's failure).

@@ -1,10 +1,3 @@
-//! The turn's usage footer end to end: a mock daemon streams one turn (a
-//! tool round with three calls, the test run exiting nonzero, then the
-//! answer) with provider usage and stream timings; the live chat closes
-//! the turn with its footer, which counts the call its card marks `x`
-//! failed, the status line shows the running turn's `cache NN%`
-//! meanwhile, and a re-attach to the stored transcript folds the same
-//! footer.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -61,7 +54,6 @@ fn user() -> Value {
   json!({ "role": "user", "content": "fix the greeting in hello.rs", "timestamp": 900 })
 }
 
-/// The tool round: three calls, read and edit fine, the test run failing.
 fn tool_round() -> Value {
   assistant(
     &json!([
@@ -87,8 +79,6 @@ fn answer() -> Value {
   )
 }
 
-/// The three tool results: `(id, name, text, is_error)`. The test run is
-/// no error result: its script exits 101 ([`details`]).
 const RESULTS: [(&str, &str, &str, bool); 3] = [
   ("tc-read", "read", "fn greet() {}", false),
   ("tc-edit", "edit", "patched", false),
@@ -100,7 +90,6 @@ const RESULTS: [(&str, &str, &str, bool); 3] = [
   ),
 ];
 
-/// A result's details: the bash script's nonzero exit.
 fn details(name: &str) -> Value {
   if name == "bash" {
     json!({ "version": "bash@1", "steps": [], "end": { "kind": "finished", "status": 101 } })
@@ -136,7 +125,6 @@ fn attach_data(messages: &Value) -> Value {
   })
 }
 
-/// The stored transcript of the turn, as a re-attach reads it.
 fn stored_turn() -> Value {
   let mut messages = vec![user(), tool_round()];
   messages.extend(RESULTS.iter().map(|(id, name, text, is_error)| {
@@ -277,8 +265,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The frames of one session against the mock serving `messages` at
-/// attach.
 fn frames(messages: Value, steps: Vec<HeadlessStep>) -> Vec<String> {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -302,7 +288,6 @@ fn frames(messages: Value, steps: Vec<HeadlessStep>) -> Vec<String> {
   outcome.frames
 }
 
-/// The frame's rows, trailing blanks cut.
 fn rows(frame: &str) -> Vec<&str> {
   frame.lines().map(str::trim_end).collect()
 }
@@ -374,8 +359,6 @@ fn a_reattach_folds_the_same_footer_from_the_stored_turn() {
   assert!(last.is_ascii(), "{last}");
 }
 
-/// The bash card marks the nonzero exit failed (`x`), the call the
-/// footer's `1 failed` counts.
 fn failed_card(rows: &[&str]) -> bool {
   rows
     .iter()

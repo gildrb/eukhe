@@ -1,15 +1,3 @@
-//! The lines a budget reads as, shared by every surface that shows one
-//! (the CLI's final line and `eukhe budget`, `/budget`, the status line).
-//! The amounts a user types are read by `eukhe_types::budget_input`.
-//!
-//! The report line names, per limited dimension, what is used (spent,
-//! held by requests in flight and lent to children) against the limit,
-//! and for time what is left until the deadline:
-//! `budget: $0.42/$2.00 - 31.0k/200k tok - 6m 50s left - 12/50 calls -
-//! 3/30 req`, then the agent's phase when it is not working and the
-//! overrun when there is one. The caller passes the separator of its
-//! surface and the time now (Unix milliseconds).
-
 use eukhe_types::budget::{
   dollars, grouped_count as count, BudgetAmounts, BudgetDimension, BudgetPhase, BudgetReport,
   LimitSource, LimitValue,

@@ -1,29 +1,21 @@
-//! Headless e2e for the quiet tick under a busy stream: one loop-local deadline that stream
-//! wakes cannot restart materializes a parked autocomplete request mid-reply, while a
-//! keystroke still restarts the window, so a typed command plus Enter submits as typed.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
-use supervisor_wire::write_json;
-
-mod headless;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::{json, Value};
 
-/// The stream's cadence: intervals shorter than the tick's 50ms window, so stream wakes alone
-/// keep a per-iteration sleep from completing.
 const STREAM_INTERVAL_MS: u64 = 20;
-/// Deltas past the render barriers' budget, so a starved tick cannot wait out the stream.
 const STREAM_DELTAS: usize = 130;
 const BARRIER_TIMEOUT_MS: u64 = 1200;
 
-/// Serve one client: attach answers with the empty-session snapshot and spawns the streaming
-/// reply; every other command gets one success response.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -77,7 +69,6 @@ fn serve(listener: &UnixListener) {
   }
 }
 
-/// Stream one reply: a turn start, assistant deltas at the stream cadence, then the turn end.
 fn stream_reply(mut writer: UnixStream) {
   let event = |payload: Value| {
     json!({
@@ -113,7 +104,6 @@ fn stream_reply(mut writer: UnixStream) {
   write_json(&mut writer, &event(json!({ "type": "turn_end" })));
 }
 
-/// The attach result: one empty, quiet session.
 fn attach_data(id: &str) -> Value {
   json!({
       "type": "response",
@@ -137,7 +127,6 @@ fn attach_data(id: &str) -> Value {
   })
 }
 
-/// Run one plan against the mock and return the rendered frames.
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
   // Scrub the ambient TMUX variable: its startup notice must not reach the frames.
   std::env::remove_var("TMUX");
@@ -161,9 +150,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
   outcome.frames
 }
 
-/// A parked autocomplete request materializes while the reply streams: the second barrier
-/// releases only on the dropdown's selected row, and its budget is shorter than the stream,
-/// so a tick that waits for the stream to pause times the barrier out instead.
 #[test]
 fn the_quiet_tick_materializes_autocomplete_while_a_reply_streams() {
   let frames = run_plan(vec![
@@ -185,8 +171,6 @@ fn the_quiet_tick_materializes_autocomplete_while_a_reply_streams() {
   );
 }
 
-/// A keystroke restarts the window: a typed command plus its Enter in one burst submits as
-/// typed, instead of a mid-burst dropdown's Enter completing the command into its args.
 #[test]
 fn a_typed_command_burst_submits_as_typed() {
   let mut steps = vec![

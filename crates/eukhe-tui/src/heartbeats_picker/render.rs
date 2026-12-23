@@ -1,5 +1,3 @@
-//! Heartbeat columns and detail rows.
-
 use super::{
   default_heartbeat_name, fill_row, human_schedule, next_run_label, plain_cell, session_label,
   single_line, source_label, status_dot, str_width, truncate_line, DeliveryMode, HeartbeatEntry,
@@ -210,10 +208,6 @@ impl Columns {
     row.push(Span::raw("  "));
     let (dot, _) = status_dot(entry.job.status.as_str());
     row.push(theme.fg_span(status_color, format!("{dot} {}", entry.job.status)));
-    // The selected row paints the ONE shared selection style (the
-    // operator's 2026-09-28 consistency rule): the same one band
-    // color the hover paints, the same band the dock's groups and
-    // the agents view's rows carry.
     fill_row(&row, selected, width, theme.selection_row_style())
   }
 }

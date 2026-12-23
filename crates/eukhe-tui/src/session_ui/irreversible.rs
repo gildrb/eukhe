@@ -1,8 +1,3 @@
-//! Irreversible effects and per-prompt snapshots in the session view: the
-//! end-of-run notice (`run_report`), the ledger `/effects` lists, `/undo`
-//! and `/diff [all]`. The texts are `eukhe_types`' (`ledger_text`,
-//! `undo_text`, `diff_text`), the ones every surface shows.
-
 use eukhe_types::effects::{ledger_text, RanEffectsReply};
 use eukhe_types::undo::{diff_text, undo_text, DiffScope, TurnDiffReply, UndoReply};
 

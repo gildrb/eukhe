@@ -1,17 +1,3 @@
-//! Key identifiers and matching, ported from `packages/tui/src/keys.ts`.
-//!
-//! Input arrives as crossterm events; we map them to the same string key ids
-//! the TS product uses ("ctrl+c", "shift+enter", "alt+left", ...) so
-//! `KeybindingsManager` matching behaves identically.
-//!
-//! The TS decode matrix (`matchesKey`/`parseKey`) runs on raw byte strings,
-//! which carry the encoding (kitty CSI-u vs legacy text) as evidence. This
-//! layer sees crossterm's parsed events, where some encodings fold to the
-//! same event; the mode-aware mappings follow TS where the kitty protocol
-//! flag disambiguates, and the irreducible folds are documented divergences
-//! (see `ctrl_char_id`, the term-enhanced-keys
-//! rows).
-
 use crossterm::event as ct;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -23,14 +9,6 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
     // Release events are filtered (TS wantsKeyRelease opt-in); repeats behave as presses.
     return None;
   }
-  // TS ids support super/hyper/meta combos (keys.ts
-  // formatKeyNameWithModifiers) but no TS keybinding binds one, so a
-  // TS-keyed binding never matches them. The prompt-editor keybind lane
-  // (2026-09-24, documented divergence) binds the macOS Cmd keys: the
-  // kitty protocol delivers them as the SUPER modifier, so a
-  // SUPER-modified key resolves to its `super+<key>` id -- anything
-  // unbound still matches nothing. HYPER/META stay undecoded: no
-  // binding names one and terminals never deliver the bits on their own.
   if key
     .modifiers
     .intersects(KeyModifiers::HYPER | KeyModifiers::META)
@@ -55,10 +33,6 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
         return Some(ctrl_char_id(c, alt, shift, super_key));
       }
       if super_key {
-        // The plain-super identity (macOS Cmd with the kitty
-        // protocol delivering it): `super+a` select-all and
-        // `super+z` undo style bindings, with shift/alt kept when
-        // the terminal sent them.
         let shift_prefix = if shift || c.is_ascii_uppercase() {
           "shift+"
         } else {
@@ -83,36 +57,17 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
         if c == ' ' {
           return Some("alt+space".into());
         }
-        // rxvt-family alt+arrow encodings (TS `LEGACY_SEQUENCE_KEY_IDS`,
-        // keys.ts:460: those terminals send ESC p/n/b/f for
-        // Option+Up/Down/Left/Right, and TS parseKey maps the byte
-        // sequence before its alt+letter fallback). crossterm folds
-        // the bytes into the same Char+ALT event a real alt+letter
-        // press produces, so the mapping is mode-aware: only while
-        // the kitty protocol is inactive (a kitty terminal reports
-        // alt+letter natively, which TS also keeps as alt+letter).
-        // The word-motion defaults carry alt+b/alt+f alongside
-        // alt+left/alt+right, so the visible behavior is unchanged.
         if !crate::enhanced_keys::kitty_active() {
           match c {
             'p' => return Some("alt+up".into()),
             'n' => return Some("alt+down".into()),
             'b' => return Some("alt+left".into()),
             'f' => return Some("alt+right".into()),
-            // ESC + uppercase is the rxvt alt+shift+arrow encoding
-            // (TS keys.ts `!_kittyProtocolActive && data ===
-            // "\x1bB"` in the left/right cases): crossterm folds
-            // it into the SHIFT+ALT uppercase event, which TS
-            // matches as the bare arrow identity only.
             'B' if shift => return Some("alt+left".into()),
             'F' if shift => return Some("alt+right".into()),
             _ => {}
           }
         }
-        // Shift+alt+letter: the CSI-u alternate resolves to the
-        // produced uppercase char with SHIFT cleared, and a legacy
-        // ESC+uppercase carries the SHIFT bit -- both are the
-        // TS `shift+alt+<letter>` identity (formatParsedKey).
         let prefix = if shift || c.is_ascii_uppercase() {
           "shift+alt+"
         } else {
@@ -128,9 +83,6 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
         });
       }
       if c == ' ' {
-        // TS parseKey maps the raw space to the `space` key id
-        // (keys.ts:1280) -- the printable decoders (`decode_printable`)
-        // map it back for text surfaces.
         if shift {
           return Some("shift+space".into());
         }
@@ -268,10 +220,6 @@ mod tests {
   /// `Char('+')` with SHIFT cleared before this layer sees the event.
   #[test]
   fn shifted_printables_map_to_the_produced_character() {
-    // (produced char, the CSI-u alternate form a kitty terminal sends):
-    // shift+1 `CSI 49:33;2u`, shift+/ `CSI 47:63;2u`,
-    // shift+' `CSI 39:34;2u`, shift+= `CSI 61:43;2u`,
-    // shift+; `CSI 59:58;2u` -- the full dogfooded range.
     let range = [
       ('!', "49:33"),
       ('?', "47:63"),
@@ -542,9 +490,6 @@ mod tests {
       key_event_to_id(&alt('f', false)).as_deref(),
       Some("alt+right")
     );
-    // ESC + uppercase (\x1bB / \x1bF): TS matches these ONLY as the
-    // bare arrow (keys.ts left/right cases); a real alt+shift+letter
-    // press folds into the same event on legacy terminals.
     assert_eq!(
       key_event_to_id(&alt('B', true)).as_deref(),
       Some("alt+left")
@@ -595,10 +540,6 @@ mod tests {
         "Cmd+Z undo",
       ),
       (
-        // A kitty terminal reports Cmd+Shift+Z through the shifted
-        // alternate: crossterm resolves it to Char('Z') with SHIFT
-        // cleared, so the id carries the shift from the produced
-        // character.
         KeyCode::Char('Z'),
         KeyModifiers::SUPER,
         "shift+super+z",

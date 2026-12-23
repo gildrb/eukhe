@@ -1,5 +1,3 @@
-//! The settings-menu unit battery: the tab partitioning, the key loop,
-//! the submenu previews, the filter, and the render shapes.
 use super::*;
 use crate::keybindings::KeybindingsManager;
 
@@ -221,9 +219,6 @@ fn switching_tabs_shows_that_tabs_settings() {
 #[test]
 fn arrows_cycle_values_and_the_tab_keys_switch_tabs() {
   let mut menu = menu();
-  // The arrows cycle the focused row's value (the operator's
-  // 2026-09-28 rebind): right flips Auto-compact true -> false
-  // without leaving the General tab.
   assert_eq!(
     menu.handle_key("right", &kb()),
     SettingsMenuAction::Change {
@@ -341,10 +336,6 @@ fn arrows_no_op_on_submenu_rows() {
   assert!(text.iter().any(|row| row.contains("Thinking Level")));
 }
 
-/// A caret-only key in the search field keeps the filtered selection
-/// (the config selector's re-filter rule: the filter re-runs only when
-/// the query changed), so the row Space would activate stays the one
-/// under the cursor.
 #[test]
 fn a_caret_move_keeps_the_filtered_selection() {
   let mut menu = menu();
@@ -364,8 +355,6 @@ fn a_caret_move_keeps_the_filtered_selection() {
   );
 }
 
-/// A paste on the empty-menu state (no tabs) is a no-op, like the
-/// navigation keys: nothing panics, nothing types.
 #[test]
 fn a_paste_on_an_empty_menu_edits_nothing() {
   let mut menu = SettingsMenu::new(Vec::new());
@@ -373,8 +362,6 @@ fn a_paste_on_an_empty_menu_edits_nothing() {
   assert!(menu.tabs.is_empty());
 }
 
-/// A paste while a submenu owns the frame edits nothing: the parent
-/// list's search stays untouched behind it.
 #[test]
 fn a_paste_while_a_submenu_is_open_edits_nothing() {
   let mut menu = menu();
@@ -385,9 +372,6 @@ fn a_paste_while_a_submenu_is_open_edits_nothing() {
   assert_eq!(menu.tabs[menu.tab].search.value(), "");
 }
 
-/// A paste lands in the search field (TS routes the raw paste to the
-/// `Input`): TS's sanitize strips the spaces (Space stays the row
-/// activation), the filter re-runs on the changed query.
 #[test]
 fn a_paste_types_into_the_search_query_without_spaces() {
   let mut menu = menu();
@@ -423,9 +407,6 @@ fn switching_tabs_keeps_each_tabs_search_and_selection() {
       value: "one-at-a-time".to_string()
     }
   );
-  // Each tab keeps its own query: typing on General, switching to
-  // Models and back, the filter and the field still hold. Tab
-  // switches even under an active query (digits would type).
   for key in ["w", "a", "r", "n"] {
     menu.handle_key(key, &kb());
   }
@@ -455,9 +436,6 @@ fn the_strip_lists_the_tabs_and_marks_the_active_one() {
   );
   let strip_blank_below: String = lines[5].iter().map(|span| span.content.as_str()).collect();
   assert_eq!(strip_blank_below, "");
-  // The active tab renders white bold (the operator's 2026-09-28
-  // selection ruling -- the theme's text color, not the dock's
-  // background band).
   let active = lines[4]
     .iter()
     .find(|span| span.content == "General")
@@ -478,10 +456,6 @@ fn the_strip_lists_the_tabs_and_marks_the_active_one() {
 #[test]
 fn the_header_and_the_settings_list_breathe_apart() {
   let text = render_text(&menu());
-  // The search field: [rule, field, rule]; then the spacing pass's
-  // blank row under the field, the strip, and the blank row below
-  // the tabs before the settings list begins (the operator's
-  // 2026-09-28 spacing directives 1 + 2).
   assert_eq!(text[0], "-".repeat(100));
   assert!(text[1].starts_with(" >  Search settings"));
   assert_eq!(text[2], "-".repeat(100));
@@ -512,10 +486,6 @@ fn render_shows_value_and_selected_description() {
     .expect("the selected row carries the marker");
   assert!(selected.contains("Auto-compact"));
   assert!(selected.contains("true"));
-  // The separator rule rides below the description, above the
-  // keyboard-shortcuts row (the operator's 2026-09-28 directive),
-  // and the hint row carries the description's two-space padding-x
-  // (the padding match, the same pass).
   let hint_index = text
     .iter()
     .position(|row| row.starts_with("  Type to search"))
@@ -536,9 +506,6 @@ fn opening_into_a_setting_keeps_the_top_bar_and_the_padding() {
   menu.handle_key("2", &kb());
   menu.handle_key("enter", &kb());
   let text = render_text(&menu);
-  // The top bar -- the full-width rule that separates the settings
-  // surface from the chat view -- stays over the submenu (the
-  // operator's 2026-09-28 regression pin a).
   assert_eq!(text[0], "-".repeat(100));
   // The setting's name and description keep the list rows'
   // padding-x (the regression pin b).
@@ -551,10 +518,6 @@ fn opening_into_a_setting_keeps_the_top_bar_and_the_padding() {
     .any(|row| row.starts_with("  Enter select - Esc back")));
 }
 
-/// The search field takes the WHOLE key id (TS `Input.handleInput`, the
-/// `SettingsList.handleInput` final arm): Backspace deletes the query.
-/// After garbage filters the list to the no-match row, backspacing it
-/// away returns the settings rows.
 #[test]
 fn backspace_edits_the_search_query() {
   let mut menu = menu();
@@ -586,12 +549,6 @@ fn backspace_edits_the_search_query() {
   );
 }
 
-/// Backspace at the empty-query boundary stays inside the menu (TS
-/// `Input.handleBackspace` clamps at the cursor): the action is None
-/// and the rows keep rendering -- the menu neither closes nor strands on
-/// its no-match row. Like every key that reaches the search field, the
-/// press runs the filter pass, which re-lands the tab's selection on its
-/// first row (TS `applyFilter`'s reset, kept for parity).
 #[test]
 fn backspace_on_an_empty_query_keeps_the_menu_open() {
   let mut menu = menu();
@@ -611,9 +568,6 @@ fn backspace_on_an_empty_query_keeps_the_menu_open() {
   );
 }
 
-/// Space keeps its row-activation meaning after the search field takes
-/// whole key ids (TS sanitizes a bare space out of the query): the key
-/// cycles the selected row's value and types nothing into the field.
 #[test]
 fn space_activates_instead_of_typing_into_the_query() {
   let mut menu = menu();

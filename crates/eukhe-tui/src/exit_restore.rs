@@ -1,51 +1,3 @@
-//! The one process-exit terminal restore.
-//!
-//! Every route that ends the TUI surface funnels through this module: the
-//! deliberate teardown tails (`Renderer::finish`'s parity exit in
-//! `interactive.rs`/`agents_view.rs`), the config selector and the replay
-//! surface exits, the force-quit watchdog, the fatal error return, and a
-//! panic unwind. The contract is the whole-terminal invariant set, in one
-//! place:
-//!
-//! 1. the kitty probe stands down first ([`crate::enhanced_keys::release_for_exit`])
-//!    -- an answer landing after the pop would re-arm CSI-u reporting on
-//!    the parent shell (the "escape codes while typing" leak);
-//! 2. in-flight key releases drain before the modes come off (TS
-//!    `drainInput` before `stop`);
-//! 3. bracketed paste and the keyboard modes release;
-//! 4. synchronized output and SGR reset -- a crash between a frame's
-//!    sync brackets or inside a styled write must not hand the shell a
-//!    terminal holding pending updates or a dangling color;
-//! 5. a fullscreen surface leaves the alternate screen with wheel
-//!    reporting off ([`crate::screen_mode::leave_alt_screen`]); an inline
-//!    one moves the cursor below the live area last painted
-//!    ([`crate::inline_term::park_below_live`]); the cursor shows;
-//! 6. the kitty stack drains its stale levels
-//!    ([`crate::enhanced_keys::pop_stale_levels`]) -- a mode-counting
-//!    relay (herdr's pane emulator) can miss the pair's pop, so the bare
-//!    pops (clamped no-ops at spec depth zero) follow;
-//! 7. raw mode ends, and the tty is *verified* cooked -- crossterm's
-//!    `disable_raw_mode` restores its first-saved "original" and
-//!    swallows errors, so a poisoned start (a killed previous run left
-//!    the tty raw and crossterm adopted that state as the baseline)
-//!    would silently restore raw ([`eukhe_types::platform::terminal`]'s
-//!    `stty sane` reconstruction repairs it);
-//! 8. a pending Ctrl+S output stop lifts FIRST -- the stop is runtime
-//!    state, not termios, and it HOLDS writes: the lift
-//!    ([`eukhe_types::platform::terminal::restart_output`]) must precede the
-//!    restore's own output writes or the restore itself would hang on a
-//!    stopped tty, and the shell would keep the frozen prompt the
-//!    restore owed it.
-//!
-//! The deliberate exit (the normal quit) releases the live area through
-//! its own writer (`InlineTerminal::release`) and ends through the same
-//! tail here ([`terminal_release_tail`]); the best-effort exits (force
-//! quit, panic, error) run the whole sequence.
-//! Divergences from the TS stop set are hardening, documented per
-//! sequence: the synchronized-output release and SGR reset (TS emits
-//! neither) and the cooked-tty verification (TS restores its captured
-//! `wasRaw` -- the poisoned state).
-
 use std::io::{IsTerminal, Stdout, Write};
 
 /// Synchronized-output release (mode 2026 off): the frame paint brackets
@@ -79,20 +31,9 @@ pub(crate) static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(
 pub(crate) fn restore_terminal() {
   #[cfg(test)]
   RESTORE_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-  // The output-stop lift runs FIRST: a tty still holding a Ctrl+S stop
-  // (armed in a cooked window this bracket never re-armed -- the suspend
-  // error paths, the force-quit from a wedge) holds every WRITE below,
-  // so the restore itself would hang before reaching the lift. The
-  // lift is termios and flow-control calls, no terminal-output writes --
-  // it flows.
   eukhe_types::platform::terminal::restart_output();
   let mut out = std::io::stdout();
   crate::enhanced_keys::release_for_exit();
-  // The exit drain below reads the tty through crossterm's global
-  // event-reader lock: the surface's input reader must stand down
-  // first -- a parked reader holds that lock indefinitely, and the
-  // drain would starve. A no-op when no reader is alive (headless
-  // runs, pre-session surfaces).
   crate::input::request_reader_stop();
   if out.is_terminal() {
     crate::enhanced_keys::drain_for_exit(&mut out);
@@ -102,21 +43,12 @@ pub(crate) fn restore_terminal() {
     crate::enhanced_keys::pop_stale_levels(&mut out);
     let _ = out.write_all(SYNC_OUTPUT_OFF);
     let _ = out.write_all(SGR_RESET);
-    // Autowrap back on (a crash inside a frame leaves it off). A
-    // fullscreen surface leaves the alternate screen (wheel reporting
-    // off), which restores the shell's screen and cursor; an inline
-    // one puts the shell prompt below the live area instead of over
-    // it.
     let _ = out.write_all(AUTOWRAP_ON);
     if !crate::screen_mode::leave_alt_screen(&mut out) {
       crate::inline_term::park_below_live(&mut out);
     }
     let _ = crossterm::execute!(out, crossterm::cursor::Show);
   }
-  // The raw-mode release and the cooked verification run regardless of a
-  // redirected stdout (`eukhe >capture`): raw mode lives on the
-  // controlling tty, not on stdout -- skipping the termios restoration
-  // there would hand the shell a raw tty with no repair.
   let _ = crossterm::terminal::disable_raw_mode();
   let _ = report_cooked_repair();
   let _ = out.flush();
@@ -134,10 +66,6 @@ pub(crate) fn restore_terminal() {
 /// (a terminal still draining), not as a stalled shutdown -- a forced
 /// exit here would cut the terminal restore in half.
 pub(crate) fn terminal_release_tail(out: &mut Stdout) {
-  // The output-stop lift runs FIRST, before the tail's first write: a
-  // tty still holding a Ctrl+S stop would hold SYNC_OUTPUT_OFF (and
-  // every write after it), hanging the release before the lift could
-  // run -- the exact stall the guard's progress windows exist to catch.
   eukhe_types::platform::terminal::restart_output();
   // The stale-level drain: bare kitty pops a mode-counting relay keeps
   // (see enhanced_keys::pop_stale_levels).
@@ -191,10 +119,6 @@ impl SurfaceRestore {
 
 impl Drop for SurfaceRestore {
   fn drop(&mut self) {
-    // `std::thread::panicking()` is true exactly while the unwind is
-    // crossing this drop: a normal return stays silent, and a panic
-    // tokio caught (the process lives on) never crosses the surface
-    // frame, so the guard never fires for it.
     if std::thread::panicking() {
       restore_terminal();
     }

@@ -1,6 +1,3 @@
-//! The selection under roster churn: session-following spawns, no-op
-//! re-pushes, and the list window that keeps the selection visible.
-
 use super::*;
 
 /// A multi-session roster for the selection-persistence probes: six
@@ -44,9 +41,6 @@ fn selection_follows_the_session_through_spawn_churn() {
     mode.handle_key("down");
   }
   assert_eq!(mode.rows[mode.selected].title, "session 4");
-  // Spawn churn above the selection: session 1 flips to running
-  // (moves to the Running section) and a new running child appears
-  // under it, both above the selected row's position.
   let mut churned = roster;
   churned[0] = roster_entry(
     "s1",
@@ -160,10 +154,6 @@ fn list_window_follows_the_selection_below_the_fold() {
       .map(|line| line.iter().map(|span| span.content.as_str()).collect())
       .collect()
   };
-  // Selection at the top: legend + spacer + heading + four rows +
-  // the trailing more row: 8 lines, the last eight sessions below
-  // the fold clipped away (TS `renderSessionRows` with maxRows 8:
-  // headerRows 2, visibleRows 6, one trailing clip row).
   let texts = frame_texts(&mode);
   assert_eq!(texts.len(), 8);
   assert!(texts[0].contains("Session"), "legend: {texts:?}");
@@ -171,9 +161,6 @@ fn list_window_follows_the_selection_below_the_fold() {
   assert!(texts[3].contains("session 1"));
   assert_eq!(texts[7].trim(), "v 8 more");
   assert!(!texts.iter().any(|t| t.contains("session 5")));
-  // Arrow to the bottom: the window centers on the selected row
-  // (session 12 stays in view), the leading more row counts the
-  // clipped rows above, and the trailing one disappears at the end.
   for _ in 0..11 {
     mode.handle_key("down");
   }

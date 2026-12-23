@@ -108,8 +108,6 @@ fn the_arrows_walk_the_agents_and_c_then_y_cancels() {
   assert_eq!(view.handle_key("escape", &kb()), WorkflowViewAction::Close);
 }
 
-/// Every status mark, the selection pointer, the cancel prompt and the
-/// error line draw ASCII only, one cell per mark.
 #[test]
 fn every_frame_byte_is_ascii() {
   let mut run = run();

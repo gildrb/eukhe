@@ -1,8 +1,3 @@
-//! Where the session cwd sits in git, for the status line: the checked-out
-//! branch and, inside a linked worktree, the project and worktree names.
-//! Read from the `.git` files directly (no `git` process), on a background
-//! task: the render path only reads the last probe the loop folded in.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

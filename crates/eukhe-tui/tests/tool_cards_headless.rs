@@ -1,19 +1,15 @@
-//! Headless e2e for the tool cards: a turn reads a file, edits it (the
-//! result carries the numbered diff) and runs a failing build. At the
-//! default detail the failed call shows its output behind the dim bar
-//! under its row; at `details` the edit shows its diff with both line
-//! marks; every transcript row is ASCII.
 #![cfg(unix)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -64,7 +60,6 @@ fn assistant(content: &Value, stop: &str) -> Value {
   })
 }
 
-/// The edit result's details as the edit tool sends them.
 fn edit_details() -> Value {
   json!({
       "version": "edit@hl.1",
@@ -168,8 +163,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The frames of the turn: the last one at `overview`, then the last one
-/// at `details`.
 fn run_turn() -> (String, String) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -222,9 +215,6 @@ fn run_turn() -> (String, String) {
   (overview, details)
 }
 
-/// The rows from the first that starts with `first`, `count` of them,
-/// right-trimmed, a tool row's run time (`- 3ms`) left out: the mock's
-/// tools run on the real clock.
 fn rows_from(frame: &str, first: &str, count: usize) -> Vec<String> {
   frame
     .lines()

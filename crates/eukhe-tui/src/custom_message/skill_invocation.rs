@@ -1,14 +1,3 @@
-//! The skill-invocation card: TS `skill-invocation-message.ts` +
-//! `skill-blocks.ts`. A user message whose text is one `<skill ...>` block
-//! (what a `/skill:<name>` submission expands into) renders the compact
-//! expandable card instead of the raw block: the `[skill]` label and the
-//! skill name header, with the content markdown under the branch gutter
-//! when expanded; the trailing argument text renders as its own user block
-//! below (no spacer between, TS `addMessageToChat`'s user case). The block
-//! parse itself lives in the shared vocabulary crate
-//! (`eukhe_types::skill_blocks`), so the session engine and every rendering
-//! surface agree on the format.
-
 use crate::chat::{ChatEntry, Detail};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};

@@ -1,23 +1,3 @@
-//! The status line under the prompt (omp `statusLine`, ascii preset,
-//! transparent): the model and its thinking level, the cwd, the git
-//! branch, then the segments that show only while they carry something
-//! (a hint, the session name and spend, the running turn's `cache NN%`
-//! hit share, the session's budget, the verification of the task's
-//! acceptance checks, the running hand-back checks of the session's
-//! children, the detail level, the chat memory's `mem` gauge, live
-//! activity); the context usage sits on the right.
-//!
-//! The `mem` gauge is the only place the chat memory's work shows (its
-//! live updates never make transcript rows): `mem 1.1K/128K` is the
-//! view's size against its ceiling, in the context segment's size form
-//! (`format_count`). Activity adds the range read or folded, or the
-//! number of pairs merged. Quiescence and request end clear it.
-//!
-//! When the row is short, the session title gives way first (cut with
-//! `...`), then the speed text, then the title drops; the model, its
-//! thinking level, the `mem` gauge, the detail label and the right-aligned
-//! context usage stay whole.
-
 use crate::chat::Detail;
 use crate::chrome::{ActivityDock, ActivityGroup, ChromeState};
 use crate::git_placement::GitPlacement;
@@ -104,9 +84,6 @@ pub fn render_status_line(
   if state.limits_on {
     segments.push(vec![theme.fg(ThemeColor::Dim, "limits on")]);
   }
-  // The budget beside the spend: dim while it admits work, the warning
-  // tone once only a final answer is left, the error tone when nothing
-  // is. Its time reads what is left at this paint.
   if let Some(budget) = &state.budget {
     let tone = match budget.phase {
       BudgetPhase::Working => ThemeColor::Dim,

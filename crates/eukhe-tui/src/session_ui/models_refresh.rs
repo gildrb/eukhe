@@ -1,9 +1,3 @@
-//! `/models refresh`: the daemon asks the signed-in providers for their
-//! model lists (`refresh_models`); the answer's report lines show as notes
-//! and its catalog replaces the picker catalog, so the added models are
-//! selectable at once. The request runs in the background: its answer
-//! lands on the catalog channel ([`CatalogLanding`]).
-
 use super::{AgentView, CatalogLanding, DaemonCommand, Map, ModelCatalogUpdate, SessionUi, Value};
 
 /// The report lines of a `refresh_models` answer.

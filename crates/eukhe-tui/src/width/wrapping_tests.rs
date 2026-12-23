@@ -156,9 +156,6 @@ fn tokenize(line: &Line) -> Vec<Line> {
 
 #[test]
 fn a_wide_character_opens_the_row_instead_of_leaving_it_empty() {
-  // A token wider than the whole row breaks per character: at width 1 a
-  // 2-cell wide character lands on the row instead of leaving an empty
-  // first row (the phone-SSH narrow-width gap).
   let rows = wrap_text("好", 1);
   assert_eq!(rows.len(), 1);
   assert_eq!(

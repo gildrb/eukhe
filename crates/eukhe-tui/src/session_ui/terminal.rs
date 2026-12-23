@@ -1,7 +1,3 @@
-//! The terminal status concern: what this view reports to the terminal
-//! (`crate::terminal_status`) -- the session's state, how its latest run
-//! ended, the running subagents, and the progress setting.
-
 use super::{AgentView, SessionUi};
 use crate::terminal_status::{blocked, first_line, run_end, RunEnd, State, TerminalProgress};
 

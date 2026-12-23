@@ -1,17 +1,3 @@
-//! Inline or fullscreen surfaces (the `terminal.fullscreen` setting).
-//!
-//! Inline, a surface paints into the normal screen and finished output
-//! goes into native scrollback. Fullscreen, every surface paints a
-//! screen-sized frame into the alternate screen (`?1049h`) with SGR
-//! button and drag reporting on (`?1000h` + `?1002h` + `?1006h`, no
-//! hover motion): the wheel scrolls and a left-button drag selects text
-//! (crates/eukhe-tui/src/selection.rs; Shift+drag keeps the terminal's
-//! own selection). The
-//! alternate screen is process-global state: a handoff between two
-//! fullscreen surfaces keeps it (the next surface repaints everything),
-//! and every exit route leaves it ([`leave_alt_screen`] runs in the
-//! exit restore).
-
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 

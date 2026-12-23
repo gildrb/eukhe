@@ -1,11 +1,3 @@
-//! The rows a turn leaves at its end, live and rebuilt alike (`LAWS.bend`
-//! section `turn_visibility` R4, R5, R7): a failure the chat does not
-//! show yet gets its failure row, a turn with no reply at all says so,
-//! and a turn that used tokens closes with its usage footer
-//! ([`crate::turn_usage`]). The live event pump pushes them at the turn's
-//! end; the transcript rebuild folds the same rows from the stored
-//! messages ([`TurnFold`]).
-
 use super::{AssistantMessage, ChatEntry, TurnOutcome};
 use crate::chat::StatusKind;
 use crate::glyphs::{SEP, WARN};
@@ -132,9 +124,6 @@ impl TurnFold {
   /// value).
   pub(super) fn end(self, boundary: TurnBoundary<'_>) -> (Vec<ChatEntry>, TurnUsage) {
     let row = match self.last {
-      // No answer yet, or a tool round with no answering turn after
-      // it: over only when the run is, with the cap's failure when
-      // the run stopped at it.
       None | Some(TurnOutcome::Continues) => match boundary {
         TurnBoundary::RunEnded(Some(error)) => Some(failure_row(error)),
         TurnBoundary::RunEnded(None) => Some(no_reply_row()),

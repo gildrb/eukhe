@@ -1,10 +1,3 @@
-//! The `/scoped-models` selector: which of the signed-in providers' models
-//! the model-cycle keys (`app.model.cycleForward`/`cycleBackward`) step
-//! through, and in which order. A change applies to the session at once;
-//! the save key writes it to the `enabledModels` setting for later
-//! sessions. Every scope edit is a pure function over [`Scope`]; the
-//! session applies and saves what [`ScopedModelsAction`] names.
-
 use std::collections::{HashMap, HashSet};
 
 use eukhe_types::ai::Model;
@@ -566,9 +559,6 @@ impl ScopedModelsSelector {
         "[ ] "
       };
       let trailing = available.map_or("unavailable", |index| self.models[index].provider.as_str());
-      // The label takes the row less the marker, the check box and
-      // the trailing provider; the selected row takes the provider's
-      // columns when its label needs them.
       let inner = width.saturating_sub(2 + mark.len());
       let room = inner.saturating_sub(trailing.len() + 2);
       let (text, trailing) = if selected && crate::width::str_width(label) > room {

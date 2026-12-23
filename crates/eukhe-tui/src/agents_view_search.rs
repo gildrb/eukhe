@@ -1,23 +1,3 @@
-//! The agents-view session search: a picker over the session's identity
-//! fields -- the display NAME (primary), the durable session ID, and the
-//! CWD. The name target is the SESSION column's own title -- the
-//! `session_title` ladder over the merged summary, clipped to the
-//! column's width cap -- so a prompt-derived title is searchable exactly
-//! as far as the column displays it. The TS corpus fields -- the full
-//! first message, the transcript text, file paths -- never match (a
-//! deliberate divergence from TS `session-view-search.ts`, which joined
-//! them; the query language stays TS-shaped).
-//!
-//! Matching follows the session/command-picker standard (VS Code
-//! quick-open `fuzzyScorer.ts` + `filters.ts`; Zed's project switcher;
-//! tmux choose-tree): tiered and ranked -- identity paste > name exact >
-//! name prefix > name substring > name fuzzy (the TS subsequence scorer
-//! with its strict ceiling) > id prefix/substring > cwd basename/path --
-//! with recency as the tiebreaker. Every token must match some target,
-//! and a record's rank follows its WORST token's tier (a multi-token
-//! search never trades one token's weak tier away for another's strong
-//! one); within a tier, lower quality ranks first.
-
 use crate::fuzzy::fuzzy_match;
 
 /// The strict fuzzy ceiling above which a token counts as unmatched (TS
@@ -452,12 +432,6 @@ mod tests {
 
   #[test]
   fn the_worst_token_tier_decides_multi_token_ranking() {
-    // The same two-token query against two records: one lands both
-    // tokens on the name (worst tier 3), the other pastes the id for
-    // one token (tier 0) but only fuzzy-matches the other (tier 4).
-    // Summing per-token scores would rank the id paste first; the
-    // record's rank follows its WORST token, so the all-name record
-    // wins.
     let strong = SessionSearchText {
       name: "gw x 01a0b6b3".to_string(),
       id: "ffff0000".to_string(),
@@ -479,10 +453,6 @@ mod tests {
 
   #[test]
   fn long_fuzzy_hits_stay_inside_their_tier() {
-    // A sprawling consecutive fuzzy match over a long name scores far
-    // below zero; the quality term is clamped inside one tier stride,
-    // so the fuzzy tier can never cross into the name-exact or
-    // identity ranges.
     let query = parse_search_query(&format!("{}q", "x".repeat(500)));
     let exact = SessionSearchText {
       name: format!("{}q", "x".repeat(500)),
@@ -507,9 +477,6 @@ mod tests {
 
   #[test]
   fn pathological_re_patterns_stop_at_the_backtrack_budget() {
-    // A catastrophic-backtracking pattern over a near-miss corpus
-    // stops at the budget and simply does not match -- the keystroke
-    // rebuild can never stall on it.
     let near_miss = SessionSearchText {
       name: format!("{}b", "a".repeat(40)),
       id: "fff-fff".to_string(),

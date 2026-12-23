@@ -1,15 +1,3 @@
-//! The `/mcp` view: the TS `ServiceCatalogPickerComponent`'s catalog
-//! surface -- the resolved service catalog's cards (catalog services plus
-//! user-declared servers, connected-first) over the daemon's
-//! `get_mcp_connections` response, with the TS picker's search bands,
-//! ONE fixed detail line, and the navigate/action/close hint. Enter runs
-//! the connection's login flow (TS `onSelect` -> `authenticate`) or the
-//! token-paste flow; Esc closes. The panel is the same
-//! inline shape as the `/model` picker (the bordered search field over
-//! `>`-marker rows), and its frame is budgeted so the dock can never
-//! overflow the terminal (the detail line drops when the viewport is too
-//! short, never the search field).
-
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{menu_list_layout, search_field_lines};
 use crate::search_input::SearchInput;
@@ -57,11 +45,6 @@ const MIN_ROWS_FOR_DETAIL: usize =
 /// the hint): the layout must budget them before the message renders.
 const EMPTY_STATE_ROWS: usize = 2;
 
-// Search bands (TS `service-catalog-picker.ts`): lower scores rank
-// first; identity fields (label, service id, aliases) always outrank
-// description/setup-hint text. The fractional tiebreaks are the TS
-// bands exactly (prefix closeness, substring position, subsequence
-// span), so the ranking is the TS ranking.
 const SCORE_EXACT: f64 = 0.0;
 const SCORE_PREFIX: f64 = 100.0;
 const SCORE_WORD_START: f64 = 200.0;
@@ -258,11 +241,6 @@ impl McpView {
           .filter_map(McpServiceRow::from_value)
           .collect()
       });
-    // The catalog cards own the service rows when the daemon serves
-    // them (TS `buildPluginViews` already includes user-declared
-    // servers); a daemon that predates the catalog surface serves only
-    // the legacy `connections` roster, and its rows render from the
-    // roster.
     let rows: Vec<McpServiceRow> = if services.is_empty() {
       data
         .get("connections")
@@ -417,14 +395,8 @@ impl McpView {
       ));
     }
 
-    // Nothing to scroll when the frame renders no rows (the
-    // reserved-height guard's 0): the indicator would spend a row
-    // the viewport does not have.
     if self.visible_items > 0 && (start > 0 || end < self.filtered.len()) {
       let indicator = format!("  ({}/{})", self.selected + 1, self.filtered.len());
-      // A narrow frame truncates the indicator to its width (the
-      // menu-panel status-row shape): it never overwrites the
-      // adjacent cells.
       let line = vec![theme.fg_span(ThemeColor::Muted, indicator)];
       lines.push(crate::width::truncate_line(&line, width, ""));
     }
@@ -435,24 +407,14 @@ impl McpView {
       .and_then(|index| self.rows.get(*index));
     if self.visible_items > 0 {
       if self.filtered.is_empty() {
-        // The empty state's message and its blank row spend the
-        // two rows the window budgets: a viewport too short for
-        // both keeps the skeleton alone (the frame never draws
-        // past its viewport).
         if self.visible_items >= EMPTY_STATE_ROWS {
           let message = if self.rows.is_empty() {
             "No external services available"
           } else {
             "No matching services. Add one with `eukhe mcp add`"
           };
-          // The message row aligns with the rows' labels (the
-          // TS `TruncatedText` pad plus the text's own leading
-          // space) and truncates to the frame width.
           let line = vec![theme.fg_span(ThemeColor::Muted, format!("  {message}"))];
           lines.push(crate::width::truncate_line(&line, width, ""));
-          // One blank row between the empty state and the
-          // shortcuts line (TS): the message never touches the
-          // keybinds.
           lines.push(Vec::new());
         }
       } else if self.detail_rows() > 0 {
@@ -460,10 +422,6 @@ impl McpView {
         // (TS), then the ONE fixed detail line.
         lines.push(Vec::new());
         if let Some(row) = selected_row {
-          // TS `secondaryText ?? statusText`: the detail falls
-          // back to the row's status when the entry carries no
-          // copy; the shared menu grammar's detail_row
-          // truncates and pads the line.
           let text = flatten_to_single_line(
             &row
               .detail_text()
@@ -484,10 +442,6 @@ impl McpView {
   /// reserved rows are the search field and the hint, plus the detail
   /// group when the viewport can fit it.
   fn list_layout(&self) -> usize {
-    // The shared layout floors at one row so a picker never reads
-    // empty; this view must never render past its viewport, so a
-    // frame too short for any row renders none (the scroll
-    // indicator follows: nothing to scroll).
     let reserved = SEARCH_FIELD_ROWS + HINT_ROWS + self.detail_rows();
     if self.viewport_rows <= reserved {
       return 0;

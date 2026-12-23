@@ -1,13 +1,3 @@
-//! The `/workflows` page: one panel per dynamic workflow run of the
-//! session (newest first) -- its name, size, agent counts, phases with
-//! their agents, and log tail -- on the activity pages' keyset: the
-//! arrows walk the agent rows, Enter opens the agents view, `c` asks to
-//! cancel the selected row's running run (`y` confirms), Esc closes.
-//!
-//! The view is presentation and selection only: the session UI polls the
-//! daemon's `workflow_activity` lane every 2 seconds while the page or
-//! the dock shows, and runs the cancel through `workflow_cancel`.
-
 use eukhe_types::workflow::{WorkflowAgentStatus, WorkflowRunSnapshot, WorkflowRunState};
 use serde::Deserialize;
 use serde_json::Value;

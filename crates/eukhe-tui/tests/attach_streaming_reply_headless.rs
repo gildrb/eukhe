@@ -1,29 +1,20 @@
-//! Headless e2e for an attach while the reply streams (a TUI killed mid-reply, then
-//! `--resume`): the attach snapshot carries the in-flight partial reply, and the frames past
-//! its cursor continue that reply in place, so the transcript shows the reply once.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::{UnixListener, UnixStream};
+use headless::options;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::{UnixListener, UnixStream};
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::{json, Value};
 
-/// The reply the worker streams: its first words are in the attach snapshot, the rest arrive
-/// after the attach.
 const WORDS: [&str; 6] = ["REPLYSTART", "w0", "w1", "w2", "w3", "REPLYEND"];
-/// The words the snapshot's partial already holds.
 const SNAPSHOT_WORDS: usize = 3;
-/// The snapshot's event sequence: the live frames continue past it.
 const SNAPSHOT_SEQUENCE: u64 = 40;
 
-/// Serve one client: attach answers with the mid-reply snapshot and streams the rest of the
-/// reply behind it; every other command gets one success response.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -72,7 +63,6 @@ fn serve(listener: &UnixListener) {
   }
 }
 
-/// The assistant message holding the reply's first `words` words.
 fn reply(words: usize) -> Value {
   json!({
       "role": "assistant",
@@ -89,8 +79,6 @@ fn reply(words: usize) -> Value {
   })
 }
 
-/// The frames past the snapshot's cursor: one `message_update` per further word, the
-/// reply's `message_end`, then the turn's and the run's ends.
 fn stream_rest(writer: &mut UnixStream) {
   let mut sequence = SNAPSHOT_SEQUENCE;
   let mut event = |payload: Value| {
@@ -123,8 +111,6 @@ fn stream_rest(writer: &mut UnixStream) {
   }
 }
 
-/// The attach result mid-reply: the run is open, and the daemon appended the in-flight
-/// partial reply after the prompt.
 fn attach_data(id: &str) -> Value {
   json!({
       "type": "response",
@@ -151,8 +137,6 @@ fn attach_data(id: &str) -> Value {
   })
 }
 
-/// The partial reply in the attach snapshot and the frames that finish it make one message:
-/// the finished reply shows, and its first word shows once.
 #[test]
 fn an_attach_mid_reply_continues_the_partial_reply_in_place() {
   // Scrub the ambient TMUX variable: its startup notice must not reach the frames.

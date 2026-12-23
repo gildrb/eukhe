@@ -1,7 +1,3 @@
-//! Terminal app: crossterm event loop driving an [`AgentView`] against a
-//! [`SessionStream`] (the replay verifier binary), and the one chat paint
-//! both it and the interactive surface use.
-
 use crate::editor::{Editor, EditorEvent};
 use crate::inline_term::{InlineFrame, InlineTerminal};
 use crate::keys::key_event_to_id;
@@ -74,14 +70,7 @@ fn run_app_surface(
   // The TS theme emits raw ANSI color codes regardless of NO_COLOR; match
   // that so the same terminal renders the same frames either way.
   crossterm::style::force_color_output(true);
-  // A panic anywhere between the mount below and the deliberate
-  // teardown must still hand the terminal back whole (the same
-  // unwind-guard contract the session surface arms).
   let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
-  // A pending Ctrl+S stop must lift before the first frame: Linux lifts
-  // it when the raw write's `cfmakeraw` clears IXON, xnu does not, so
-  // the explicit lift follows the raw write (see the flow e2e's launch
-  // route).
   terminal::enable_raw_mode()?;
   eukhe_types::platform::terminal::restart_output();
   // The replay surface owns the same enhanced-key modes as the session
@@ -141,10 +130,6 @@ fn run_app_surface(
         Event::FocusGained | Event::FocusLost | Event::Mouse(_) => {}
       }
     }
-    // Materialize once per loop turn: a parked request resolves
-    // right after its key, and a background `@` search lands on a
-    // quiet turn the same way the interactive loop's input-idle
-    // tick resolves it (`Editor::materialize_autocomplete`).
     view.editor.materialize_autocomplete();
     let _ = view.editor.take_events();
 

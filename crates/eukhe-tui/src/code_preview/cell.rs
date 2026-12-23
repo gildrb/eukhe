@@ -1,5 +1,3 @@
-//! Port of `packages/coding-agent/src/core/tools/ipython-cell-code.ts`.
-
 use super::shapes::PreviewShape;
 use crate::text_shapes::TextShape;
 

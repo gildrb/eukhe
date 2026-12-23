@@ -1,10 +1,3 @@
-//! The startup chat-view block (`OptChat` spec S10: "On start, print the view, so
-//! you see what the agent sees"): when a session opens, the chat memory's
-//! current view lands in the transcript as one collapsed summary row --
-//! `Chat view: N lines, M messages, X KB` -- that expands (Ctrl+O, or a
-//! click on the row) to the full `<chat>` text under the branch gutter.
-//! The text is raw: view lines are `id+n|text`, never markdown.
-
 use eukhe_types::daemon::ChatViewSnapshot;
 
 use crate::branch::branch_block;

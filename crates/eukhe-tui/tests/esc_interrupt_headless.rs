@@ -1,12 +1,3 @@
-//! Headless e2e for the Escape interrupt (robustness findings F2-F4): a
-//! double Escape during a stream stops the turn and never opens the session
-//! tree over the next prompt (F2); Escape returns the user's parked messages
-//! to the editor instead of starting the turn the user just stopped (F3);
-//! and a run stopped
-//! during its tools says "Operation aborted", not "ended without a reply"
-//! (F4). Each test replays a run against the real interactive loop and a
-//! scripted mock daemon that waits for the client's requests.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{mpsc, Arc, Mutex};
@@ -480,9 +471,6 @@ fn escape_with_a_parked_steering_message(late_ack: bool) -> String {
     script.push(Act::Await("prompt_and_wait"));
     script.push(Act::AdmitHeld);
   }
-  // The withdrawn message reaches the editor on the client's interrupt
-  // note, which the loop can apply after the aborted stream's rows: wait
-  // for the editor to hold it and the queue strip to clear, not a window.
   let mut steps = vec![
     wait_for(PARTIAL),
     HeadlessStep::Submit("steer msg".to_string()),

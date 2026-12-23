@@ -1,9 +1,3 @@
-//! The `python` tool-call card, a port of the TS `ipython-cell.ts`:
-//! a fixed collapsed summary line (marker, language, preview, line counts,
-//! duration, error name) plus, in the expanded conversation-detail mode,
-//! the full cell source and its output below. The top line never changes
-//! with expansion, so toggling detail never shifts the layout.
-
 mod output;
 
 use output::CellOutput;
@@ -119,9 +113,6 @@ pub fn render(
     output.visible_lines,
     bash.is_some(),
   )];
-  // TS renders the sent-message receipt rows below the code (and below
-  // the diff rows, which this card does not render) even when the cell
-  // is collapsed; the body opens up only when expanded.
   let expanded = detail.tool_output_expanded();
   if expanded {
     render_code(&mut rows, cell.code, bash.is_some(), theme);
@@ -129,9 +120,6 @@ pub fn render(
   render_sent_agent_messages(&mut rows, &cell.details, expanded, theme, width);
   if expanded {
     output.render(&cell, &mut rows, show_images);
-    // Image blocks render below the card when shown (TS the
-    // `N images rendered below` note refers to these rows, which
-    // `tool-execution.ts` adds for every tool shell).
     rows.extend(images(card.result.as_ref(), show_images, theme));
   }
   element::render(&Element::Column(rows), theme, width, Tick(frame))

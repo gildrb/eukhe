@@ -1,5 +1,3 @@
-//! Char-index helpers for editor text manipulation and key-id decoding.
-
 // ---- helpers -------------------------------------------------------------
 
 /// Normalize CRLF/CR to LF and tabs to 4 spaces (TS normalizeText).
@@ -85,10 +83,6 @@ pub(crate) fn decode_printable(input: &str) -> Option<String> {
 }
 
 fn split_key_id(input: &str) -> (&str, &str) {
-  // `+` is itself a key id (shift+= on a US layout): a TRAILING
-  // separator is the literal plus key, never an empty segment (`+` ->
-  // key `+`, `ctrl++` -> ctrl + `+`). TS needs no such rule -- its
-  // printable insert reads the raw character before key-id parsing.
   if let Some(prefix) = input.strip_suffix('+') {
     return (prefix.rsplit_once('+').map_or("", |(mods, _)| mods), "+");
   }

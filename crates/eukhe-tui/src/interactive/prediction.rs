@@ -1,6 +1,3 @@
-//! One local prediction per settled answer. The select loop owns the future:
-//! editing, a new turn or leaving the session drops it before it can paint.
-
 use super::{headless::wait_idle_holds, AgentView, InteractiveOptions, SessionUi};
 use crate::chat::{ChatEntry, MessageBlock};
 use crate::client_settings::Prediction;

@@ -1,35 +1,24 @@
-//! Headless e2e for the session budget in the inline client: the status
-//! line's `budget:` segment reads the attach snapshot's report, follows
-//! every `budget_update`, and takes the tone of the phase; `/budget`
-//! shows, sets, adds to and audits the budget through the daemon, and a
-//! refusal of the daemon is the command's error row.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
-/// What the mock answers one budget command with, and the session events
-/// it sends after the answer.
 struct Reply {
   response: Result<Value, &'static str>,
   events: Vec<Value>,
 }
 
-/// A budget report of `sess-1`'s interactive run: a cost limit and a limit
-/// of 50 tool calls the principal set, 12 of them made.
 fn report(limit_micros: u64, spent_micros: u64, phase: &str) -> Value {
   let mut report = json!({
       "sessionId": "sess-1",
@@ -64,9 +53,6 @@ fn budget_update(budget: &Value) -> Value {
   json!({ "type": "budget_update", "budget": budget })
 }
 
-/// The mock supervisor: the hello, `attach` (the snapshot's state carries
-/// `budget`), the scripted answer to each budget command, and an empty
-/// success for everything else. Returns the budget commands it received.
 fn serve(
   listener: &UnixListener,
   budget: &Value,
@@ -151,8 +137,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// Run `steps` against the mock; the captured frames and the budget
-/// commands the mock received.
 fn run(
   budget: Value,
   answer: impl Fn(&Value) -> Option<Reply> + Send + 'static,
@@ -191,8 +175,6 @@ fn wait(needle: &str) -> HeadlessStep {
   }
 }
 
-/// The status line of each frame that has one (its row that names the
-/// model), oldest first.
 fn status_lines(frames: &[String]) -> Vec<&str> {
   frames
     .iter()
@@ -200,12 +182,6 @@ fn status_lines(frames: &[String]) -> Vec<&str> {
     .collect()
 }
 
-/// A session with a budget: the status line reads the snapshot's report,
-/// then each `budget_update`; `/budget add` and `/budget audit` go to the
-/// daemon and show its answer, a refusal of the daemon is the error row;
-/// `/budget set` replaces the run's limits, and a cost limit at what the
-/// run spent wraps it up, which the status line's phase then shows (B19,
-/// B21).
 #[test]
 fn the_status_line_follows_the_budget_and_the_command_changes_it() {
   let answer = |command: &Value| match command["type"].as_str() {
@@ -295,9 +271,6 @@ fn the_status_line_follows_the_budget_and_the_command_changes_it() {
   );
 }
 
-/// A session without a budget: no segment and `no budget set`; `/budget
-/// set` gives it one, which the status line then shows with its source; a
-/// value that does not parse is refused in the client and never sent.
 #[test]
 fn a_session_without_a_budget_gets_one_from_the_command() {
   let answered = json!({

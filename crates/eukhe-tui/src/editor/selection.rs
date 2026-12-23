@@ -1,13 +1,3 @@
-//! Editor selection: the shift+arrow families, select-all, and the
-//! selection-consuming edits (typing/backspace replace the selection like
-//! every standard editor).
-//!
-//! SANCTIONED DIVERGENCE from TS (operator ask 2026-09-24, documented per
-//! the #289 precedent): the TS editor has no selection model at all -- its
-//! `tui.input.copy` arm returns without acting. The selection here spans
-//! the anchor (`selection_anchor`) to the cursor; rendering highlights it
-//! (view.rs), edits delete it before inserting, and undo/redo carry it.
-
 use super::text_utils::{char_at, char_prefix, char_suffix};
 #[cfg(test)]
 use super::PasteDisposition;
@@ -42,9 +32,6 @@ impl Editor {
     }
     let start = anchor.min(cursor);
     let end = anchor.max(cursor);
-    // The hidden bang prefix is never selectable: a cursor parked
-    // inside it (a backward jump lands on the raw `!` at column 0)
-    // floors the range's start at the protected column.
     let start = (start.0, start.1.max(self.line_start_col(start.0)));
     if start == end {
       return None;
@@ -76,9 +63,6 @@ impl Editor {
   /// anchors at the cursor, later ones keep the anchor.
   pub(super) fn extend_selection(&mut self, motion: fn(&mut Editor)) {
     if self.selection_anchor.is_none() {
-      // The anchor floors at the hidden bang prefix (the cursor
-      // itself never sits below it, but the anchor is what
-      // remove_selection splices from).
       let col = self.cursor_col.max(self.line_start_col(self.cursor_line));
       self.selection_anchor = Some((self.cursor_line, col));
     }
@@ -96,10 +80,6 @@ impl Editor {
   pub(crate) fn select_all(&mut self) {
     self.selection_anchor = Some((0, self.line_start_col(0)));
     self.move_to_doc_end();
-    // A prompt with nothing selectable (an empty prompt, or a bare
-    // hidden `!` prefix) must not leave a zero-span anchor behind:
-    // the next select motion would keep extending from it instead of
-    // anchoring at the cursor.
     if !self.has_selection() {
       self.selection_anchor = None;
     }
@@ -172,10 +152,6 @@ impl Editor {
     } else {
       self.cursor_col.max(line_start + 1)
     };
-    // The snapshot is taken BEFORE the swap (undo/redo round-trips the
-    // pre-swap state, selection included), and the selection collapses
-    // only when the swap actually applies: a stale anchor would cover
-    // different text than the highlight shows.
     self.push_undo_snapshot();
     self.selection_anchor = None;
     let head = char_prefix(&line, col - 1);
@@ -488,19 +464,12 @@ mod tests {
   fn a_phantom_selection_inside_the_prefix_is_treated_as_none() {
     let mut e = ed();
     e.set_text("!cmd");
-    // The exact phantom shape: the anchor sits inside the hidden
-    // prefix (column 0) and the cursor on the protected start
-    // (column 1) -- the clamp floors the range to empty, so this is
-    // NOT a live selection even though the anchor differs.
     e.selection_anchor = Some((0, 0));
     e.set_cursor_for_tests(0, 1);
     assert!(
       !e.has_selection(),
       "the clamped-away span is not a selection"
     );
-    // Backspace falls through to the normal path (a no-op at the
-    // protected prefix -- NOT a wedged selection delete that pushes
-    // an undo snapshot and swallows the keypress).
     e.handle_input("backspace");
     assert_eq!(e.get_text(), "!cmd");
     // Typing inserts instead of replacing a phantom range.
@@ -521,9 +490,6 @@ mod tests {
     e.handle_input("ctrl+alt+]");
     e.handle_input("!");
     assert_eq!(e.get_cursor(), (0, 0));
-    // Extending right from inside the prefix: the anchor floors at
-    // the protected column, so the first press yields no selection
-    // and the second selects PAST the prefix.
     e.handle_input("shift+right");
     assert!(!e.has_selection(), "no zero-span anchor is parked");
     e.handle_input("shift+right");
@@ -607,9 +573,6 @@ mod tests {
     e.move_to_line_end();
     e.handle_input("shift+ctrl+home");
     assert_eq!(e.selection_text().as_deref(), Some("one"));
-    // The anchor persists: extending to the doc end selects from the
-    // same anchor (line 0's end, so nothing of line 0) through the
-    // buffer end.
     e.handle_input("shift+ctrl+end");
     assert_eq!(e.selection_text().as_deref(), Some("\n\ntwo"));
     // Anchor at the very start: extend to the doc end selects all.

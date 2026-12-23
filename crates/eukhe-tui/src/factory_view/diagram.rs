@@ -1,12 +1,3 @@
-//! The `/factory` view's diagram model: the snapshot shapes (states,
-//! transitions, live nodes, usage -- including each stage's agent
-//! occupancy counts), the status glyphs and colors, and the compact
-//! guard rendering. One graph model feeds the ASCII diagram, so the
-//! in-terminal highlighting and the per-stage occupancy labels are the
-//! same statement. Every daemon-provided string the model keeps scrubs
-//! its control bytes at the parse seam (`scrubbed`): wire text can
-//! never drive the terminal.
-
 use serde_json::Value;
 
 use super::get_either;
@@ -356,9 +347,6 @@ pub fn format_guard(when: &Value) -> Option<String> {
     .and_then(Value::as_str)
     .map_or_default(|path| format!(".{path}"));
   let op = when.get("op").and_then(Value::as_str).unwrap_or("eq");
-  // The valueless form reads `output.path op` (the same shape as the
-  // valued form minus the comparison target -- `verdict exists`, not
-  // `verdictexists`).
   let mut guard = format!("{output}{path} {op}");
   if let Some(value) = when.get("value") {
     guard.push(' ');

@@ -1,9 +1,3 @@
-//! The `/budget` command: show this session's budget, set one, add to it,
-//! or audit its ledger. The daemon owns the ledger: the command sends
-//! `get_budget`, `set_budget`, `add_budget` or `audit_budget` and shows
-//! the reply as one row (the time left and the deadline of a budget with
-//! a time limit included). The report it gets also moves the status
-//! line's budget segment, like every `budget_update` after it.
 use super::{AgentView, DaemonCommand, Duration, Map, SessionUi, Value, UI_REQUEST_TIMEOUT_MS};
 use crate::budget_text;
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetReport};
@@ -11,7 +5,6 @@ use eukhe_types::budget_input;
 use eukhe_types::daemon::{BudgetAudit, BudgetLimitsReply};
 use serde::Deserialize;
 
-/// What a `/budget` line the command does not read is answered with.
 const USAGE: &str = "Usage: /budget [on|off | set|add cost=<dollars> tokens=<n> time=<duration> calls=<n> requests=<n> | audit]";
 
 enum BudgetResponse {
@@ -88,13 +81,6 @@ fn budget_request(
 }
 
 impl SessionUi {
-  /// `/budget`: the report line, or `no budget set`. `/budget set
-  /// cost=2 tokens=200k time=10m calls=50 requests=30` (any subset)
-  /// gives a session without a budget one (time: a deadline that far
-  /// from now); `/budget add cost=1 time=10m` adds to it (time moves the
-  /// deadline); `/budget audit` replays the ledger. A line that does not
-  /// parse stays in the editor with its error; a refusal of the daemon
-  /// is the error row.
   pub(super) async fn handle_budget_command(
     &mut self,
     args: &str,

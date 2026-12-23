@@ -1,11 +1,3 @@
-//! The per-entry transcript row builders: the leading-blank rules and
-//! `render_entry` -- the one producer of a chat entry's rows. A turn
-//! reads as steps (owner ruling 2026-11-21, replacing the 2026-09 "one
-//! dense trace" rule): one blank row between the user header and the
-//! first step, between steps (a step is an assistant message's thinking
-//! and text, then its tool rows), before the reply, and before the
-//! footer; none inside a step.
-
 use super::AgentView;
 use crate::chat::{render_assistant, render_text_rows, render_user_block, ChatEntry};
 use crate::studio::Layout;
@@ -58,10 +50,6 @@ impl AgentView {
       }
       ChatEntry::User { text } => {
         let mut rows = Vec::new();
-        // TS `addMessageToChat` separates a user submission from
-        // the components above it with `Spacer(1)` -- EXCEPT the
-        // skill invocation's own argument text, which joins the
-        // card below it without a spacer.
         if !first && !matches!(self.chat[index - 1], ChatEntry::SkillInvocation(_)) {
           rows.push(Vec::new());
         }
@@ -92,10 +80,6 @@ impl AgentView {
         tokens_before,
         custom_instructions,
       } => {
-        // TS `addMessageToChat` conversation spacing: the summary
-        // follows the previous component with `Spacer(1)` when not
-        // first (in the rebuilt transcript it trails the kept
-        // tail's echo row).
         let mut rows = Vec::new();
         if !first {
           rows.push(Vec::new());
@@ -104,11 +88,6 @@ impl AgentView {
           summary,
           *tokens_before,
           custom_instructions.as_deref(),
-          // TS `applyChatExpansion` fans `toolOutputExpanded`
-          // out to every `ExpandableEventMessage` in the chat;
-          // `CompactionSummaryMessageComponent` renders the
-          // collapsed `EventSummary` until the Ctrl+O cycle
-          // reaches detail `all`.
           detail.tool_output_expanded(),
           &self.theme,
           width,
@@ -116,18 +95,6 @@ impl AgentView {
         rows
       }
       ChatEntry::Assistant(message) => {
-        // A streaming message renders through its per-entry state
-        // (`streaming`): the block cache (TS's per-component
-        // `blockCache`) replays settled blocks, the last render
-        // replays whole while the message is unchanged. A message
-        // whose pace still holds text back renders the part that
-        // shows. A settled message's blocks are final, so its
-        // rendered rows live once in the entry layout and the
-        // cached copy is dropped (a resumed large session's
-        // duplicate copy was the TUI's biggest single retained
-        // allocation in the tui-memory census); any later
-        // re-render rebuilds the same rows from the message's own
-        // text.
         let paced = self.paced_message(index, message);
         if message.streaming || paced.is_some() {
           let shown = paced.as_ref().unwrap_or(message);
@@ -146,9 +113,6 @@ impl AgentView {
         )
       }
       ChatEntry::Tool(card) => {
-        // The leading blank row follows the turn rule
-        // (`conversation_leading`): consecutive tool rows and
-        // tool rows under an assistant message stay flush.
         let mut rows: Vec<Line> = Vec::new();
         if self.conversation_leading(index) {
           rows.push(Vec::new());
@@ -173,9 +137,6 @@ impl AgentView {
         rows
       }
       ChatEntry::BashExecution(card) => {
-        // TS `BashExecutionComponent` mounts with `Spacer(1)`
-        // unless it follows an agent-message component
-        // (`suppressLeadingSpace`, decided at mount time).
         let mut rows: Vec<Line> = Vec::new();
         if !card.suppress_leading_space {
           rows.push(Vec::new());
@@ -200,10 +161,6 @@ impl AgentView {
         width,
         self.conversation_leading(index),
       ),
-      // TS `addMessageToChat`'s user case: `Spacer(1)` when the chat
-      // is non-empty, then the card (the conversation-spacing scan the
-      // agent-message rows use does not apply -- the TS user case is
-      // the plain children-count check).
       ChatEntry::SkillInvocation(row) => {
         crate::custom_message::skill_invocation::render_skill_invocation(
           row,

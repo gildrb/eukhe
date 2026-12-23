@@ -1,7 +1,3 @@
-//! The `/workflows` page rows: per run a header, the phase list with the
-//! agents under each phase, and the log tail; then the error line and
-//! the key hint.
-
 use eukhe_types::workflow::{
   WorkflowAgent, WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
 };

@@ -1,20 +1,3 @@
-//! The transcript ledger: the state of each chat entry on the inline
-//! terminal (rule 1; model `bend/screen.bend`
-//! section 1, `run`).
-//!
-//! An entry is active (it can still change), final (its rows are fixed),
-//! or committed (its rows are in the terminal's native scrollback). A
-//! flush commits the final entries in order, up to the first active one,
-//! so the committed entries are always a prefix. Committed rows are never
-//! written again: a finish of a committed entry changes nothing here, and
-//! a new width only applies to the rows written after it.
-//!
-//! Entry `i` of the chat is block `i`. The rule runs as its Bend model, one
-//! call of the compiled core per frame (`bend/ffi_screen.bend`, law
-//! `screen_ffi_run`): the events of the frame on the blocks after the
-//! committed prefix (law `tx_committed_inert`: committed blocks are inert,
-//! so the prefix never travels).
-
 use std::ops::Range;
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};

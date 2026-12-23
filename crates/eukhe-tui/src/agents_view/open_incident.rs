@@ -1,8 +1,3 @@
-//! The open flow (the entry anchor, the subagent list toggle, the
-//! row-open funnel with its finish bookkeeping and the scope back/
-//! root navigation) and the incident-notice surface (the structured-
-//! log poll, the dismissal, and the panel render - moved with their
-//! concern).
 use super::{
   ancestor_session_ids, has_session_children, scope_ancestors, AgentsViewMode, Line, OpenedRow,
   PathBuf, RowKind, SessionSelection, Value, ANCHOR_LOADING_HINT,
@@ -11,8 +6,6 @@ use crate::agents_view_forest::{ancestor_rows, SessionTarget};
 use crate::agents_view_state::UnifiedRecord;
 
 impl OpenedRow {
-  /// Project the opened session's metadata before restoring any different
-  /// return selection (a child fallback or an attach back to the chat).
   fn from_session(
     records: &[UnifiedRecord],
     summary: &Value,
@@ -100,13 +93,6 @@ impl AgentsViewMode {
     self.running = false;
   }
 
-  /// The selected row's program target (TS `cycleProgramForSelected`'s
-  /// target + `targetHasSpawnCode`, :1701-1735): the agent row itself
-  /// for a top-level selection, its parent for a summary line or a
-  /// nested child -- present only when the target's children carry a
-  /// program (its summary line, or in a live tree its own row, says so).
-  /// The one place that says whether the program exists: the cycle and
-  /// the hint slot both read it.
   pub(super) fn program_target(&self) -> Option<&str> {
     let row = self.rows.get(self.selected)?;
     let target = match row.kind {
@@ -123,10 +109,6 @@ impl AgentsViewMode {
       .find_map(|row| row.program_owner().filter(|owner| *owner == target))
   }
 
-  /// TS `cycleProgramForSelected` (:1696-1719): show or hide the spawn
-  /// program of the selected row's target. The list expands with it
-  /// (the code sits directly above the subagents it launched), and a
-  /// target with no recorded program reports instead of toggling.
   pub(super) fn cycle_program_for_selected(&mut self) {
     // TS :1701-1708: no target, or a target whose children carry no
     // code, is the same report.
@@ -134,9 +116,6 @@ impl AgentsViewMode {
       self.set_status("No program recorded for these subagents");
       return;
     };
-    // TS :1709-1717: the program only renders inside the expanded
-    // list, so reveal the expansion too, toggle the program, and
-    // re-sync the selection (the rebuild can re-order rows).
     self.expanded_parents.insert(target.clone());
     if !self.program_shown_parents.remove(&target) {
       self.program_shown_parents.insert(target);
@@ -146,21 +125,11 @@ impl AgentsViewMode {
     self.rebuild_rows();
   }
 
-  /// Toggle the selected parent's subagent list (TS
-  /// `toggleSubagentList`, the operator's 2026-09-28 one-line merge):
-  /// alt+right and open both land here; the target is the selected
-  /// row's parent for a summary line, the row itself otherwise --
-  /// one line, one expansion set. An agent row with no descendants
-  /// keeps the insert inert (its line never renders).
   pub(super) fn toggle_subagent_list(&mut self, index: usize) {
     let Some(target) = self.rows[index].program_owner().map(str::to_string) else {
       return;
     };
     if self.expanded_parents.remove(&target) {
-      // Collapsing also hides the spawn program (TS
-      // `toggleSubagentList` clears `programShownParents` with the
-      // expansion, :1680-1682): the program only renders inside
-      // the open list.
       self.program_shown_parents.remove(&target);
     } else {
       self.expanded_parents.insert(target);
@@ -168,11 +137,6 @@ impl AgentsViewMode {
     self.rebuild_rows();
   }
 
-  /// Hand the terminal back to the scope root's session (TS
-  /// `finish({ type: "scope_back" })` when `pop`: the scoped view
-  /// detaches and the flow pops the scope frame -- the return chat it
-  /// opened from reopens, and a later agents-back lands in the parent
-  /// scope. Escape reopens the same session without popping the frame.
   pub(super) fn open_scope_root(&mut self, pop: bool) {
     let Some(scope) = &self.options.scope else {
       return;
@@ -195,11 +159,6 @@ impl AgentsViewMode {
     self.open_attached(&records, active, expanded_ancestors);
   }
 
-  /// The chat this view was entered from, when the session the view
-  /// opens is another one: the user left that chat for this session
-  /// (`/resume`, agents-back), so the view's finish detaches it as a
-  /// switch and its worker is released once idle. Escape back to the
-  /// chat (or opening its row) opens the same session: nothing was left.
   pub(super) fn left_return_chat(&self) -> Option<String> {
     let opened = self.opened.as_ref()?;
     self
@@ -212,9 +171,6 @@ impl AgentsViewMode {
       })
   }
 
-  /// Escape in the unscoped view entered from a chat (agents-back or
-  /// bare `/resume`): hand the terminal back to that chat instead of
-  /// exiting the app. `false` when the view has no return chat.
   pub(super) fn open_return_chat(&mut self) -> bool {
     let Some(active) = self
       .options
@@ -228,8 +184,6 @@ impl AgentsViewMode {
     true
   }
 
-  /// Open an attach of a live session, carrying its roster depth,
-  /// children, and cwd when the roster knows it.
   fn open_attached(
     &mut self,
     records: &[UnifiedRecord],
@@ -255,10 +209,6 @@ impl AgentsViewMode {
     self.running = false;
   }
 
-  /// TS `refreshIncidentNotices`: one best-effort poll of the structured
-  /// agent log (a missing or unreadable log simply retries a bounded
-  /// tail on the next poll and never breaks the view). `true` when the
-  /// collapsed notice line changed, so the caller re-renders.
   pub(super) fn refresh_incident_notices(&mut self) -> bool {
     let Some(agent_dir) = eukhe_types::platform::agent_dir() else {
       return false;
@@ -274,9 +224,6 @@ impl AgentsViewMode {
     )
   }
 
-  /// The incident notice lines for the header (TS `renderIncidentNotice`):
-  /// the styled warning line wrapped over the pane width, each wrapped row
-  /// prefixed with the one-column gutter like the startup notices.
   pub(super) fn render_incident_notice(&self, width: usize) -> Vec<Line> {
     let Some(notice) = self.incident_notice_state.notice.as_ref() else {
       return Vec::new();

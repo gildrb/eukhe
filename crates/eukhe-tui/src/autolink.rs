@@ -1,13 +1,3 @@
-//! marked's GFM inline autolink rules (marked 18.0.7, the TS markdown
-//! tokenizer), so bare URLs and angle-form links tokenize exactly like the
-//! TS renderer: after every other inline construct fails, marked tries
-//! `autolink` (`<scheme:...>` / `<email>`) and then `url` (bare
-//! `http(s)://`, `ftp://`, `www.`, and email shapes, the latter only outside
-//! a link label - marked's `state.inLink` guard). A match becomes a link
-//! token whose text is the visible label and whose href feeds the OSC 8 wrap
-//! (`markdown.ts` `case "link"`). The rules' regexes are shapes in the
-//! compiled core ([`AutolinkShape`]).
-
 use crate::text_shapes::TextShape;
 
 /// marked's autolink rules as shapes. The discriminant is the global shape
@@ -89,11 +79,6 @@ pub(crate) fn bare_token(src: &str) -> Option<AutolinkToken> {
   }
   let scheme = caps.get(1)?;
   let matched = caps.get(0)?;
-  // marked's fixpoint (`do .. while r !== t[0]`) re-executed on the
-  // shrunk match; the loop here walks the same steps as (start, end)
-  // ranges over the one matched slice instead of re-copying the string
-  // each pass, so a long trailing-punctuation run peels without an
-  // allocation per peeled character.
   let mut start = 0;
   let mut end = matched.len();
   while let Some(m) = AutolinkShape::Backpedal.find(&matched[start..end]) {
@@ -136,11 +121,6 @@ pub(crate) fn bare_candidate(bytes: &[char], i: usize, line_has_at: bool) -> boo
     }
   }
   if line_has_at && (i == 0 || !is_local_part(bytes[i - 1])) {
-    // Only the first character of a local-part run can start an email
-    // match (the local-part grammar ends at the `@`, so a mid-run
-    // start faces the identical `@` and domain and cannot succeed
-    // where the run start failed), and one scan per run keeps a long
-    // local-part run linear instead of quadratic.
     let mut j = i;
     while j < bytes.len() && is_local_part(bytes[j]) {
       j += 1;

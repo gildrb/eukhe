@@ -1,15 +1,3 @@
-//! The paths of the slash commands ("Slash commands"):
-//! the path a typed line names, the menu below its last word, and what Tab
-//! and Enter do to the line. The rules run as the Bend model
-//! `bend/command.bend`, one call of the compiled core each
-//! (`bend/ffi_command.bend`; `laws/command.bend`). This module
-//! builds the table the model reads (the registry's commands and
-//! subcommands, the interface's argument lists) and reads its answers.
-//!
-//! A line is the text after the leading `/`. Every name crosses in
-//! lowercase (the model matches typed words in any case against lowercase
-//! names: the laws' well-formed table).
-
 use std::collections::HashMap;
 
 use eukhe_bend::wire::{Reader, WireError, Writer, STR_MAX};
@@ -117,11 +105,6 @@ impl CommandTable {
         usage: command.argument_hint.clone(),
         source_tag: command.source_tag.clone(),
         run: !has_kids || command.subcommand_optional,
-        // A command whose children are only the interface's live
-        // values (`/tier`, `/effort`) keeps other words as its
-        // text: its handler checks them against the daemon's own
-        // list and names the available ones. A command with
-        // registry subcommands takes no word it does not name.
         free: command.takes_argument || command.subcommands.is_empty(),
         arg: command.takes_argument,
       });

@@ -1,10 +1,3 @@
-//! The `!`/`!!` bash-from-chat shortcut (TS interactive-mode `onSubmit`):
-//! `!command` runs bash directly -- no model turn -- and the output enters
-//! the session context (the daemon records the durable `bashExecution`
-//! row, so follow-up prompts see it); `!!command` runs the same way but
-//! stays excluded from the context; a bare `!`/`!!` is bash mode with
-//! nothing to run and is never sent as a prompt.
-
 use std::fmt::Write;
 
 use eukhe_types::output::{bound_notice, OmittedOutput};

@@ -1,6 +1,3 @@
-//! The hint bar: the effective bindings, the stop-or-delete slot riding
-//! the selected row, and the segments that drop.
-
 use super::*;
 
 fn scoped_hint_mode() -> AgentsViewMode {
@@ -15,9 +12,6 @@ fn scoped_hint_mode() -> AgentsViewMode {
 
 #[test]
 fn hints_render_the_effective_bindings() {
-  // Defaults: TS `renderHints` with the stock keys, plus the
-  // stop-or-delete slot the selected live row arms and the rename
-  // slot the renameable agent row arms.
   let mode = mode_with_parent_and_child();
   let key = crate::keybindings::format_key_text;
   let (up, down, right) = (key("up"), key("down"), key("right"));

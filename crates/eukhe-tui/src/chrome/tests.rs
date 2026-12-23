@@ -1,12 +1,5 @@
-/// The arrows never skip an empty group (the operator's 2026-09-26
-/// muscle-memory directive): one press steps to the neighboring
-/// rendered group and wraps, so every group is visited in order
-/// in both directions and N groups take exactly N presses to cycle.
 #[test]
 fn dock_arrows_visit_every_group_even_when_empty() {
-  // The all-zero dock with the factory lane advertised: the
-  // heartbeats, shells, and factory groups are empty and stay in
-  // the cycle.
   let dock = ActivityDock {
     factory_group: true,
     ..ActivityDock::default()
@@ -57,9 +50,6 @@ fn dock_arrows_visit_every_group_even_when_empty() {
     dock.step(ActivityGroup::Heartbeats, ActivityDirection::Prev),
     ActivityGroup::Subagents
   );
-  // The press count is stable in both directions: N groups take
-  // exactly N presses to return to the start, and no shorter run
-  // does -- the emptiness of a group never moves another.
   for direction in [ActivityDirection::Next, ActivityDirection::Prev] {
     let mut walked = ActivityGroup::Subagents;
     let rendered = dock.groups().len();
@@ -74,9 +64,6 @@ fn dock_arrows_visit_every_group_even_when_empty() {
   }
 }
 
-/// The same traversal with rows in every group: filling groups
-/// changes only the rendered counts, never the group order, the
-/// neighbors, or the press count.
 #[test]
 fn dock_arrows_visit_the_same_groups_with_items() {
   let dock = ActivityDock {
@@ -126,10 +113,6 @@ fn dock_arrows_visit_the_same_groups_with_items() {
   }
 }
 
-/// A group whose lane goes away unmounts with it (the daemon stopped
-/// advertising `workflow_activity`): the cycle drops it, and a stale
-/// selection on it steps to a group the dock still renders -- never to
-/// a hidden segment.
 #[test]
 fn dock_group_unmounts_with_its_lane() {
   let with_workflows = ActivityDock {
@@ -158,10 +141,6 @@ fn dock_group_unmounts_with_its_lane() {
   );
 }
 
-/// The factory group is the lane's opt-in surface: an unadvertised
-/// `factory_activity` lane mounts no factory group -- no traversal (the
-/// factory's default-off gate; the factory group exists exactly while
-/// the daemon advertises the lane).
 #[test]
 fn an_unadvertised_factory_lane_mounts_no_factory_group() {
   // The default dock is the unadvertised lane (the opt-in default).
@@ -184,8 +163,6 @@ fn an_unadvertised_factory_lane_mounts_no_factory_group() {
   );
 }
 
-/// The `/speed` footer row (TS `FooterComponent::render`): one dim row
-/// with the readout, truncated with no ellipsis when it overflows.
 #[test]
 fn speed_footer_is_one_dim_row_truncated_to_width() {
   let theme = Theme::builtin("forge", ColorMode::TrueColor);
@@ -240,9 +217,6 @@ fn splash_renders_name_version_model_and_cwd() {
   assert_eq!(lines[4], Vec::new());
 }
 
-/// TS `getModelContextLabel`: the effort suffix is the state's
-/// `thinkingLevel` behind the model's `reasoning` gate -- a level on a
-/// reasoning model renders, everything else keeps the bare id.
 #[test]
 fn effort_suffix_gates_on_model_reasoning() {
   let reasoning = json!({

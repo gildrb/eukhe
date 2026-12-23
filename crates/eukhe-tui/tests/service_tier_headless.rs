@@ -1,46 +1,24 @@
-//! Headless e2e for the `/tier` service-tier command (TS #2144's UX half):
-//! a mock supervisor serves one attached session with an `OpenRouter`
-//! completions model, and the plan drives the command through the same
-//! editor submit path a user's keystrokes take.
-//!
-//! Verifies the TS parity contract: `/tier` without an argument reports the
-//! current tier and the available ones; a tier the model does not support
-//! errors with the available list; a supported tier applies through the
-//! daemon `set_service_tier` switch and reports the applied tier; and the
-//! tray badge shows the non-default tier (`fast` for priority).
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod mock_supervisor;
 mod supervisor_wire;
-use mock_supervisor::MockSupervisor;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+use mock_supervisor::MockSupervisor;
+use std::path::PathBuf;
+
 mod empty_session;
-mod headless;
 use empty_session::snapshot::Snapshot;
 
 mod plan;
@@ -48,11 +26,6 @@ mod plan;
 use eukhe_tui::interactive::{HeadlessStep, InteractiveOptions};
 use serde_json::{json, Value};
 
-/// The `OpenRouter` catalog entry as the daemon's `get_model_catalog` answer
-/// carries it: the model plus the levels and tiers the daemon serves for
-/// it (flex and priority eligible). The same json seeds
-/// `InteractiveOptions::model_catalog` (the composition-root snapshot the
-/// picker serves before the fetch lands).
 fn openrouter_model_value() -> Value {
   json!({
       "id": "openai/gpt-5.5",
@@ -71,8 +44,6 @@ fn openrouter_model_value() -> Value {
 }
 
 impl MockSupervisor {
-  /// Serve one connection: attach an OpenRouter-model session, answer
-  /// `set_service_tier`, and report the applied tier on `get_state`.
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -114,10 +85,6 @@ impl MockSupervisor {
           );
         }
         "get_model_catalog" => {
-          // The startup fetch (interactive.rs `spawn_model_catalog_refresh`)
-          // replaces the composition-root catalog with the daemon's
-          // answer; serve the same OpenRouter entry the eligibility
-          // reads run against.
           write_json(
             &mut writer,
             &json!({
@@ -180,8 +147,6 @@ impl MockSupervisor {
   }
 }
 
-/// The slim attach result: one session on an `OpenRouter` completions model
-/// (the catalog entry whose served tiers the completions read).
 fn attach_data(id: &str) -> Value {
   empty_session::attach_data(
     id,
@@ -192,7 +157,6 @@ fn attach_data(id: &str) -> Value {
   )
 }
 
-/// The composition-root catalog seed (the options snapshot).
 fn openrouter_catalog() -> Vec<eukhe_types::ai::CatalogModel> {
   serde_json::from_value(openrouter_model_value())
     .map(|model| vec![model])
@@ -206,14 +170,8 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// Run the headless plan against a fresh mock supervisor and return the
-/// captured frames.
 use plan::run_plan;
 
-/// `/tier` reports the current tier with the available ones; an
-/// unsupported tier errors with the available list; a supported tier
-/// applies through the daemon switch, reports the applied tier, and the
-/// tray badge shows it.
 #[test]
 fn tier_command_shows_applies_and_rejects() {
   // The leading settle (the sibling harnesses' pattern): the attach
@@ -235,9 +193,6 @@ fn tier_command_shows_applies_and_rejects() {
     all.contains("Service tier: default (available: default, flex, priority)"),
     "the show note rendered:\n{all}"
   );
-  // `scale` is not a user-facing choice: the TS error names the tier and
-  // lists the available ones (the rendered row wraps the list at the
-  // frame width, so the assertion stays on the single-line head).
   assert!(
     all.contains("Service tier 'scale' is not available for the current model"),
     "the unsupported error rendered:\n{all}"

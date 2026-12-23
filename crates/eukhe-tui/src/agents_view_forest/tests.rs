@@ -35,8 +35,6 @@ fn child_summary(id: &str, parent: &str, name: &str) -> serde_json::Value {
   })
 }
 
-/// Rows for a roster with the ONE subagents line of every `expanded`
-/// parent open (the merged group's expansion set).
 fn rows_for(
   roster: &[serde_json::Value],
   scope: Option<&AgentsViewScope>,
@@ -55,11 +53,6 @@ fn rows_for(
   )
 }
 
-/// An opened child session nests under its parent: the live
-/// `top-level` runtime carries the opened file's spawn-time parent
-/// binding one level below the parent, so the view renders it as a
-/// child row behind the parent's collapsed summary, never as a new
-/// top-level agent.
 #[test]
 fn an_opened_child_nests_under_its_parent() {
   let mut opened = parent_summary("opened");
@@ -104,9 +97,6 @@ fn an_opened_child_nests_under_its_parent() {
   );
 }
 
-/// A forked session links its header to its source at the SAME depth:
-/// the fork is a sibling chat and stays a top-level row, and the
-/// source's aggregate never counts it.
 #[test]
 fn a_fork_of_a_child_stays_a_sibling_row() {
   let mut source = parent_summary("source");
@@ -134,10 +124,6 @@ fn a_fork_of_a_child_stays_a_sibling_row() {
   );
 }
 
-/// The Model column reads every wire shape of the model selector: a
-/// bare string, a live worker's `model.id`, and a seeded or
-/// saved-session row's `model.modelId` -- always the full
-/// `model:thinking` string, never a truncated `provider/` blob.
 #[test]
 fn session_model_reads_every_wire_shape() {
   let bare = json!({"model": "internal/glm-5.3-fast", "thinkingLevel": "high"});
@@ -166,10 +152,6 @@ fn session_model_reads_every_wire_shape() {
   );
 }
 
-/// The ONE line under a settled parent (the operator's 2026-09-28
-/// merge): `1 subagents (0 running)` -- the full roster count first,
-/// the running subset in the parenthetical -- with the TS-parity
-/// `subagents:` identity, expanding to the child at depth 1.
 #[test]
 fn parent_with_child_renders_the_summary_row_and_nested_child() {
   let roster = vec![
@@ -198,9 +180,6 @@ fn parent_with_child_renders_the_summary_row_and_nested_child() {
   assert_eq!(rows[2].parent_identity.as_deref(), Some("file:/x/p.jsonl"));
 }
 
-/// The merged group nests recursively: every child renders in place
-/// (the two-line flatten-through is gone), each carrying its own ONE
-/// line, and deep chains stay reachable through the nesting alone.
 #[test]
 fn deeper_descendants_roll_up_and_nest_recursively() {
   let mut grandchild = child_summary("gc", "c", "grandchild");
@@ -218,9 +197,6 @@ fn deeper_descendants_roll_up_and_nest_recursively() {
   assert_eq!(rows.len(), 2);
   assert_eq!(rows[1].kind, RowKind::SubagentSummary);
   assert_eq!(rows[1].title, "2 subagents (0 running)");
-  // Expanding the parent's line renders the child in place (never
-  // flattened through), and the child's own line counts its
-  // subtree: `1 subagents (0 running)`.
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   assert_eq!(
     rows
@@ -235,13 +211,7 @@ fn deeper_descendants_roll_up_and_nest_recursively() {
     ]
   );
   assert_eq!(rows[3].title, "1 subagents (0 running)");
-  // The nested line's parent identity is the child's own
-  // parent-qualified identity (the same key the expansion set
-  // carries).
   assert_eq!(rows[3].parent_identity, Some(rows[2].identity.clone()));
-  // Expanding the child's line too reveals the grandchild at
-  // depth 2 (a subagent row's identity is its parent-qualified
-  // `agent:` alias, so the expansion keys off the rendered row).
   let child_identity = rows
     .iter()
     .find(|row| row.title == "worker one")
@@ -257,12 +227,6 @@ fn deeper_descendants_roll_up_and_nest_recursively() {
   assert_eq!(rows[4].title, "grandchild");
 }
 
-/// The summary row's title is count-only (the operator's 2026-09-26
-/// follow-up): the ONE line reads `"{total} subagents ({running}
-/// running)"` and carries no model mix anymore -- the models surface
-/// on the child rows' own Model column. The tally walk still folds
-/// every depth (the dynamic bound a fixed `0..len` range would
-/// strand).
 #[test]
 fn summary_rows_stay_count_only() {
   let mut glm_one = child_summary("c1", "p", "worker one");
@@ -300,10 +264,6 @@ fn summary_rows_stay_count_only() {
     .find(|row| row.kind == RowKind::SubagentSummary && row.depth == 2)
     .expect("nested summary row");
   assert_eq!(nested.title, "1 subagents (0 running)");
-  // A FOUR-level chain folds at every depth: the great-grandchild
-  // still reaches the root's count (the tally walk's dynamic
-  // bound -- a fixed `0..len` range would strand it out of the
-  // rollup).
   let mut gc = child_summary("gc", "c", "grandkid");
   gc["rlmChildId"] = json!("child-gc");
   gc["model"] = json!("anthropic/claude-opus-4-6");
@@ -325,9 +285,6 @@ fn summary_rows_stay_count_only() {
   assert_eq!(rows[0].descendant_count, 3);
 }
 
-/// The ONE line aggregates the whole subtree -- every not-running
-/// descendant counts in the total, at any depth, and the child's
-/// own line keeps the same walk over its subtree.
 #[test]
 fn idle_descendants_aggregate_into_the_summary_row() {
   let mut grandchild = child_summary("gc", "c", "grandchild");
@@ -348,10 +305,6 @@ fn idle_descendants_aggregate_into_the_summary_row() {
   assert_eq!(child_summary_row.title, "1 subagents (0 running)");
 }
 
-/// A live tree with a fleet behind it: a parent with six running and
-/// forty inactive children lists the six runners as branches, in spawn
-/// order, and folds the forty into ONE `40 not running` line that opens
-/// to every one of them.
 #[test]
 fn a_live_tree_folds_the_historical_fleet_behind_the_runners() {
   let mut roster = vec![roster_entry("p", "idle", &parent_summary("p"))];
@@ -395,10 +348,6 @@ fn a_live_tree_folds_the_historical_fleet_behind_the_runners() {
   );
 }
 
-/// Both levels expanded on a mixed tree: every agent renders exactly
-/// once -- the merged group's in-place nesting is the one visible
-/// path to every descendant (the operator's no-duplicates
-/// safeguard).
 #[test]
 fn the_expanded_group_renders_each_agent_once() {
   let mut grandchild = child_summary("gc", "c2", "grandkid");
@@ -409,9 +358,6 @@ fn the_expanded_group_renders_each_agent_once() {
     roster_entry("c2", "idle", &child_summary("c2", "p", "worker two")),
     roster_entry("gc", "running", &grandchild),
   ];
-  // A subagent row's identity is its parent-qualified `agent:`
-  // alias, so the second level's expansion key comes off the
-  // rendered child row.
   let first_pass = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   let worker_two = first_pass
     .iter()
@@ -435,12 +381,6 @@ fn the_expanded_group_renders_each_agent_once() {
   );
 }
 
-/// Summary-line identities pin the selection's fallbacks to the ONE
-/// summary row (the `subagents:` prefix; the merged group's
-/// identity scheme). A carried legacy `subagents-inactive:` identity
-/// (the 2026-09-25 two-line scheme) resolves by its session key
-/// onto the PARENT row -- the graceful degrade for a selection
-/// carried across the merge.
 #[test]
 fn selection_pins_the_one_summary_line_identity() {
   let roster = vec![
@@ -467,10 +407,6 @@ fn selection_pins_the_one_summary_line_identity() {
   assert_eq!(collapsed[index].kind, RowKind::Agent);
 }
 
-/// The carried selection restores onto the merged group (the
-/// operator's acceptance): the `subagents:` identity re-finds the
-/// ONE summary row across rebuilds, and a carried child session key
-/// re-finds the child inside the expanded group.
 #[test]
 fn the_selection_restores_onto_the_merged_group() {
   let roster = vec![
@@ -491,9 +427,6 @@ fn the_selection_restores_onto_the_merged_group() {
     }),
   );
   assert_eq!(collapsed[index].identity, carried);
-  // The same carried identity restores after a rebuild that
-  // expanded the group: the selection lands on the ONE line
-  // again, now expanded.
   let expanded = rows_for(&roster, None, &["file:/x/p.jsonl"]);
   let index = resolve_selection(
     &expanded,
@@ -562,10 +495,6 @@ fn scoped_rows_lift_direct_children_and_exclude_the_root() {
   ));
 }
 
-/// A `--no-session` root's live summary publishes an empty `sessionFile`
-/// (the daemon's in-memory store maps its empty path unconditionally):
-/// the scope root reads it as absent, so ctrl+n falls back to a plain new
-/// root session instead of binding to an empty path.
 #[test]
 fn a_root_with_an_empty_session_file_binds_nothing() {
   let roster = vec![roster_entry("p", "idle", &{
@@ -677,9 +606,6 @@ fn selection_resolves_identity_then_keys_and_pins_summary_rows() {
   let collapsed = rows_for(&roster, None, &[]);
   let index = resolve_selection(&collapsed, 0, Some("file:/x/p.jsonl"), None);
   assert_eq!(index, 0);
-  // A `subagents:` identity pins the fallbacks to the summary row,
-  // which reuses its parent's session key (TS
-  // `selectedSyntheticKind`).
   let index = resolve_selection(
     &collapsed,
     0,
@@ -738,14 +664,6 @@ fn rollups_sum_costs_over_descendants_only() {
   assert!((parent.cost - 0.75).abs() < f64::EPSILON);
   assert_eq!(parent.descendant_count, 1);
 
-  // The numeric fixture (TS #2506): own $0 + deleted child $0.40 +
-  // its deleted grandchild $0.10 (the saved row's
-  // deletedDescendantUsage bucket, $0.50 post-order) + live child
-  // $0.20 + surviving grandchild $0.30 => the parent's recursive
-  // cost EXACTLY $1.00. The deleted children keep no rows: without
-  // the bucket term the same tree bills $0.50 (the money vanished -
-  // the bug), and a bucket stacked on an own-cost that already
-  // carries attributed spend bills $1.50 (the double).
   let deleted = json!({
       "inputTokens": 1_100, "outputTokens": 110, "cost": 0.50
   });
@@ -833,12 +751,6 @@ fn rollups_sum_costs_over_descendants_only() {
 
 #[test]
 fn an_active_query_ranks_hits_globally_ancestors_sink_last() {
-  // With a query active the list is one flat, globally ranked run:
-  // the scored child hit renders by its relevance against every
-  // other hit -- not nested after its retained ancestor and the
-  // ancestor's summary -- the unscored ancestor sinks below every
-  // scored row, and the child keeps its parent linkage for the
-  // drill-in open.
   let mut orch_summary = parent_summary("orch");
   orch_summary["sessionName"] = json!("zebra worker");
   let roster = vec![
@@ -981,12 +893,6 @@ fn equal_scores_break_ties_by_recency_not_section() {
   assert_eq!(rows[1].title, "sweep alpha");
 }
 
-/// The operator's 2026-09-26 ask, carried by the ONE line: the
-/// summary row's Cost cell aggregates EVERY descendant subagent's
-/// spend -- idle and inactive rows alike bill -- and the parent row
-/// keeps the recursive total (own + descendants). The merged line
-/// always renders while any descendant exists, so the aggregate never
-/// loses its row.
 #[test]
 fn the_summary_line_bills_every_descendant_status() {
   let mut parent = parent_summary("p");
@@ -1023,11 +929,6 @@ fn the_summary_line_bills_every_descendant_status() {
   );
 }
 
-/// The deleted-descendant bucket (TS #2506's
-/// `deletedDescendantUsage`) is descendant spend: the ONE line
-/// bills it alongside the live subtree even though no live child
-/// row carries it -- a deletion must not erase the money from the
-/// aggregate any more than from the recursive total.
 #[test]
 fn the_summary_line_bills_the_deleted_descendant_bucket() {
   let deleted = json!({ "inputTokens": 100, "outputTokens": 10, "cost": 0.5 });
@@ -1075,9 +976,6 @@ fn the_summary_line_bills_the_deleted_descendant_bucket() {
   );
 }
 
-/// A tree that spends nothing bills its `$0.00` cell -- the cost cell
-/// is part of the row, never a value-dependent extra -- and a parent
-/// with no subagents renders no collapsed row to bill at all.
 #[test]
 fn the_summary_line_cost_is_zero_when_nothing_bills() {
   let mut grandchild = child_summary("gc", "r1", "grandkid");
@@ -1105,9 +1003,6 @@ fn the_summary_line_cost_is_zero_when_nothing_bills() {
   assert_eq!(lone[0].kind, RowKind::Agent);
 }
 
-/// A nested parent's own line bills only that parent's subtree, not
-/// the root's whole tree: the depth-2 line under an expanded child
-/// carries the grandchild's spend alone.
 #[test]
 fn a_nested_line_bills_its_own_subtree() {
   let mut runner = child_summary("r1", "p", "runner");
@@ -1124,9 +1019,6 @@ fn a_nested_line_bills_its_own_subtree() {
     roster_entry("i1", "idle", &idle_child),
   ];
   let rows = rows_for(&roster, None, &["file:/x/p.jsonl"]);
-  // A subagent row's identity is its first alias (the parent-qualified
-  // `agent:` id), so the line is looked up off the rendered child row --
-  // the same dynamic lookup the drill-in tests use.
   let child_identity = rows
     .iter()
     .find(|row| row.title == "runner")
@@ -1153,10 +1045,6 @@ fn a_nested_line_bills_its_own_subtree() {
   );
 }
 
-/// The operator's acceptance line at fleet scale: 331 inactive children
-/// plus 2 running -- the two runners render as branches and ONE
-/// `331 not running` line folds the rest; opening it renders ALL 331
-/// once each.
 #[test]
 fn a_live_tree_folds_a_fleet_scale_roster() {
   let mut roster = vec![roster_entry("p", "idle", &parent_summary("p"))];
@@ -1213,17 +1101,14 @@ fn a_live_tree_folds_a_fleet_scale_roster() {
   }
 }
 
-/// One child summary spawned at `created`.
 fn spawned(id: &str, parent: &str, name: &str, created: &str) -> serde_json::Value {
   let mut summary = child_summary(id, parent, name);
   summary["created"] = json!(created);
   summary
 }
 
-/// One row's tree shape: kind, title, depth, guide, parent identity.
 type TreeShape<'a> = (RowKind, &'a str, usize, Option<&'a str>, Option<&'a str>);
 
-/// The rows' tree shapes.
 fn tree_shape(rows: &[AgentsViewRow]) -> Vec<TreeShape<'_>> {
   rows
     .iter()
@@ -1239,10 +1124,6 @@ fn tree_shape(rows: &[AgentsViewRow]) -> Vec<TreeShape<'_>> {
     .collect()
 }
 
-/// A running tree renders whole: the root, its two children in spawn
-/// order (the roster lists the later one first), the grandchild under
-/// the first child, each row with its tree guide and no summary line --
-/// an idle child keeps its place while its own child runs.
 #[test]
 fn a_live_tree_nests_every_level_in_spawn_order() {
   let mut root = parent_summary("r");
@@ -1302,9 +1183,6 @@ fn a_live_tree_nests_every_level_in_spawn_order() {
   );
 }
 
-/// A live tree folds its settled children into ONE `N not running` line
-/// after the running branches, so a finished fleet never floods the
-/// tree; the expansion set opens it, listing them in spawn order.
 #[test]
 fn a_live_tree_folds_its_settled_children() {
   let mut roster = vec![roster_entry("p", "idle", &parent_summary("p"))];

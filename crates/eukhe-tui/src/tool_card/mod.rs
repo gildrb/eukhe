@@ -1,10 +1,3 @@
-//! Tool-call card rendering, the TUI side of the TS `tool-execution.ts` /
-//! `ipython-cell.ts` renderer stack. The card model mirrors the TS
-//! component state (args, execution start, partial results, live timing);
-//! every tool builds its card as `crate::element` rows -- one summary row
-//! at the default detail, the body hanging below it when expanded -- and
-//! the element renderer draws them.
-
 pub mod bash;
 mod diff;
 pub mod generic;
@@ -496,10 +489,6 @@ mod tests {
 
   #[test]
   fn shown_image_rows_render_metadata_without_materializing_the_payload() {
-    // A payload whose header parses but whose tail (past the bounded
-    // prefix) is invalid base64: the row still renders its dimensions,
-    // proving the payload was never decoded in full -- a full decode
-    // would have failed and rendered the size placeholder instead.
     let payload = format!("{}{}{}", tiny_png(64, 32), "A".repeat(4096), "!".repeat(64));
     let result = image_result(&payload, "image/png");
     let rows = image_rows(result.as_ref(), true, &theme());

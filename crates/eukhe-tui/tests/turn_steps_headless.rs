@@ -1,21 +1,15 @@
-//! Headless e2e for the turn's step layout (the role gutter): the user
-//! header's `>` mark, thinking collapsed to one row at `overview` and
-//! `details`, expanded behind its bar at `all`, agent text at the text
-//! column, one blank row between steps and before the reply, none inside
-//! a step.
-//! A run that stops at its tool round cap says so instead of the no-reply
-//! report.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
 use snapshot::Snapshot;
@@ -37,12 +31,9 @@ const THINKING: &str =
 
 const CAP: &str = "The run stopped at its tool round cap: 250 rounds (maxToolRounds)";
 
-/// How the scripted run ends.
 #[derive(Clone, Copy)]
 enum Ending {
-  /// A second message answers.
   Answer,
-  /// The run stops at its tool round cap after the first message's tools.
   Capped,
 }
 
@@ -205,8 +196,6 @@ fn ctrl_o() -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL))
 }
 
-/// The fullscreen frames of the scripted turn at `overview`, then one
-/// Ctrl+O per level (`details`, `all`).
 fn run_turn(ending: Ending, needle: &str) -> Vec<String> {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -244,9 +233,6 @@ fn run_turn(ending: Ending, needle: &str) -> Vec<String> {
   outcome.frames
 }
 
-/// The frame's transcript from the user header to the last non-blank row
-/// before the dock, trailing spaces cut and each tool row's elapsed time
-/// (`- 3ms`) read as `- Nms`.
 fn transcript(frame: &str) -> String {
   let rows: Vec<String> = frame
     .lines()
@@ -270,7 +256,6 @@ fn transcript(frame: &str) -> String {
   body[..=last].join("\n")
 }
 
-/// Whether a row is the working loader (` | <spinner> Waiting - 0s`).
 fn is_loader_row(row: &str) -> bool {
   let row = row.trim_start();
   row.starts_with("| Waiting") || row.starts_with("| Working")
@@ -323,8 +308,6 @@ const OVERVIEW: &str = " > fix the greeting in hello.rs
 
        fn greet() { println!(\"Hello, world!\"); }";
 
-/// The thinking rows: one summary row per block, the same at every
-/// detail level.
 const THINKING_ROWS: [&str; 2] = [
   "   + thinking: The user wants the greeting fixed.",
   "   + thinking: The compile error is in a different file, unrelated to my patch.",

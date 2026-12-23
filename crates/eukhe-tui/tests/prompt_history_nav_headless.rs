@@ -1,59 +1,33 @@
-//! Headless e2e for the prompt bar's up/down input-history recall (TS
-//! `packages/tui/src/components/editor.ts`'s `navigateHistory` behind
-//! `tui.editor.cursorUp`/`cursorDown`): Up walks the recalled prompts
-//! backward, Down walks them forward, and one Down past the newest returns
-//! to the draft. The compact dock coexists with the recall: the draft's
-//! own Down enters the dock in every session shape, and the Up that
-//! follows returns to the prompt before the next Up recalls.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::UnixStream;
+mod headless;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::{write_json, write_session_event};
+
 mod mock_supervisor;
 use mock_supervisor::MockSupervisor;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 mod plan;
 
 use eukhe_tui::interactive::HeadlessStep;
-use headless::options;
-use serde_json::{json, Value};
+use serde_json::json;
 
 impl MockSupervisor {
-  /// Serve one connection: attach an empty session, list one heartbeat
-  /// (the dock's heartbeats group is selectable while no subagents
-  /// exist — the session shape that must not steal the prompt's Down),
-  /// and answer every prompt with the ack plus the turn's bookend
-  /// events, so the transcript never echoes the prompts and the
-  /// recalled text renders only in the prompt box.
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -112,15 +86,6 @@ impl MockSupervisor {
           );
         }
         "prompt" => {
-          // An admitted prompt: the ack, then the turn's bookend
-          // events (`turn_start` + `turn_end`, no message rows —
-          // the transcript keeps nothing of the prompt, so the
-          // recalled text renders only in the prompt box). The
-          // client optimistically marks the turn active on the
-          // ack and only `turn_end` clears it; the headless
-          // harness's idle gate requires the turn settled before
-          // the run can finish, so a turn-less ack would hang
-          // the plan's run forever.
           write_json(
             &mut writer,
             &json!({
@@ -150,25 +115,8 @@ impl MockSupervisor {
   }
 }
 
-/// One daemon session event (the pushed frame the client's event stream
-/// reads): scoped to the mock session like the real supervisor's.
-fn write_session_event(writer: &mut UnixStream, event: &Value) {
-  write_json(
-    writer,
-    &json!({
-        "type": "session_event",
-        "activeSessionId": "s1",
-        "event": event,
-    }),
-  );
-}
-
-/// Run a headless plan against a fresh mock supervisor; the captured
-/// frames show the editor surface (the prompt box) and the dock.
 use plan::run_plan;
 
-/// Every step's condition wait must have been satisfied: a barrier that
-/// timed out renders its note, and the note would name the broken step.
 fn assert_no_barrier_timeouts(frames: &[String]) {
   let all = frames.join("\n");
   assert!(
@@ -177,9 +125,6 @@ fn assert_no_barrier_timeouts(frames: &[String]) {
   );
 }
 
-/// Submit one prompt through the typed path (the editor's own submit —
-/// `HeadlessStep::Submit` bypasses the editor and would leave the
-/// history empty), then hold until the prompt box renders empty again.
 fn submit(prompt: &str) -> Vec<HeadlessStep> {
   vec![
     HeadlessStep::Type(prompt.to_string()),
@@ -203,7 +148,6 @@ fn down() -> KeyEvent {
   KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
 }
 
-/// Alt+A: the dock's own focus shortcut (`app.subagents.focus`).
 fn alt_a() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT)
 }
@@ -212,8 +156,6 @@ fn escape() -> KeyEvent {
   KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
 }
 
-/// Right: the dock's group-traversal arrow (the focused row's
-/// `left`/`right` arms).
 fn right() -> KeyEvent {
   KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)
 }
@@ -232,9 +174,6 @@ fn wait_gone(needle: &str) -> HeadlessStep {
   }
 }
 
-/// TS `navigateHistory`: Up recalls the newest prompt, a second Up walks
-/// one older, Down walks forward, and one Down past the newest returns to
-/// the empty draft.
 #[test]
 fn up_walks_backward_down_forward_and_the_draft_returns() {
   let mut steps = Vec::new();
@@ -259,10 +198,6 @@ fn up_walks_backward_down_forward_and_the_draft_returns() {
   );
 }
 
-/// The draft's Down enters the dock in every session shape (the
-/// operator's 2026-10-01 consistency ruling — here one heartbeat and no
-/// subagents), and the recall stays one press away: the Up after that
-/// Down returns the focus to the prompt, and the next Up recalls.
 #[test]
 fn the_drafts_down_enters_the_dock_and_up_returns_before_the_recall() {
   let mut steps = Vec::new();
@@ -293,15 +228,6 @@ fn the_drafts_down_enters_the_dock_and_up_returns_before_the_recall() {
   );
 }
 
-/// Coexistence: the dock's own shortcut still focuses the row (the
-/// operator's direct-navigation redesign), the right arrow walks to the
-/// heartbeats group (the 2026-09-26 dock-arrows directive — every
-/// rendered group is traversable, empty ones included), Enter opens the
-/// focused group's view, and Escape closes the panel onto the dock's own
-/// Heartbeates item (the 2026-09-26 panel-exit ruling — leaving a panel
-/// lands on its dock item, never the prompt bar): the cancel Escape
-/// hands the editor back, and the history recall works right after the
-/// round trip.
 #[test]
 fn alt_a_arrows_and_enter_still_open_the_dock_group_view_and_recall_survives_it() {
   let mut steps = Vec::new();
@@ -315,10 +241,6 @@ fn alt_a_arrows_and_enter_still_open_the_dock_group_view_and_recall_survives_it(
   steps.push(wait_render("Heartbeats"));
   steps.push(HeadlessStep::Key(escape()));
   steps.push(wait_gone("Heartbeats"));
-  // The panel's exit hands the keyboard focus to the dock's own
-  // Heartbeates item (the panel-exit ruling), so the recall needs the
-  // dock's focus released first: the cancel Escape returns the editor,
-  // and only then the Up recalls the prompt.
   steps.push(HeadlessStep::Key(escape()));
   steps.push(HeadlessStep::Key(up()));
   steps.push(wait_render("first prompt"));

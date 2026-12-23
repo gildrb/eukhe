@@ -1,12 +1,3 @@
-//! Program status reports on the TUI's terminal: OSC 7501 (the Program
-//! Status Protocol: <https://www.superlogical.com/rex/docs/build/program-status.md>)
-//! for the session (the root record) and one child record per running
-//! subagent, and OSC 9;4 progress for terminals that know only that.
-//!
-//! [`push_report`] appends one OSC record. [`Reporter`] remembers what the
-//! terminal holds and returns the reports that move it to a new state, so
-//! a frame that changes nothing writes nothing.
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 

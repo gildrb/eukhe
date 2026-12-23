@@ -1,27 +1,19 @@
-//! Headless e2e for `/models refresh` in the inline client: the command
-//! sends `refresh_models` and shows the answer's report lines; a refused
-//! refresh is the error row.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
-/// The mock supervisor: the hello, `attach`, the scripted answer to
-/// `refresh_models`, and an empty success for everything else. Returns the
-/// `refresh_models` commands it received.
 fn serve(listener: &UnixListener, refresh: &Result<Value, &str>) -> Vec<Value> {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -78,7 +70,6 @@ fn attach_data() -> Value {
   })
 }
 
-/// The answer of a refresh that added `prov/refreshed-1`.
 fn refreshed_answer() -> Value {
   json!({
       "models": [{
@@ -121,8 +112,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// Run `steps` against the mock; the captured frames and the
-/// `refresh_models` commands the mock received.
 fn run(
   refresh: Result<Value, &'static str>,
   steps: Vec<HeadlessStep>,
@@ -160,7 +149,6 @@ fn wait(needle: &str) -> HeadlessStep {
   }
 }
 
-/// `/models refresh` sends `refresh_models` and shows the report lines.
 #[test]
 fn the_refresh_shows_its_report() {
   let (frames, received) = run(
@@ -182,7 +170,6 @@ fn the_refresh_shows_its_report() {
   );
 }
 
-/// A refused refresh is the error row.
 #[test]
 fn a_refused_refresh_is_the_error_row() {
   let (frames, received) = run(

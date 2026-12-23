@@ -1,8 +1,3 @@
-//! The factory page's session surface: the page open (the activity
-//! dock's factory group's destination), the view's key loop, the
-//! refresh cadence, and the daemon `factory_activity` lane the page's
-//! actions ride.
-
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -61,9 +56,6 @@ impl super::SessionUi {
     // The mounted view belongs to this durable session: a later
     // rebind fold keeps it only across the SAME session's reattach.
     self.factory_view_session = Some(self.session_id.clone());
-    // The mount holds the fold's malformed-reply contract: a cached
-    // malformed lane mounts with its error line, never as a silent
-    // fake empty state waiting for the first fold.
     view.factory_view = Some(FactoryView::from_reply(
       &self.factory_graph,
       picker_viewport_rows(view.terminal_rows()),
@@ -119,10 +111,6 @@ impl super::SessionUi {
       .await
     {
       Ok(data) => {
-        // The reply's state is daemon-provided text painted by
-        // the toast, so it scrubs (`scrub_controls`, the factory
-        // view's parse-seam rule): a control byte can never ride
-        // the toast to the terminal.
         let state = data
           .get("state")
           .and_then(Value::as_str)
@@ -179,9 +167,6 @@ impl super::SessionUi {
       Err(error) if eukhe_client::daemon_client::is_kernel_not_running(&error) => {
         return Some(0);
       }
-      // Every other failure class stays unreadable: a timed-out or
-      // malformed lane reply cannot prove zero live runs, and the
-      // lane-advertised client fails closed on it.
       Err(_) => return None,
     };
     if !factory_reply_lists_runs(&reply) {
@@ -224,12 +209,6 @@ impl super::SessionUi {
     let selected_run = self.factory_selected_run.clone();
     let tx = self.factory_updates.clone();
     tokio::spawn(async move {
-      // The watch first: the selected run's change wakes the refresh
-      // at the run's own pace instead of a fixed poll interval; a
-      // failed or unsupported watch degrades to the plain cadence.
-      // The whole cycle sits inside the shared request bound so the
-      // refresh slot always frees (a hung request must never pin
-      // the cadence), exactly like the heartbeat refresh.
       let cycle = async {
         if let Some(run_id) = selected_run {
           let _ = client

@@ -1,9 +1,3 @@
-//! Bash/Python command preview extraction for tool-call rendering.
-//!
-//! Port of `packages/coding-agent/src/core/tools/code-preview.ts`. Its
-//! regexes are shapes in the compiled core ([`PreviewShape`]), with
-//! JavaScript's whitespace and word classes; strings index UTF-16 as JS does.
-
 use super::python::preview_python_code;
 #[cfg(test)]
 use super::python::{preview_ipython_code, python_statement_lines};

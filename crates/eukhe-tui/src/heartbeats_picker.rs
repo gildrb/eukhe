@@ -1,17 +1,3 @@
-//! The `/heartbeats` management view (TS `HeartbeatManagerComponent`,
-//! redesigned per the operator's 2026-09-23 directive): the current
-//! session's heartbeats as a columned table (interval, label, next run,
-//! status) instead of text blobs, and Enter on a row opens the detail
-//! drill-in -- the full prompt text, which agent created it, and the
-//! management actions (pause/resume, stop) as up/down-selectable rows in
-//! the same control pattern as the `/mcp` view. The table fills the full
-//! width of the TUI (the operator's 2026-09-24 ruling): the selected
-//! row's wash spans the terminal width while the columns keep their
-//! content-hug geometry. Rendered inline-picker style (the `/model`
-//! geometry -- a plain-text title line with the status counts, the
-//! shortcuts at the bottom with no rule below them, one blank line of
-//! spacing under the hint).
-
 use serde_json::Value;
 
 use crate::config_selector::{list_window, selection_step};
@@ -317,10 +303,6 @@ impl HeartbeatsPicker {
   /// The list's visible-row budget (TS `getListLayout`, inline shape).
   fn visible_items(&self) -> usize {
     let reserved = LIST_FRAME_ROWS + self.error_rows();
-    // The shared layout floors at one row so a picker never reads
-    // empty; this view must never render past its viewport, so a
-    // frame too short for any row renders none (the scroll
-    // indicator follows: nothing to scroll).
     if self.viewport_rows <= reserved {
       return 0;
     }
@@ -344,9 +326,6 @@ impl HeartbeatsPicker {
       ),
     };
     let mut lines = self.finish_pane(body, theme, width, &hint);
-    // The budget math keeps every normal viewport exact; a terminal
-    // shorter than the frame itself degrades by truncation -- the
-    // pane never renders past its allocated rows.
     lines.truncate(self.viewport_rows.max(1));
     lines
   }
@@ -419,19 +398,7 @@ impl HeartbeatsPicker {
     let mut lines = pane_header_lines(theme, width, name, &[], Some(&subtitle));
     let actions = Self::available_actions(entry);
     let pairs = detail_pairs(entry, schedule, crate::agents_view_state::now_ms());
-    // The pane's fixed rows: the header block (rule, title, subtitle,
-    // blank), the blank before the actions, the action rows, the
-    // footer (blank, hint, blank), and the error rows when present.
     let fixed = 4 + 1 + actions.len() + 3 + self.error_rows();
-    // The created-by pairs shrink first (they summarize; the full
-    // prompt text is the drill-in's content), then the prompt clips
-    // its tail -- the action rows never yield. The prompt block's own
-    // leading blank and label ride the budget too, and the pairs
-    // block's blank renders only with its rows.
-    // The prompt is the drill-in's content: when the default math
-    // starves it, the pairs shrink first (they summarize -- the
-    // documented order) until at least one prompt row renders. A
-    // heartbeat without prompt text never trades pairs away.
     let has_prompt = !entry.job.prompt.trim().is_empty();
     let mut pairs_rows = pairs.len().min(MAX_DETAIL_ROWS);
     if has_prompt {

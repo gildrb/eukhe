@@ -1,14 +1,8 @@
 use super::*;
 use eukhe_types::budget::{BudgetLimits, BudgetSources, RunKind};
 
-/// When the reports below were read (Unix milliseconds): 2027-01-15
-/// 07:53:10 UTC, 6m 50s before their deadline.
 const NOW_MS: u64 = 1_800_000_000_000 - 410_000;
 
-/// A report with every dimension limited: $0.42 of $2.00, 31.0k of 200k
-/// tokens, 12 of 50 calls and 3 of 30 requests used (spent, held and lent
-/// added up), a deadline 10 minutes after it was set, as its owner sees
-/// it.
 fn report(phase: BudgetPhase, short: Option<BudgetDimension>) -> BudgetReport {
   BudgetReport {
     session_id: "sess-1".to_string(),
@@ -60,11 +54,6 @@ fn report(phase: BudgetPhase, short: Option<BudgetDimension>) -> BudgetReport {
   }
 }
 
-/// The line in each phase, with and without an overrun, with only some
-/// dimensions limited, and as time passes: time reads what is left until
-/// the deadline at the moment the line is made, 0 once it passed. A
-/// report of a ledger written before runs were recorded (no kind) reads
-/// every limit as set.
 #[test]
 fn the_report_line_names_use_time_left_phase_and_overrun() {
   let overrun = BudgetReport {
@@ -124,9 +113,6 @@ fn the_report_line_names_use_time_left_phase_and_overrun() {
   );
 }
 
-/// What a run spent: $0.42, 31.0k tokens, 12 requests, 41 tool calls and
-/// 3 programs, 2 minutes into a run of kind `kind` with `limits` decided
-/// by `sources`.
 fn run(kind: RunKind, limits: BudgetLimits, sources: BudgetSources) -> BudgetReport {
   BudgetReport {
     session_id: "sess-1".to_string(),
@@ -147,8 +133,6 @@ fn run(kind: RunKind, limits: BudgetLimits, sources: BudgetSources) -> BudgetRep
   }
 }
 
-/// The limits profile's requests, tool calls and time (4 h) with money
-/// declared unlimited by the principal.
 fn limits_on() -> BudgetReport {
   run(
     RunKind::Interactive,
@@ -168,9 +152,6 @@ fn limits_on() -> BudgetReport {
   )
 }
 
-/// The budget line groups dimensions by who decided their limit, in the
-/// owner-approved wording, with limits on, without limits, and with a
-/// `/b` preset; the status line shows only the limited dimensions.
 #[test]
 fn the_budget_line_groups_dimensions_by_source() {
   let until_finished = run(
@@ -210,8 +191,6 @@ fn the_budget_line_groups_dimensions_by_source() {
     );
 }
 
-/// The full answer adds the deadline, and the account's owner for an
-/// agent that draws from another session's budget.
 #[test]
 fn the_report_detail_adds_the_deadline_and_the_owner() {
   let child = BudgetReport {
@@ -235,7 +214,6 @@ fn the_report_detail_adds_the_deadline_and_the_owner() {
     );
 }
 
-/// The amount forms at their boundaries.
 #[test]
 fn amounts_read_in_the_units_of_their_size() {
   assert_eq!(
@@ -284,8 +262,6 @@ fn amounts_read_in_the_units_of_their_size() {
   );
 }
 
-/// The audit line: exact, a record the core does not reproduce, and
-/// settled spends that do not add up to the reported total.
 #[test]
 fn the_audit_line_says_exact_or_where_it_breaks() {
   let settled = BudgetAmounts {
@@ -316,8 +292,6 @@ fn the_audit_line_says_exact_or_where_it_breaks() {
     );
 }
 
-/// Limits set or added while the session was idle read as the next run's
-/// after the current run's line and in the status segment.
 #[test]
 fn limits_for_the_next_run_read_as_next_run() {
   let report = BudgetReport {

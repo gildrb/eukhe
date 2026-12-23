@@ -1,9 +1,3 @@
-//! The console-variable commands: `/set`,
-//! `/set --global`, `/toggle`, `/alias`, `/cvar` and `/cvar save`, each
-//! sent to the session's daemon as a `cvar` command list, plus the one
-//! client method a key bind runs its commands through
-//! ([`SessionUi::send_cvar_line`]).
-
 use eukhe_types::cvar::{parse_list, render_list, Command};
 use eukhe_types::daemon::{CvarFailureData, CvarReply, CvarValue};
 

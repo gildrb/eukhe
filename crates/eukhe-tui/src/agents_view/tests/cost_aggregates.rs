@@ -1,7 +1,3 @@
-//! The summary-line cost aggregate: the descendant-tree cost cell on
-//! the ONE merged line and on a live tree's fold line, across the
-//! running, all-done, and notice render paths.
-
 use super::*;
 
 /// The operator's 2026-09-26 ask carried into a live tree: the fold

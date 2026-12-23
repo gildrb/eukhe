@@ -1,7 +1,3 @@
-//! The stream concern: the working loader's activity and token accounting
-//! over provider stream events, plus the `/speed` readout and the
-//! streaming/running/resume hint helpers.
-
 use super::{AgentView, SessionUi, Value, WorkingState};
 use crate::activity::TurnPhase;
 use crate::gen_speed::format_rate;

@@ -1,7 +1,3 @@
-//! The rename flow (TS `enterRenameMode`/`confirmRename`/
-//! `renameSession`, agents-view-mode.ts:1868-1944): the ctrl+r composer
-//! over the prompt, the wire dispatch the confirm executes, and the
-//! landed outcome's status -- moved with its concern.
 use serde_json::Value;
 
 use super::{ActionUpdate, AgentsViewMode, Composer, DaemonClient, UiInput};
@@ -11,26 +7,17 @@ use eukhe_client::daemon_client::CommandFailed;
 use eukhe_types::daemon::DaemonCommand;
 use tokio::sync::mpsc;
 
-/// One rename request (TS `confirmRename`'s trimmed value): the target
-/// session and the name the dispatch carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Rename {
   pub(super) target: RenameTarget,
   pub(super) name: String,
 }
 
-/// The rename composer's state (TS `renameTarget` + the editor): the
-/// editor owns the draft -- the full cursor/word/kill/undo grammar, no
-/// autocomplete (TS's provider answers only while a reply is armed)
-/// -- and the confirm dispatches the trimmed text.
 pub(super) struct RenameComposer {
   pub(super) target: RenameTarget,
   pub(super) editor: Editor,
 }
 
-/// Which session a rename targets (TS `renameSession`'s order: the live
-/// session through `rename`, the saved file through
-/// `rename_saved_session`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RenameTarget {
   Live { active_session_id: String },
@@ -51,10 +38,6 @@ impl From<SessionTarget<'_>> for RenameTarget {
 }
 
 impl AgentsViewMode {
-  /// The selected row's rename target and name prefill (TS
-  /// `enterRenameMode`'s gate, :1868-1888): an agent or subagent row
-  /// with a live session or a saved file. One definition of
-  /// "renameable" -- the enter arm and the hint slot both read it.
   pub(super) fn rename_target(&self) -> Option<(SessionTarget<'_>, &str)> {
     let row = self
       .rows
@@ -71,11 +54,6 @@ impl AgentsViewMode {
     ))
   }
 
-  /// TS `enterRenameMode`: enter the rename composer over the prompt.
-  /// The search query stays untouched (the filter keeps using it,
-  /// exactly as TS filters on its saved query); the armed
-  /// stop-or-delete confirm is already cleared -- the key router's
-  /// preamble took it before the rename arm ran.
   pub(super) fn enter_rename_mode(&mut self) {
     let Some((target, name)) = self.rename_target() else {
       // An agent or subagent row with neither target reports (TS
@@ -99,21 +77,10 @@ impl AgentsViewMode {
     }));
   }
 
-  /// The rename-mode key routing (TS `handleInput`'s rename branch,
-  /// :1119-1126): the cancel key exits back to search, the editor's
-  /// submit (Enter) dispatches the trimmed, paste-expanded draft,
-  /// and every other key goes to the editor's own grammar (TS's
-  /// `editor.handleInput` -- the full cursor/word/kill/undo editing,
-  /// not the search field's subset).
-  /// The composer comes in owned (the caller hands it over) and goes
-  /// back only where the mode continues.
   pub(super) fn handle_rename_key(&mut self, mut rename: Box<RenameComposer>, key: &str) {
     if self.keybindings.matches(key, "tui.select.cancel") {
       return;
     }
-    // The editor owns Enter (TS `editor.handleInput` -> `confirmRename`):
-    // its submit hands over the trimmed, paste-expanded draft; an empty
-    // name exits (TS `exitRenameMode`). Its other events have no host here.
     match Composer::submitted(&mut rename.editor, key) {
       Some(name) if !name.is_empty() => {
         self.set_status("Renaming agent...");
@@ -127,19 +94,7 @@ impl AgentsViewMode {
     }
   }
 
-  /// One landed rename outcome (TS `renameSession`'s report): the
-  /// status names the success or the failure; a saved target's catalog
-  /// row patches its name in place (the delete precedent -- saved rows
-  /// get no push; a live row's roster flush rides the rename's
-  /// `session_info_changed` broadcast).
   pub(super) fn rename_result(&mut self, rename: Rename, outcome: Result<(), CommandFailed>) {
-    // The reply composer's `/name` view command (TS
-    // `runAgentsViewCommand`'s name arm): the in-flight draft marks
-    // the composer that dispatched the rename (TS's
-    // `armedAtStart === replyTarget` object guard -- a re-armed
-    // composer carries no in-flight draft). Success disarms it
-    // (`disarmIfUnchanged`, no editor check); failure restores the
-    // draft under the empty-editor guard.
     match outcome {
       Ok(()) => {
         if matches!(&self.composer, Composer::Reply(reply) if reply.in_flight.is_some()) {
@@ -167,11 +122,6 @@ impl AgentsViewMode {
   }
 }
 
-/// One rename wire dispatch (TS `renameSession`'s branches,
-/// :1914-1944): the call runs off the key loop with a client clone and
-/// its outcome re-enters the loop as a `RenameResult` status line.
-/// TS's unknown-command "older build" arm (:1938-1940) is not ported --
-/// the daemon has always had `rename`.
 pub(super) fn spawn_rename_dispatch(
   client: &DaemonClient,
   ui_tx: mpsc::UnboundedSender<UiInput>,
@@ -187,9 +137,6 @@ pub(super) fn spawn_rename_dispatch(
         renamed_by: None,
         rest: serde_json::Map::default(),
       },
-      // TS `renameDaemonSavedSession` in the view context sends
-      // no activeSessionId (saved-session-catalog.ts:53-56): the
-      // supervisor runs the offline catalog rename.
       RenameTarget::Saved { session_path } => DaemonCommand::RenameSavedSession {
         id: None,
         active_session_id: None,

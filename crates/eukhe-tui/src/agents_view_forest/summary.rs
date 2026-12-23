@@ -2,7 +2,6 @@ use serde_json::Value;
 
 use super::SelectionKey;
 
-/// A summary field's non-empty string value.
 pub(super) fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
   value
     .get(field)
@@ -10,12 +9,7 @@ pub(super) fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     .filter(|s| !s.is_empty())
 }
 
-/// The model column text: the bare model id plus `:level` when a thinking
-/// level is active ("off" reads as noise and stays bare).
 pub(crate) fn session_model(summary: &Value) -> String {
-  // Live workers publish the model object with `id` (the engine's
-  // `model_metadata`); seeded roster rows and saved-session rows carry
-  // `modelId` (the persisted selector). Both read as the full model id.
   let id = summary.get("model").and_then(|model| {
     model.as_str().or_else(|| {
       model
@@ -35,13 +29,8 @@ pub(crate) fn session_model(summary: &Value) -> String {
   }
 }
 
-/// The scan's placeholder for a session with no user or assistant message.
-/// A title ladder skips it instead of showing the placeholder as the name.
 pub(crate) const NO_MESSAGES_PLACEHOLDER: &str = "(no messages)";
 
-/// The session-title ladder over the merged summary fields: the explicit
-/// name, the first prompt, the cwd basename, then the durable ids. Both the
-/// rendered row and the search corpus call this one ladder.
 #[must_use]
 pub(crate) fn title_from_parts(
   name: Option<&str>,

@@ -1,19 +1,16 @@
-//! Headless e2e for the fullscreen chat's text selection: left-button
-//! reports drive the compiled selection model, and its release copies
-//! the selected transcript text through the OSC 52 sink. A selection
-//! keeps its text while a turn streams rows and thinking below it.
 #![cfg(unix)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use supervisor_wire::write_json;
 
 use base64::Engine as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-mod headless;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
 use snapshot::Snapshot;
@@ -35,8 +32,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it closes (bounded accept, so
-  /// the plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -112,9 +107,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// One turn after the prompt: the reply's collapsed thinking row updates
-/// twice and its text starts streaming; a second later more text and the
-/// turn's end.
 fn stream_turn(writer: &mut UnixStream) {
   let event =
     |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
@@ -168,8 +160,6 @@ fn stream_turn(writer: &mut UnixStream) {
   }
 }
 
-/// An idle session with one user message of two lines and a finished
-/// answer.
 fn attach_data() -> Value {
   Snapshot {
 messages: &[
@@ -235,7 +225,6 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> HeadlessStep {
   })
 }
 
-/// The screen cell of `needle`'s first character in `frame`.
 fn cell_of(frame: &str, needle: &str) -> (u16, u16) {
   frame
     .split('\n')
@@ -251,7 +240,6 @@ fn cell_of(frame: &str, needle: &str) -> (u16, u16) {
     .unwrap_or_else(|| panic!("{needle:?} on screen:\n{frame}"))
 }
 
-/// The texts of the OSC 52 requests in `emissions`.
 fn osc52_texts(emissions: &[String]) -> Vec<String> {
   let all = emissions.concat();
   all
@@ -269,10 +257,6 @@ fn osc52_texts(emissions: &[String]) -> Vec<String> {
     .collect()
 }
 
-/// A drag in the fullscreen chat from "bravo" on one row to the end of
-/// "charlie" on the next copies exactly that text through OSC 52 (the
-/// soft newline between the rows kept); Esc then clears the selection,
-/// and a second release copies nothing more.
 #[test]
 fn a_drag_across_two_rows_copies_the_exact_text_and_esc_clears() {
   let frames = run(vec![shown()]).frames;
@@ -316,15 +300,10 @@ fn a_drag_across_two_rows_copies_the_exact_text_and_esc_clears() {
   );
 }
 
-/// The copy key (`tui.editor.copySelection`, Cmd+C).
 fn copy_key() -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER))
 }
 
-/// A selection in a finished answer survives a turn that streams below
-/// it: the reply's collapsed thinking row updates, its text streams in,
-/// the turn ends. The copy key copies the same text as the release did,
-/// both while the reply streams and after the turn.
 #[test]
 fn a_selection_in_an_answer_survives_a_streaming_turn() {
   let answer = || HeadlessStep::WaitRender {

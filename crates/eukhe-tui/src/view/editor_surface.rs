@@ -1,15 +1,3 @@
-//! The borderless composer: the shared renderer for every editor-bearing
-//! surface -- the chat's prompt and the agents view's action composers.
-//! The surfaces compose it with their own headers and placeholders.
-//!
-//! The row shape (omp `composer.shape: borderless`): the caller's header
-//! line when one is set, then the content rows -- `> ` on the first row,
-//! wrapped rows indented under it, the reverse-video cursor -- on the
-//! terminal's own background. A `^ N more` / `v N more` row shows only
-//! while content hides above or below the editor's window. Inline hints
-//! start under the cursor. An empty editor without a hint shows the
-//! cursor cell, then the dim placeholder when one is set.
-
 use super::chunk_selection;
 use crate::editor::Editor;
 use crate::prompt_highlight::{
@@ -43,9 +31,6 @@ pub(crate) fn render(
 ) -> EditorBox {
   let plain = Style::default();
   let dim = theme.fg_style(ThemeColor::Dim);
-  // TS `getPromptPrefix`: a bang first line swaps the `> ` for the
-  // `! `/`!! ` prompt (styled through the bash-mode color), which also
-  // narrows the input width.
   let bash_prompt = editor.bash_prompt_prefix();
   let prompt = bash_prompt.unwrap_or("> ");
   let prompt_style = if bash_prompt.is_some() {
@@ -106,9 +91,6 @@ pub(crate) fn render(
     let cursor_pos = line
       .has_cursor
       .then(|| line.cursor_pos.min(text.chars().count()));
-    // The prompt-highlight spans of this chunk: argument tokens, and
-    // the command token of the first layout line in accent unless
-    // the cursor sits inside it (TS `styleDisplayText`).
     let command = (scroll_offset + index == 0)
       .then(|| command_token(text))
       .flatten();
@@ -186,14 +168,8 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
   };
   let bg = theme.bg_style(ThemeBg::ToolPanelBg);
   let selection = theme.soft_selection_style();
-  // The overlay anchors against the live prompt prefix (TS
-  // `getRenderMetrics`'s `promptPrefixWidth`, the `!`/`!!` prompts
-  // included).
   let prompt_width = str_width(editor.bash_prompt_prefix().unwrap_or("> "));
   let input_width = width.saturating_sub(prompt_width).max(1);
-  // The panel's top border: the muted rule that separates an
-  // inline menu panel from the rows above it, drawn on the panel
-  // surface.
   let border = theme.fg_style(ThemeColor::BorderMuted).patch(bg);
   let mut rows: Vec<Line> = vec![vec![Span::styled(
     crate::glyphs::RULE.repeat(width.max(1)),
@@ -203,13 +179,6 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
   overlay.extend(state.render(theme, input_width));
   overlay.push(Vec::new());
   for mut line in overlay {
-    // The shared menu rows pad to the full input width with
-    // unstyled spans, so the remaining-width fill below never
-    // lands: the popup background must ride on every span the
-    // row left unstyled. The selected row is the one whose spans
-    // carry the selection band: its edge padding washes with the
-    // selection too, so the band spans the panel's full width
-    // instead of stopping at the input's edges.
     let selected = line.iter().any(|span| span.style.bg.is_some());
     for span in &mut line {
       if span.style.bg.is_none() {

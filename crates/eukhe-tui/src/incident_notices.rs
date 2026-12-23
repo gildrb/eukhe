@@ -1,18 +1,3 @@
-//! Daemon incident notices for the agents view (TS
-//! `src/modes/agents-view/incident-notices.ts`).
-//!
-//! `eukhe incident` (the classifier in `eukhe_types::incident`, the TS
-//! `src/cli/incident.ts` port) already reconstructs daemon incidents from
-//! the shared structured log (`~/.eukhe/logs/agent.jsonl`); this
-//! module reuses that classifier -- never re-implementing it -- to surface
-//! a single collapsed, dismissible notice line in the agents-view header.
-//! A notice appears when the recent window of the log contains a worker
-//! crash, a command-timeout burst, or an update restart (a supervisor
-//! replacement), so the operator sees the incident without running the
-//! CLI by hand. On the initial read the view matches the CLI's
-//! `[agent.jsonl.old, agent.jsonl]` source with the same bounded tail, so
-//! incidents spanning a log rotation surface too.
-
 use eukhe_bend::rules::shape::INCIDENT_RULES;
 use eukhe_types::incident::{
   collect_incident_events, collect_worker_pid_map, compute_incident_anomalies,
@@ -170,9 +155,6 @@ fn create_notice(
 #[must_use]
 pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec<IncidentNotice> {
   let since_ms = now_ms - INCIDENT_NOTICE_WINDOW_MS;
-  // CLI window parity: buildIncidentReport windows events by
-  // [sinceMs, untilMs], so a future-dated entry (clock skew, a bogus
-  // timestamp) is outside it too.
   let windowed: Vec<IncidentLogEntry> = entries
     .iter()
     .filter(|entry| entry.time_ms >= since_ms && entry.time_ms <= now_ms)
@@ -199,14 +181,6 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
       ));
     }
   }
-  // Latest timeout of each subject's stall cluster -- the same incident
-  // the classifier's per-subject "N command timeouts over X" anomaly
-  // describes -- so a notice and its dismissal horizon always refer to
-  // one incident: dismissal advances with a growing burst (a later
-  // timeout in the cluster re-surfaces the notice past the horizon
-  // instead of it staying hidden until the first timeout ages out),
-  // while a separate later stall or an isolated stray timeout never
-  // moves the anchor.
   let latest_stall_timeout_by_subject = latest_incident_stall_timeout_by_subject(&events);
   for anomaly in compute_incident_anomalies(&events) {
     if anomaly.summary.contains("command timeouts") {
@@ -225,11 +199,6 @@ pub fn derive_incident_notices(entries: &[IncidentLogEntry], now_ms: i64) -> Vec
       ));
     }
   }
-  // The classifier also emits supervisor-start for failed spawns (lock
-  // held, startup error) at warn/error severity; only a successful
-  // start -- the info-severity "listening on" event -- counts toward a
-  // replacement, or two failed spawns on one socket would read as a
-  // restart.
   let mut started_subjects: Vec<&str> = Vec::new();
   for event in &events {
     if event.event_class != EventClass::SupervisorStart || event.severity != IncidentSeverity::Info
@@ -347,10 +316,6 @@ fn read_incident_log_lines(
   let stats = file.metadata().ok()?;
   let file_id = file_identity(&stats);
   let rotated = previous_file_id.is_some_and(|id| file_id != id);
-  // Re-tail when nothing was read yet, after a rotation (a new file),
-  // when the file shrank (recreated in place), or when more than one
-  // tail bound appended since the last poll; every read stays bounded
-  // and offsets are never re-processed.
   let retailed = previous_offset.is_none()
     || rotated
     || previous_offset.is_some_and(|offset| offset > stats.len())
@@ -383,19 +348,9 @@ fn read_incident_log_lines(
   let bytes_read = read(&mut buffer, start)?;
   let mut line_start = 0usize;
   if retailed && start > 0 {
-    // The bounded tail may begin mid-line (the cut split a record:
-    // drop the torn leading fragment) or exactly at a record boundary
-    // (the byte before the cut is a newline: the first line in the
-    // buffer is a complete record, and dropping it would silently
-    // lose a qualifying incident for the lifetime of the state).
-    // Read that one byte to tell the cases apart; the read happens
-    // only on this bounded re-tail path.
     let mut preceding = [0u8; 1];
     let begins_mid_line = read(&mut preceding, start - 1)? != 1 || preceding[0] != NEWLINE_BYTE;
     if begins_mid_line {
-      // A chunk with no newline at all is one mid-write line: hold
-      // it back so the completed line is still parsed by the next
-      // poll.
       let Some(first_newline) = buffer[..bytes_read]
         .iter()
         .position(|byte| *byte == NEWLINE_BYTE)
@@ -410,10 +365,6 @@ fn read_incident_log_lines(
     }
   }
   let mut end = bytes_read;
-  // A frozen file (the rotated .old) never gets the completing write,
-  // so with include_final_partial_line its final line is returned
-  // as-is: a torn line parses to None and drops harmlessly, while a
-  // complete record missing only its newline must not be lost.
   if !include_final_partial_line && end > 0 && buffer[end - 1] != NEWLINE_BYTE {
     // Hold back the partially-written final line until it completes.
     let last_newline = buffer[..bytes_read]
@@ -496,14 +447,6 @@ pub fn refresh_incident_notice_state(
   log_path: &Path,
   now_ms: i64,
 ) -> bool {
-  // The first successful read bridges the rotated generation: the CLI
-  // reads [agent.jsonl.old, agent.jsonl], so a view opened after a
-  // rotation must see pairs that span it -- an update restart whose
-  // earlier supervisor start sits in .old, or a burst straddling the
-  // files. A later re-read from .old's start would duplicate
-  // supervisor-start lines into a phantom update restart (the
-  // classifier does not dedupe supervisor-start), which is also why
-  // the consumed offset never resets.
   let first_read = state.log_offset.is_none() && state.log_file_id.is_none();
   let chunk = read_incident_log_lines(
     log_path,
@@ -512,9 +455,6 @@ pub fn refresh_incident_notice_state(
     false,
   );
   let since_ms = now_ms - INCIDENT_NOTICE_WINDOW_MS;
-  // CLI window parity (buildIncidentReport bounds events by >= since
-  // && <= until): future-dated entries fall outside the window and
-  // never surface.
   let parse_windowed_lines = |lines: &[String]| -> Vec<IncidentLogEntry> {
     lines
       .iter()
@@ -525,21 +465,8 @@ pub fn refresh_incident_notice_state(
   let mut parsed: Vec<IncidentLogEntry> = Vec::new();
   if let Some(chunk) = chunk {
     let chunk_id = chunk.file_id.clone();
-    // Tail the rotated .old with the same bounded tail as the main
-    // log: the CLI reads the same [agent.jsonl.old, agent.jsonl]
-    // pair, and the merge below sorts by time, so the read order
-    // here does not matter.
     if first_read {
-      // The rotated .old is frozen: include its final line even
-      // without a trailing newline -- no later poll will ever
-      // complete it.
       let rotated = read_incident_log_lines(&rotated_path(log_path), None, None, true);
-      // A rename rotation can land between the live read above and
-      // this one: the .old path then names the very file the chunk
-      // just consumed, and re-parsing it would double supervisor
-      // starts into a phantom update restart (the classifier does
-      // not dedupe supervisor-start) and double timeout counts.
-      // Bridge only a genuinely different generation.
       if let Some(rotated) = rotated.filter(|rotated| rotated.file_id != chunk_id) {
         parsed = parse_windowed_lines(&rotated.lines);
       }
@@ -548,14 +475,6 @@ pub fn refresh_incident_notice_state(
       .as_ref()
       .is_some_and(|previous_id| *previous_id != chunk_id)
     {
-      // A rotation between polls strands the un-consumed tail of
-      // the previous generation at the .old path: no later poll
-      // re-reads it, so a crash logged in that gap would surface in
-      // `eukhe incident` but never in the notice. The live
-      // read just detected the new generation, so continue the old
-      // one from its consumed offset -- the file id still matches,
-      // the read is an offset continuation, and no consumed line is
-      // re-parsed (a re-tail on an id mismatch stays bounded).
       let rotated_tail = read_incident_log_lines(
         &rotated_path(log_path),
         state.log_offset,
@@ -570,16 +489,6 @@ pub fn refresh_incident_notice_state(
     state.log_offset = Some(chunk.next_offset);
     state.log_file_id = Some(chunk_id);
   }
-  // A missing or unreadable log keeps the consumed offset and file id
-  // exactly as they are: resetting them would make the next poll
-  // re-tail and re-parse consumed lines into a phantom second
-  // supervisor start (a false update restart; the classifier does not
-  // dedupe supervisor-start) and doubled timeout counts. The poll still
-  // falls through to the merge/derive path with no new entries, so the
-  // notice ages out of its window while the log stays unreadable
-  // instead of surviving forever; a real rotation is still caught by
-  // the file id changing (or the offset passing the size) on the next
-  // successful read.
   let previous = state.notice.clone();
   state.entries = merge_incident_windowed_entries(&state.entries, &parsed, since_ms);
   let notices = derive_incident_notices(&state.entries, now_ms);

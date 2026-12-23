@@ -1,23 +1,19 @@
-//! Headless e2e for dictation into the draft: the
-//! `binds.cfg` keys of `app.stt.toggle` and `app.stt.pushToTalk` start a
-//! take, the status line shows it, the fake recorder's WAV goes to the
-//! fake transcriber, and the text lands in the editor draft. Esc cancels
-//! a take; a failure and a disabled `stt.enabled` show as rows.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::dictation::{
   wav_bytes, Dictation, DictationError, DictationFuture, Recorder, Transcriber,
 };
-mod headless;
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
 };
@@ -28,9 +24,6 @@ const BARRIER_TIMEOUT_MS: u64 = 5000;
 const TRANSCRIPT: &str = "hello from the fake mic";
 const RECORDING: &str = "[REC] recording, esc cancels";
 
-/// Serve one client: attach answers with an empty session, `cvar`
-/// answers with `stt.enabled = stt_enabled`, and every other command
-/// gets one success response.
 fn serve(listener: &UnixListener, stt_enabled: bool) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -90,7 +83,6 @@ fn serve(listener: &UnixListener, stt_enabled: bool) {
   }
 }
 
-/// Records one sample until the stop, then writes the WAV.
 struct FakeRecorder;
 
 impl Recorder for FakeRecorder {
@@ -104,17 +96,12 @@ impl Recorder for FakeRecorder {
   }
 }
 
-/// What the fake transcriber answers for the recorder's WAV.
 #[derive(Clone, Copy)]
 enum Reply {
-  /// [`TRANSCRIPT`].
   Transcript,
-  /// A failure with this text.
   Fails(&'static str),
 }
 
-/// Answers `reply` for the recorder's WAV (anything else is an error),
-/// and counts its calls.
 struct FakeTranscriber {
   reply: Reply,
   calls: Arc<AtomicUsize>,
@@ -163,7 +150,6 @@ fn wait(needle: &str) -> HeadlessStep {
   }
 }
 
-/// What a run showed: every frame, and the transcriber's call count.
 struct Run {
   frames: Vec<String>,
   transcriptions: usize,

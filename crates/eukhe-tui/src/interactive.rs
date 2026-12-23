@@ -1,15 +1,3 @@
-//! Interactive agent session over the daemon: attach to a live session, send
-//! prompts, render streamed assistant output, and switch sessions. This is
-//! the interactive product surface of `crates/eukhe-tui` (the port of the
-//! interactive mode's daemon-attach path); the session loop itself keeps
-//! running in the daemon worker, so closing the UI detaches instead of
-//! stopping the session.
-//!
-//! Two UI sources drive the same loop: a crossterm terminal (raw mode, alt
-//! screen) and a headless plan (programmatic input, captured frames). The
-//! headless source is the verifier seam: it exercises the identical
-//! attach/submit/stream/render path without a TTY.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::PathBuf;
@@ -28,40 +16,22 @@ use crate::view::AgentView;
 use eukhe_client::daemon_client::DaemonClient;
 use eukhe_client::daemon_client::DaemonClientEvent;
 
-// The headless source (the scripted plan's vocabulary and the exit gate's
-// settle) moved to the child module at the same tree position
-// (interactive::headless); the facade re-exports keep the verifier seam's
-// paths stable (the e2e harnesses), and the settle binding keeps the run
-// loop's gate and the unit battery in scope.
 mod headless;
 mod prediction;
 
 use headless::HeadlessSettle;
 
-// The render sink concern (the inline-terminal/headless renderer, the
-// startup chrome seeding, the tmux keyboard check, the suspend-cycle
-// terminal handoff) lives in interactive::render; the facade bindings keep
-// the run loop's bare paths in scope.
 mod render;
 
 pub use headless::{HeadlessPlan, HeadlessStep, UiMode};
 use render::{apply_startup_chrome, check_tmux_keyboard_setup, Renderer, SurfaceExit};
 
-// The reconnect machinery (the unexpected-loss hiccup loop and the
-// announced shutdown's bounded
-// recovery) moved to the child module at the same tree position
-// (interactive::reconnect); the facade bindings keep the run loop's and
-// the unit battery's bare paths in scope.
 mod reconnect;
 
 use reconnect::{arm_shutdown_recovery, ReconnectConnect, ReconnectLoop, SessionReconnect};
 #[cfg(test)]
 use reconnect::{DAEMON_SHUTDOWN_RECONNECT_WINDOW, SHUTDOWN_RECONNECT_RETRY};
 
-// The run concern (the entry points and open routes, the terminal/headless
-// surface loop with the reconnect and settle gates) moved to the child
-// module at the same tree position (interactive::run); the facade
-// re-exports keep the composition root's entry paths stable.
 mod run;
 
 // The startup open's failure routes (the agents-view fallback, the
@@ -94,9 +64,6 @@ use crossterm::event::KeyEvent;
 use crossterm::terminal;
 use tokio::sync::mpsc;
 
-// The inline unit battery moved to the child module at the same tree
-// position (interactive::tests); its use-super glob keeps resolving
-// through the facade's bindings and the pub contract.
 #[cfg(test)]
 mod tests;
 
@@ -252,9 +219,6 @@ pub struct InteractiveOptions {
   pub restart: Option<eukhe_client::restart::SharedRestarter>,
 }
 
-// The opaque service handles (provider_auth,
-// prompt_stash, client_settings) have no Debug surface;
-// the launch-config rows above are the debug surface.
 #[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for InteractiveOptions {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -293,9 +257,6 @@ impl InteractiveOptions {
     }
     if let Some(script) = &self.script_path {
       config["script"] = json!(script.display().to_string());
-      // Verification seam (the print runtime's contract): a scripted
-      // session's children run this script FILE. The product never
-      // sets it.
       if let Some(child_script) = std::env::var_os("EUKHE_FAUX_CHILD_SCRIPT") {
         config["childScript"] = json!(child_script.to_string_lossy());
       }

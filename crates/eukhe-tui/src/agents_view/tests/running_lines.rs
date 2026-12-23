@@ -1,6 +1,3 @@
-//! The subagent summary line: the scoped view, the header counts, and
-//! the ONE merged line under live transitions.
-
 use super::*;
 
 /// The scoped view (the subagents summary line's open action) never
@@ -82,9 +79,6 @@ fn a_childless_scope_is_an_empty_view_that_keeps_its_keys() {
   let mut mode = childless_scope();
   mode.handle_key("ctrl+d");
   assert!(!mode.running && mode.opened.is_none());
-  // ctrl+n dispatches the new-session action from the empty view too
-  // (the binding's whole-object shape is pinned in the key_bindings
-  // family's scoped test).
   let mut mode = childless_scope();
   mode.handle_key("ctrl+n");
   assert!(!mode.running && mode.opened.is_some());

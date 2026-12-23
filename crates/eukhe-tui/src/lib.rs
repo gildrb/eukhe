@@ -1,14 +1,3 @@
-//! Terminal UI for Eukhe.
-//!
-//! Rust port of the TS reference TUI (packages/tui) plus the interactive agent view
-//! from `coding-agent/src/modes/interactive`. Components render styled lines;
-//! the inline terminal writes settled rows into scrollback and redraws the
-//! live area below them.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,

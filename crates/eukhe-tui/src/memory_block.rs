@@ -1,6 +1,3 @@
-//! Live memory activity occupies the status gauge. `/memory` shows the
-//! corresponding nodes and their summaries as raw text.
-
 use eukhe_types::daemon::{
   MemoryStatusSnapshot, MemoryUpdate, MEMORY_VIEW_CEILING, MEMORY_VIEW_FLOOR,
 };

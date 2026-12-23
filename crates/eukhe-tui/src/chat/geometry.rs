@@ -1,4 +1,3 @@
-//! Shared chat framing decisions.
 use super::{AssistantMessage, MessageBlock};
 use crate::markdown::MarkdownStyle;
 use crate::style::Modifier;
@@ -20,21 +19,14 @@ pub(super) fn visible_blocks(message: &AssistantMessage) -> Vec<&MessageBlock> {
     .collect()
 }
 
-/// A rendered markdown row with nothing visible on it: the blank rows
-/// markdown puts between blocks, which the dense thinking body drops.
 pub(super) fn is_blank_row(line: &[crate::Span]) -> bool {
   line.iter().all(|span| span.content.trim().is_empty())
 }
 
-/// The cache tag the expanded thinking block renders under.
 pub(super) const THINKING_CACHE_TAG: &str = "thinking";
 
-/// The cache tag step commentary renders under.
 pub(super) const COMMENTARY_CACHE_TAG: &str = "commentary";
 
-/// The expanded thinking block's style: the theme's `thinkingText`
-/// colour, italic, on every markdown element, so reasoning never reads as
-/// answer text.
 pub(super) fn thinking_style(md: &MarkdownStyle, theme: &Theme) -> MarkdownStyle {
   let mut md = md.clone();
   let thinking = theme

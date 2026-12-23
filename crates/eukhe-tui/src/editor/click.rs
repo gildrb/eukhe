@@ -1,11 +1,3 @@
-//! Click-to-place-caret (TS `editor.ts`'s `placeCursorFromClick` and
-//! `snapCursorOffset`): a plain click on one of the editor's visible
-//! content rows places the caret at the clicked cell. The click's row
-//! indexes the rendered layout (the visible window), its column maps
-//! through the row's layout chunk into the source line, and grapheme
-//! segments snap by their visible-width midpoint -- a click past the
-//! middle of a wide cell or an atomic paste marker lands after it.
-
 use super::{Editor, Segment};
 use crate::width::str_width;
 
@@ -66,13 +58,7 @@ impl Editor {
       }
       chunk_col += in_chunk;
     }
-    // A click past the chunk's text leaves the chunk-end offset,
-    // which can sit inside an atomic marker split across rows: snap
-    // onto the marker's nearest boundary.
     placed = snap_cursor_offset(&segments, placed);
-    // A caret placement is a selection cancel: a stale
-    // selection_anchor would make the next typed character replace
-    // the old anchor-to-cursor range instead of inserting here.
     self.selection_anchor = None;
     self.last_action = None;
     self.cursor_line = line.source_line;
@@ -144,9 +130,6 @@ mod tests {
 
   #[test]
   fn a_click_on_a_wrapped_row_places_the_caret_at_the_wrap_point() {
-    // One long word hard-wraps at exactly the content width, so the
-    // second row renders the continuation chunk: its column 0 is the
-    // source line's column 10.
     let mut editor = editor("aaaaaaaaaabbbbbbbbbb");
     editor.place_cursor_from_click(10, 1, 0);
     assert_eq!(editor.get_cursor(), (0, 10));

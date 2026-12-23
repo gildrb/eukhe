@@ -1,12 +1,3 @@
-//! The daemon-reconnect concern (TS #2458): a window that survived a daemon
-//! restart reports it version-honestly -- when the restarted daemon is NEWER
-//! than this window's binary, the recovered row says so instead of
-//! pretending the window is updated.
-//!
-//! [`RecoveryKind`] names the reconnect drivers the interactive loop arms
-//! (the unexpected-loss hiccup window and TS #2458's announced closing),
-//! so the window's expiry row follows the flow that owns the recovery.
-
 use crate::chat::StatusKind;
 use eukhe_client::daemon_build::{relation, Build, Relation};
 

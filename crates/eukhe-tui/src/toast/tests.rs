@@ -4,7 +4,6 @@ fn now() -> Instant {
   Instant::now()
 }
 
-/// A toast starts active, expires after its TTL, and pruning drops it.
 #[test]
 fn toasts_expire_on_their_ttl() {
   let mut toasts = Toasts::default();
@@ -16,7 +15,6 @@ fn toasts_expire_on_their_ttl() {
   assert!(toasts.entries.is_empty());
 }
 
-/// Pruning with nothing to drop reports no change.
 #[test]
 fn pruning_a_fresh_stack_reports_no_change() {
   let mut toasts = Toasts::default();
@@ -25,7 +23,6 @@ fn pruning_a_fresh_stack_reports_no_change() {
   assert_eq!(toasts.entries.len(), 1);
 }
 
-/// The stack keeps the newest toasts and caps at the limit.
 #[test]
 fn the_stack_caps_at_the_limit() {
   let mut toasts = Toasts::default();
@@ -36,9 +33,6 @@ fn the_stack_caps_at_the_limit() {
   assert_eq!(texts, vec!["toast 1", "toast 2", "toast 3"]);
 }
 
-/// Consecutive repeats of the same action COALESCE: the toast stack
-/// holds one entry, its TTL resets (the repeat keeps it alive), and
-/// its label carries the count bump.
 #[test]
 fn consecutive_repeats_coalesce_into_one_toast() {
   let mut toasts = Toasts::default();
@@ -61,8 +55,6 @@ fn consecutive_repeats_coalesce_into_one_toast() {
   );
 }
 
-/// A repeat AFTER the previous toast's TTL starts a fresh window: no
-/// count bump for a confirmation the user has already seen expire.
 #[test]
 fn a_repeat_after_the_ttl_starts_a_fresh_toast() {
   let mut toasts = Toasts::default();
@@ -76,9 +68,6 @@ fn a_repeat_after_the_ttl_starts_a_fresh_toast() {
   );
 }
 
-/// Distinct actions keep their own toasts; a repeat of one of them
-/// coalesces into THAT toast (it is the toast the user last triggered)
-/// and moves it to the bottom of the stack.
 #[test]
 fn distinct_actions_stack_and_a_repeat_coalesces_into_its_own_toast() {
   let mut toasts = Toasts::default();
@@ -104,8 +93,6 @@ fn distinct_actions_stack_and_a_repeat_coalesces_into_its_own_toast() {
   );
 }
 
-/// Each toast is one right-aligned pill row, oldest first, carrying the
-/// toast style; an overlong pill truncates to the width.
 #[test]
 fn toasts_render_as_right_aligned_pill_rows() {
   let style = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor)

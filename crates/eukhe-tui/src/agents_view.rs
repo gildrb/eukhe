@@ -1,11 +1,3 @@
-//! The agents view: the unified live-roster + saved-catalog session list
-//! (TS `AgentsViewMode`). Rows group into Running/Idle/Inactive sections,
-//! the inline prompt doubles as search, and the first actions are open
-//! (attach a live session) and resume (reopen a saved file); `n` starts a
-//! new session. Roster pushes arrive live over `roster_subscribe`; the
-//! saved catalog loads once on open (TS parity: it feeds the Inactive
-//! section). The reply composer waits on the Stage-3 reply machinery.
-
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -600,14 +592,8 @@ impl AgentsViewMode {
   fn new(mut options: AgentsViewOptions) -> Self {
     let theme = options.theme.clone();
     let query = options.query.take().unwrap_or_default();
-    // A notice with lines to show (the refusal families) renders as
-    // the dismissible panel; a single-line notice keeps the hint-line
-    // status.
     let (status, notice) = match options.status_message.take() {
       Some(message) if message.contains('\n') => (None, Some(message)),
-      // TS seeds the run's status with the carried line through
-      // `setStatusMessage` (the default tone rule and the timer
-      // apply to it, exactly like any later line).
       status => (status.as_deref().map(Status::transient), None),
     };
     let pending_ancestors = (!options.expanded_ancestors.is_empty())
@@ -615,10 +601,6 @@ impl AgentsViewMode {
     let selected_identity = options.selected_row_identity.clone();
     let selected_key = options.selected_key.clone();
     let keybindings = options.keybindings.clone();
-    // A fresh open (no carried identity or usable key -- the scope-back
-    // handoff leaks an empty identity and a key with no session ids,
-    // neither restores anything) waits on the anchor: the session the
-    // view was opened from, the agents-back handoff's anchor.
     let carried_selection = options
       .selected_row_identity
       .as_deref()
@@ -794,10 +776,6 @@ fn spawn_saved_catalog_fetch(
 ) -> String {
   static CATALOG_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
   let client = client.clone();
-  // The id rides the supervisor reader's `daemon_` namespace: the
-  // socket-close failure pass (`fail_pending("daemon_", ..)`) must cover
-  // the fetch too, or a dead connection leaves the long-running scan's
-  // oneshot armed until its whole budget (the exit-hang class of bugs).
   let id = format!(
     "daemon_catalog-{}",
     CATALOG_FETCH_SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1
@@ -850,15 +828,6 @@ pub async fn run_agents_view(
   ui: AgentsViewUiMode,
   link: Option<AgentsViewLink>,
 ) -> Result<AgentsViewRun> {
-  // Every error return funnels through the one exit restore (an early
-  // `?` between the surface mount and the tail teardown must not hand
-  // the shell a terminal still in TUI state); the restore is
-  // idempotent, so the failed-roster release below costing a second
-  // pass only re-emits the two unconditional tail bytes. The headless
-  // view never owned the terminal, and a terminal-mode error that fired
-  // before this surface mounted must not tear down whatever the caller
-  // had up (the roster-link failure runs its own release inside the
-  // surface fn when the pane was handed over already in TUI state).
   let owns_terminal = matches!(ui, AgentsViewUiMode::Terminal);
   let surface_mounted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
   let mounted = std::sync::Arc::clone(&surface_mounted);
@@ -868,10 +837,6 @@ pub async fn run_agents_view(
     && (surface_mounted.load(std::sync::atomic::Ordering::SeqCst)
       || crossterm::terminal::is_raw_mode_enabled().unwrap_or(false))
   {
-    // Same rule as the session surface: restore when this run
-    // changed the terminal state (the flag arms at the raw-mode
-    // entry) OR when it entered on a pane already in raw mode
-    // (a handoff it must release even on a pre-mount failure).
     crate::exit_restore::restore_terminal();
   }
   run
@@ -884,10 +849,6 @@ async fn run_agents_view_surface(
   surface_mounted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<AgentsViewRun> {
   crossterm::style::force_color_output(true);
-  // The connection and its first snapshot precede every surface state:
-  // the pane may arrive in raw mode from the chat's handoff, so a
-  // failure here hands the terminal back before the error escapes;
-  // nothing below runs to do it.
   let (client, mut events, roster, saved_sessions, saved_catalog_loaded) =
     match open_roster_link(&options, link).await {
       Ok(open) => open,
@@ -906,22 +867,12 @@ async fn run_agents_view_surface(
   mode.exit_guard = exit_guard.clone();
 
   mode.roster = roster;
-  // The flow's carried catalog paints on the FIRST frame (TS
-  // `persistentState.savedSessions` seeding the mode): a re-entry's
-  // Inactive section never rebuilds from empty, and a loaded catalog
-  // means no fetch at all below.
   mode.saved = saved_sessions;
   mode.saved_catalog_loaded = saved_catalog_loaded;
   mode.rebuild_rows();
-  // TS `start()`'s `this.refreshIncidentNotices()`: the notice from the
-  // log's bounded tail paints on the FIRST frame, before the 30s
-  // interval's first tick.
   mode.refresh_incident_notices();
 
   let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiInput>();
-  // A panic anywhere between the mount below and the deliberate
-  // teardown must still hand the terminal back whole (the same
-  // unwind-guard contract the session surface arms).
   let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
   let mut renderer = Renderer::setup(
     ui,
@@ -931,87 +882,29 @@ async fn run_agents_view_surface(
     mode.options.show_hardware_cursor,
     mode.options.screen_mode,
   )?;
-  // The first frame renders from the live roster the moment the surface
-  // mounts (TS `applySessionList(this.rosterStore.summaries(), true)`
-  // before its first `requestRender`): the saved-catalog fetch below
-  // applies as an input when it lands instead of holding the frame.
   renderer.draw(&mut mode)?;
-  // The saved catalog feeds the Inactive section (cwd + sessionDir
-  // scope). TS `armSavedSearchFetch` runs the scan while the view is
-  // already interactive, so a large catalog never delays the first
-  // frame; the result (or its failure) re-enters the loop as an input.
-  // The loop's re-arm closure shares these clones (the mode holds the
-  // row state, never the client).
   let cwd = mode.options.cwd.clone();
   let session_dir = mode.options.session_dir.clone();
-  // Broadcast frames that landed on the parked connection while the view
-  // was closed (heartbeats): the fresh roster snapshot supersedes them.
-  // The drain runs BEFORE the catalog fetch spawns - the fetch's
-  // `session_list_item` stream is live data now, and a drain after the
-  // spawn could discard its first frames (the entry anchor's row rides
-  // the scan's newest-first head, exactly the rows the wait needs
-  // soonest).
   while events.try_recv().is_ok() {}
-  // TS `armSavedSearchFetch`'s early return: a loaded catalog never
-  // re-fetches (the flow's own runs share one link; the delete flow
-  // removes its row by path). A first run - or one whose previous fetch
-  // failed - arms the one fetch whose stream and result re-enter the
-  // loop below.
   let mut catalog_request = (!mode.saved_catalog_loaded)
     .then(|| spawn_saved_catalog_fetch(&client, ui_tx.clone(), cwd.clone(), session_dir.clone()));
-  // The heartbeat catalog feeds the rows' `@ N` badges: the same
-  // selector-less `heartbeats_list` the activity dock reads, fetched
-  // open-time like TS `refreshHeartbeats` and re-read on every
-  // `heartbeats_changed` (the loop local below is the generation gate:
-  // a superseded fetch's answer never applies).
   let mut heartbeat_generation: u64 = 1;
   heartbeats::spawn_heartbeat_catalog_fetch(&client, ui_tx.clone(), heartbeat_generation);
-  // TS `start()`'s open-time settle (`armSavedSearchFetch` followed by
-  // `resolveMissingSelectionAnchor`): a carried catalog arms no fetch,
-  // so no terminal load ever arrives to settle the entry anchor's wait -
-  // resolve it now. The anchor's row either landed from the carry's
-  // rebuild above or the catalog already settled without it; an armed
-  // fetch keeps the wait (its load settles it).
   if catalog_request.is_none() {
     mode.end_anchor_wait();
   }
   let mut pending = VecDeque::new();
   let mut last_pulse = tokio::time::Instant::now();
-  // TS `setInterval(refreshIncidentNotices, INCIDENT_NOTICE_POLL_INTERVAL_MS)`:
-  // the re-read of appended agent.jsonl bytes, re-derived and re-rendered
-  // only when the collapsed line changed (`.unref()` -- it never keeps the
-  // app alive; here the deadline simply stops firing with the loop).
   let mut incident_poll_at = tokio::time::Instant::now()
     + Duration::from_millis(crate::incident_notices::INCIDENT_NOTICE_POLL_INTERVAL_MS);
-  // The saved-catalog stream's open batch window: the first buffered row
-  // arms it, the flush closes it (TS `refreshSavedSessions`'s
-  // `savedCatalogReconcileTimer`).
   let mut saved_flush: Option<tokio::time::Instant> = None;
   // In-flight delete/rename dispatches; teardown waits for them so an exit
   // right after a confirmed action does not drop the request.
   let mut action_dispatches: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-  // The headless plan's render barrier (`AgentsStep::WaitRender`, the
-  // interactive harness's condition-wait contract): an armed hold's
-  // deadline, and the frames captured at arming (the condition scans
-  // only frames rendered after the barrier reached the queue head, so
-  // a needle that already scrolled out of an older frame still
-  // satisfies it -- except the newest frame at arming time, which pops
-  // immediately instead of stalling on a repaint that may never
-  // come).
   let mut render_wait: Option<(usize, tokio::time::Instant)> = None;
 
   while mode.running {
     let mut redraw = false;
-    // The headless plan's render barrier: `WaitRender` holds the
-    // queued PLAN batch behind it until a frame rendered after
-    // arming contains the needle -- daemon-driven rows (the saved
-    // catalog's rows) land on the event cadence rather than a known
-    // wall-clock delay, so the condition wait rides out any load
-    // latency where a fixed sleep only wins on an idle machine. The
-    // daemon-driven answers jump the hold (the promotion below):
-    // the catalog's landing is the very event the needle waits on,
-    // so queueing it behind the barrier would wedge the wait on its
-    // own condition. Only the plan's head can arm a render wait.
     let answer = render_wait
       .and_then(|_| pending.iter().position(is_daemon_answer))
       .and_then(|index| pending.remove(index));
@@ -1045,15 +938,7 @@ async fn run_agents_view_surface(
       match input {
         UiInput::Key(key) => {
           mode.handle_key(&key);
-          // The composer's parked suggestion request
-          // materializes once the key's edits landed (TS's
-          // editor materializes after the keystroke batch).
           mode.materialize_composer_autocomplete();
-          // TS `queryChanged` -> `armSavedSearchFetch`: a failed
-          // saved-catalog fetch re-arms on the next query change,
-          // so the Inactive section gets one honest retry behind
-          // a terminal failure instead of staying empty for the
-          // rest of the run.
           if mode.take_saved_fetch_rearm() {
             catalog_request = Some(spawn_saved_catalog_fetch(
               &client,
@@ -1061,18 +946,9 @@ async fn run_agents_view_surface(
               cwd.clone(),
               session_dir.clone(),
             ));
-            // A superseded fetch's stream stops applying: the
-            // new fetch owns the catalog (TS's generation gate
-            // drops the old refresh's late `onSession` calls).
             mode.drop_saved_stream();
             saved_flush = None;
           }
-          // The executed stop-or-delete dispatch (the second
-          // ctrl+x): the wire call runs off the key loop with
-          // the client -- the saved-catalog fetch's pattern --
-          // and its outcome lands as a `DeleteResult` status
-          // line (the roster push refreshes the rows behind
-          // it).
           push_dispatch(
             &mut action_dispatches,
             &client,
@@ -1089,10 +965,6 @@ async fn run_agents_view_surface(
             mode.pending_rename.take(),
             spawn_rename_dispatch,
           );
-          // The reply composer's dispatches (the send and the
-          // `/kill` view command): the 2s exit drain covers an
-          // Enter-then-exit the same way it covers a confirmed
-          // stop-or-delete.
           push_dispatch(
             &mut action_dispatches,
             &client,
@@ -1107,9 +979,6 @@ async fn run_agents_view_surface(
             mode.pending_kill.take(),
             spawn_kill_dispatch,
           );
-          // The armed target's headline fetch: detached (the
-          // exit never waits on it), and its keyed result
-          // drops when the composer is gone or re-targeted.
           if let Some((key, active_session_id)) = mode.pending_headline.take() {
             spawn_headline_fetch(&client, ui_tx.clone(), key, active_session_id);
           }
@@ -1117,10 +986,6 @@ async fn run_agents_view_surface(
         UiInput::Paste(text) => {
           mode.handle_paste(&text);
         }
-        // `Settled` is the plan's own settle no-op;
-        // `WaitRender` never reaches the batch pop (the
-        // pre-pass at the loop head owns it -- an armed hold
-        // skips this pop entirely).
         UiInput::Settled | UiInput::WaitRender { .. } => {}
         // The live area re-fits the new height; the next frame
         // repaints it whole.
@@ -1136,20 +1001,8 @@ async fn run_agents_view_surface(
         // The saved-catalog scan landed (TS `armSavedSearchFetch`
         // applying its result): the Inactive section builds now.
         UiInput::SavedLoaded { sessions } => {
-          // The final response is the authoritative array: the
-          // stream's unflushed rows are its prefix, and the scan
-          // never re-orders after streaming them. The request is
-          // SETTLED: a late frame the wire still delivers must
-          // not match the request gate and upsert its
-          // un-enriched row over the catalog the response just
-          // settled (the response's rows carry the ledger
-          // enrichment the streamed rows never see).
           settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
           mode.apply_saved_loaded(sessions);
-          // The failure status is the fetch's own honest error;
-          // the catalog's success retires it (the status line
-          // must not keep reporting an unavailable catalog after
-          // it loaded).
           if mode
             .status_text()
             .is_some_and(|status| status.starts_with(SAVED_CATALOG_UNAVAILABLE_PREFIX))
@@ -1157,27 +1010,9 @@ async fn run_agents_view_surface(
             mode.status = None;
           }
           mode.rebuild_rows();
-          // TS `resolveMissingSelectionAnchor`'s finally arm: the
-          // anchor's row can only arrive through THIS fetch, so a
-          // terminal load that still does not carry it ends the
-          // wait - the loading hint must never re-arm on every
-          // open behind a catalog that already settled without
-          // the row. The landing (or the user's first move) ends
-          // the wait earlier; this arm settles what remains.
           mode.end_anchor_wait();
         }
         UiInput::SavedFailed { error } => {
-          // The catalog settled on a terminal failure (TS
-          // `refreshSavedSessions`'s catch arm: the fetch is
-          // settled, never soft-locking the scope fallback). The
-          // entry anchor's wait ends with it - the anchor's row
-          // can only come from THIS fetch, so keeping the wait
-          // pending would re-arm the loading hint on every open
-          // behind an error the status line already showed (TS
-          // `resolveMissingSelectionAnchor`'s finally arm). The
-          // request is settled too: the failure keeps the last
-          // good rows, and a late frame must not upsert over
-          // them.
           settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
           mode.settle_anchor_wait_on_saved_failure();
           mode.saved_fetch_failed = true;
@@ -1196,10 +1031,6 @@ async fn run_agents_view_surface(
             mode.heartbeats = heartbeats;
           }
         }
-        // The headless plan ended: the run stops here (the
-        // interactive harness's `HeadlessDone` contract). A plan
-        // that ends without an exit key still captures its frames
-        // and returns instead of spinning forever.
         UiInput::Done => mode.running = false,
       }
       // An exit decision skips sync terminal I/O: a wedged pty must
@@ -1209,10 +1040,6 @@ async fn run_agents_view_surface(
       }
       redraw = true;
     } else {
-      // The batch window's and the status line's deadlines, copied
-      // out of the loop state: select evaluates EVERY branch
-      // expression whether or not its precondition passes, so the
-      // arms below must never unwrap an Option themselves.
       let render_at = render_wait.map(|(_, deadline)| deadline);
       let status_at = mode.status_expiry(std::time::Instant::now());
       tokio::select! {
@@ -1222,13 +1049,6 @@ async fn run_agents_view_surface(
                           mode.apply_roster_update(changed, removed, resync);
                           redraw = true;
                       }
-                      // The saved-catalog scan streams its rows while it
-                      // runs (newest first): the view buffers the live
-                      // fetch's frames and flushes them in one rebuild
-                      // per batch window, so the Inactive section (and
-                      // the entry anchor's row) appears progressively
-                      // instead of after the whole scan (TS
-                      // `refreshSavedSessions`'s `onSession` batching).
                       Some(DaemonClientEvent::SessionListItem { session, request_id }) => {
                           if catalog_request.as_deref() == Some(request_id.as_str()) {
                               mode.buffer_saved_stream_item(session);
@@ -1242,9 +1062,6 @@ async fn run_agents_view_surface(
                               }
                           }
                       }
-                      // TS `heartbeats_changed` -> `refreshHeartbeats`:
-                      // the daemon-global broadcast re-reads the
-                      // catalog; the landed answer redraws, not this.
                       Some(DaemonClientEvent::HeartbeatsChanged) => {
                           heartbeat_generation += 1;
                           heartbeats::spawn_heartbeat_catalog_fetch(
@@ -1273,38 +1090,16 @@ async fn run_agents_view_surface(
               // stays tied to the last pulse across unrelated inputs.
               () = tokio::time::sleep_until(last_pulse + Duration::from_millis(PULSE_INTERVAL_MS)),
                   if mode.has_running_rows() => {}
-              // The streamed-catalog batch window: the buffered rows
-              // flush as one rebuild. A closed window pends forever
-              // (the copied deadline is None) instead of unwrapping.
               () = wait_until(saved_flush) => {
                   redraw |= mode.flush_saved_stream();
                   saved_flush = None;
               }
-              // The incident-notice poll's wake-up: the deadline drain
-              // below the select does the refresh, so the arm only ends
-              // the wait (the pulse arm's shape).
               () = tokio::time::sleep_until(incident_poll_at) => {}
-              // The render barrier's deadline: an armed hold whose
-              // needle never lands still pops here -- the plan proceeds
-              // and the assertion then reports the actual frame -- so a
-              // quiet daemon (a catalog answer that never comes)
-              // cannot wedge the loop waiting on events that never
-              // arrive.
               () = wait_until(render_at) => {}
-              // The status line's expiry wake (TS `setStatusMessage`'s
-              // timer): the line clears at its deadline even on a quiet
-              // view, and the expiry check below repaints it away.
               () = wait_until(status_at.map(tokio::time::Instant::from_std)) => {}
           }
     }
-    // The status line's timer (TS's `setTimeout`): an expired line
-    // clears here after every arm -- the wake's own and any input's --
-    // so a status that aged out mid-batch never survives the
-    // redraw that follows.
     redraw |= mode.expire_status(std::time::Instant::now());
-    // Coalesce a due animation pulse with the input or roster frame,
-    // and a due incident poll behind a busy input stream (the TS
-    // interval fires between turns regardless).
     redraw |= advance_running_pulse(&mut mode, &mut last_pulse, tokio::time::Instant::now());
     if tokio::time::Instant::now() >= incident_poll_at {
       incident_poll_at = tokio::time::Instant::now()
@@ -1316,23 +1111,13 @@ async fn run_agents_view_surface(
     }
   }
 
-  // The view decided to leave. The force-quit deadline arms below,
-  // after the stop-or-delete drain settles: a confirmed request
-  // completes before any deadline can cut it down. `renderer.finish`
-  // consumes the renderer, so the terminal check is read first.
   let handing_off = mode.opened.is_some();
   let terminal_exit = matches!(renderer, Renderer::Terminal { .. }) && !handing_off;
-  // A selection hands the pane to the chat it opened (TS
-  // `result.type !== "exit"`); exiting restores the terminal. Either
-  // way the view's live area is erased: it leaves no output.
   let frames = renderer.finish(if handing_off {
     Leave::Handoff
   } else {
     Leave::Exit
   })?;
-  // TS `AgentsViewRosterStore.dispose` fires the roster unsubscribe
-  // fire-and-forget ("nobody needs the ack"; the supervisor also drops
-  // the subscription with the socket), so no handoff ever waits on it.
   {
     let client = client.clone();
     tokio::spawn(async move {
@@ -1344,10 +1129,6 @@ async fn run_agents_view_surface(
         .await;
     });
   }
-  // Opening another session than the chat the view was entered from
-  // leaves that chat (as `/resume` leaves the session it came from): a
-  // switch, so its worker is released once idle. Fire-and-forget like
-  // the unsubscribe: the handoff parks this connection for the flow.
   if let Some(left) = mode.left_return_chat() {
     let client = client.clone();
     tokio::spawn(async move {
@@ -1362,20 +1143,9 @@ async fn run_agents_view_surface(
     });
   }
   let opened = mode.opened.take();
-  // A handoff retires the watchdog before the drain wait: the reader
-  // keeps observing Ctrl+C through that window, and a double-press
-  // must not force-quit a process that is merely switching views --
-  // the retirement never affects the in-flight dispatches.
   if handing_off {
     exit_guard.cancel();
   }
-  // An in-flight stop-or-delete dispatch settles before the connection
-  // closes (bounded): an exit right after the second ctrl+x must not
-  // drop the request on the floor (the loop's client close would take
-  // the connection down before the detached task ever sent).
-  // One bounded window covers every in-flight dispatch: they run
-  // concurrently, so the exit wait stays the same size no matter
-  // how many confirms are outstanding.
   let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
   for dispatch in action_dispatches {
     let _ = tokio::time::timeout_at(deadline, dispatch).await;
@@ -1390,13 +1160,6 @@ async fn run_agents_view_surface(
       mode.apply_action(update);
     }
   }
-  // The force-quit deadline arms only after the drain: the drain
-  // window is bounded, so it never wedges, and the watchdog then
-  // covers the teardown's remaining best-effort leaves (the client
-  // close over a possibly dead daemon, the return path). A selection
-  // (or a new session) is a view switch, not an exit: the process
-  // keeps running and TS has no exit deadline on this path, so the
-  // deadline covers only the leaves that end this process.
   if terminal_exit {
     exit_guard.arm_for_exit();
   }
@@ -1420,10 +1183,6 @@ async fn run_agents_view_surface(
     outcome.opened_has_children = row.has_children;
     outcome.opened_cwd = row.cwd.map(PathBuf::from);
     outcome.status_message = row.status_message;
-    // The handoff link carries the catalog the run loaded (TS
-    // `persistentState.savedSessions`/`savedCatalogLoaded`): the flow's
-    // next view run paints the Inactive rows it already holds on its
-    // first frame and skips the fetch when this one loaded them.
     Some(AgentsViewLink {
       client,
       events,

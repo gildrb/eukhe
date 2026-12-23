@@ -11,8 +11,6 @@ fn kb() -> KeybindingsManager {
   KeybindingsManager::new()
 }
 
-/// One catalog model with explicit cost and the thinking levels the
-/// daemon serves for it; `None` serves "off" only (no thinking surface).
 fn model(
   provider: &str,
   id: &str,
@@ -38,23 +36,18 @@ fn with_metrics(mut entry: CatalogModel, int: Option<f64>, tps: Option<f64>) -> 
   entry
 }
 
-/// The fable ladder: low..max.
 fn fable_levels() -> &'static [&'static str] {
   &["low", "medium", "high", "xhigh", "max"]
 }
 
-/// A reasoning model whose only on-level is high.
 fn high_only_levels() -> &'static [&'static str] {
   &["off", "high"]
 }
 
-/// The 4.6 ladder: low..max except xhigh.
 fn opus_levels() -> &'static [&'static str] {
   &["off", "low", "medium", "high", "max"]
 }
 
-/// A battery-shaped catalog: the mock-1 current model plus the featured
-/// Claude ladder.
 fn battery_catalog() -> Vec<CatalogModel> {
   vec![
     model("local-inference", "mock-1", "Mock 1", false, None),
@@ -140,12 +133,10 @@ fn picker_options(catalog: Vec<CatalogModel>) -> ModelPickerOptions {
   }
 }
 
-/// Rendered frame rows as trimmed plain text (tmux-capture shape).
 fn frame_text(picker: &mut ModelPicker) -> Vec<String> {
   frame_text_at(picker, 120)
 }
 
-/// [`frame_text`] at `width` columns.
 fn frame_text_at(picker: &mut ModelPicker, width: usize) -> Vec<String> {
   picker
     .render(&theme(), width, &kb())
@@ -160,10 +151,6 @@ fn frame_text_at(picker: &mut ModelPicker, width: usize) -> Vec<String> {
     .collect()
 }
 
-/// The scope view (TS the model selector's `scope`): a session with
-/// scoped models opens on the scoped list with the scope row above
-/// it, Alt+S swaps to the full catalog and back, and the macOS
-/// option-composed `ß` toggles too (`matchesOptionComposedKey`).
 #[test]
 fn scope_toggles_between_the_scoped_list_and_the_catalog() {
   let catalog = battery_catalog();
@@ -218,10 +205,6 @@ fn scope_toggles_between_the_scoped_list_and_the_catalog() {
   assert_eq!(picker.filtered_len(), 9);
 }
 
-/// A scope the loaded catalog cannot resolve still scopes (TS keys the
-/// scope off the session's list, never off what the catalog resolves):
-/// the picker opens on the scoped side with no rows, Alt+S still works,
-/// and a refresh that brings the entries fills the scoped rows.
 #[test]
 fn a_scope_the_catalog_cannot_resolve_still_scopes() {
   let catalog = battery_catalog();
@@ -272,14 +255,6 @@ fn scope_resolution_preserves_order_and_first_duplicate_key() {
   assert_eq!(names, ["first", "other", "first"]);
 }
 
-/// The frame matches the TS inline menu panel row for row (the f17
-/// model-selector capture geometry: bordered search field, `>` rows
-/// with the effort cluster centered at columns 54/62, trailing flush
-/// right, scroll indicator, price detail, key hint).
-/// The frame matches the TS inline menu panel row for row (the f17
-/// model-selector capture geometry): bordered search field, `>` rows
-/// with the effort cluster centered (squares at column 54, label at
-/// 62), trailing flush right, scroll indicator, price detail, key hint.
 #[test]
 fn renders_the_ts_inline_panel_shape() {
   let mut picker = ModelPicker::new(picker_options(battery_catalog()));
@@ -289,9 +264,6 @@ fn renders_the_ts_inline_panel_shape() {
   assert_eq!(rows[2], border, "bottom rule");
   // The search field: prompt, caret cell, dim placeholder.
   assert_eq!(rows[1], " >  Search models");
-  // The current model leads, marked `current - provider`, no
-  // effort cluster (no thinking surface); the trailing sits flush
-  // right.
   assert_eq!(
     rows[3],
     format!("> Mock 1{}current - local-inference", " ".repeat(87))
@@ -480,8 +452,6 @@ fn typed_filter_selects_the_match_and_enter_applies_it() {
   );
 }
 
-/// The Tab-intercepted partial keeps the caret at its end, so typing
-/// extends the filter instead of inserting before it.
 #[test]
 fn set_query_prefill_leaves_the_caret_at_the_end() {
   let mut picker = ModelPicker::new(picker_options(battery_catalog()));
@@ -731,9 +701,6 @@ fn paging_moves_by_the_visible_window() {
 
 #[test]
 fn the_sorted_order_matches_the_ts_chain() {
-  // A provider-configured model outranks an unconfigured one; the
-  // current model leads; featured models lead within a provider; ids
-  // compare numerically.
   let catalog = vec![
     model("other", "b-model", "B", false, None),
     model("local-inference", "z-model-2", "Z2", false, None),
@@ -780,7 +747,6 @@ fn paste_edits_the_filter_like_the_ts_input() {
   );
 }
 
-/// The ids of the filtered (search-ordered) rows.
 fn filtered_ids(picker: &ModelPicker) -> Vec<String> {
   picker
     .filtered
@@ -871,9 +837,6 @@ fn version_desc_orders_runs_newest_first() {
 
 #[test]
 fn search_ranks_version_descending() {
-  // Searching `opus` lists 5.5 before 4.7; both id spellings of 5.5
-  // tie on their version run, and the dated snapshot of the older
-  // 4.5 stays below the newer 4.7.
   let catalog = vec![
     model(
       "local-inference",
@@ -919,9 +882,6 @@ fn search_ranks_version_descending() {
 
 #[test]
 fn search_keeps_logged_in_providers_above_newer_matches() {
-  // The logged-in tier outranks text match and version: the
-  // configured provider's older model leads the unconfigured
-  // provider's newer, better-scoring match.
   let catalog = vec![
     model(
       "local-inference",
@@ -1073,8 +1033,6 @@ fn search_preserves_overlong_version_runs() {
   );
 }
 
-/// The current model plus two reasoning models whose long names share
-/// their first 29 characters.
 fn long_name_catalog() -> Vec<CatalogModel> {
   vec![
     model("local-inference", "mock-1", "Mock 1", false, None),
@@ -1095,8 +1053,6 @@ fn long_name_catalog() -> Vec<CatalogModel> {
   ]
 }
 
-/// A wide pane shows long names whole: the name column grows to the
-/// longest visible name instead of stopping at a fixed width.
 #[test]
 fn long_names_use_the_row_width() {
   let mut picker = ModelPicker::new(picker_options(long_name_catalog()));
@@ -1112,9 +1068,6 @@ fn long_names_use_the_row_width() {
   }
 }
 
-/// A narrow pane cuts long names where they differ, so two rows never
-/// read alike; the selected row shows its whole name, giving up the
-/// trailing provider (and the level word when that makes the room).
 #[test]
 fn narrow_rows_stay_distinct_and_the_selection_shows_its_name() {
   let mut picker = ModelPicker::new(picker_options(long_name_catalog()));

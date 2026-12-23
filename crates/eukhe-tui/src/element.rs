@@ -1,8 +1,3 @@
-//! Typed elements for tool cards and the one renderer that turns them into
-//! rows. A card says what to show: text in a theme role, a status mark, a
-//! guttered row, an inset column. Only this renderer picks the status
-//! glyphs and colors and the width cuts.
-
 use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{line_width, str_width, truncate_line, wrap_line};

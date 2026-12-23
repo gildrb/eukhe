@@ -1,8 +1,3 @@
-//! Live per-session UI state for the interactive loop: the daemon-client
-//! side of one attached session -- prompt submission, slash commands, streamed
-//! event application, and session switching. Rendering itself lives in the
-//! view crate modules; this module only decides what the view shows.
-
 mod agents;
 mod apply;
 mod auth;
@@ -841,9 +836,6 @@ impl SessionUi {
     if view.editor.is_showing_autocomplete() != was_showing {
       self.dirty = true;
     }
-    // A background `@` search resolving repaints even when the menu
-    // was already open: its rows are replaced in place, so the
-    // showing-state check above cannot see it.
     if was_pending && !view.editor.has_pending_autocomplete() {
       self.dirty = true;
     }
@@ -1022,10 +1014,6 @@ impl SessionUi {
     if !self.set_service_tier(tier, view).await {
       return;
     }
-    // The status row reports what the session actually applied (TS
-    // `formatStatus(state.serviceTier)`); a state read that fails or
-    // omits the tier shows no success row -- the stale local tier must
-    // not report an apply that did not confirm.
     let Some(state) = self.connection_state(view).await else {
       return;
     };
@@ -1112,13 +1100,6 @@ impl SessionUi {
     match outcome {
       Ok(Some(text)) => {
         view.editor.set_text(&text);
-        // The editor child received the expanded text, so the
-        // registry describes markers the saved draft no longer
-        // carries -- a literal `[paste #N]` in it would expand to
-        // stale content. Clear it the same way submit does (TS
-        // keeps the stale registry: the same latent bug); undo
-        // still restores the markers, snapshots carry the
-        // registry.
         view
           .editor
           .restore_paste_snapshot(crate::editor::EditorPasteSnapshot::default());

@@ -1,53 +1,31 @@
-//! Headless e2e for the prompt's Down into the activity dock (the status
-//! line's activity segments), the operator's 2026-10-01 consistency ruling:
-//! Down at the end of the prompt ALWAYS hands the focus to the dock — the
-//! all-zero dock and a dock with only shells running included —
-//! Left/Right walk its groups, Enter opens the focused group's view even
-//! when it is empty, and Up/Esc return to the prompt. Before the fix the
-//! Down only took the dock while subagents existed, so with zero
-//! subagents every group below the prompt was out of the arrows' reach.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::UnixListener;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::json;
 
 struct MockSupervisor {
   listener: UnixListener,
-  /// Serve one running shell from `list_kernel_bash` (`false` serves
-  /// the empty registry — the all-zero dock).
   shell_running: bool,
 }
 
@@ -59,8 +37,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it goes quiet (bounded, so the
-  /// plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -151,34 +127,26 @@ impl MockSupervisor {
   }
 }
 
-/// One Down key event (the prompt's hand-off into the dock).
 fn down() -> KeyEvent {
   KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
 }
 
-/// One Up key event (the focused dock's return to the prompt).
 fn up() -> KeyEvent {
   KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)
 }
 
-/// One right-arrow key event (the dock's next-section step).
 fn right() -> KeyEvent {
   KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)
 }
 
-/// One plain Enter key event (the focused section's open).
 fn enter() -> KeyEvent {
   KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
 }
 
-/// One Esc key event (`tui.select.cancel`: the open view closes and the
-/// focus returns to the editor).
 fn escape() -> KeyEvent {
   KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
 }
 
-/// Run the headless plan against a fresh mock supervisor and return the
-/// captured frames.
 fn run_plan(
   steps: Vec<HeadlessStep>,
   shell_running: bool,
@@ -207,15 +175,10 @@ fn run_plan(
   outcome
 }
 
-/// The attached session's name on the status line.
 const ATTACHED: &str = "tray session";
 
-/// The focused all-zero dock: every group with its zero count.
 const FOCUSED_ZERO_DOCK: &str = " - 0 subagents - 0 heartbeats - 0 shells";
 
-/// Bug 1: with zero subagents (every count zero), the prompt's Down
-/// enters the dock on its subagents group, and Enter opens the scoped
-/// agents view — whose empty roster is the view's own empty state.
 #[test]
 fn prompt_down_enters_the_all_zero_dock_and_enter_opens_subagents() {
   let steps = vec![
@@ -239,9 +202,6 @@ fn prompt_down_enters_the_all_zero_dock_and_enter_opens_subagents() {
   );
 }
 
-/// Every empty group stays reachable from the prompt's Down: Right walks
-/// to the empty heartbeats and shells groups, and Enter opens each view's
-/// empty state.
 #[test]
 fn prompt_down_reaches_every_empty_group() {
   let steps = vec![
@@ -277,9 +237,6 @@ fn prompt_down_reaches_every_empty_group() {
   );
 }
 
-/// Bug 2: with a shell running and zero subagents, the prompt's Down
-/// enters the dock and two Right presses reach the shells group, whose
-/// Enter opens the bash view listing the running shell.
 #[test]
 fn prompt_down_reaches_the_shells_group_with_zero_subagents() {
   let steps = vec![
@@ -305,10 +262,6 @@ fn prompt_down_reaches_the_shells_group_with_zero_subagents() {
   assert!(!outcome.return_to_agents_view);
 }
 
-/// Up and Esc from the focused dock return to the prompt: the Enter that
-/// follows reaches the empty prompt, never the dock's heartbeats group
-/// (whose view would render its empty state), and the typed text after it
-/// lands in the prompt — the barrier proves the Enter was handled.
 #[test]
 fn up_and_esc_return_from_the_dock_to_the_prompt() {
   for back in [up(), escape()] {

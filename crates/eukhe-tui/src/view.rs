@@ -1,10 +1,3 @@
-//! Interactive agent view: the chat surface composed for the inline
-//! terminal. Settled chat entries move into scrollback (history) once;
-//! the live area below holds the unsettled entries, the transcript tail
-//! (pending bash cards, loaders), toasts, and the dock (the borderless
-//! composer and the status line, or the open panel). The session loop
-//! folds events into the view; this module owns the composition.
-
 use crate::chat::{ChatEntry, CompactionState, Detail, WorkingState};
 use crate::chrome::ChromeState;
 use crate::editor::Editor;
@@ -231,9 +224,6 @@ fn chunk_selection(
     return None;
   }
   let chunk_chars = text.chars().count();
-  // The start column is a source-line column (it converts to the
-  // chunk's coordinates); a fully-covered line selects to the chunk's
-  // end directly, and the END line's column converts like the start.
   let lo = if source_line == start_line {
     start_col.saturating_sub(source_start)
   } else {
@@ -301,11 +291,6 @@ impl AgentView {
       menu.paste(text);
       return true;
     }
-    // The input-less frame owners (the key dispatch's same set): the
-    // heartbeats picker, the bash view, the read-only info panel, the
-    // `/memory` tree, the fork selector, the pending confirm, the
-    // reload box, and the auth panel (its own channel drives it).
-    // None of them leaves a paste to the editor behind.
     self.heartbeats_picker.is_some()
       || self.bash_view.is_some()
       || self.info_panel.is_some()
@@ -359,9 +344,6 @@ impl AgentView {
       queue_selected: None,
       chat: Vec::new(),
       pending_bash: Vec::new(),
-      // A chat starts at the most collapsed conversation-detail
-      // level (operator directive 2026-09-28): tool output and
-      // diffs collapsed; Ctrl+O cycles overview -> details -> all.
       detail: Detail::Overview,
       working: None,
       compaction: None,
@@ -530,9 +512,6 @@ impl AgentView {
         if let Some((index, ChatEntry::Tool(card))) = pending {
           // The matched card's result settles IN PLACE.
           card.started = true;
-          // Replayed cards never saw the live execution: the
-          // timing collapses to the rebuild instant, matching
-          // the snapshot path.
           let now = std::time::Instant::now();
           card.started_at = Some(now);
           card.ended_at = Some(now);
@@ -560,9 +539,6 @@ impl AgentView {
         artifact,
         excluded,
       } => {
-        // TS `addMessageToChat`'s `bashExecution` case: the same
-        // component the live events render, completed over the
-        // recorded output.
         let mut card = crate::bash_card::BashExecutionCard::settled(&command, excluded);
         card.append_output(&output);
         card.set_complete(exit_code, cancelled, omitted, artifact);
@@ -688,9 +664,6 @@ mod chunk_selection_tests {
     // A chunk the selection ends before does not highlight.
     let range = chunk_selection(sel, 2, 6, "fgh");
     assert_eq!(range, None);
-    // The starting line clips at its start column: a chunk that
-    // begins exactly where the selection does is fully covered, and a
-    // chunk the selection starts AFTER stays clear.
     let range = chunk_selection(sel, 0, 0, "01234567890123456789");
     assert_eq!(range, Some((10, 20)));
     let range = chunk_selection(sel, 0, 10, "0123456789");

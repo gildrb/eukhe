@@ -1,5 +1,3 @@
-//! The auth concern: the provider login/logout selectors and the inline
-//! auth panel, the parked model sign-in, and the `/mcp` auth flow.
 use super::{
   picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
   Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
@@ -41,10 +39,6 @@ pub(super) struct PendingModelSignIn {
 }
 
 impl SessionUi {
-  // ------------------------------------------------------------------
-  // Provider auth (/login, /logout)
-  // ------------------------------------------------------------------
-
   /// `/login` / `/logout` (TS `showConfigurationMenu("providers")` /
   /// `showLogoutSelector`): fetch the hook's rows and mount the selector.
   /// An empty logout store answers the TS status directly.
@@ -163,9 +157,6 @@ impl SessionUi {
       AuthSelectorAction::None => {}
       AuthSelectorAction::Cancel => {
         view.provider_auth = None;
-        // Closing the sign-in menu abandons the parked model
-        // selection (TS: a cancelled login never applies the
-        // model).
         self.pending_model_sign_in = None;
       }
       AuthSelectorAction::LoginError { message } => {
@@ -177,17 +168,10 @@ impl SessionUi {
       }
       AuthSelectorAction::Login { provider, api_key } => {
         view.provider_auth = None;
-        // The panel-prompted key: store it (TS
-        // `showApiKeyLoginDialog`'s save path, no panel
-        // needed).
         if let Some(api_key) = api_key {
           let auth = self.provider_auth.clone().expect("the selector was open");
           let outcome = auth.0.login(&provider, Some(&api_key)).await;
           self.apply_auth_outcome(outcome, &provider.id, view).await;
-          // TS `onLoginCompleted`: re-check the Anthropic
-          // subscription warning after credentials change -- the
-          // credential's shape decides (a plain API key never
-          // warns).
           self
             .maybe_warn_anthropic_subscription_auth_if_subscribed(Some(provider.id.as_str()), view)
             .await;
@@ -198,10 +182,6 @@ impl SessionUi {
           {
             self.start_provider_panel_login(&provider, auth, view);
           } else {
-            // The menu marks unported subscription rows
-            // unavailable and Enter never selects them; a row
-            // reaching here answers the silent cancel -- no
-            // after-selection error wall.
             let outcome = auth.0.login(&provider, None).await;
             self.apply_auth_outcome(outcome, &provider.id, view).await;
           }
@@ -209,9 +189,6 @@ impl SessionUi {
       }
       AuthSelectorAction::Logout { provider } => {
         view.provider_auth = None;
-        // The settled outcome drops any parked model sign-in
-        // (`apply_auth_outcome` consumes it), so a logout never
-        // leaves a model waiting on the credential it removed.
         let auth = self.provider_auth.clone().expect("the selector was open");
         let outcome = auth
           .0
@@ -243,9 +220,6 @@ impl SessionUi {
       crate::auth_panel::AuthPanel::new(format!("Login to {}", provider.name));
     session_dialog.set_cancel_signal(panel.cancel_signal());
     view.auth_panel = Some(session_dialog);
-    // A still-running previous flow ends before its replacement arms:
-    // its flag marks the blocking body out of the way, and its late
-    // settle is skipped below so it can never close the newer panel.
     if let Some(previous) = self.auth_panel_cancel.take() {
       previous.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -255,12 +229,6 @@ impl SessionUi {
     let provider = provider.clone();
     tokio::spawn(async move {
       let outcome = auth.0.login_on_panel(&provider, panel.clone()).await;
-      // The driving surface already exited (Esc, or a newer login
-      // re-armed): the panel is unmounted, the outcome is cancelled
-      // or errored by the flow's own checks, and applying a stale
-      // settle would close the NEWER flow's panel -- so it never
-      // lands (TS the cancelled dialog's outcome is dropped with
-      // the dialog).
       if !panel.cancelled() {
         panel.send(crate::auth_panel::AuthPanelRequest::ProviderSettled {
           provider: provider.id.clone(),
@@ -271,17 +239,6 @@ impl SessionUi {
   }
 
   pub(super) fn cancel_auth_panel(&mut self, view: &mut AgentView) {
-    // A cancel key on the mounted panel ends it (TS `cancel()` closes
-    // the dialog): the armed flag marks the blocking body (#2770 -- no
-    // credential write after the exit), every flow reads its own
-    // dropped oneshot or cooperative flag as the silent cancel, and
-    // the panel unmounts immediately so a cancelled login never
-    // strands the frame.
-    // Only the binding match unmounts (the same check
-    // `AuthPanel::handle_key` marks cancellation by): a raw
-    // ctrl+c with the binding remapped away is an unhandled
-    // key, not a cancel -- unmounting without marking leaves a
-    // live flow that can persist credentials (#2845 review).
     if let Some(cancel) = self.auth_panel_cancel.take() {
       cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -310,12 +267,6 @@ impl SessionUi {
         if let Some(pending) = parked {
           self.finish_model_sign_in(pending, view).await;
         }
-        // A landed login or logout may change the auth scope the
-        // daemon's catalog refreshes under: re-fetch now so the
-        // next open serves the new account's view. The parked
-        // sign-in arm already fires one (both are harmless: the
-        // daemon's AuthChange detector forces the same gated,
-        // idempotent refresh).
         self.spawn_model_catalog_refresh();
       }
       // The failed and cancelled flows drop the park above (the
@@ -388,9 +339,6 @@ impl SessionUi {
       AuthPanelRequest::ProviderSettled { provider, outcome } => {
         self.auth_panel_cancel = None;
         view.auth_panel = None;
-        // TS `onLoginCompleted` fires on a COMPLETED login: a
-        // cancelled or errored flow never draws the warning (and
-        // never consumes the once-per-session gate).
         let completed = matches!(
           outcome,
           crate::provider_auth::ProviderAuthOutcome::Status(_)
@@ -416,10 +364,6 @@ impl SessionUi {
     resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
     view: &mut AgentView,
   ) {
-    // `/mcp` is menu-only: the TS `handleMcpCommand` typed subcommands
-    // (login/logout/...) are deliberately removed -- the connections
-    // view resolves its own auth internally, and a submitted argument
-    // is the usage error. A partial + Tab opens the view filtered.
     if !resolved.args.trim().is_empty() {
       view
         .editor
@@ -568,9 +512,6 @@ impl SessionUi {
       &format!("Sign in to {provider} to use {provider}/{model_id}"),
       view,
     );
-    // The picker's Apply arm already settled the editor (the command
-    // partial cleared, a restored draft kept) -- the sign-in route never
-    // rewrites it.
     let mut selector =
       crate::provider_auth::ProviderAuthSelector::new(AuthSelectorKind::Login, rows);
     selector.preselect_provider(provider);
@@ -597,9 +538,6 @@ impl SessionUi {
           self.apply_thinking_level(level, view).await;
         }
       }
-      // The login succeeded but the provider still refuses the
-      // switch: TS's post-login re-check message (never a second
-      // sign-in route).
       SetModelOutcome::NeedsSignIn => {
         self.error_row(
           &format!("Authentication completed, but {provider} is still unavailable."),

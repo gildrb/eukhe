@@ -1,45 +1,21 @@
-//! Headless e2e for the `/model` hub's chat picker: current-model
-//! resolution across providers (the operator's onboarding report): a mock supervisor serves
-//! one attached session whose state reports
-//! `local-inference/z-ai/glm-5.3` — while the catalog lists the SAME id
-//! under openrouter too, openrouter's entry first.
-//!
-//! Verifies the provider-aware current-model contract: the picker's
-//! `current_model` resolves the session's OWN provider's entry (the
-//! local-inference row carries the `current` marker and the selection
-//! band), and the openrouter same-id row is NOT selected — the id-only
-//! catalog find previously adopted openrouter's row as the current model.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -47,9 +23,6 @@ use eukhe_tui::interactive::{
 use eukhe_types::ai::CatalogModel;
 use serde_json::{json, Value};
 
-/// One catalog model: the id `z-ai/glm-5.3` under a provider, with a
-/// provider-distinct name so the picker's rows identify by name, and the
-/// levels and tiers the daemon serves for a non-reasoning model.
 fn duplicate_id_model(provider: &str, name: &str) -> CatalogModel {
   serde_json::from_value(json!({
       "id": "z-ai/glm-5.3", "name": name, "api": "openai-completions", "provider": provider,
@@ -62,12 +35,6 @@ fn duplicate_id_model(provider: &str, name: &str) -> CatalogModel {
   .expect("mock model deserializes")
 }
 
-/// The catalog the daemon serves and the run opens with: openrouter's
-/// z-ai/glm-5.3 entry FIRST, local-inference's second — the first-match
-/// order the id-only find resolved from before the fix. BOTH providers
-/// are configured (the operator's real setup: the session runs
-/// local-inference while openrouter carries the same id signed in too),
-/// so the resolution is not a sign-in artifact.
 fn duplicate_id_catalog() -> Vec<CatalogModel> {
   vec![
     duplicate_id_model("openrouter", "GLM 5.3 Open"),
@@ -75,11 +42,6 @@ fn duplicate_id_catalog() -> Vec<CatalogModel> {
   ]
 }
 
-/// The mock supervisor: one attached session whose state reports
-/// `local-inference/z-ai/glm-5.3` (the operator's onboarding outcome:
-/// signed into local-inference only, the session genuinely runs the
-/// local-inference variant), serving the duplicate-id catalog to both
-/// the startup snapshot and the `get_model_catalog` refresh.
 struct MockSupervisor {
   listener: UnixListener,
   catalog: Vec<CatalogModel>,
@@ -93,8 +55,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one connection: the attach (with the local-inference model
-  /// identity in its state), then the loop's requests.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
@@ -181,10 +141,6 @@ impl MockSupervisor {
     }
   }
 
-  /// The slim attach result: one empty session whose state carries the
-  /// current model identity the daemon reports — the id AND the
-  /// provider (`state.model.provider`), exactly as the onboarding's
-  /// local-inference sign-in leaves the session.
   fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -218,7 +174,6 @@ impl MockSupervisor {
     })
   }
 
-  /// The live session state: the same local-inference model identity.
   fn state_data(id: &str, command: &str) -> Value {
     json!({
         "type": "response",
@@ -236,10 +191,6 @@ impl MockSupervisor {
 }
 
 fn options(socket: PathBuf, catalog: Vec<CatalogModel>) -> InteractiveOptions {
-  // The startup snapshot mirrors the daemon's `get_model_catalog`
-  // answer exactly (both duplicate-id models, both providers
-  // configured): the background refresh can land before or after the
-  // picker opens, and either snapshot must render the same rows.
   let mut configured_providers = std::collections::HashSet::new();
   configured_providers.insert("local-inference".to_string());
   configured_providers.insert("openrouter".to_string());
@@ -250,8 +201,6 @@ fn options(socket: PathBuf, catalog: Vec<CatalogModel>) -> InteractiveOptions {
   }
 }
 
-/// Run the headless plan against a fresh mock supervisor and return the
-/// captured frames.
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -278,11 +227,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
   outcome.frames
 }
 
-/// The operator's duplicate-id repro: the session runs
-/// `local-inference/z-ai/glm-5.3`, the catalog lists the same id under
-/// openrouter FIRST, and `/model chat` opens the hub at the chat role's
-/// models -- the local-inference row must carry the `current` marker AND
-/// the selection band, and the openrouter row must carry neither.
 #[test]
 fn the_picker_marks_the_sessions_own_provider_current() {
   let frames = run_plan(vec![

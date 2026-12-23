@@ -1,9 +1,3 @@
-//! Headless session-message stream: the same UI renders history JSONL
-//! (captured sessions under `~/.eukhe/sessions`) and live events.
-//!
-//! `SessionStream` is the seam the interactive mode and the replay binary
-//! share; `JsonlSessionStream` implements it over eukhe-types session entries.
-
 use anyhow::{Context, Result};
 use eukhe_types::session::{AgentMessage, FileEntry};
 use std::path::Path;
@@ -168,14 +162,7 @@ pub fn entry_to_items(entry: &FileEntry) -> Vec<TranscriptItem> {
 fn message_to_items(message: &AgentMessage) -> Vec<TranscriptItem> {
   match message {
     AgentMessage::User(u) => {
-      // TS `readUserText` + the image-only placeholder: a prompt
-      // with content but no text shows `[image]` instead of
-      // rendering nothing.
       let text = user_display_text(&u.content);
-      // TS `addMessageToChat`'s user case: a skill block parses into
-      // the skill-invocation card (+ its trailing argument text as a
-      // user block); both ride the custom-row channel so the replay
-      // renders them exactly like the live path.
       match crate::custom_message::skill_invocation_entries(&text) {
         Some(entries) => entries
           .into_iter()
@@ -184,12 +171,6 @@ fn message_to_items(message: &AgentMessage) -> Vec<TranscriptItem> {
         None => vec![TranscriptItem::UserMessage { text }],
       }
     }
-    // TS `buildConversationComponents`: one assistant component per
-    // message (text and thinking blocks together, in wire order), then
-    // the message's tool cards. Thinking blocks keep their type --
-    // `AssistantMessageComponent` renders them gated on the detail
-    // level (hidden at `overview`, dim at `details`/`all`), so a
-    // replayed thinking trace renders exactly like a live one.
     AgentMessage::Assistant(a) => {
       let mut items = Vec::new();
       let mut blocks = Vec::new();
@@ -315,9 +296,6 @@ mod tests {
 
   #[test]
   fn custom_message_entries_rejoin_and_decode() {
-    // A persisted custom_message entry rejoins as its wire shape and
-    // decodes through the same custom-type dispatch the live path
-    // uses; a non-display row renders nothing.
     let entry = |display: bool| FileEntry::CustomMessage {
       payload: eukhe_types::session::CustomMessageEntry {
         custom_type: "agent_message".to_string(),
@@ -356,10 +334,6 @@ mod tests {
 
   #[test]
   fn a_skill_block_user_message_replays_as_the_card() {
-    // TS `addMessageToChat`'s user case parses a `<skill>` block out
-    // of the persisted user message: the replay renders the card plus
-    // the trailing argument text as a user block, never the raw
-    // block text.
     let entry = FileEntry::Message {
             message: AgentMessage::User(eukhe_types::ai::UserMessage {
                 content: eukhe_types::ai::UserContent::Text(
@@ -399,10 +373,6 @@ mod tests {
 
   #[test]
   fn replay_keeps_thinking_blocks_and_tool_flags() {
-    // A replayed assistant message keeps its thinking blocks' type (the
-    // dim/gated treatment) alongside the text, and flags its tool calls
-    // for the trailing spacer -- one Assistant item before the ToolCall
-    // items, TS `buildConversationComponents` order.
     let line = r#"{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"probe the replay trace","thinkingSignature":"sig-1"},{"type":"text","text":"body after thinking"},{"type":"toolCall","id":"toolu_1","name":"bash","arguments":{"command":"ls"}}],"api":"openai-completions","provider":"local-inference","model":"m","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":1},"id":"e1"}"#;
     let entries = parse_jsonl(line).unwrap();
     let items = entry_to_items(&entries[0]);
@@ -426,9 +396,6 @@ mod tests {
 
   #[test]
   fn thinking_signature_round_trips_through_the_file_entry() {
-    // The persisted thinking block's provider signature survives the
-    // replay round-trip verbatim, so a resumed session can replay its
-    // reasoning context to the provider unchanged.
     let line = r#"{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"keep my signature","thinkingSignature":"sig-abc","redacted":false},{"type":"text","text":"done"}],"api":"openai-completions","provider":"local-inference","model":"m","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1},"id":"e1"}"#;
     let entries = parse_jsonl(line).unwrap();
     let wire = serde_json::to_string(&entries[0]).unwrap();
@@ -450,9 +417,6 @@ mod tests {
       .expect("thinking block survives the round-trip");
     assert_eq!(thinking.thinking.as_ref(), "keep my signature");
     assert_eq!(thinking.thinking_signature.as_deref(), Some("sig-abc"));
-    // The re-serialized wire keeps the signature key (computed before
-    // the destructure moves the entry): the replay feeds the provider
-    // the same reasoning context it produced.
     assert!(
       rewire.contains("\"thinkingSignature\":\"sig-abc\""),
       "wire: {rewire}"

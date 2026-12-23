@@ -1,5 +1,3 @@
-//! The sessions concern: the `/tree` and `/fork` selectors and the tree
-//! navigation, `/clone`, and the session resume/list/switch surfaces.
 use super::{
   anyhow, info_commands, AgentView, DaemonClient, DaemonCommand, DockFold, Duration, InfoContent,
   InteractiveOptions, Map, RebuildKind, Result, SessionSelection, SessionUi, TreeSelector,
@@ -8,10 +6,6 @@ use super::{
 use eukhe_types::daemon::DaemonSessionLifecycle;
 
 impl SessionUi {
-  // ------------------------------------------------------------------
-  // Session-tree navigation (/tree, /fork, /clone)
-  // ------------------------------------------------------------------
-
   /// Open the `/tree` selector over the session tree (TS
   /// `showTreeSelector`); `initial_selected` re-opens with the previous
   /// selection after a cancelled branch summary.
@@ -45,9 +39,6 @@ impl SessionUi {
       self.tree_filter_mode,
     ) {
       Some(mut selector) => {
-        // A fresh open keeps the list's own preselection (the
-        // current leaf, TS `initialSelectedId ?? currentLeafId`);
-        // only a re-open moves the cursor.
         if let Some(entry_id) = initial_selected {
           selector.set_initial_selection(entry_id);
         }
@@ -344,9 +335,6 @@ impl SessionUi {
       client_auth: self.client_auth.clone(),
       provider_auth: self.provider_auth.clone(),
       keybindings: self.keybindings.clone(),
-      // The `/new` run keeps this process's stash store: a draft
-      // stashed for the fresh session survives into the next chat
-      // view that binds it.
       prompt_stash: self.prompt_stash.clone(),
       // `/new` starts a fresh root session: no depth label.
       session_rlm_depth: None,
@@ -380,11 +368,6 @@ impl SessionUi {
       .unwrap_or_default();
     self.list_rows = sorted_session_rows(sessions);
     let sessions = &self.list_rows;
-    // The listing renders in the read-only info panel (the
-    // operator's 2026-09-26 directive): it no longer lands in the
-    // transcript as a multi-line status row. The row content is
-    // unchanged -- `/switch <n|id>` still resolves against the same
-    // cached rows.
     let raw = |text: String| vec![info_commands::ClientSpan { text, color: None }];
     let mut rows = vec![raw("live sessions:".to_string())];
     if sessions.is_empty() {
@@ -432,10 +415,6 @@ impl SessionUi {
       self.note("already attached to that session", view);
       return;
     }
-    // The draft in the editor belongs to the session being left: stash
-    // it as that session's restore-on-reopen head and clear the editor,
-    // so the switch lands on an empty prompt (the draft returns on a
-    // switch back).
     self.stash_draft_for_switch(view);
     match self.attach_session(&id, DockFold::FirstFrame).await {
       Ok(()) => {
@@ -443,12 +422,6 @@ impl SessionUi {
         // snapshot.
         self.rebuild_view(view, &RebuildKind::Rebind);
         self.note(&format!("switched to session {id}"), view);
-        // The switched-to session's own restore head (if one was
-        // stashed earlier) lands after the switch note, so the
-        // restore status is the row the back-to-back rewrite keeps
-        // (TS `showStatus` last-wins). Like a chat's opening
-        // restore, only an auto restore-on-open head lands here --
-        // a manually stashed draft waits for its own key.
         self.restore_prompt_stash_if_editor_empty(view, true);
       }
       Err(error) => {
@@ -511,11 +484,6 @@ pub(super) async fn create_session(
   // The create consumes the path; a refusal needs it again for the
   // descriptive error.
   let refused_path = session_path.clone();
-  // The client's Herdr pane identity (the allowlisted `HERDR_*` env this
-  // process runs with, e.g. inside a Herdr-managed pane) travels on the
-  // create ONLY: the session it creates reports for THIS pane, whatever
-  // tab the daemon booted in (attach adopts-if-absent instead -- never
-  // rebinds).
   let client_env = {
     let env = eukhe_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
     (!env.is_empty()).then_some(env)
@@ -524,9 +492,6 @@ pub(super) async fn create_session(
     .request_ok(DaemonCommand::Create {
       id: None,
       session_path,
-      // A create names its session (`sessionPath`) or opens one
-      // through the agents view; `continueRecent` stays absent
-      // (TS wire shape -- the supervisor refuses it).
       continue_recent: None,
       no_session: options.no_session.then_some(true),
       name: None,
@@ -566,10 +531,6 @@ async fn describe_session_open_failure(
   error: anyhow::Error,
   session_path: Option<String>,
 ) -> anyhow::Error {
-  // Only a typed daemon rejection decorates (transport failures pass
-  // through unchanged), and the RAW rejection message is what gets
-  // decorated -- the typed wrapper's own display adds the framing
-  // prefix exactly once.
   let Some((rejected, error_info)) = error
     .downcast_ref::<eukhe_client::daemon_client::RequestRejected>()
     .map(|rejected| (rejected.message.clone(), rejected.error_info.clone()))
@@ -582,9 +543,6 @@ async fn describe_session_open_failure(
   let Some(path) = session_path.map(std::path::PathBuf::from) else {
     return error;
   };
-  // The live-roster probe is best-effort and BOUNDED: a stalled `list`
-  // must not hold the refusal for the daemon's full request timeout --
-  // the startup hands off to the agents view promptly either way.
   let rows: Vec<Value> = tokio::time::timeout(
     std::time::Duration::from_secs(3),
     client.request_ok(DaemonCommand::List {
@@ -608,21 +566,10 @@ async fn describe_session_open_failure(
   // fallback (a relative resume path can miss the canonical row).
   let holder = crate::session_open_error::holder_from_roster(&rows, &path)
     .or_else(|| crate::session_open_error::holder_by_id(&rows, &owner));
-  // The daemon's ORIGINAL refusal line stays verbatim (never
-  // reconstructed from a possibly-relative caller path) and the holder
-  // guidance rides the same line -- the agents-view handoff renders the
-  // notice on a single status line, so a multiline decoration would
-  // hide the holder and the next steps.
   let message = crate::session_open_error::decorate_interactive_refusal(&rejected, holder, &owner);
-  // The refusal stays a typed `RequestRejected`: `is_daemon_rejection`
-  // keeps classifying it (the interactive open hands off to the agents
-  // view with the notice instead of exiting the client).
   anyhow::Error::new(eukhe_client::daemon_client::RequestRejected {
     command: "create".to_string(),
     message,
-    // The typed refusal info rides the decorated refusal unchanged
-    // (an `update_restarting` create refusal never reaches this
-    // decorator: `owner_from_refusal` passes it through untouched).
     error_info,
   })
 }

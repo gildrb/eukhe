@@ -1,16 +1,3 @@
-//! The terminal theme: a resolved [`eukhe_theme::Palette`] rendered as
-//! terminal styles per color slot. The theme files and name resolution
-//! live in `eukhe-theme` (the resolver the HTML export shares;
-//! [`crate::theme_catalog`] mounts it), its rules and the 256-color
-//! quantization in the compiled core ([`crate::theme_rules`],
-//! `eukhe_bend::rules::color`). Colors render as truecolor or 256-color
-//! ANSI depending on `COLORTERM`/`TERM`.
-//!
-//! This module is the only place that makes a [`Color`]: its value is
-//! private, so the compiler refuses a color literal in any other module.
-//! Every color a frame paints is a theme token or a value computed here
-//! from the tokens.
-
 use crate::style::{Modifier, Style};
 use eukhe_bend::rules::tui_color;
 use eukhe_theme::{ColorValue, Mode, Palette, Rgb, Token};
@@ -526,12 +513,6 @@ impl Theme {
   /// actually separates from the surface.
   #[must_use]
   pub fn soft_selection_style(&self) -> Style {
-    // The blend needs real RGB. A truecolor theme carries its
-    // configured RGB directly; a 256-color theme stores the
-    // quantized slot, whose palette RGB is what the terminal
-    // actually renders there. The base ANSI slots (0-15) are
-    // terminal-defined, so those keep the plain selection (TS's
-    // ANSI guard: no reliable blend base exists).
     let (Some(selection), Some(editor_surface)) = (
       self
         .bg_color(ThemeBg::SelectedBg)
@@ -543,19 +524,11 @@ impl Theme {
       return self.bg_style(ThemeBg::SelectedBg);
     };
     let surface_ansi = to_terminal_color(Color::rgb(editor_surface), self.mode);
-    // The selection also evaluates through the palette: a 256-color
-    // terminal paints the quantized slot, so the ladder aims from
-    // what actually renders (TS's `renderedSelection`).
     let selection_render_luminance =
       quantized_luminance(to_terminal_color(Color::rgb(selection), self.mode))
         .unwrap_or_else(|| luminance(selection));
     let surface_render_luminance =
       quantized_luminance(surface_ansi).unwrap_or_else(|| luminance(editor_surface));
-    // The wash reads when its rendered color clears the visibility bar
-    // over the surface (both after mode quantization -- a 256-color
-    // terminal paints the palette slot, not the blend). A candidate the
-    // palette maps to an unknown slot never blocks: showing the wash
-    // beats refusing to compute.
     let reads = |candidate: Color| {
       quantized_luminance(candidate).is_none_or(|candidate_luminance| {
         (candidate_luminance - surface_render_luminance).abs() >= SELECTION_MIN_LUMINANCE_DELTA
@@ -572,14 +545,6 @@ impl Theme {
         return Style::default().bg(adjusted);
       }
     }
-    // The blend reads too close to the surface (every built-in
-    // theme): step the wash toward a lift end -- the one on the
-    // selection's side of the surface first, the opposite one
-    // (crossing the surface) second -- until the quantized candidate
-    // clears the bar. The strongest step is tracked across BOTH
-    // ends like TS: the first candidate to clear the bar wins,
-    // and when nothing clears it a step replaces the selection only
-    // if it improved on the selection's own delta.
     let delta = (selection_render_luminance - surface_render_luminance).abs();
     let (light, dark) = (
       self.rgb[ThemeRgb::LiftLight as usize],
@@ -600,9 +565,6 @@ impl Theme {
       let target = surface_render_luminance + spread.signum() * SELECTION_MIN_LUMINANCE_DELTA;
       let base_alpha = ((target - selection_render_luminance) / spread)
         .clamp(0.0, f64::from(SELECTION_MAX_BLEND_ALPHA));
-      // If the direct hit undershoots the bar, keep stepping toward
-      // the cap -- a stronger blend may quantize to a palette slot
-      // that passes.
       let mut alphas = Vec::new();
       let mut alpha = base_alpha as f32;
       while alpha < SELECTION_MAX_BLEND_ALPHA {
@@ -635,9 +597,6 @@ impl Theme {
     }
     match best {
       Some(candidate) => Style::default().bg(candidate),
-      // A selection pinned at its own endpoint with a palette too
-      // coarse to reach the bar: the plain selection is the least
-      // surprising fallback (TS keeps the configured value too).
       None => self.bg_style(ThemeBg::SelectedBg),
     }
   }

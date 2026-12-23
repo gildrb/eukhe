@@ -39,8 +39,6 @@ fn all() -> Vec<String> {
   ])
 }
 
-/// Toggling from "every model" leaves the others; toggling the last one
-/// back collapses to "every model"; reordering moves within the list.
 #[test]
 fn scope_edits() {
   let all = all();
@@ -82,9 +80,6 @@ fn scope_edits() {
   );
 }
 
-/// The keys: Enter toggles the selected row, the provider key switches
-/// a provider's models together, the reorder keys move the enabled
-/// selection, the save key reports the scope, Esc closes.
 #[test]
 fn keys_edit_the_scope() {
   let mut selector = ScopedModelsSelector::new(catalog(), Scope::All, HashMap::new(), 30);
@@ -135,9 +130,6 @@ fn keys_edit_the_scope() {
   );
 }
 
-/// The frame: title with the count, note, search field, a checked row
-/// per enabled model with its provider, the selected key, the hint; an
-/// edit marks the count unsaved.
 #[test]
 fn renders_rows_and_hint() {
   let theme = Theme::builtin("forge", ColorMode::TrueColor);

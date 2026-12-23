@@ -1,12 +1,3 @@
-//! The chat frame for the inline terminal: newly
-//! committed entries as history, then the live area -- unsettled
-//! entries, the transcript tail, toasts, and the dock or the open panel
-//! -- and the caret.
-//!
-//! Committed rows are never written again. A new width, theme, detail
-//! level, image setting, or code indent applies to the live area and to
-//! the rows committed after it; the scrollback keeps what it holds.
-
 use super::{ledger, AgentView};
 use crate::inline_term::LiveCursor;
 use crate::style::Modifier;
@@ -192,12 +183,6 @@ impl AgentView {
   fn compose_live(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<LiveCursor>) {
     let (dock, editor_focused) = self.compose_dock(width);
     let budget = height.saturating_sub(dock.len());
-    // Bottom-up: the toasts, the worker pane's strip (the inline
-    // terminal commits rows at full width, so the pane never splits
-    // here), the transcript tail, then the unsettled entries newest
-    // first until the budget fills -- entries wholly above the live
-    // area never render, and a streaming message copies only the
-    // rows that show.
     let mut children: Vec<Vec<Line>> = Vec::new();
     let mut filled: usize = 0;
     let toasts = self.toast_rows(width);
@@ -254,9 +239,6 @@ impl AgentView {
   /// `showConfigurationMenu`/`showSelector` replace the editor
   /// container).
   pub(super) fn compose_dock(&mut self, width: usize) -> (Vec<Line>, bool) {
-    // The read-only info panel's CURRENT row budget (a terminal resize
-    // re-budgets an open panel every frame, never a stale open-time
-    // value): read before the panel borrow below.
     let dock_height = self.terminal_rows();
     let info_viewport_rows = crate::session_ui::picker_viewport_rows(dock_height);
     let kb = self.editor.keybindings();
@@ -291,9 +273,6 @@ impl AgentView {
     } else {
       None
     };
-    // The tree and fork selectors mount in the editor container (TS
-    // `showSelector`): an auto-height pane in the dock's place with the
-    // transcript above it.
     let selector_dock: Option<Vec<Line>> = if let Some(selector) = self.tree_selector.as_ref() {
       Some(selector.render(&self.theme, width, kb))
     } else if let Some(selector) = self.fork_selector.as_ref() {
@@ -312,10 +291,6 @@ impl AgentView {
       picker_dock
     };
     match selector_dock {
-      // The replacement surfaces swap only the editor part of the
-      // dock; the `/speed` footer stays the dock's last row under
-      // them (TS `footerSlot` renders while `showSelector`/the
-      // pickers own the frame).
       Some(mut dock) => {
         dock.extend(self.speed_footer(width));
         (dock, false)

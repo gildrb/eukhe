@@ -78,8 +78,6 @@ fn lines_fetch(zoom: Option<MemoryZoom>, nodes: Vec<MemoryTreeNode>) -> MemoryTr
   }
 }
 
-/// The view: `0+2` (two days, summarized over two lines) and `2+1` (one
-/// message, not summarized yet).
 fn top_level() -> MemoryTreeFetch {
   lines_fetch(
     None,
@@ -126,8 +124,6 @@ fn message_0() -> MemoryTreeFetch {
 
 const HEADER: &str = " memory: 3 messages, view 0.0 KB / 128.0 KB (floor 64.0 KB), 2 lines, 1 unsummarized, 0 compactions running, model default";
 
-/// The whole frame at a width that fits every row: the rule, the
-/// header, a blank, `content`, the hint and the trailing blank.
 fn frame(content: &[&str]) -> Vec<String> {
   let mut rows = vec!["-".repeat(160), HEADER.to_string(), String::new()];
   rows.extend(content.iter().map(|row| (*row).to_string()));
@@ -180,8 +176,6 @@ fn kinds_and_summaries_read_as_one_sanitized_line() {
   assert_eq!(summary_line(""), "");
 }
 
-/// Before the view lands the panel says it is loading; then every view
-/// line is one row, the newest selected.
 #[test]
 fn the_view_lists_one_dated_labelled_row_per_line() {
   let mut tree = MemoryTreeView::new();
@@ -200,8 +194,6 @@ fn the_view_lists_one_dated_labelled_row_per_line() {
   );
 }
 
-/// A row wider than the panel is cut with an ellipsis; selecting it shows
-/// its whole summary wrapped under it.
 #[test]
 fn a_long_row_is_cut_and_its_selection_shows_the_whole_summary() {
   let mut tree = MemoryTreeView::new();
@@ -229,9 +221,6 @@ fn a_long_row_is_cut_and_its_selection_shows_the_whole_summary() {
   );
 }
 
-/// Right opens a line (fetching it, with a loading row meanwhile), its
-/// halves appear indented under it, Right again steps into the first
-/// half, and a one-message line opens into the message whole.
 #[test]
 fn opening_lines_drills_down_to_the_message() {
   let mut tree = MemoryTreeView::new();
@@ -283,9 +272,6 @@ fn opening_lines_drills_down_to_the_message() {
   );
 }
 
-/// Left climbs from a message to its line, closes an open line, and from
-/// a closed line selects its parent; Enter reopens a line from the cache
-/// without asking the daemon again.
 #[test]
 fn left_collapses_and_climbs_and_reopening_uses_the_cache() {
   let mut tree = MemoryTreeView::new();
@@ -332,8 +318,6 @@ fn left_collapses_and_climbs_and_reopening_uses_the_cache() {
   );
 }
 
-/// A failed or empty level shows inline; closing and reopening a failed
-/// line asks again.
 #[test]
 fn failures_and_missing_lines_show_inline_and_retry_on_reopen() {
   let mut tree = MemoryTreeView::new();
@@ -380,8 +364,6 @@ fn failures_and_missing_lines_show_inline_and_retry_on_reopen() {
   );
 }
 
-/// A message taller than the window scrolls through its own rows before
-/// the selection moves on.
 #[test]
 fn a_tall_message_scrolls_before_the_selection_moves() {
   let mut tree = MemoryTreeView::new();

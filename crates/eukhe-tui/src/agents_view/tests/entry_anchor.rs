@@ -1,7 +1,3 @@
-//! The entry anchor: the wait for the opened-from session, its
-//! cancellations (keys, jumps), and the fetch failures that
-//! settle it.
-
 use super::*;
 
 /// A fresh open (the agents-back handoff) anchors the entry selection
@@ -116,9 +112,6 @@ fn a_saved_catalog_failure_settles_the_anchor_wait() {
     Some(ANCHOR_LOADING_HINT),
     "the loading hint drops with the wait"
   );
-  // Enter after the settle opens the default row (the wait is over;
-  // the open is the user's explicit choice again), and the loading
-  // hint never re-arms behind the failure the view already showed.
   mode.handle_key("enter");
   assert!(
     mode.opened.is_some(),

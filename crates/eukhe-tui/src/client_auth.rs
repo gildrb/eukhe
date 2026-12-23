@@ -1,11 +1,3 @@
-//! Client-side MCP auth commands: the interactive surface behind
-//! `/mcp login <name>` and `/mcp logout <name>` (the TS interactive
-//! client's MCP login/logout branches, which run the OAuth flow in the
-//! client process and persist through the shared auth store). The TUI
-//! owns the command UX and the inline auth panel; the composition root
-//! runs the flow against it (eukhe-core owns the flow -- this crate stays
-//! eukhe-types-only).
-
 use std::pin::Pin;
 use std::sync::Arc;
 

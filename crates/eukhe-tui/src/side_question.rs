@@ -1,10 +1,3 @@
-//! The side-question pane (TS `SideQuestionComponent`): the `/btw`
-//! conversation mounted above the prompt dock. Turns render in the popup
-//! surface (tool panel background); the first turn keeps its `/btw`
-//! header, follow-ups render as user-message bubbles, and local notices
-//! (slash-command and image rejections) render as complete turns that
-//! never reach the daemon and never seed follow-ups.
-
 use crate::theme::{Theme, ThemeBg, ThemeColor};
 use crate::width::wrap_text;
 
@@ -223,9 +216,6 @@ impl SideQuestionPane {
     let mut rows: Vec<crate::Line> = vec![blank()];
     for (index, turn) in self.turns.iter().enumerate() {
       if index > 0 {
-        // Follow-ups and notices render as standard user-message
-        // bubbles (TS `questionBubble`): the Box(2,1) surface with
-        // the question wrapped on it in the user-message text color.
         rows.extend(render_bubble(&turn.question, theme, width));
       } else {
         // The first turn keeps the `/btw` header (TS `Text` with
@@ -243,9 +233,6 @@ impl SideQuestionPane {
       // The answer area: the markdown answer, the error line under
       // partial output, or the placeholder states.
       let mut style = crate::markdown::MarkdownStyle::from_theme(theme);
-      // TS constructs the answer `Markdown` with `color:
-      // userMessageText`: the plain text renders in the
-      // user-message color, not the markdown body color.
       style.body = theme.fg_style(ThemeColor::UserMessageText);
       let content_width = width.saturating_sub(PADDING_X).max(1);
       let mut rendered = if turn.answer.is_empty() {
@@ -259,9 +246,6 @@ impl SideQuestionPane {
         rendered.push(vec![crate::Span::styled(message.clone(), error)]);
       }
       if rendered.is_empty() {
-        // The placeholder rows (`Cancelled`/`No response`/
-        // `Thinking...`) are single-paddingX `Text` rows too (TS
-        // renders each with `new Text(..., this.paddingX, 0)`).
         let text = match turn.status {
           TurnStatus::Cancelled => "Cancelled",
           TurnStatus::Complete => "No response",
@@ -279,12 +263,6 @@ impl SideQuestionPane {
       }
       rows.push(blank());
     }
-    // A pane-mounted bash run (TS `addBash` -- the
-    // `BashExecutionComponent` appended below the answered turns,
-    // its rows surfaced onto the popup background like every pane
-    // row): one blank before and after, the card's own leading
-    // spacer excluded (the pane adds the blank itself, matching the
-    // component's `Spacer(1)` row inside its render).
     if let Some(bash) = &self.bash {
       rows.push(blank());
       let card = bash.execution_card();

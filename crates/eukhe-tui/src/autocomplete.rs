@@ -1,9 +1,3 @@
-//! Autocomplete: provider contract, suggestion state, and selection list
-//! rendering ported from `packages/tui/src/autocomplete.ts` +
-//! `components/select-list.ts` (the subset the interactive agent view uses:
-//! slash-command and file/path completion with a select list, plus the
-//! `@` fuzzy file search -- a parallel walk on a background thread).
-
 use std::collections::{HashMap, HashSet};
 
 use crate::command_paths::{CommandTable, PathKey, PathMenu};
@@ -421,11 +415,6 @@ impl AutocompleteState {
     for (index, item) in self.items[start..end].iter().enumerate() {
       let index = start + index;
       let selected = index == self.selected_index;
-      // The trailing metadata (TS `renderMetadataItem`: the
-      // argument hint, then the source tag, both muted here -- the
-      // menu grammar's one trailing style; TS colors the source
-      // tag with `theme.sourceTag`, which this palette folds into
-      // the muted trailing).
       let mut trailing = Vec::new();
       if let Some(hint) = item.argument_hint.as_deref() {
         trailing.push(crate::menu_panel::MenuSegment::muted(hint));
@@ -493,11 +482,6 @@ impl PathCompletionProvider {
         };
         (dir, String::new())
       } else {
-        // TS `basename`: the component after the last `/` -- a
-        // trailing `.`/`..` IS the file component (TS
-        // `basename("src/.")` is `.`), unlike `Path::file_name`,
-        // which normalizes the trailing reference away and
-        // mis-splits the dot-name browse prefixes.
         let file = expanded_prefix
           .rsplit('/')
           .next()
@@ -518,16 +502,6 @@ impl PathCompletionProvider {
           };
         (dir, file)
       };
-    // The filename anchor the entries must complete: the typed
-    // component after the last `/` of the prefix. Hidden entries
-    // list exactly when that anchor is dot-typed (`.`, `.z`,
-    // `src/.h`, `~/.`) -- the bash semantics: you see the dotfiles
-    // precisely when the thing you are completing starts with a
-    // dot. A directory browse (`./`, `src/`, `../`, `~/`, the empty
-    // prefix) has an empty anchor and must not surface the cwd's
-    // dotfiles as completion candidates (the operator's 2026-09-25
-    // directive: the menu's "useless stuff" starting with a
-    // `.claude` directory).
     let anchor = raw_prefix.rsplit('/').next().unwrap_or_default();
     let dot_anchor = anchor.starts_with('.');
     let Ok(entries) = std::fs::read_dir(&search_dir) else {
@@ -641,9 +615,6 @@ fn apply_file_completion(
     after_cursor,
   } = completion_line(lines, cursor_line, cursor_col, item, prefix);
   let is_directory = item.label.ends_with('/');
-  // TS `applyCompletion`'s `@` branch: a file leaves a trailing space
-  // so the next word starts clean, a directory keeps the token open
-  // for further completion.
   let suffix = if prefix.starts_with('@') && !is_directory {
     " "
   } else {
@@ -1053,11 +1024,6 @@ impl CombinedAutocompleteProvider {
               hint: None,
             }));
           }
-          // TS `command.getArgumentCompletions`: past the
-          // command name the rows are the children of the path
-          // the line names (`command_paths`), else its argument
-          // place's; a line with none answers nothing here (a
-          // Tab then completes files).
           SlashKind::Argument => {
             return self
               .command_rows(lines, cursor_line, cursor_col, &before)
@@ -1115,9 +1081,6 @@ impl CombinedAutocompleteProvider {
     }
     let is_slash = get_slash_command_context(lines, cursor_line, cursor_col)
       .is_some_and(|context| context.kind == SlashKind::Name && context.prefix == prefix);
-    // TS `applyCompletion` finds the item over its whole command list
-    // (builtins and skills share one array), so a `skill:` item applies
-    // through the slash path -- the line keeps its leading `/`.
     if is_slash
       && self
         .commands

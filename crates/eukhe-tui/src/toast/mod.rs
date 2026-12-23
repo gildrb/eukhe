@@ -1,16 +1,3 @@
-//! Ephemeral action toasts: right-aligned auto-dismiss rows in the live
-//! area for short-lived action confirmations (clipboard copies and their
-//! kin).
-//!
-//! SANCTIONED DIVERGENCE from TS (documented per the #289 precedent): the
-//! TS product has no in-TUI toast surface -- confirmations render as
-//! durable chat status rows (`showStatus`), and its "toast" surfaces are
-//! OS-level notifications (the termux notifier). The
-//! Rust product keeps the chat row for anything the
-//! transcript should remember and surfaces action acks the user only
-//! needs for a moment as a live row instead: the confirmation never
-//! enters the transcript or the scrollback.
-
 use std::time::{Duration, Instant};
 
 use crate::style::Style;

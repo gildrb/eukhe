@@ -1,28 +1,3 @@
-//! The `/factory` view: one panel per live factory run -- the machine
-//! diagram with live highlighting, the run's state, the instances
-//! running and queued, the budget consumed, and the milestone tail -- on
-//! the activity pages' picker keyset (arrows + Enter + Esc): the arrows
-//! move the run selection over the NEWEST-FIRST feed (a run created
-//! after an existing one renders above it, and the page opens with the
-//! newest run selected), Enter opens the selected run's in-page action
-//! rows (stop/resume -- the heartbeats picker's drill-in shape), and Esc
-//! backs out of the open action rows or closes the page.
-//!
-//! The view is pure presentation and selection: the session UI owns the
-//! refresh cadence (the run's collect cycle: a bounded watch on the
-//! selected run, then the graph list), executes the actions through the
-//! daemon's `factory_activity` lane, and repaints on the snapshot
-//! signatures' hysteresis (a per-transition repaint never spams: only a
-//! notice-worthy run-shape change flips the changed marker).
-//!
-//! The diagram is the honest in-terminal machine graph: every state as a
-//! status-glyphed row in the machine's declared order -- the row's label
-//! carrying the stage's agent occupancy (`reviewing (3 run * 2 queued)`:
-//! how many agents run at the node, how many queue behind them) -- its
-//! outgoing transitions as connector rows underneath (joins rendered
-//! once, back edges marked), active nodes bright, pending nodes dim, and
-//! the last-fired edges marked.
-
 use serde_json::Value;
 
 use crate::keybindings::KeybindingsManager;
@@ -419,26 +394,12 @@ impl FactoryView {
       recent_change.push(is_new);
       changed |= is_new;
     }
-    // Keep the selection on the same run id, never the same index:
-    // the list reads newest-first, so a newer run folding in moves
-    // the selected run down without stealing the selection. A run
-    // that left the batch (the wire cap's oldest-end trim, a
-    // cleared registry) returns the selection to the feed's head --
-    // the newest run -- because the same slot names a different run
-    // in the reversed order.
     let selected = self
       .selected_run()
       .and_then(|previous| runs.iter().position(|run| run.run_id == previous.run_id));
     self.selected = selected.unwrap_or_default();
     self.runs = runs;
     self.recent_change = recent_change;
-    // The open action rows ride the same fold discipline as the
-    // feed's selection: a run that left the batch closes the rows,
-    // and a state change under them re-reads the offered set -- a
-    // paused run that stopped mid-menu no longer offers resume,
-    // and the tracked action clamps to what the run still offers
-    // (never a stale target: the rows confirm against the folded
-    // snapshot, not the one they opened on).
     if let Mode::Actions { action, .. } = &mut self.mode {
       // The arrows never move the feed while actions are open,
       // so the identity lookup above also resolves the action target.
@@ -479,9 +440,6 @@ impl FactoryView {
   #[must_use]
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> FactoryViewAction {
     if key == "ctrl+c" || kb.matches(key, "tui.select.cancel") {
-      // Esc backs out of the open action rows before it closes
-      // the page -- the drill-in's back, on the one close key the
-      // page carries (the keyset stays arrows + Enter + Esc).
       if self.mode != Mode::Feed {
         self.mode = Mode::Feed;
         return FactoryViewAction::None;
@@ -593,10 +551,6 @@ impl FactoryView {
       panel_starts.push(panels.len());
       self.render_panel(theme, width, run, index, &mut panels);
     }
-    // The chrome area: the open action rows, the error line from the
-    // last failed refresh, and the trailing key hint. The chrome
-    // always renders -- the hint is the view's only key legend, and
-    // the action rows are the page's only action surface.
     let mut chrome = Vec::new();
     let (focus, labels) = match &self.mode {
       Mode::Feed => (self.selected, ("move", "actions", "close")),
@@ -624,15 +578,6 @@ impl FactoryView {
       Span::raw("  "),
       theme.fg_span(ThemeColor::Dim, Self::hint(kb, labels)),
     ]);
-    // The dock's frame budget owns the final trim; the view never
-    // renders more rows than the viewport asked for. A tall view
-    // windows over the panel area: the leading window keeps the top
-    // of the feed (the newest panels -- the oldest panels drop
-    // first), and when the focused run's panel falls below it the
-    // window slides to it (the focused run is the actionable one --
-    // the feed's selection, or the run whose action rows are
-    // open -- so a stop/resume target never hides behind the
-    // budget); the chrome stays pinned at the end either way.
     let budget = self.viewport_rows.max(1);
     let panel_budget = budget.saturating_sub(chrome.len());
     let focus_start = panel_starts.get(focus).copied().unwrap_or_default();
@@ -767,10 +712,6 @@ impl FactoryView {
     let position = |id: &str| order.iter().position(|candidate| *candidate == id);
     for state in &run.states {
       let node = run.nodes.get(&state.id);
-      // The row paints by the NODE's live activity, not the aggregate
-      // status: a multi-entry state whose latest entry settled while
-      // an earlier one still runs stays bright (is_active covers
-      // every entry's status, not just the newest).
       let (glyph, color) = match node {
         Some(node) if node.is_active() => node_glyph("running"),
         Some(node) => node_glyph(&node.status),
@@ -780,17 +721,8 @@ impl FactoryView {
         Span::raw("   "),
         theme.fg_span(color, glyph.to_string()),
         Span::raw(" "),
-        // The whole row paints in the node's status color: active
-        // nodes bright (accent), pending dim, done muted, errors
-        // red -- the diagram's live highlighting.
         theme.fg_span(color, state.id.clone()),
       ];
-      // The stage's agent occupancy rides the label -- `reviewing
-      // (3 run * 2 queued)` -- so the diagram reads as a page of
-      // machines with per-stage headcounts; a stage at rest
-      // carries no fragment. The counts come from the kernel's
-      // per-state report (the instance rows are the older-kernel
-      // fallback), and the row's status color is unchanged.
       if let Some(node) = node {
         let occupancy = node.occupancy_label();
         if !occupancy.is_empty() {
@@ -806,9 +738,6 @@ impl FactoryView {
         row.push(theme.fg_span(ThemeColor::Dim, "  [entry]".to_string()));
       }
       rows.push(row);
-      // The outgoing edges under the source: single-source transitions
-      // render once; a join (a multi-source from list) renders once
-      // under its last source with the join label.
       for edge in run
         .transitions
         .iter()

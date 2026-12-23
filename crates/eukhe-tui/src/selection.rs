@@ -1,14 +1,3 @@
-//! The fullscreen chat's text selection, Rust side. In fullscreen the
-//! terminal reports every press, drag and release to eukhe
-//! (`screen_mode.rs` turns on `?1002h`), so its own selection cannot work
-//! and eukhe selects instead. What a selection is -- where it starts and
-//! ends, a double or triple click, when to scroll, which text a release
-//! copies, what clears it -- is the Bend model `bend/selection.bend`,
-//! reached through the stepper `bend/ffi_selection.bend`. This module
-//! only carries bytes: it writes the model's events, reads its replies,
-//! turns a transcript row into the glyph widths the model reads, paints
-//! the range the model shows, and joins the copied pieces into text.
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{expect_core, Entry, Stepper};
 

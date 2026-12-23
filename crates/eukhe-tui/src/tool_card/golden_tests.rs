@@ -1,6 +1,3 @@
-//! Pins the rendered rows of every tool card shape against a fixture: each
-//! card kind and status at three widths and every detail level, as ANSI.
-
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 

@@ -1,12 +1,3 @@
-//! The `/model` hub: every model role ([`ModelRole::ALL`]) with the model
-//! it runs on and where that value comes from, then the all-roles model
-//! (`modelRoles.all`, the model of every role without its own). Enter on a
-//! row opens the models it accepts (the [`ModelPicker`] for a chat-group
-//! role and the all-roles model, the local choice list for a local role);
-//! Enter there assigns; Backspace or `x` (with an empty search) clears the
-//! row; Esc goes back, then closes; typing searches. The session reads and
-//! writes the settings; this module owns the lists and the keys.
-
 use eukhe_types::model_roles::ModelRole;
 
 use crate::client_settings::{LocalRoleChoices, ModelRoleSource, ModelRoleValue};

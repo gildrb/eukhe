@@ -1,4 +1,3 @@
-//! Wrap styled text without joining runs across span boundaries.
 use super::{char_width, is_whitespace_char, str_width};
 use crate::{Line, Span};
 

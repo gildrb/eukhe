@@ -1,10 +1,3 @@
-//! Compaction feedback rows (TS `compaction-summary-message.ts` +
-//! `compaction-outcome-message.ts` + the compaction loader from
-//! `interactive-mode.ts` `startCompactionLoader`): the `* Context compacted`
-//! transcript row with its collapsed summary, and the live
-//! `Compacting context...` loader that replaces the working loader while a
-//! compaction runs.
-
 use crate::info_commands::grouped;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{truncate_line, wrap_text};
@@ -83,9 +76,6 @@ pub fn render_compaction_loader(
     crate::style::Style::default(),
   )];
   row.push(Span::styled(spinner.to_string(), muted));
-  // The gap between the spinner and the label is unstyled (TS's row
-  // resets the pen between the two muted runs) -- a styled space would
-  // merge into one SGR run and change the emitted frame.
   row.push(Span::raw(" ".to_string()));
   row.push(Span::styled(label, muted));
   vec![
@@ -121,17 +111,6 @@ pub fn render_compaction_stream(
   }
   let body = theme.fg_style(ThemeColor::RefinementSummary);
   let content_width = crate::branch::branch_content_width(width);
-  // The wrap window: the block renders only the newest
-  // [`STREAM_BLOCK_MAX_ROWS`] rows, so re-wrapping the whole growing
-  // summary on every delta would be quadratic work for no visual gain.
-  // Wrapping a tail window instead is exact: a text that fits in the
-  // cap rows holds at most cap * (content_width + 1) chars -- inside
-  // the (cap + 1) * (content_width + 1) window, so it wraps whole and
-  // unclamped -- and a clamped window wraps to at least cap + 1 rows
-  // (no row holds more than content_width chars plus its newline), so
-  // every kept row's boundaries live entirely inside the window. Only
-  // the window's first row can be a partial cut, and it always
-  // scrolls out of the cap.
   let window = (STREAM_BLOCK_MAX_ROWS + 1) * (content_width + 1);
   let total_chars = state.summary.chars().count();
   let clamped = total_chars > window;
@@ -145,24 +124,12 @@ pub fn render_compaction_stream(
     state.summary.clone()
   };
   let wrapped = crate::width::wrap_text(&text, content_width);
-  // The tail follows the generation: render the newest rows, marking
-  // every cut with a dim ellipsis. The marker must reflect dropped
-  // CONTENT, not the kept row count: the scalar window bounds
-  // Unicode scalars while rows bound display columns, so a
-  // combining-mark-heavy suffix can clamp yet wrap to fewer rows than
-  // the cap -- the ellipsis still shows, because content older than
-  // the window was dropped either way.
   let truncated = clamped || wrapped.len() > STREAM_BLOCK_MAX_ROWS;
   let rows_to_paint = wrapped.len().saturating_sub(STREAM_BLOCK_MAX_ROWS)..;
   let mut painted: Vec<Line> = Vec::new();
   for (offset, line) in wrapped[rows_to_paint].iter().enumerate() {
     let mut row: Line = Vec::new();
     if truncated && offset == 0 {
-      // The ellipsis marks the cut on the oldest kept row. Its two
-      // columns come out of that row's own content -- the row is
-      // sliced to `content_width - 2` columns first -- so the
-      // prefix never pushes the line past the width and
-      // `truncate_line` never clips the row's tail.
       row.push(Span::styled(
         format!("{} ", crate::glyphs::ELLIPSIS),
         theme.fg_style(ThemeColor::Dim),
@@ -244,13 +211,6 @@ pub fn render_compaction_summary(
     rows.extend(collapsed_summary_rows(&collapsed, body, width));
     return rows;
   }
-  // The expanded view: the raw summary through the markdown renderer
-  // (TS passes `this.message.summary` untrimmed -- the final paragraph row
-  // keeps its trailing space) under the branch grammar: the first
-  // markdown row carries the dim branch (`BRANCH`) gutter hanging off
-  // the `*` header, every row after the matching indent. The
-  // metadata rides the header row above, so no spacer or continuation
-  // metadata row follows the body.
   let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
   md.body = body;
   rows.extend(crate::branch::branch_markdown(summary, &md, theme, width));
@@ -451,9 +411,6 @@ mod tests {
   /// its marker (Macroscope round 3).
   #[test]
   fn stream_block_marks_the_cut_even_when_the_clamped_suffix_is_few_rows() {
-    // Combining marks: each base char carries a zero-width mark, so
-    // the scalar count doubles while the display columns stay one
-    // per pair.
     let mut summary = String::new();
     for _ in 0..400 {
       summary.push('x');
@@ -462,9 +419,6 @@ mod tests {
     let state = streamed_state(CompactionReason::Threshold, &summary);
     let rows = render_compaction_stream(&state, true, &theme(), 80);
     let text = plain(&rows);
-    // The scalar window (693) clamps the 800-scalar summary, and the
-    // 400-column content wraps past the cap -- but the invariant
-    // under test is the marker: the first rendered row carries it.
     assert!(
       text.first().is_some_and(|row| row.contains("...")),
       "the clamped cut shows its ellipsis: {text:?}"
@@ -599,17 +553,11 @@ mod tests {
       vec![
         " * Context compacted - Compacted from 100 tokens",
         format!(" {}Summary", crate::branch::BRANCH_GUTTER).as_str(),
-        // TS markdown pushes a blank row between adjacent blocks
-        // (the heading and the paragraph share no blank source
-        // line, but `renderToken` still separates them).
         "",
         format!("{}the session story", crate::branch::BRANCH_INDENT).as_str(),
       ],
       "no extra rows: {text:?}"
     );
-    // The gutter is dim; the markdown rows keep their own block
-    // styles (headings the heading color, paragraphs the summary
-    // body color); the continuation indent stays plain.
     assert_eq!(rows[1][1].style, theme().fg_style(ThemeColor::Dim));
     assert_eq!(rows[3][0].style, crate::style::Style::default());
   }

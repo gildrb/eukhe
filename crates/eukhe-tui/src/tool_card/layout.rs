@@ -1,5 +1,3 @@
-//! Shared tool-card rows: element shapes more than one card lays out.
-
 use serde_json::Value;
 
 use super::diff::EditDiff;

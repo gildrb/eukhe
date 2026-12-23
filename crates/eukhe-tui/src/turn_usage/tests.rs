@@ -1,8 +1,6 @@
 use super::*;
 use serde_json::json;
 
-/// A settled assistant message with this usage, `tools` tool calls, its
-/// request start at `timestamp` and its last token `last_token_ms` later.
 fn message(
   (input, output, cache_read, cache_write): (u64, u64, u64, u64),
   cost: f64,
@@ -30,7 +28,6 @@ fn message(
   .expect("fixture decodes")
 }
 
-/// The audit's mock turn: a tool round and the answer.
 fn mock_turn() -> TurnUsage {
   let mut usage = TurnUsage::default();
   usage.add_message(&message((1840, 212, 38912, 2048), 0.028, 3, 1_000, 1_500));

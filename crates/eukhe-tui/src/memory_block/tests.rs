@@ -49,8 +49,6 @@ fn sizes_read_in_decimal_kilobytes() {
   );
 }
 
-/// The gauge formats the sizes like the context segment: whole under
-/// 1K, one decimal under 10K, whole K above.
 #[test]
 fn the_gauge_reads_the_size_against_the_ceiling_like_the_context_segment() {
   assert_eq!(
@@ -65,7 +63,6 @@ fn the_gauge_reads_the_size_against_the_ceiling_like_the_context_segment() {
   );
 }
 
-/// New work replaces the previous activity in the same gauge.
 #[test]
 fn live_updates_move_the_gauge_and_say_what_the_memory_is_doing() {
   let rest = MemoryGauge::seeded(0);
@@ -85,7 +82,6 @@ fn live_updates_move_the_gauge_and_say_what_the_memory_is_doing() {
   );
 }
 
-/// A request's end settles the marker; the view's size stays.
 #[test]
 fn a_request_boundary_settles_the_marker_and_keeps_the_size() {
   let mut gauge = MemoryGauge::seeded(0).after(&summarized(vec![line(41, 1)], 90_100));
@@ -112,10 +108,6 @@ fn a_default_model_and_plural_compactions_read_naturally() {
     );
 }
 
-/// Node text carrying escape sequences or control characters (a lone
-/// `\r`, a tab, a backspace, a vertical tab, a line break) prints as one
-/// row: each reads as a space, and none reaches the terminal to move its
-/// cursor.
 #[test]
 fn control_characters_in_a_line_print_as_spaces() {
   assert_eq!(

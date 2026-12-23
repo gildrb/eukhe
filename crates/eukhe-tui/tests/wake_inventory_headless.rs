@@ -1,12 +1,3 @@
-//! Headless e2e for the run loop's frame-wake inventory: the pending-work
-//! states whose observation needs a loop iteration — the first frame after
-//! the open (a dirty surface with no other wake), the WaitIdle/WaitRender
-//! barriers' deadlines (their re-checks run at the loop top), and the
-//! expiry arms (the Ctrl+C hint window). The old unconditional quiet tick
-//! observed these implicitly; the work-conditional tick parks without
-//! them, so each member needs its own deadline on the frame arm — these
-//! tests pin every member (a missing predicate wedges or drops the state).
-
 mod headless;
 
 use eukhe_tui::interactive::{
@@ -66,9 +57,6 @@ impl MockBoot {
         "clientId": "mock"
     });
     let _ = writeln!(writer, "{hello}");
-    // Serve the boot handshake and then hold the link open without
-    // ever sending another frame: the surface is fully quiet after
-    // the open, which is the state the inventory members must wake.
     let mut line = String::new();
     loop {
       line.clear();

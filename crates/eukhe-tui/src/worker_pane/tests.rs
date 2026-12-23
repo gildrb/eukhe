@@ -96,8 +96,6 @@ fn pane() -> WorkerPane {
   )
 }
 
-/// The right split from 140 columns on in a screen that can split, the
-/// strip below that (and always inline), at most half the area tall.
 #[test]
 fn the_pane_splits_right_on_wide_screens_and_strips_below_otherwise() {
   assert_eq!(
@@ -120,9 +118,6 @@ fn the_pane_splits_right_on_wide_screens_and_strips_below_otherwise() {
   );
 }
 
-/// Events that arrive while the watch attach travels wait; the snapshot
-/// lands, the events its cursor already holds drop, the rest apply in
-/// order: the streamed text, the tool card running then settled.
 #[test]
 fn the_pane_seeds_from_the_snapshot_and_folds_the_live_stream() {
   let mut pane = pane();
@@ -204,9 +199,6 @@ fn the_pane_seeds_from_the_snapshot_and_folds_the_live_stream() {
   assert_eq!(shown.len(), 14);
 }
 
-/// A watch attach while the worker's reply streams: the snapshot's partial
-/// reply is the open message, and the frames past its cursor continue it
-/// in place -- the pane holds the reply once.
 #[test]
 fn the_snapshots_partial_reply_continues_in_place() {
   let mut pane = pane();
@@ -247,7 +239,6 @@ fn the_snapshots_partial_reply_continues_in_place() {
   assert!(replies[0].streaming);
 }
 
-/// A failed watch attach says why in the pane.
 #[test]
 fn a_failed_attach_says_why() {
   let mut pane = pane();
@@ -261,8 +252,6 @@ fn a_failed_attach_says_why() {
   );
 }
 
-/// The split pads each main row to its width and puts the pane's row
-/// after one separator column.
 #[test]
 fn beside_pads_the_main_rows_and_separates_the_pane() {
   let rows = beside(

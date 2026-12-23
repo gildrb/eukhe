@@ -1,11 +1,3 @@
-//! `/restart` and the staged-update notice. The composition root's
-//! [`Restarter`](eukhe_client::restart::Restarter) applies a staged update
-//! and names the build to start; the plan
-//! ([`eukhe_client::restart::plan`]) decides what the daemon does. A plan
-//! that starts the build ends this run with the target; the composition
-//! root starts it on this session once the terminal is restored. A busy
-//! daemon is never stopped.
-
 use eukhe_client::restart::plan;
 
 use super::{AgentView, SessionUi};

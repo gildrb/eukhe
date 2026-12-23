@@ -1,8 +1,3 @@
-//! `/loop` view state: the `loop_update` surface. The status line's loop
-//! label shows the iterations or time left and the stop condition, plus
-//! the last check of the condition, so the user sees why the loop still
-//! runs. Pure state and formatting; the status line owns the row.
-
 use eukhe_types::loop_mode::{LoopCondition, LoopEvidence, LoopLimit, LoopPhase, LoopStatus};
 
 /// The columns the condition part takes at most: a longer command is cut

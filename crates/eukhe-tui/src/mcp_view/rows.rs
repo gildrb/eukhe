@@ -1,8 +1,3 @@
-//! The `/mcp` view's row model: the service-catalog cards the daemon's
-//! `get_mcp_connections` response carries (TS `McpPluginView`), with their
-//! render/search projection (the label line, the trailing status, the
-//! detail copy, the Enter action hint, and the search-band fields).
-
 use std::borrow::Cow;
 
 use serde_json::Value;

@@ -1,7 +1,3 @@
-//! Cell styles: a foreground, a background, and text modifiers. The SGR
-//! encoding lives in [`crate::ansi::line_to_ansi`]; the colors come from
-//! the theme ([`crate::theme::Color`]), the one module that makes them.
-
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
 

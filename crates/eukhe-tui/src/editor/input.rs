@@ -1,6 +1,3 @@
-//! Editor key dispatch: decodes TS-style key ids to editor actions through the
-//! user's keybindings.
-
 use super::text_utils::{char_at, decode_printable};
 use super::{Editor, EditorEvent, JumpDirection};
 use crate::command_paths::PathKey;
@@ -137,17 +134,11 @@ impl Editor {
     if bound("tui.input.copy") {
       return;
     }
-    // The selection families (standard editors' shift+arrow set; no TS
-    // counterpart -- see selection.rs): every plain motion below
-    // collapses the selection, so these arms run first.
     if let Some(run) = first_command(bound, EDITS) {
       run(self);
       return;
     }
     if let Some(motion) = first_command(bound, SELECTION) {
-      // Selection motions move the cursor away from the completion
-      // token: the dropdown closes instead of holding a stale
-      // anchor for the next Enter.
       self.cancel_autocomplete();
       self.extend_selection(motion);
       return;
@@ -192,9 +183,6 @@ impl Editor {
       Some(Delete(run)) => self.delete(run),
       Some(Motion(motion)) => self.move_plain(motion),
       Some(Jump(motion)) => {
-        // Doc/paragraph jumps have no TS counterpart, so an open
-        // completion dropdown has no anchor semantics for them: the
-        // dropdown closes instead of staying stale at the old token.
         self.cancel_autocomplete();
         self.move_plain(motion);
       }
@@ -218,9 +206,6 @@ impl Editor {
     };
     let argument = state.kind == Some(crate::autocomplete::SuggestionKind::Argument);
     let selected = state.selected_item();
-    // Enter on an argument menu whose token is empty or typed
-    // in full runs the line as typed; Tab and a partial token
-    // complete.
     if argument
       && key == PathKey::Enter
       && (state.prefix.is_empty()
@@ -234,9 +219,6 @@ impl Editor {
     let Some(item) = selected else {
       return false;
     };
-    // A row of the command table at the end of a slash
-    // command: the command paths decide (complete, descend,
-    // submit).
     if item.path_row.is_some() && self.apply_path_key(key, item.path_row) {
       return true;
     }

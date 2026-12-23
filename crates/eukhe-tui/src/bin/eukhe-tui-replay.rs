@@ -1,35 +1,12 @@
-//! `eukhe-tui-replay`: render a captured agent session in the eukhe-tui agent view.
-//!
-//! Modes:
-//! - live (default): the inline CLI surface in a real terminal; typing, editing keys,
-//!   and history navigation behave like the interactive product.
-//! - `--frame WxH`: render one 80x24-style frame as plain text to stdout
-//!   (headless structural dump for the tmux verifier).
-//! - `--panic-exit`: panic mid-loop after the first paint (the exit-restore
-//!   verifier's driver: a real unwind on a live surface must still leave
-//!   the terminal whole -- live area released, cooked tty, no mode leaks).
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 use anyhow::{Context, Result};
@@ -43,26 +20,17 @@ use eukhe_tui::view::AgentView;
 #[derive(Parser, Debug)]
 #[command(name = "eukhe-tui-replay", about = "Replay a eukhe session in the TUI")]
 struct Args {
-  /// Path to the session JSONL file (defaults to the newest session).
   session: Option<String>,
-  /// Theme: forge | dark | light.
   #[arg(long, default_value = eukhe_theme::DEFAULT_THEME_NAME)]
   theme: String,
-  /// Headless single-frame dump at this size, e.g. 80x24.
   #[arg(long)]
   frame: Option<String>,
-  /// Print the frame with ANSI colors (only with --frame).
   #[arg(long, default_value_t = false)]
   color: bool,
-  /// Transcript detail level: overview | details | all.
   #[arg(long, default_value = "overview")]
   detail: String,
-  /// Panic mid-loop after the first paint (the exit-restore verifier's
-  /// panic-path driver: a real unwind on the live surface).
   #[arg(long, default_value_t = false)]
   panic_exit: bool,
-  /// Dump the fullscreen frame in the studio layout (`eukhe --rex`;
-  /// only with --frame).
   #[arg(long, default_value_t = false)]
   studio: bool,
 }

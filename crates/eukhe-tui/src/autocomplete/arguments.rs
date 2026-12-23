@@ -1,8 +1,3 @@
-//! The argument text of a slash command alone on the prompt: the rows of
-//! its words, options and live values (`eukhe_types::slash_arguments`),
-//! a Tab or a row that completes the token at the cursor, and the ghost
-//! hint of what the cursor's place expects.
-
 use eukhe_types::slash_arguments::{self, starts, LiveValues, Row};
 
 use super::{

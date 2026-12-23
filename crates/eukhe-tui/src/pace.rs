@@ -1,13 +1,3 @@
-//! Pacing of streamed assistant text (rule 2; model
-//! `bend/screen.bend` section 2, `pace.step`).
-//!
-//! Text arrives in chunks of any size. Each frame shows more of it: at
-//! least `min` characters while there is a backlog, and `1/(1+lag)` of
-//! the backlog when that is more. The screen never shows text that did
-//! not arrive, and never shows less than before. A frame runs as the Bend
-//! model, one call of the compiled core (`bend/ffi_screen.bend`, law
-//! `screen_ffi_answers_spelled`).
-
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_bend::Entry;
 

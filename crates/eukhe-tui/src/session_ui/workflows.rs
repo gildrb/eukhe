@@ -1,8 +1,3 @@
-//! The `/workflows` page's session surface: the page open (the
-//! `/workflows` command and the dock's workflow group), the view's key
-//! loop, the 2-second refresh over the daemon's `workflow_activity` lane,
-//! and the `workflow_cancel` action.
-
 use std::time::Duration;
 
 use anyhow::Result;

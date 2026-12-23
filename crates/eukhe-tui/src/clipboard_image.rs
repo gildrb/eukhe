@@ -1,16 +1,3 @@
-//! Reading an image from the system clipboard for editor paste.
-//!
-//! The contract is the TS `utils/clipboard-image.ts`: enumerate the
-//! clipboard's available types, prefer a supported image type (PNG, JPEG,
-//! GIF, WebP), read its bytes, and hand back the payload plus its mime
-//! type. On macOS the pasteboard is read through a
-//! JavaScript-for-Automation script and a temp PNG file.
-//!
-//! Every reader is best-effort: a missing tool, an empty clipboard, or an
-//! unsupported type returns `None` and the paste is a no-op (the TS
-//! behavior when its native module or Photon converter is unavailable -
-//! an unsupported type is dropped rather than sent).
-
 use std::time::Duration;
 
 use tokio::process::Command;
@@ -58,9 +45,6 @@ fn select_supported_image_mime_type(types: &[String]) -> Option<String> {
 async fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
   let child = Command::new(program)
     .args(args)
-    // The timeout arm drops the child mid-wait: without the drop-kill
-    // a hung converter (a kitten/magick that never answers) keeps
-    // running past the deadline -- an orphaned direct child of the TUI.
     .kill_on_drop(true)
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
@@ -220,11 +204,6 @@ function run(argv) {
 /// native-module readers that need a bundled binary are replaced by the
 /// command-line equivalents.
 pub async fn read_clipboard_image() -> Option<ClipboardImage> {
-  // Verification seam (the `script_path` pattern -- the product never sets
-  // it): a harness without a display server cannot drive the real
-  // clipboard readers, so a fixture file stands in for the clipboard.
-  // Only `read_clipboard_image` honors it; the image travels the exact
-  // paste path (marker insertion, registry, wire attach) from there.
   if let Some(path) = std::env::var_os("EUKHE_TEST_CLIPBOARD_IMAGE") {
     return std::fs::read(path)
       .ok()

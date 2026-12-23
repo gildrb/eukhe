@@ -1,8 +1,3 @@
-//! Editor autocomplete integration: slash-command and file/path completion via
-//! the configured provider, and the command paths' Tab and Enter
-//! (`command_paths`: the Bend model decides what a key does to a slash
-//! command alone on the prompt).
-
 use std::sync::mpsc::TryRecvError;
 
 use super::text_utils::{char_at, char_prefix, ends_with_symbol_token};
@@ -26,10 +21,6 @@ impl Editor {
     if context.kind != crate::autocomplete::SlashKind::Argument {
       return None;
     }
-    // The context only reports text up to the cursor, so a cursor
-    // inside the argument (`/model g|p`) would filter the picker on
-    // the head and leave the tail behind on accept. Only intercept
-    // when the cursor sits at the argument's end.
     if self.lines[self.cursor_line]
       .chars()
       .skip(self.cursor_col)
@@ -37,10 +28,6 @@ impl Editor {
     {
       return None;
     }
-    // Applying from the picker clears the editor (the command is
-    // fulfilled), so draft text on a later line would be silently
-    // discarded with it. Only intercept when every line below the
-    // cursor's is whitespace.
     let later_line_has_text = self
       .lines
       .iter()
@@ -190,11 +177,6 @@ impl Editor {
   }
 
   pub(crate) fn handle_tab_completion(&mut self) {
-    // An empty prompt has nothing to complete: the forced file pass
-    // would otherwise list the whole cwd (`file_suggestions("")`),
-    // a junk menu with no anchor token. Tab on an empty (or
-    // whitespace-only) prompt is a no-op; completion after text is
-    // typed keeps its existing behavior.
     if self.autocomplete_provider.is_none() || self.lines.iter().all(|line| line.trim().is_empty())
     {
       return;
@@ -254,14 +236,7 @@ impl Editor {
     {
       return;
     }
-    // A new request aborts the in-flight search (TS cancels the
-    // previous lookup at request time): dropping the handle sets
-    // its cancel flag and the walk quits.
     self.autocomplete_search = None;
-    // TS resolves suggestions asynchronously (a `getSuggestions`
-    // promise): the dropdown only materializes after the current
-    // keystroke batch, so the request parks here and the host loop
-    // materializes it when the input queue drains.
     self.pending_autocomplete = Some(PendingAutocomplete {
       force,
       explicit_tab,
@@ -281,9 +256,6 @@ impl Editor {
     let Some(active) = self.autocomplete_search.take() else {
       return;
     };
-    // TS `isAutocompleteRequestCurrent`: the editor moved past the
-    // snapshot the search answers, so the result would land stale --
-    // drop the handle (cancelling the walk) without touching the UI.
     if self.lines != active.lines
       || self.cursor_line != active.cursor_line
       || self.cursor_col != active.cursor_col
@@ -323,9 +295,6 @@ impl Editor {
         });
       }
       Some(crate::autocomplete::SuggestionLookup::Ready(suggestions)) => {
-        // What the argument place at the cursor expects, for the
-        // ghost hint while the text stays (`<dollars>` after
-        // `cost=`).
         if let Some(hint) = suggestions.hint.clone() {
           self.path_hint = Some((self.get_text(), hint));
         }
@@ -418,10 +387,6 @@ impl Editor {
   }
 
   pub(crate) fn refresh_autocomplete_after_edit(&mut self, retrigger: bool) {
-    // An edit that empties the prompt cancels both the open menu and
-    // the parked request (a parked request can exist without an open
-    // menu; if it survived, it would materialize a dropdown on an
-    // empty prompt).
     if self.lines.iter().all(|line| line.trim().is_empty()) {
       self.cancel_autocomplete();
       return;

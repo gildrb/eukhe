@@ -1,7 +1,3 @@
-//! The single-line search input behind the inline menu panel (TS
-//! `packages/tui/src/components/input.ts`): value, cursor, undo stack, and an
-//! Emacs-style kill ring, dispatched through the shared keybinding manager.
-
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keybindings::KeybindingsManager;
@@ -198,9 +194,6 @@ impl SearchInput {
       self.cursor = self.word_end();
       return;
     }
-    // Regular character input (TS `Input.handleInput`'s printable arm):
-    // TS reads the raw space byte; the port gets the `space` key id,
-    // which `decode_printable` maps back.
     if let Some(character) =
       crate::editor::decode_printable(key).and_then(|text| text.chars().next())
     {
@@ -219,10 +212,6 @@ impl SearchInput {
     let mut clean = text.replace(['\r', '\n'], "");
     clean = clean.replace('\t', "    ");
     clean = clean.chars().filter(|c| !c.is_control()).collect();
-    // A payload that filters to nothing (control-only bytes, empty
-    // bracketed paste) changes nothing: no undo step is pushed, so
-    // the next undo still undoes the typing (the editor's
-    // `handle_paste` rule).
     if clean.is_empty() {
       return;
     }
@@ -342,10 +331,6 @@ mod tests {
   fn paste_rejects_control_bytes() {
     let mut input = typed("a");
     input.paste("\u{1b}]8;;https://evil.example\u{7}b\u{7f}");
-    // The ESC/BEL/DEL bytes are dropped (the payload's printable
-    // characters stay text, like the editor's paste filter): no
-    // control byte survives into the value, so the field's render
-    // can never re-emit a terminal control sequence.
     assert_eq!(input.value(), "a]8;;https://evil.exampleb");
     assert!(!input.value().chars().any(char::is_control));
   }
@@ -543,9 +528,6 @@ mod tests {
 
   #[test]
   fn word_motion_walks_graphemes() {
-    // Word-right over a value with combining marks and an astral
-    // cluster: the run ends at the punctuation boundary, whole
-    // clusters at a time (TS moveWordForwards walks segmenter data).
     let mut input = SearchInput::new();
     input.set_value("wo\u{301}rd\u{1f600}  next");
     input.handle_key("home", &kb());
@@ -596,11 +578,6 @@ mod tests {
     assert_eq!(input.value(), "cafe\u{301} done");
   }
 
-  // Review repro (PR #2600, Cursor Bugbot + Macroscope): word-back must
-  // classify the grapheme the cursor sits after. TS `moveWordBackwards`
-  // pops runs from the end of the standalone-segmented before-cursor
-  // slice; from the end of "abc!" it stops before the punctuation run
-  // (column 3), never at 0, and Ctrl-W kills only "!".
   #[test]
   fn word_back_classifies_the_grapheme_at_the_cursor() {
     let mut input = typed("abc!");
@@ -629,13 +606,6 @@ mod tests {
     assert_eq!(emoji.cursor(), 0);
   }
 
-  // A mid-cluster cursor walks the before-cursor slice exactly like TS
-  // (standalone segmentation). Pasting a lone combining mark, moving
-  // Home, and typing "e" leaves the cursor inside the "e\u{301}" cluster:
-  // backspace deletes the standalone "e" and orphans the mark in BOTH
-  // implementations (TS `handleBackspace` segments value[..cursor]), and
-  // word-back walks the "e" word run to the start. The (value, cursor)
-  // pairs are pinned against the TS binary via the real input.ts class.
   #[test]
   fn mid_cluster_cursor_walks_the_before_cursor_slice() {
     let mut input = SearchInput::new();

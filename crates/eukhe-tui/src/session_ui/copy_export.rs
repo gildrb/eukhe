@@ -1,14 +1,8 @@
-//! The `/copy` and `/export` runs: the clipboard copy of the last
-//! assistant text and the daemon-side session export.
 use super::{
   AgentView, DaemonCommand, Duration, Map, Result, SessionUi, Value, UI_REQUEST_TIMEOUT_MS,
 };
 
 impl SessionUi {
-  // ------------------------------------------------------------------
-  // Clipboard (/copy)
-  // ------------------------------------------------------------------
-
   /// `/copy` (TS `handleCopyCommand`): fetch the last assistant text
   /// from the daemon and copy it to the clipboard. No assistant text
   /// yet is the TS error row; a clipboard failure surfaces the copy
@@ -60,10 +54,6 @@ impl SessionUi {
       Err(error) => self.error_row(&error.to_string(), view),
     }
   }
-
-  // ------------------------------------------------------------------
-  // Session export (/export)
-  // ------------------------------------------------------------------
 
   /// `/export [path]` (TS `handleExportCommand`): export the session to
   /// HTML -- or, for an explicit `.jsonl` path, the current branch as a

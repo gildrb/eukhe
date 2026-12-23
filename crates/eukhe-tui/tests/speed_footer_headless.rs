@@ -1,57 +1,33 @@
-//! Headless e2e for the `/speed` footer readout (TS `FooterComponent` under
-//! `setSpeedDisplay`): a mock supervisor serves one attached session and
-//! streams a scripted assistant turn, and the plan drives the command and a
-//! prompt through the same editor submit path a user's keystrokes take.
-//!
-//! Verifies the TS parity contract: `/speed` toggles the dim footer row (the
-//! dock's last row) over the session's completed responses — the status
-//! notes carry the TS wording, the readout appears after the first completed
-//! response with positive usage and span, and turning the display off clears
-//! both the stats and the row.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::UnixStream;
 mod mock_supervisor;
 use mock_supervisor::MockSupervisor;
 
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 mod plan;
 
 use eukhe_tui::interactive::HeadlessStep;
-use headless::options;
 use serde_json::{json, Value};
 
 impl MockSupervisor {
-  /// Serve one connection: attach an empty session, then stream one
-  /// scripted assistant turn per prompt.
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -133,10 +109,6 @@ impl MockSupervisor {
   }
 }
 
-/// One scripted assistant turn: a streamed start, one delta, and a
-/// completed message carrying usage and a stream-start timestamp (the
-/// `message_end` timestamp is set at provider stream start, so the completed
-/// message spans a real wall-clock window).
 fn stream_turn(writer: &mut UnixStream) {
   let event =
     |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
@@ -191,7 +163,6 @@ fn stream_turn(writer: &mut UnixStream) {
   );
 }
 
-/// A streaming assistant message whose one text block is `text`.
 fn streamed_message(text: &str, timestamp: i64) -> Value {
   json!({
       "role": "assistant",
@@ -208,14 +179,8 @@ fn streamed_message(text: &str, timestamp: i64) -> Value {
   })
 }
 
-/// Run the headless plan against a fresh mock supervisor and return the
-/// captured frames.
 use plan::run_plan;
 
-/// `/speed` toggles the footer readout over completed responses: the status
-/// note carries the TS wording, the first completed response renders the
-/// dim `tok/s` row (the dock's last row), and `/speed off` clears both the
-/// stats and the row so later frames render no readout.
 #[test]
 fn speed_command_toggles_the_footer_readout() {
   let steps = vec![
@@ -242,9 +207,6 @@ fn speed_command_toggles_the_footer_readout() {
     all.contains("Speed display off"),
     "the disable note rendered:\n{all}"
   );
-  // The readout row: a dock line that starts with the rate (the dim
-  // footer renders exactly the speed text) — distinct from the status
-  // notes, which carry "tok/s" mid-sentence.
   let readout_row = |frame: &str| {
     frame.lines().any(|line| {
       line.trim_start().starts_with(|c: char| c.is_ascii_digit()) && line.contains("tok/s")
@@ -265,8 +227,6 @@ fn speed_command_toggles_the_footer_readout() {
   );
 }
 
-/// The usage error keeps the TS wording and the editor's submit path stays
-/// usable afterwards.
 #[test]
 fn speed_command_rejects_bad_args() {
   let steps = vec![

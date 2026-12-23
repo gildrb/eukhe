@@ -1,12 +1,3 @@
-//! The thinking-channel render pins: the two stored row shapes a
-//! GLM-5.3-style session produces -- the healthy row (a `thinking` block
-//! plus a `text` block) and the content-only row (the reasoning merged
-//! into the text block, no thinking block at all) -- decode and render
-//! faithfully. The thinking block is the only collapsible, detail-gated
-//! surface; the content-only row's text renders as plain assistant output
-//! at every detail level (nothing to widen: no predicate can reclassify
-//! plain text).
-
 use super::*;
 
 #[test]
@@ -60,9 +51,6 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
     view.render_transcript(80).iter().map(line_text).collect()
   };
 
-  // The healthy row renders the thinking block as its one summary row at
-  // the collapsed levels; `all`, the explicit show-everything toggle,
-  // opens it behind the bar.
   let mut view = test_view();
   for entry in assistant_value_to_entries(&healthy_row) {
     view.push_entry(entry);
@@ -96,9 +84,6 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
     "`all` opens the block: {opened:?}"
   );
 
-  // The content-only row renders as plain assistant text at EVERY
-  // detail level: there is no thinking block to gate, so the frames
-  // are identical.
   let mut leak_view = test_view();
   for entry in assistant_value_to_entries(&leak_row) {
     leak_view.push_entry(entry);
@@ -113,9 +98,6 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
   );
   leak_view.detail = crate::chat::Detail::All;
   let leak_expanded = frame_text(&mut leak_view);
-  // The prompt-context row carries the detail label (the only frame
-  // element that changes with the level): the transcript itself is
-  // byte-identical -- the text-only row has no gated content at all.
   let strip_label = |rows: &[String]| -> Vec<String> {
     rows
       .iter()

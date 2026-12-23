@@ -1,11 +1,3 @@
-//! Custom-message row rendering: each component's row geometry and theme
-//! colors, ported from the TS interactive components (`agent-message.ts`,
-//! `injected-prompt-message.ts`, `shell-completion.ts`, `custom-message.ts`,
-//! `skill-invocation-message.ts`;
-//! `expandable-event-message.ts` + `refinement-outcome-message.ts` live in
-//! the sibling `refinement` module, `compaction-outcome-message.ts` renders
-//! through the chat status rows).
-
 use super::{
   AgentMessageDirection, AgentMessageRow, CustomPanelRow, ShellCompletionRow, AGENT_MESSAGE_LABEL,
 };
@@ -328,9 +320,6 @@ mod tests {
     assert_eq!(header.trim_end(), " & Agent message - v model-probe");
     // The collapsed row never carries the body text.
     assert!(!header.contains("ready"), "no preview: {header:?}");
-    // Colors: green envelope (the operator's 2026-09-24 directive),
-    // muted label, dim viewer-relative arrow plus name, and the
-    // separator.
     let green = theme().fg_style(ThemeColor::Success);
     let muted = theme().fg_style(ThemeColor::Muted);
     let dim = theme().fg_style(ThemeColor::Dim);
@@ -465,10 +454,6 @@ mod tests {
         theme().fg_style(ThemeColor::Muted),
       )]]
     );
-    // The expanded body is the raw content under the branch gutter
-    // (TS #2193's expectation, the same layout #2779 mandates): the
-    // gutter on the first content row, the four-column continuation
-    // on the blank source line.
     let row = ShellCompletionRow {
       pid: Some(99),
       exit_code: Some(0),

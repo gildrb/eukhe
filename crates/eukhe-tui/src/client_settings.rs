@@ -1,10 +1,3 @@
-//! The client-settings seam. eukhe-tui depends on eukhe-types only, so the
-//! interactive commands that read or persist user settings (`/settings`)
-//! call this trait; the composition
-//! root (eukhe-cli) implements it over the real settings manager. Every
-//! getter reads the effective settings with the TS default; every setter
-//! persists the global scope (TS `markModified` + `save`).
-
 use std::future::Future;
 
 use anyhow::Result;

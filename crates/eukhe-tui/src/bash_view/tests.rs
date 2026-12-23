@@ -1,7 +1,3 @@
-//! The bash view's unit battery (moved with its concern): the wire
-//! parsing, the pane geometry, the key loop, and the lazy tail window's
-//! scroll, load-more, and retry lifecycle.
-
 use super::*;
 use crate::keybindings::KeybindingsManager;
 use crate::theme::{ColorMode, Theme};
@@ -274,9 +270,6 @@ fn the_pane_runs_to_the_bottom() {
   for viewport in [10usize, 16, 24] {
     let view = BashView::new(rows.clone(), viewport);
     let frame = view.render(&theme(), 70, &kb());
-    // The pane never renders past its budget; the hint is its
-    // last content row with exactly one blank below it (the dock
-    // anchors the pane's rows on the screen's bottom).
     assert!(frame.len() <= viewport, "never past the budget");
     let text = frame_text(&frame);
     let last_row = text.last().expect("the trailing blank row");
@@ -899,9 +892,6 @@ fn a_failed_final_load_keeps_the_tail_reachable() {
     }
   }
   assert!(failed, "the final (cap) load was issued");
-  // The failure restored the loaded window - not the cap the failed
-  // request had set - so the tail is not complete and the retry
-  // re-issues the same cap request.
   assert_eq!(view.tail_window, FIRST_TAIL_LINES * 2);
   assert!(!view.tail_complete, "the failed load never ends the tail");
   assert!(!view.loading_more);
@@ -1021,9 +1011,6 @@ fn an_up_press_retries_a_failed_open_fetch() {
   let text = frame_text(&frame);
   assert!(text.iter().any(|row| row.contains("line one")));
 
-  // A retry that FAILS releases the claim for the next Up, and a
-  // kill error meanwhile never touches it: back out, reopen, fail
-  // the open fetch, retry, fail the retry, retry again.
   view.handle_key("left", &kb());
   view.handle_key("enter", &kb());
   let reopened = view.detail_generation;

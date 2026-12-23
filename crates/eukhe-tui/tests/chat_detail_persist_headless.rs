@@ -1,45 +1,26 @@
-//! Headless e2e for the persisted conversation-detail level (TS #2709
-//! "Keep the chat detail level across sessions"): Ctrl+O saves the cycled
-//! level as the `chatDetail` setting, and a later chat — the same session
-//! re-entered or a brand-new one, both a fresh process re-reading the
-//! settings store — opens at the saved level instead of resetting to the
-//! `overview` startup default (the collapse mode, operator directive
-//! 2026-09-28).
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use supervisor_wire::write_json;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use empty_session::snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
@@ -47,10 +28,6 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The session identity one run attaches to: the second run of the
-/// regression uses a different id, so the saved level is shown to apply
-/// to another chat too (the setting is global; TS #2709's `createMode`
-/// opens a new client at the saved level).
 struct MockSession {
   active: &'static str,
   wire: &'static str,
@@ -70,8 +47,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one connection: attach an empty session, then answer the
-  /// loop's requests.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
@@ -119,7 +94,6 @@ impl MockSupervisor {
   }
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str, session: &MockSession) -> Value {
   empty_session::attach_data(
     id,
@@ -131,16 +105,12 @@ fn attach_data(id: &str, session: &MockSession) -> Value {
   )
 }
 
-/// A minimal settings seam for the harness: every getter returns its TS
-/// default; the `chatDetail` pair is stateful — the store models the
-/// settings file a fresh process re-reads.
 #[derive(Default)]
 struct StubSettings {
   chat_detail: Mutex<Option<String>>,
 }
 
 impl StubSettings {
-  /// The stored level (what the settings file holds after a save).
   fn stored(&self) -> Option<String> {
     self.chat_detail.lock().expect("chat detail lock").clone()
   }
@@ -330,8 +300,6 @@ fn ctrl_o() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)
 }
 
-/// The status line's detail segments; the default `overview` level shows
-/// none.
 const DETAILS_LABEL: &str = " - details";
 const ALL_LABEL: &str = " - expanded";
 
@@ -342,8 +310,6 @@ fn wait_label(label: &str) -> HeadlessStep {
   }
 }
 
-/// The first frame showing the attached session (its name on the status
-/// line).
 fn first_attached_frame<'a>(frames: &'a [String], name: &str) -> &'a str {
   frames
     .iter()
@@ -351,18 +317,8 @@ fn first_attached_frame<'a>(frames: &'a [String], name: &str) -> &'a str {
     .unwrap_or_else(|| panic!("no frame shows {name:?}: {}", frames.join("\n")))
 }
 
-/// TS #2709's regression shape: pick a level with Ctrl+O in one chat;
-/// the pick is saved as the `chatDetail` setting, and a later run — a
-/// fresh process re-reading the settings store — opens at the saved
-/// level with no key pressed. The later run attaches to a DIFFERENT
-/// session id: the setting is global (the TS mechanism), so the saved
-/// level applies to that chat too.
 #[test]
 fn ctrl_o_pick_persists_and_a_later_chat_reopens_at_it() {
-  // Run one: an unset store, so the chat starts at the `overview`
-  // startup level (the collapse mode - thinking hidden, every activity
-  // item rendered); one Ctrl+O reveals the thinking (the
-  // details-with-thinking level) and saves it.
   let run_one = Arc::new(StubSettings::default());
   let frames = run_plan(
     run_one.clone(),
@@ -393,10 +349,6 @@ fn ctrl_o_pick_persists_and_a_later_chat_reopens_at_it() {
     "the ctrl+o pick saves the chatDetail setting"
   );
 
-  // Run two: a fresh process whose settings store carries the saved
-  // level (the file the first run wrote), opening a different chat.
-  // TS #2709 (`next = createMode(harness)`): it starts at `details`,
-  // with no key pressed, and nothing re-saves.
   let run_two = Arc::new(StubSettings {
     chat_detail: Mutex::new(Some("details".to_string())),
   });
@@ -421,8 +373,6 @@ fn ctrl_o_pick_persists_and_a_later_chat_reopens_at_it() {
   );
 }
 
-/// The cycle saves every level, not just one hop: a chat opening at
-/// `all` wraps to `overview` on the next Ctrl+O and saves that too.
 #[test]
 fn the_cycle_saves_the_overview_wrap_too() {
   let settings = Arc::new(StubSettings {

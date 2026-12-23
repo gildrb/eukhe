@@ -1,25 +1,18 @@
-//! Headless e2e for the terminal session-close rows: a session the daemon
-//! killed, shut down, or replaced shows a persistent error row (TS
-//! `showError`), not a replaceable note, so a later status note (the
-//! cancelled turn's, any command's) never overwrites it.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixListener;
+use headless::options;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::{json, Value};
 
 const BARRIER_TIMEOUT_MS: u64 = 5000;
 
-/// Serve one client: attach answers with an empty session, then the turn
-/// starts and the session closes with `reason`; every other command gets
-/// one success response.
 fn serve(listener: &UnixListener, reason: &str) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -103,8 +96,6 @@ fn attach_data(id: &str) -> Value {
   })
 }
 
-/// Close the session with `reason`, then let a later status note land; the
-/// final frame must still carry the error row.
 fn assert_close_error_survives_a_later_note(reason: &'static str, explanation: &str) {
   // The ambient TMUX variable adds a startup notice; scrub it.
   std::env::remove_var("TMUX");
