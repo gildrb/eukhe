@@ -15,6 +15,7 @@ mod engine;
 mod paths;
 mod protocol;
 mod roles;
+mod spotlight;
 mod tasks;
 #[cfg(test)]
 mod testing;
@@ -33,6 +34,7 @@ pub use protocol::{
   StopReason, TranscribeRequest, Transcript, WorkerFailure,
 };
 pub use roles::{chain, pick, Candidate, FallbackChain, Pick, Role, RoleSettings, LOCAL_PREFIX};
+pub use spotlight::{fold_lines, lexical_scores, render_folded, FoldBudget, FoldSegment};
 pub use tasks::{
   judge_request, language_name, normalize_title, parse_label, remote_reply_text, title_request,
   translate_request, translation_text, TranslationError, JUDGE_SYSTEM_PROMPT, TITLE_SYSTEM_PROMPT,
