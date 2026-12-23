@@ -1,0 +1,25 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "eukhe_durable",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_durable",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-chord:eukhe_chord",
+        "//crates/eukhe-ai:eukhe_ai",
+        "//crates/eukhe-types:eukhe_types",
+        "//crates/eukhe-tokens:eukhe_tokens",
+        "//crates/eukhe-bend:eukhe_bend",
+    ] + crate_deps(["base64", "futures", "indexmap", "nix", "percent-encoding", "rquickjs", "serde", "serde_json", "sha2", "thiserror", "tokio", "tokio-util", "tracing", "url", "uuid"], package_name = "crates/eukhe-durable"),
+    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True),
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)

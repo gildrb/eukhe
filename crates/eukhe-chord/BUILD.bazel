@@ -1,0 +1,20 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "eukhe_chord",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_chord",
+    edition = "2021",
+    deps = [
+    ] + crate_deps(["futures", "indexmap", "ryu-js", "serde", "serde_json", "thiserror", "tokio", "tokio-util", "tracing"], package_name = "crates/eukhe-chord"),
+    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True),
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)

@@ -1,5 +1,6 @@
 
 /target
+/bazel-*
 /bin/
 __pycache__/
 steer-queue-runs/

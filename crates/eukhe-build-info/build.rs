@@ -59,7 +59,9 @@ fn pathspecs() -> Vec<String> {
 fn main() {
   println!("cargo:rerun-if-env-changed={COMMIT_ENV}");
   println!("cargo:rerun-if-env-changed={RELEASE_ENV}");
-  let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let root = std::env::current_dir()
+    .expect("the build script runs in its package directory")
+    .join("../..");
   let release = std::env::var(RELEASE_ENV)
     .ok()
     .filter(|value| !value.is_empty());

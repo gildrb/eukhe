@@ -68,12 +68,9 @@ fn main() {
     let hash = fnv(fnv(FNV_OFFSET, relative.as_bytes()), &bytes);
     digest = fnv(digest, relative.as_bytes());
     digest = fnv(digest, &hash.to_le_bytes());
-    let absolute = path
-      .to_str()
-      .unwrap_or_else(|| panic!("{}: the web path is not UTF-8", path.display()));
     writeln!(
             table,
-            "    Asset {{ path: {relative:?}, content_type: {content_type:?}, etag: \"\\\"{hash:016x}\\\"\", body: include_bytes!({absolute:?}) }},"
+            "    Asset {{ path: {relative:?}, content_type: {content_type:?}, etag: \"\\\"{hash:016x}\\\"\", body: include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/web/{relative}\")) }},"
         )
         .expect("write to a String");
   }
