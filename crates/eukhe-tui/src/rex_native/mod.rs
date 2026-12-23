@@ -89,6 +89,16 @@ impl State {
     let _ = self.ui_tx.send(UiInput::RexPoke);
   }
 
+  /// Put keyboard focus back on the chat block after a floating panel
+  /// closes or a split is created beside it.
+  fn focus_main(&self) {
+    self.request(
+      "session.focus_block",
+      json!({"session_id": self.session_id, "block_id": self.main_block}),
+      Reply::Ignore,
+    );
+  }
+
   fn request(&self, method: &'static str, payload: Value, reply: Reply) {
     let _ = self.requests.send(ControlRequest {
       method,
@@ -158,6 +168,7 @@ impl State {
         Reply::Ignore,
       );
     }
+    self.focus_main();
   }
 }
 
@@ -521,6 +532,7 @@ fn handle_server_text(text: &str, pending: &mut HashMap<u64, Reply>, state: &Arc
         state.sidebar.closed = true;
       } else if let Some(block_id) = first_block_id(&payload) {
         state.sidebar.block_id = Some(block_id);
+        state.focus_main();
       }
       state.poke();
     }
@@ -686,6 +698,7 @@ fn handle_connection(stream: UnixStream, state: &Arc<Mutex<State>>) {
             KeyCode::Esc,
             KeyModifiers::NONE,
           )));
+          state.focus_main();
         }
       }
       state.poke();
