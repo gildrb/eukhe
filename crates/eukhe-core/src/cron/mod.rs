@@ -147,7 +147,7 @@ pub fn parse_agent_cron_schedule(
   let lower = text.to_lowercase();
   if let Some(delay) = lower
     .strip_prefix("in ")
-    .and_then(|rest| delay_millis(rest, /*allow_seconds*/ false))
+    .and_then(|rest| delay_millis(rest, DelayKind::Once))
   {
     return Ok((
       AgentCronSchedule {
@@ -162,7 +162,7 @@ pub fn parse_agent_cron_schedule(
   if let Some(interval_ms) = lower
     .strip_prefix("every ")
     .or_else(|| lower.strip_prefix("each "))
-    .and_then(|rest| delay_millis(rest, /*allow_seconds*/ true))
+    .and_then(|rest| delay_millis(rest, DelayKind::Recurring))
   {
     if interval_ms < 10 * ONE_SECOND_MS {
       anyhow::bail!("Recurring interval must be at least 10 seconds");
@@ -204,8 +204,18 @@ pub fn parse_agent_cron_schedule(
   ))
 }
 
-fn delay_millis(rest: &str, allow_seconds: bool) -> Option<u64> {
+#[derive(Clone, Copy)]
+enum DelayKind {
+  Once,
+  Recurring,
+}
+
+fn delay_millis(rest: &str, kind: DelayKind) -> Option<u64> {
   let (amount, unit) = split_amount_unit(rest)?;
+  let allow_seconds = match kind {
+    DelayKind::Once => false,
+    DelayKind::Recurring => true,
+  };
   Some(amount.saturating_mul(unit_multiplier(unit, allow_seconds)?))
 }
 

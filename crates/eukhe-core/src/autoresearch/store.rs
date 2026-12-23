@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context as _};
 use eukhe_bend::rules::autoresearch::{Event, Lab};
 
+use super::git::Workspace;
 /// The log file in a store directory.
 const EVENTS: &str = "events.jsonl";
 
@@ -35,12 +36,12 @@ impl Store {
   /// (`~/.eukhe/autoresearch`): the root path with every `/` replaced
   /// by `-`, then `--<branch>` (`/` in it also `-`; `HEAD` when
   /// detached, `nogit` without git).
-  pub(crate) fn dir_of(home: &Path, root: &Path, branch: Option<&str>, git: bool) -> PathBuf {
-    let root = root.to_string_lossy().replace('/', "-");
-    let branch = match (git, branch) {
-      (false, _) => "nogit".to_owned(),
-      (true, None) => "HEAD".to_owned(),
-      (true, Some(branch)) => branch.replace('/', "-"),
+  pub(crate) fn dir_of(home: &Path, workspace: &Workspace) -> PathBuf {
+    let root = workspace.root.to_string_lossy().replace('/', "-");
+    let branch = match (&workspace.repo, workspace.branch.as_deref()) {
+      (None, _) => "nogit".to_owned(),
+      (Some(_), None) => "HEAD".to_owned(),
+      (Some(_), Some(branch)) => branch.replace('/', "-"),
     };
     home.join(format!("{root}--{branch}"))
   }

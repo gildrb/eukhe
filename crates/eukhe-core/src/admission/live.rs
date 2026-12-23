@@ -47,6 +47,12 @@ pub(super) enum Op {
   Limit(Option<NonZeroU32>, u32),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TicketCount {
+  Holding,
+  Waiting,
+}
+
 impl Live {
   /// The status of ticket `number`; `None` once it ended.
   pub(super) fn status(&self, number: u64) -> Option<Status> {
@@ -57,18 +63,18 @@ impl Live {
       .map(|at| self.tickets[at].status)
   }
 
-  /// The tickets of `class` that hold a slot (`holding`: granted or
-  /// collected) or wait (queued).
-  pub(super) fn count(&self, class: AdmissionPriority, holding: bool) -> usize {
+  /// The tickets of `class` that hold a slot or wait in the queue.
+  pub(super) fn count(&self, class: AdmissionPriority, state: TicketCount) -> usize {
     self
       .tickets
       .iter()
       .filter(|ticket| {
         ticket.class == class
-          && match ticket.status {
-            Status::Granted | Status::Held => holding,
-            Status::Queued => !holding,
-            Status::Preempted => false,
+          && match (ticket.status, state) {
+            (Status::Granted | Status::Held, TicketCount::Holding)
+            | (Status::Queued, TicketCount::Waiting) => true,
+            (Status::Queued | Status::Preempted, TicketCount::Holding)
+            | (Status::Granted | Status::Held | Status::Preempted, TicketCount::Waiting) => false,
           }
       })
       .count()

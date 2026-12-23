@@ -106,12 +106,7 @@ impl Autoresearch {
   /// whose log another process grew is replayed again.
   async fn session(&self) -> anyhow::Result<Session> {
     let workspace = Workspace::of(&self.cwd).await?;
-    let dir = Store::dir_of(
-      &self.home,
-      &workspace.root,
-      workspace.branch.as_deref(),
-      workspace.repo.is_some(),
-    );
+    let dir = Store::dir_of(&self.home, &workspace);
     let slot = Arc::clone(
       OPEN
         .lock()

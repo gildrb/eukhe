@@ -619,19 +619,12 @@ impl AuthStorage {
   }
 
   /// Candidate priority: runtime, stored, environment, fallback last.
-  fn auth_source_candidates(
-    &self,
-    provider: &str,
-    include_fallback: bool,
-  ) -> Vec<AuthSourceCandidate> {
-    let fallback = include_fallback
-      .then(|| self.fallback_candidate(provider))
-      .flatten();
+  fn auth_source_candidates(&self, provider: &str) -> Vec<AuthSourceCandidate> {
     [
       self.runtime_candidate(provider),
       self.stored_candidate(provider),
       self.environment_candidate(provider),
-      fallback,
+      self.fallback_candidate(provider),
     ]
     .into_iter()
     .flatten()
@@ -669,13 +662,9 @@ impl AuthStorage {
     })
   }
 
-  fn available_candidate(
-    &self,
-    provider: &str,
-    include_fallback: bool,
-  ) -> Option<AuthSourceCandidate> {
+  fn available_candidate(&self, provider: &str) -> Option<AuthSourceCandidate> {
     self
-      .auth_source_candidates(provider, include_fallback)
+      .auth_source_candidates(provider)
       .into_iter()
       .find(|candidate| !self.is_stale(provider, candidate))
   }
@@ -701,12 +690,12 @@ impl AuthStorage {
 
   /// Any form of auth configured (never refreshes tokens).
   pub fn has_auth(&self, provider: &str) -> bool {
-    self.available_candidate(provider, true).is_some()
+    self.available_candidate(provider).is_some()
   }
 
   /// Status without credential values.
   pub fn get_auth_status(&self, provider: &str) -> AuthStatus {
-    let candidates = self.auth_source_candidates(provider, true);
+    let candidates = self.auth_source_candidates(provider);
     let mut has_stale = false;
     for candidate in &candidates {
       if self.is_stale(provider, candidate) {
@@ -736,7 +725,7 @@ impl AuthStorage {
 
   /// Mark the current credential stale (e.g. the server rejected it).
   pub fn mark_auth_stale(&mut self, provider: &str) -> bool {
-    let Some(candidate) = self.available_candidate(provider, true) else {
+    let Some(candidate) = self.available_candidate(provider) else {
       return false;
     };
     let Some(token) = Self::token_for(provider, &candidate) else {
