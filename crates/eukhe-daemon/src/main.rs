@@ -24,7 +24,12 @@ fn main() -> Result<ExitCode> {
   eukhe_core::platform::process::enter_requested_session().context("start a new session")?;
   eukhe_core::platform::process::claim_startup_stderr();
   eukhe_daemon::platform::take_allocator_options();
-  tokio::runtime::Builder::new_multi_thread()
+  let worker_process = std::env::args().nth(1).as_deref() == Some("worker");
+  let mut builder = tokio::runtime::Builder::new_multi_thread();
+  if worker_process {
+    builder.worker_threads(eukhe_daemon::worker::WORKER_RUNTIME_THREADS);
+  }
+  builder
     .enable_all()
     .build()
     .context("start the async runtime")?

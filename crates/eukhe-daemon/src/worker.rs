@@ -9,6 +9,11 @@
 //! Supervisors connect over a private-framed Unix socket and authenticate
 //! with the bootstrap token before any command.
 
+/// Worker threads of one session worker process. The worker hosts one
+/// session; one thread per core multiplied its thread stacks, allocator
+/// heaps and tokenizer memos by the core count.
+pub const WORKER_RUNTIME_THREADS: usize = 4;
+
 mod config;
 pub mod durable_host;
 mod env;

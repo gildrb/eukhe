@@ -399,7 +399,11 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
 /// Run the daemon session-worker runtime (the process the supervisor spawns
 /// for each live session).
 fn run_worker_mode() -> Result<i32, CliError> {
-  let runtime = crate::public_command::multi_thread_runtime().map_err(CliError::WorkerRuntime)?;
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(eukhe_daemon::worker::WORKER_RUNTIME_THREADS)
+    .enable_all()
+    .build()
+    .map_err(CliError::WorkerRuntime)?;
   runtime
     .block_on(eukhe_daemon::worker::run_worker())
     .map_err(CliError::Worker)?;
