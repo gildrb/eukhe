@@ -9,4 +9,7 @@ eukhe_rust_library(
         "//crates/eukhe-tokens:eukhe_tokens",
         "//crates/eukhe-bend:eukhe_bend",
     ],
+    test_features = ["testing"],
+    extra_data = ["//:workspace_data"],
+    unit_tests = True,
 )
