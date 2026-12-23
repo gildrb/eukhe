@@ -1,7 +1,3 @@
-//! The subscription logins on the inline auth panel: scripted pi-ai flows
-//! drive a real [`AuthPanelHandle`] whose requests a scripted pane
-//! answers.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicUsize;

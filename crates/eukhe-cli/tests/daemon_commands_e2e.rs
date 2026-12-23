@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,40 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end daemon-command tests: spawn the real `eukhe-daemon` supervisor on a
-//! temp socket, drive `eukhe` list/stop/rename against it, and diff the
-//! output against goldens captured from the installed TS `eukhe` binary
-//! (v0.9.5). A second test spawns the TS daemon itself and runs both CLIs
-//! against it, asserting identical output for the commands both CLIs share
-//! (send and schedule parity is exercised there because the Rust supervisor
-//! does not implement those commands yet).
-//!
-//! Goldens (captured from the live TS binary, protocol 7):
-//!
-//! ```text
-//! $ eukhe list            # one live session named "research"
-//! name      id            status  age  model                         messages  clients
-//! research  b72ad7009b11  idle    3s   local-inference/z-ai/glm-5.3  0         0
-//!
-//! $ eukhe list           # no live sessions
-//! No active agents.
-//!
-//! $ eukhe list --all     # no saved sessions
-//! No agents.
-//!
-//! $ eukhe stop <id>
-//! ok
-//!
-//! $ eukhe rename <id> gamma
-//! Renamed 0f04b31cb2b6 to gamma
-//!
-//! $ eukhe schedule add gamma "every 5 minutes" -- "do the thing"
-//! Scheduled 0451e5a9-951c-457b-ae76-ea3142ea5d25 next=2026-09-16T18:36:59.287Z
-//!
-//! $ eukhe schedule list
-//! 0451e5a9-951c-457b-ae76-ea3142ea5d25 active next=9/16/2026, 6:36:59 PM last=- runs=0 schedule="every 5 minutes" prompt="do the thing"
-//! ```
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -124,10 +80,6 @@ fn spawn_daemon(binary: &Path, socket: &Path, agent_dir: &Path) -> Daemon {
   for key in SCRUB_ENV {
     command.env_remove(key);
   }
-  // A supervisor killed at teardown must not leak its session workers
-  // into later test binaries: the worker's supervisor-lost exit (TS
-  // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-  // instead of the 5-minute default.
   command.env(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -281,10 +233,6 @@ fn normalize_token(token: &str) -> String {
   if let Some(stripped) = token.strip_suffix(',') {
     return format!("{},", normalize_token(stripped));
   }
-  // The strict, fixed-length id shapes are matched first: a 12-char hex
-  // display id can read as an age (eleven digits plus a `d` suffix), and
-  // the age matcher would otherwise fold it into `<time>` and break the
-  // golden on a legal id draw.
   if is_hex_id(token) || is_uuid(token) || is_iso_timestamp(token) || is_local_date(token) {
     return "<timestamp>".to_string();
   }
@@ -336,10 +284,6 @@ fn is_clock(token: &str) -> bool {
 
 #[test]
 fn hex_display_id_normalizes_as_a_timestamp_even_when_it_reads_as_an_age() {
-  // The display id is the last 12 hex chars of a random uuid, so one
-  // draw in ~2800 is eleven digits plus `d` — the exact shape of the
-  // age matcher. It is an id, and must fold into `<timestamp>` (the
-  // CI flake this regression test pins; the real ages keep `<time>`).
   assert_eq!(normalize_token("12345678901d"), "<timestamp>");
   assert_eq!(normalize_token("b72ad7009b11"), "<timestamp>");
   assert_eq!(normalize_token("3s"), "<time>");
@@ -402,10 +346,6 @@ impl CliPair {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Rust end-to-end: eukhe-daemon + eukhe
-// ---------------------------------------------------------------------------
 
 #[test]
 fn rust_daemon_cli_commands_end_to_end() {
@@ -495,10 +435,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   );
   assert_eq!(session.len(), 12, "short active id: {session}");
 
-  // Golden: single-row table shape (header from the TS binary). The
-  // durable faux engine runs the script on the registered `faux/faux-1`
-  // model, so the model cell shows it (the old scripted engine had no
-  // model and left the cell blank).
   let list = run_cli(
     &cli,
     dir.path(),
@@ -538,10 +474,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     assert!(row.get(key).is_some(), "summary row must carry {key}");
   }
 
-  // Golden: the sessions operator table over the live session (TS binary
-  // shape): the header, the named row, and its idle status; the
-  // last-heard mark, activity, error, and usage cells stay empty for a
-  // healthy idle session that never recorded a spend.
   let sessions_table = run_cli(
     &cli,
     dir.path(),
@@ -627,9 +559,6 @@ fn rust_daemon_cli_commands_end_to_end() {
   assert_eq!(normalized.lines().count(), 2, "saved row after kill");
   assert!(normalized.contains("<timestamp>"), "{normalized}");
 
-  // send_message by the stopped worker's active id answers with the TS
-  // unknown-session error: active ids are not durable, and the catalog
-  // keys saved sessions by session id and name only.
   let send = run_cli(
     &cli,
     dir.path(),
@@ -642,10 +571,6 @@ fn rust_daemon_cli_commands_end_to_end() {
     format!("Error: Unknown active session: {session}\n")
   );
 
-  // The saved-session wake (messaging-7): sending by the saved session's
-  // NAME wakes it - the supervisor catalog-resolves the selector, spawns
-  // a worker over the persisted file, and delivers; the CLI renders the
-  // TS golden `Sent to <name>`.
   let send_wake = run_cli(
     &cli,
     dir.path(),
@@ -673,10 +598,6 @@ fn cli_connect_error_matches_ts_golden() {
     ],
   );
   assert_eq!(output.status.code(), Some(1));
-  // Golden (TS): `Error: Failed to connect to the Eukhe daemon:
-  // connect ENOENT <path>. Socket: <path>. Daemon log:
-  // <agent-dir>/logs/<socket-basename>.<8-hex>.log.` — plus the CLI
-  // contract's recovery block after a blank line.
   let text = stderr(&output).trim_end().to_string();
   let expected_prefix = format!(
         "Error: Failed to connect to the Eukhe daemon: connect ENOENT {missing}. Socket: {missing}. Daemon log: ",
@@ -711,10 +632,6 @@ fn cli_connect_error_matches_ts_golden() {
     "hex log suffix: {text}"
   );
 }
-
-// ---------------------------------------------------------------------------
-// Schedule CLI usage surface: no daemon, validation fires first
-// ---------------------------------------------------------------------------
 
 /// The schedule commands' usage errors fire in the public router's
 /// validation, before any daemon request, and every valid invocation passes
@@ -798,10 +715,6 @@ fn schedule_usage_errors_and_valid_invocations() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// TS differential: both CLIs against the same TS daemon
-// ---------------------------------------------------------------------------
-
 #[test]
 fn ts_daemon_differential_cli_output() {
   let Some(ts) = ts_binary() else {
@@ -814,16 +727,10 @@ fn ts_daemon_differential_cli_output() {
   let work = dir.path().join("work");
   std::fs::create_dir_all(&sessions).expect("sessions dir");
   std::fs::create_dir_all(&work).expect("work dir");
-  // The `schedule` command cannot take --daemon-socket (TS parity), so the
-  // daemon must live on the default socket path: the run dir of the
-  // fixture's agent dir.
   std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
   std::env::set_var("TMPDIR", dir.path());
   let socket = eukhe_types::platform::daemon_socket::default_daemon_socket_path();
   assert!(socket.starts_with(&agent_dir), "{}", socket.display());
-  // The TS daemon does not create the socket's parent directory on bind
-  // (the Rust supervisor does), so the default-path socket needs the
-  // directory to exist before the TS daemon is spawned.
   std::fs::create_dir_all(socket.parent().expect("socket parent")).expect("socket parent dir");
   let mut daemon_command = Command::new(&ts);
   daemon_command
@@ -831,10 +738,6 @@ fn ts_daemon_differential_cli_output() {
     .arg("daemon")
     .arg("--daemon-socket")
     .arg(&socket)
-    // The TS CLI resolves its package manifest by walking up from the
-    // working directory and stops at the repository root; a Rust
-    // checkout has no package.json there, so the daemon must run from
-    // the scratch work dir (no manifest anywhere up the walk).
     .current_dir(&work)
     .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
     .env("TMPDIR", dir.path())
@@ -843,9 +746,6 @@ fn ts_daemon_differential_cli_output() {
   for key in SCRUB_ENV {
     daemon_command.env_remove(key);
   }
-  // Teardown symmetry with the Rust daemon: the TS worker's orphan-exit
-  // window is the same env var (wire parity), so a killed TS supervisor
-  // reaps its workers on the same short bound.
   daemon_command.env(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -915,9 +815,6 @@ fn ts_daemon_differential_cli_output() {
   // Both renames target the same session with the same new name.
   let rename: Vec<&str> = vec!["rename", primary.as_str(), "parity-renamed"];
   compare(&mut failures, &rename, &rename, "rename");
-  // Sends start a real turn on the target, so the second send to the same
-  // session queues; each CLI sends the first message to its own session and
-  // must render the same delivered receipt.
   let ts_send = run_cli(
     &ts,
     dir.path(),
@@ -973,9 +870,6 @@ fn ts_daemon_differential_cli_output() {
     &["schedule", "list", "--json"],
     "schedule list --json",
   );
-  // Cancel round-trip: the two adds above stored one job per CLI. Each
-  // CLI cancels one of them and both render the same receipt, then the
-  // same emptied list.
   let ts_schedule_json = run_cli(&ts, dir.path(), &agent_dir, &["schedule", "list", "--json"]);
   let job_ids: Vec<String> = serde_json::from_str::<Value>(&stdout(&ts_schedule_json))
     .expect("schedule list json")
@@ -998,10 +892,6 @@ fn ts_daemon_differential_cli_output() {
     &["schedule", "list"],
     "schedule list after cancel",
   );
-  // Usage parity: the errors fire in the public router's validation,
-  // before any daemon request, and both CLIs render them identically.
-  // `--daemon-socket` before the command rotates into the schedule
-  // operands; the TS CLI rejects that shape with the same usage error.
   let socket_arg = socket.to_string_lossy().to_string();
   compare(
     &mut failures,
@@ -1051,10 +941,6 @@ fn ts_daemon_differential_cli_output() {
   let rust_stop_args: Vec<&str> = vec!["stop", tertiary.as_str()];
   compare(&mut failures, &ts_stop_args, &rust_stop_args, "stop");
 
-  // Saved-session wake on the TS daemon (ground truth): each CLI sends to
-  // a session stopped earlier by its own name; both must wake it and
-  // render the delivered receipt (`Sent to <name>`). Different targets,
-  // so the compared observable is the delivered-receipt line shape.
   let ts_wake = run_cli(
     &ts,
     dir.path(),

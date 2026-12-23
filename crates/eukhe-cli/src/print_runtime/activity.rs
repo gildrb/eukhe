@@ -1,9 +1,3 @@
-//! Whether a headless run acted, the fact the headless task rule reads
-//! before it asks the judge (`bend/headless_task.bend`): a tool call with an
-//! effect since the run began (an edit, a write, a program run, a spawned
-//! child: every tool but the read-only ones, and a `bash` call any of whose
-//! steps has an effect other than reading).
-
 use eukhe_bend::rules::headless::Activity;
 use eukhe_chord::context::Context;
 use eukhe_core::durable::directors::entry_acted;

@@ -26,8 +26,6 @@ fn run_options(dir: &Path) -> RunOptions {
   }
 }
 
-/// A saved session whose cwd is `cwd` (a fresh open, then its close); its
-/// id.
 async fn saved_session(dir: &Path, cwd: &Path) -> String {
   let mut options = run_options(dir);
   options.config.cwd = cwd.to_path_buf();
@@ -56,8 +54,6 @@ async fn saved_session(dir: &Path, cwd: &Path) -> String {
   session_id
 }
 
-/// `--resume` of another project's session forks it into this project:
-/// the run goes on here, in a new session, and says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resuming_another_projects_session_forks_it_here() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -92,8 +88,6 @@ async fn resuming_another_projects_session_forks_it_here() {
   );
 }
 
-/// `--resume` of a session whose working directory is gone continues it
-/// in the current directory and says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_whose_cwd_is_gone_continues_here() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -135,9 +129,6 @@ async fn a_session_whose_cwd_is_gone_continues_here() {
   );
 }
 
-/// A fresh session whose runtime lease cannot be acquired (the lease root
-/// is a regular file) fails closed: the open answers the lease error and
-/// nothing is written under the sessions directory.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fresh_session_without_a_lease_fails_closed() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -169,8 +160,6 @@ async fn fresh_session_without_a_lease_fails_closed() {
   );
 }
 
-/// `--budget-*` in a headless run: the session the run starts has the
-/// limits as its budget before any prompt is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_started_session_gets_the_budget_of_the_flags() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -210,9 +199,6 @@ async fn the_started_session_gets_the_budget_of_the_flags() {
   );
 }
 
-/// `--continue --model` without `--thinking`: the continued session's
-/// level carries to the new model, as a model switch in a live session
-/// does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flagged_model_keeps_the_continued_sessions_thinking_level() {
   let dir = tempfile::TempDir::new().expect("temp dir");

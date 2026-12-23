@@ -1,12 +1,3 @@
-//! The persistence rules reach the model: the real binary in print mode, an
-//! isolated HOME, and the scripted faux provider (`EUKHE_FAUX_SCRIPT`),
-//! whose `systemPrompt` entry answers with the request's system prompt. The
-//! `<critical>` block closes every section of the prompt the model sees (the
-//! tool list of `codemode` included); only the environment follows it in a
-//! project without instructions files. No line orders the model to end its
-//! turn while its work still runs — the drill's premature stops ("I'll
-//! commit once it passes", then an idle agent).
-
 #[path = "support/eukhe.rs"]
 mod eukhe;
 use eukhe::eukhe_command;

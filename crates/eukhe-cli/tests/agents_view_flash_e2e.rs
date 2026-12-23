@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,16 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the agents-view flash: a store seeded with
-//! hundreds of dead subagent sessions under one parent whose worker
-//! registers and then departs (the operator's fleet box: a departed
-//! root's registration-seeded rows stayed in the roster forever, and the
-//! agents view rendered them as top-level rows until the saved catalog
-//! re-parented them minutes later). The stop must settle the unowned
-//! rows out of the roster, so the first agents-view render is the live
-//! roster alone — while the saved catalog keeps every dead row resumable
-//! under the parent's collapsed tree.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -243,9 +223,6 @@ const DEAD_CHILDREN: usize = 300;
 
 #[tokio::test]
 async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents() {
-  // A short canonical root: the daemon names sessions by canonical path
-  // (`/var` reads `/private/var` on macOS), and the worker sockets beside
-  // the supervisor's must stay within the AF_UNIX path limit.
   let dir = tempfile::Builder::new()
     .tempdir_in("/tmp")
     .expect("temp dir");
@@ -281,10 +258,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
   )
   .expect("write models.json");
 
-  // The dead family: one parent in the sessions dir and hundreds of
-  // subagent transcripts under session-artifacts (the RLM layout the
-  // scan never visits; the ledger walk carries them), with the spawn
-  // edges written before the parent ever registers.
   let parent_file = write_fixture(
     &sessions_dir,
     "flash-parent",
@@ -331,10 +304,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
     "an unregistered family never reaches the roster: {before}"
   );
 
-  // The parent's worker registers (the create resumes the fixture
-  // file): the registration seed walks the live ledger family and the
-  // roster serves the hundreds of seeded rows - TS parity while the
-  // root is resident.
   client.send_command(
     "c1",
     &json!({
@@ -365,13 +334,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
     "a resident root's own row plus its seeded family serves to subscribers: {resident}"
   );
 
-  // The worker departs (the operator's stale-worker stop): the family
-  // loses its only resident root, so its SEEDED rows settle out of the
-  // roster with the stop, while the parent's own TOP-LEVEL row
-  // PASSIVATES and stays (TS `flipWorkerRosterEntriesInactive` keeps
-  // every stopped non-ephemeral row visible - the dead family's
-  // children return to the saved catalog alone, the root session's row
-  // never vanishes).
   client.send_command(
     "k1",
     &json!({ "type": "kill", "activeSessionId": active_id }),
@@ -424,12 +386,6 @@ async fn the_first_agents_view_render_is_clean_behind_hundreds_of_dead_subagents
   });
   assert_eq!(children, DEAD_CHILDREN, "the dead rows stay resumable");
 
-  // The agents view: the first frame renders the live roster the
-  // moment the surface mounts (the saved-catalog fetch has not even
-  // spawned yet), so it never dumps the dead family's rows as
-  // top-level entries - the flash the operator saw. The settled frame
-  // carries the dead family through the parent's collapsed tree, and
-  // the drill-in reaches the dead children.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },
@@ -517,9 +473,6 @@ async fn a_stopped_session_stays_visible_in_the_view() {
   let supervisor = spawn_supervisor(dir.path());
   let mut client = Client::connect(&supervisor.0.socket);
 
-  // The session runs (its worker registers), then stops: the stop's
-  // roster push must PASSIVATE the row (a `changed` push), never
-  // remove it.
   client.send_command(
     "c1",
     &json!({

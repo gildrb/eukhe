@@ -1,9 +1,3 @@
-//! The ACP settle holds for running jobs: a turn that ends while a `bash`
-//! script it started still runs (the script outlived the blocking budget
-//! and became a job) is not quiescent. The completion names the job, the
-//! job's end wakes the session inside the hold, and only then does the
-//! terminal frame (naming no work) and the `end_turn` answer come.
-
 use super::*;
 
 /// The lane's blocking budget: the script outlives it and detaches.

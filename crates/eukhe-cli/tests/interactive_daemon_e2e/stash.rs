@@ -1,6 +1,3 @@
-//! Prompt-stash verifiers: the draft round trips across switches, the
-//! agents-view handoff, pasted images, Ctrl+S, and queue browsing.
-
 use super::*;
 
 /// Prompt-stash verifier (TS `prompt-stash-state.ts` + the
@@ -152,10 +149,6 @@ async fn tui_prompt_stash_survives_the_agents_view_handoff() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The keybindings fixture: `app.session.resume` has no default key, so
-  // the fixture binds it to a plain key exactly like the TS parity flow
-  // drives the same surface (both products fire the action while the
-  // editor carries text).
   std::fs::write(
     agent_dir.join("keybindings.json"),
     r#"{ "app.session.resume": "f2" }"#,
@@ -176,9 +169,6 @@ async fn tui_prompt_stash_survives_the_agents_view_handoff() {
   )
   .await;
 
-  // The clipboard seam fixture: the draft carries a pasted image, so the
-  // handoff must round-trip the image bytes too (the reopened chat is a
-  // fresh UI with an empty paste registry — the stash hydrates it).
   install_clipboard_fixture();
   let prompt_stash: std::sync::Arc<std::sync::Mutex<eukhe_tui::prompt_stash::PromptStashStore>> =
     std::sync::Arc::default();
@@ -308,10 +298,6 @@ async fn tui_prompt_stash_restores_a_pasted_image_with_the_draft() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // A one-pixel PNG: the clipboard fixture stands in for the system
-  // clipboard (this harness has no display server). The seam only ever
-  // applies to the paste path (ctrl+v) — nothing else in this binary
-  // reads the clipboard.
   install_clipboard_fixture();
   let supervisor = spawn_supervisor(dir.path());
   let script = serde_json::json!({
@@ -411,9 +397,6 @@ async fn tui_prompt_stash_restores_a_pasted_image_with_the_draft() {
     rendered.contains("[image #1]"),
     "the restored draft carries its image marker:\n{rendered}"
   );
-  // The persisted user message carries the image content: the restored
-  // marker attached the stashed bytes on submit (only session A received
-  // the draft).
   assert!(
     a_session_persisted_a_png(&session_dir),
     "the submitted restored draft attached the pasted image: no session carries image content"
@@ -435,9 +418,6 @@ async fn tui_ctrl_s_stashes_and_restores_the_prompt_draft() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The clipboard seam fixture: the draft carries a pasted image, so the
-  // manual stash must round-trip the image bytes exactly like the auto
-  // paths do.
   install_clipboard_fixture();
   let supervisor = spawn_supervisor(dir.path());
   let script = serde_json::json!({
@@ -537,9 +517,6 @@ async fn tui_ctrl_s_stashes_and_restores_the_prompt_draft() {
     .position(|frame| frame.contains("Restored stashed prompt"))
     .expect("the restore status rendered");
   assert!(stash_index < restore_index);
-  // Between the stash and the restore the editor holds no draft: the
-  // stash cleared it (the empty Enter between the two keys submitted
-  // nothing, so the draft never became a user message either).
   for frame in &frames[stash_index..restore_index] {
     assert!(
       !frame.contains("f24 ctrl s draft"),
@@ -687,9 +664,6 @@ async fn tui_ctrl_s_stash_keeps_a_held_draft_and_reports_the_empty_editor() {
     .await
     .expect("interactive run");
   let frames = &outcome.frames;
-  // The already-held guard fired while the fresh draft sat in the
-  // editor: from the guard's status onward the draft stays rendered
-  // (it submits on the next Enter, so it also becomes the user row).
   let guard_index = frames
     .iter()
     .position(|frame| frame.contains("Prompt stash already has a draft"))
@@ -836,9 +810,6 @@ async fn tui_ctrl_s_stash_is_remappable_via_keybindings_json() {
     .iter()
     .position(|frame| frame.contains("Stashed prompt"))
     .expect("the remapped key stashed");
-  // The inertness proof: from the moment the full draft existed until
-  // the remapped key stashed it, EVERY frame still shows the draft in
-  // the editor — the ctrl+s press in that window did nothing.
   let full_draft_index = frames
     .iter()
     .position(|frame| frame.contains("f24 remap draft"))
@@ -897,9 +868,6 @@ async fn tui_ctrl_s_during_queue_browse_stashes_the_draft_and_keeps_the_parked_m
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The first turn holds for 8s: the whole queue dance (park two
-  // prompts, draft, browse, stash, an empty Enter) runs inside the
-  // busy window, deterministically.
   let supervisor = spawn_supervisor(dir.path());
   let script = serde_json::json!({
       "engine": "faux",
@@ -961,9 +929,6 @@ async fn tui_ctrl_s_during_queue_browse_stashes_the_draft_and_keeps_the_parked_m
     steps: vec![
       // The slow turn holds the run busy through the whole dance.
       eukhe_tui::interactive::HeadlessStep::Submit("start the slow turn".to_string()),
-      // The loader's waiting phase shows the turn's request is out
-      // to the scripted provider, which holds it: the turn is
-      // provably running before the prompts below park behind it.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Waiting - ".to_string(),
         timeout_ms: 30_000,
@@ -996,9 +961,6 @@ async fn tui_ctrl_s_during_queue_browse_stashes_the_draft_and_keeps_the_parked_m
         needle: "Stashed prompt".to_string(),
         timeout_ms: 5_000,
       },
-      // The empty-editor Enter with the browse disarmed submits
-      // nothing: with the armed-browse bug this Enter would apply
-      // an empty edit and DELETE the parked follow-up.
       key(KeyCode::Enter, KeyModifiers::NONE),
       // The run drains: the slow turn ends and both parked prompts
       // deliver (the follow-up's delivery IS the survival proof).
@@ -1013,9 +975,6 @@ async fn tui_ctrl_s_during_queue_browse_stashes_the_draft_and_keeps_the_parked_m
       key(KeyCode::Enter, KeyModifiers::NONE),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
     ],
-    // Wide enough for the whole browse header on every host: macOS
-    // labels the modifier `Option` (Linux `Alt`), and at 100 columns
-    // the longer header truncates before "enter steers".
     width: 120,
     height: 30,
   };
@@ -1032,19 +991,12 @@ async fn tui_ctrl_s_during_queue_browse_stashes_the_draft_and_keeps_the_parked_m
     .position(|frame| frame.contains("Stashed prompt"))
     .expect("the stash status rendered");
   assert!(browse_index < stash_index);
-  // The browse ended with the stash: its header never renders again
-  // (the armed browse is what would route the next Enter into a
-  // queue edit).
   for frame in &frames[stash_index..] {
     assert!(
       !frame.contains("enter steers"),
       "the browse ended at the stash:\n{frame}"
     );
   }
-  // Both parked prompts delivered after the turn: the stash + the
-  // empty Enter deleted nothing, and nothing submitted early.
-  // pi-durable's final boundary places the first steer and the first
-  // follow-up together, so one request carries both and answers once.
   let rendered = frames.join("\n");
   assert!(
     rendered.contains("queued delivery"),
@@ -1121,10 +1073,6 @@ async fn tui_dispatches_declared_editor_keybindings() {
   )
   .expect("write keybindings.json");
   let supervisor = spawn_supervisor(dir.path());
-  // The second response holds its request at the provider on a gate this
-  // test never releases during the run (`holdUntilReleased`): the turn is
-  // provably running when the interrupt key lands, and only the abort
-  // ends it -- no streaming pace or clock the loaded box may outrun.
   let gate = dir.path().join("hold.sock");
   let gate_listener = tokio::net::UnixListener::bind(&gate).expect("bind the hold gate");
   let script = serde_json::json!({
@@ -1143,11 +1091,6 @@ async fn tui_dispatches_declared_editor_keybindings() {
     &session_dir,
   )
   .await;
-  // "Waiting - " renders when the turn starts, before its provider
-  // request reaches the gate; an interrupt in that window aborts the
-  // turn before the request exists. So the gate, once it holds the
-  // request, names the session from a second client, and the plan sends
-  // the interrupt only after the status line shows that name.
   let (namer, _namer_events) =
     eukhe_client::daemon_client::DaemonClient::connect(&supervisor.socket)
       .await
@@ -1211,9 +1154,6 @@ async fn tui_dispatches_declared_editor_keybindings() {
       ),
       wait_render("Press Ctrl+C again to exit"),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // A draft in the editor when the new-session key lands: TS
-      // `handleClearCommand` discards it (`resetCurrentSessionRenderState`),
-      // it must not ride into the new session.
       eukhe_tui::interactive::HeadlessStep::Type("stale draft".to_string()),
       // The fixture binding runs the /new flow.
       key(
@@ -1239,10 +1179,6 @@ async fn tui_dispatches_declared_editor_keybindings() {
     rendered.contains("Search roles"),
     "ctrl+l opened the model hub:\n{rendered}"
   );
-  // The held response can never deliver its text, so its absence alone
-  // proves nothing: the interrupt ended the turn because the WaitIdle
-  // barrier after it settled instead of expiring (a missed abort leaves
-  // the turn held on the gate until the barrier's timeout note).
   assert!(
     !rendered.contains("timed out waiting for the turn to finish"),
     "the interrupt aborted the held turn; the WaitIdle barrier expired instead:\n{rendered}"

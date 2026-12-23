@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,14 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the eval/verifiers composition over the headless
-//! session: the CLI flags drive an autonomous print/json session whose
-//! acceptance check is a verifier command (no eval-specific core code —
-//! the composition is the `eukhe` binary itself). A fixture verifier
-//! script decides completion; the checks' outcome must surface as durable
-//! session rows and structured json events, and the process exit code
-//! must follow the headless contract (D5, V10).
 
 use std::path::{Path, PathBuf};
 
@@ -60,9 +42,6 @@ fn run_in(home: &Path, cwd: &Path, args: &[&str], script: &Value) -> (String, St
     .args(args)
     .env("HOME", home)
     .env("EUKHE_FAUX_SCRIPT", script.to_string())
-    // Keep the isolated HOME authoritative: ambient agent/session dir
-    // overrides and daemon sockets from the test environment must not
-    // leak in (fresh sessions never probe the daemon; keep it that way).
     .env_remove("EUKHE_CODING_AGENT_DIR")
     .env_remove("EUKHE_SESSION_DIR")
     .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
@@ -243,9 +222,6 @@ fn verifier_check_pass_stops_the_run_with_structured_events_in_run() {
     vec!["done".to_string()],
     "events: {events:?}"
   );
-  // No continuation of the run's own, no return, no autonomous_status
-  // event; the run's single `agent_end` closes it, then the headless
-  // end's record.
   assert!(
     !events.iter().any(|event| {
       event["message"]["customType"] == "autonomous_continuation"

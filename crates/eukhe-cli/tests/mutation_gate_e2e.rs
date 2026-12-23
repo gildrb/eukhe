@@ -1,19 +1,5 @@
 #![allow(clippy::too_many_lines)]
 
-//! End-to-end strength gate (`laws/strength.bend`, `laws/attack.bend`):
-//! the real binary in a git workspace, the scripted faux provider
-//! (`EUKHE_FAUX_SCRIPT`) as the worker and as the blind attacker, and the
-//! product breaker. A check that lets deliberate breaks of the changed
-//! code through is weak and the run exits 3, done but not certified, as
-//! does a run checked by the intent judge alone; a real test that catches
-//! them certifies done (exit 0); the worker's write to a law file under
-//! `/accept bend` is refused; an answer that admits its work is a lookup
-//! table of the tested inputs never ends done, and one that hides it fails
-//! the witness of a blind attack whose lookup table passes the tests too;
-//! an attacker's table that passes a general fix's test survives; a
-//! witness whose stdout is right on both versions shows nothing wrong,
-//! whatever its stderr.
-
 use std::path::Path;
 use std::process::Command;
 

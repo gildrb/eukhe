@@ -1,13 +1,3 @@
-//! `eukhe messages <session>` and `eukhe events <session>`: a saved
-//! session's transcript and recorded events, one compact JSON object per
-//! line on stdout (jsonl: every line parses alone, a TTY gets the same
-//! lines as a pipe). Both read the durable storage through the read-only
-//! view the session listing uses, so the session may be open elsewhere and
-//! no daemon is needed. `messages` maps the shown entries exactly like the
-//! daemon's attach snapshot (`transcript_messages`), so the lines are the
-//! wire `AgentMessage` rows; `events` prints every recorded entry record in
-//! append order.
-
 use std::path::PathBuf;
 use std::time::Duration;
 

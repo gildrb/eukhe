@@ -1,13 +1,3 @@
-//! `eukhe login [<provider>]`: the logins of the TUI's `/login` on the plain
-//! terminal, for hosts and scripts without the TUI. The same rows, flows
-//! and `auth.json` accounts (a login as a new identity adds an account; as
-//! a known one, it replaces that account). The subscription logins drive
-//! the inline auth panel's requests through [`terminal_panel`]: the
-//! sign-in URL and the progress on stderr, a prompt answered by a line on
-//! stdin. An API key comes from `EUKHE_LOGIN_API_KEY`, piped stdin or a
-//! hidden prompt, never from the arguments. Success prints one line on
-//! stdout. Exit codes: 0 logged in, 1 failed, 2 usage.
-
 use std::io::{IsTerminal as _, Read as _};
 use std::path::Path;
 

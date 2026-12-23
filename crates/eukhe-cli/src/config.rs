@@ -1,6 +1,3 @@
-//! Product-wide constants and environment handling, ported from
-//! `packages/coding-agent/src/config.ts`.
-
 use std::path::{Path, PathBuf};
 
 /// The user-facing application name: help, usage, and hints name the

@@ -1,11 +1,3 @@
-//! The headless (print/json/rpc) session assembly: the CLI session flags
-//! select a durable session storage (`--no-session` memory, `--fork`,
-//! `--resume`, `--continue`, else fresh), the runtime lease guards it, and
-//! `eukhe_core::durable::open_session` opens it with the CLI model,
-//! thinking, prompt, and chat-memory inputs. `EUKHE_FAUX_SCRIPT` (JSON
-//! text; verification harness only, never set by the product) swaps the
-//! model collection for the scripted faux provider.
-
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -364,9 +356,6 @@ pub(crate) async fn fork_into_fresh(
   cx: &Context,
 ) -> Result<(String, PathBuf, SessionLease), HeadlessSessionError> {
   if let SessionLocation::Legacy(file) = source {
-    // A FIFO (or any other non-regular file) blocks the header read
-    // forever; a missing file falls through to the empty-or-invalid
-    // error below.
     let non_regular = tokio::fs::metadata(file)
       .await
       .is_ok_and(|metadata| !metadata.is_file());
@@ -662,9 +651,6 @@ async fn session_config(
     // (its scripts assert carried context; no chat memory offline).
   } else {
     session.model = flag_model(options);
-    // The chat memory (`memory.chat`, on by default): the session's own
-    // chat, which this process owns when no daemon (or other process)
-    // does, else it is the owner's client.
     let chat_memory =
       eukhe_core::settings::SettingsManager::create(cwd, &config.agent_dir).get_memory_chat();
     if chat_memory {
@@ -679,10 +665,6 @@ async fn session_config(
       .map_err(HeadlessSessionError::ChatMemory)?;
       session.memory = Some(memory);
     }
-    // TS `createAgentSessionServices` builds every CLI session on a
-    // manager whose settings closures re-read settings on each
-    // resolution; auth construction blocks, so it runs off the
-    // async runtime.
     let (cwd, agent_dir) = (cwd.to_path_buf(), config.agent_dir.clone());
     let manager =
       tokio::task::spawn_blocking(move || crate::mcp_login::cli_mcp_manager(&cwd, &agent_dir))
@@ -885,9 +867,6 @@ pub(crate) async fn session_open_guard(
       }
     }
   }
-  // The roster covers only this daemon's sessions; the runtime lease table
-  // is the cross-process ownership record. Acquire (not probe) so no
-  // window opens between the check and the open.
   let agent_dir = crate::config::get_agent_dir();
   eukhe_daemon::lease::acquire_runtime_session_lease(session_path, &agent_dir).map_err(|error| {
     match error.downcast::<SessionAlreadyActiveError>() {

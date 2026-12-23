@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,35 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Differential CLI tests: run a corpus of invocations against both the
-//! installed TypeScript `eukhe` binary (ground truth for parity) and the
-//! Rust `eukhe` binary built by this crate, and assert matching exit
-//! codes, stdout, and stderr.
-//!
-//! Corpus policy: only invocations whose behavior is fully determined by the
-//! CLI surface itself (help/version output, argument validation errors, public
-//! command routing errors, MCP settings reads/writes). Invocations that reach
-//! the daemon, the model runtime, or the package network are excluded because
-//! their output depends on machine state or on crates that are not merged yet.
-//!
-//! Deliberate divergences from the TS reference (the CLI output contract,
-//! 2026-11): usage and missing-input failures exit `2` (the TS port exited
-//! `1`); `--help` wins over `--version`; a bare `help` prints help and an
-//! unknown `help <path>` is a usage error; `shutdown` confirmation refusals
-//! exit `2` (JSON: one error document on stderr) and a declined
-//! confirmation exits `130`; the connect-failure error carries a recovery
-//! command; `--help` opens with eukhe's tagline (a harness and embeddable
-//! core for agents) and one sentence on what eukhe does. The corpus below predates the
-//! change, so a differential run against a TS binary that still follows the
-//! old contract fails on those families by design; the new contract is
-//! pinned by the Rust-side tests in `cli_contract_e2e.rs` and the unit
-//! tests of the touched modules.
-//!
-//! The TS binary is located via `EUKHE_TS_BINARY`; the
-//! test is skipped (not failed) when it is not installed. Each binary runs in
-//! its own sandbox HOME + cwd so stateful cases (mcp add) behave identically.
-//! Version numbers are normalized before comparison.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -168,9 +129,6 @@ const CORPUS: &[&[&str]] = &[
   &["uninstall"],
   &["manage"],
   &["manage", "update"],
-  // Daemon discovery against an empty sandbox state root: fully
-  // deterministic output for both binaries (the sandbox TMPDIR keeps the
-  // OS census out of either root).
   &["status"],
   &["status", "--json"],
   &["doctor"],
@@ -210,12 +168,6 @@ const CORPUS: &[&[&str]] = &[
   &["model"],
   &["model", "bogus"],
   &["model", "list", "x", "y"],
-  // Model catalog rows (`model list`): the full table plus search and
-  // no-match paths. These rows need provider auth visible to both
-  // binaries (a provider API key in the environment) so the catalog, not the
-  // no-models guidance, is what prints; EUKHE_OFFLINE keeps the TS
-  // reference's catalog deterministic (bundled, no network refresh; the
-  // eukhe catalog is always local).
   &["model", "list"],
   &["model", "list", "gpt"],
   &["model", "list", "claude"],
@@ -348,18 +300,8 @@ fn run(binary: &Path, args: &[&str], sandbox: &Path) -> InvocationOutput {
     .arg(binary)
     .args(args)
     .env("HOME", sandbox.join("home"))
-    // Isolate the agent state dir: the TS binary resolves the real home
-    // through passwd rather than $HOME, so the env override is the only
-    // reliable isolation for both binaries.
     .env("EUKHE_CODING_AGENT_DIR", sandbox.join("agent"))
-    // Isolate TMPDIR too: without it the
-    // TS daemon census escapes into the box's ambient daemons and
-    // `shutdown --force` kills unrelated sockets (containment contract).
     .env("TMPDIR", sandbox.join("tmp"))
-    // Isolate the socket dir the same way: daemon discovery (status,
-    // doctor, shutdown) must never see this box's real sockets under
-    // TMPDIR, and `shutdown --force` on the TS binary has no
-    // containment guard at all.
     .env("TMPDIR", sandbox.join("tmp"))
     // An inherited daemon socket would aim discovery at the real daemon.
     .env_remove("EUKHE_DAEMON_SOCKET")
@@ -387,10 +329,6 @@ fn normalize(text: &str, sandbox_roots: &[&Path]) -> String {
   // Docs paths in login guidance resolve to each binary's own install dir
   // (package dir); compare the shape, not the installation location.
   text = normalize_docs_paths(&text);
-  // The `prompt` dump command (roadmap item 3: layered system prompt) is a
-  // Rust-first addition the TS product has not adopted yet; normalize its
-  // help rows out so the rest of the command surface still compares
-  // equal. When the TS product adopts the command, drop this normalizer.
   text = normalize_prompt_command_rows(&text);
   normalize_versions(&text)
 }

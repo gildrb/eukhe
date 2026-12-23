@@ -1,5 +1,3 @@
-//! Public command routing, ported from `cli/public-command.ts`.
-
 use crate::daemon_discovery;
 use std::collections::HashSet;
 
@@ -350,9 +348,6 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
   let args = with_command_alias(rotate_global_flags_before_command(args, &public, &removed));
 
   if args.first().map(String::as_str) == Some("help") {
-    // A bare `help` shows the top-level help; a path resolves to that
-    // command's help, or fails as a usage error naming the unknown
-    // segment.
     return print_requested_help(&extract_help_command_path(&args, 1).unwrap_or_default());
   }
 
@@ -808,11 +803,6 @@ mod incident_dispatch_tests {
 
   #[test]
   fn routes_the_incident_command_with_parsed_window_options() {
-    // The routed dispatch parses the options, resolves the window
-    // once, and runs the command (over whatever logs exist under the
-    // agent dir -- the fixture-backed coverage lives in the incident
-    // module's own tests); a routed run never fails with a usage
-    // error.
     let result = handle_public_command(&args(&[
       "incident",
       "--since",

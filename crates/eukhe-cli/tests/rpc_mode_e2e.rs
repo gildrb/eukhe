@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,14 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end RPC-mode verification: the real binary serves the TS
-//! `modes/rpc` JSONL command surface over stdio, driven by the scripted
-//! faux provider. Covers the protocol contract (response shapes, parse
-//! and unknown-command errors, prompt-response event ordering), the core
-//! command set (state, model/thinking, queue modes, compaction, session
-//! tree, name/stats), the TS in-process daemon-mode errors, and the
-//! lifecycle (stdin close settles and exits 0).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Stdio};
@@ -461,9 +443,6 @@ fn rpc_prompt_streams_events_after_the_response() {
     before.is_empty(),
     "the prompt response precedes every turn event: {before:?}"
   );
-  // The turn's frames arrive after the response, in the loop's order.
-  // A harness notice may ride ahead as its own custom row, so the
-  // reply's start is the first ASSISTANT one.
   let deadline = Instant::now() + TIMEOUT;
   loop {
     let frame = client.wait_event("message_start", TIMEOUT);
@@ -533,10 +512,6 @@ fn rpc_parse_and_unknown_command_errors() {
 /// prompt runs alone.
 #[test]
 fn rpc_steer_and_follow_up_queue_then_abort() {
-  // The first turn's request holds at the provider on a gate this test
-  // never releases (`holdUntilReleased`): the gate's accept is the proof
-  // the request is in flight, and only the abort ends it -- no clock the
-  // loaded box may outrun.
   let gate_dir = tempfile::TempDir::new().expect("gate dir");
   let gate = gate_dir.path().join("hold.sock");
   let gate_listener = std::os::unix::net::UnixListener::bind(&gate).expect("bind the hold gate");
@@ -552,24 +527,11 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
       ],
   });
   let mut client = RpcChild::spawn(&["--mode", "rpc", "--no-session"], &script);
-  // Arm the stderr drain up front: the Drop prints the child's stderr
-  // when the test fails (a runtime-side panic or error line would
-  // otherwise vanish with the pipe).
   client.drain_stderr();
-  // One-at-a-time steering (the settings default is "all": a steer
-  // mid-turn folds into the RUNNING request instead of queueing, so
-  // the queue projections this test observes need the deterministic
-  // mode first — TS `setSteeringMode("one-at-a-time")`).
   let mode = client.request(&json!({ "type": "set_steering_mode", "mode": "one-at-a-time" }));
   assert_eq!(mode["success"], true, "the mode is set: {mode}");
   let response = client.request(&json!({ "type": "prompt", "message": "go" }));
   assert_eq!(response["success"], true);
-  // The response fires once the turn's run registers (TS
-  // `preflightResult` — the admission-time contract). The gate's accept
-  // proves the turn is mid-LLM-call: the run-start steering poll (the
-  // fold window) closed before the request went out, so both rows
-  // queue — nothing polls them until the turn ends. The held connection
-  // stays open until the test ends: closing it would release the turn.
   let _held = held_rx
     .recv_timeout(TIMEOUT)
     .expect("the first turn's request reaches the gate")
@@ -579,9 +541,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
   let follow_up = client.request(&json!({ "type": "follow_up", "message": "fu this" }));
   assert_eq!(follow_up["success"], true);
   let state = client.request(&json!({ "type": "get_state" }));
-  // The turn runs past its response (the admission returned at run
-  // start; the faux delay still holds the stream closed) and both
-  // rows queue behind it.
   assert_eq!(
     state["data"]["isStreaming"], true,
     "the turn is still running past the prompt response: {state}"
@@ -598,11 +557,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
   let abort_id = client.command(&json!({ "type": "abort" }));
   let (aborted, before_abort) = client.wait_response(&abort_id, TIMEOUT);
   assert_eq!(aborted["success"], true);
-  // The abort settles the running turn on its own task: the settle's
-  // `agent_end` can land on the wire before or after the abort
-  // response (the TS single-threaded reference always orders the
-  // response first; the async port does not guarantee it) — accept
-  // either ordering; an `agent_end` the response read consumed counts.
   if !before_abort
     .iter()
     .any(|frame| frame.get("type").and_then(Value::as_str) == Some("agent_end"))
@@ -655,9 +609,6 @@ fn rpc_steer_and_follow_up_queue_then_abort() {
 fn rpc_thinking_level_set_and_cycle() {
   let script = json!({ "responses": ["unused"], "reasoning": true });
   let mut client = RpcChild::spawn(&["--mode", "rpc", "--no-session"], &script);
-  // The changed event lands BEFORE the response (the handler publishes
-  // during the command): assert it among the pre-response frames
-  // instead of waiting for a later copy that never comes.
   let id = client.command(&json!({ "type": "set_thinking_level", "level": "high" }));
   let (response, before) = client.wait_response(&id, TIMEOUT);
   assert_eq!(response["success"], true, "the response: {response}");
@@ -855,10 +806,6 @@ fn rpc_new_session_swaps_the_engine() {
 /// registration's model).
 #[test]
 fn rpc_get_available_models_lists_the_catalog() {
-  // The registry composes models.json: the faux provider needs its
-  // provider entry (api + key + model) to pass the configured-auth
-  // gate the available catalog filters on (the daemon harness seeds
-  // the same shape).
   let mut client = RpcChild::spawn_seeded(
     &["--mode", "rpc", "--no-session"],
     &turn_script(&json!(["unused"])),
@@ -1095,12 +1042,6 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
   // The steer parks behind the running turn.
   let steer = client.request(&json!({ "type": "steer", "message": "steer me" }));
   assert_eq!(steer["success"], true, "the steer queues: {steer}");
-  // The switch fails its assembly AFTER the settle: the crafted legacy
-  // file's storage directory is a regular file (a merely missing file
-  // lazily opens as a new session instead), so the open of its storage
-  // refuses deterministically. The replacement retired the pump, the
-  // assembly failed, and the restart must hand the parked rows back to
-  // a live pump.
   let bad_file = client.agent_dir().join("bad-storage-session.jsonl");
   std::fs::write(
     &bad_file,
@@ -1127,12 +1068,6 @@ fn rpc_failed_replacement_restarts_the_queue_pump() {
     error.contains("directory creation failed"),
     "the failure is the blocked storage, not an unrelated refusal: {failed}"
   );
-  // The parked row must still deliver: the running turn's post-turn
-  // steering fold drains it while the settle waits the turn out (its
-  // agent_end lands BEFORE the switch's error response), or the
-  // re-armed pump delivers after the failure — either order is the
-  // contract, a failed replacement never strands the live session's
-  // queued work.
   let steer_answer_landed = |frame: &Value| {
     if frame.get("type").and_then(Value::as_str) != Some("agent_end") {
       return false;
@@ -1442,10 +1377,6 @@ impl CorpusRpcChild {
     let stdin = child.stdin.take().expect("stdin piped");
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
-    // The child's stderr must drain for the trial's lifetime: a
-    // piped-but-undrained stderr fills its 64KB pipe and the child
-    // blocks on its next log write, wedging the very path the test
-    // measures.
     std::thread::spawn(move || {
       use std::io::Read;
       let mut sink = [0u8; 8192];
@@ -1589,10 +1520,6 @@ fn rpc_compact_flushes_the_start_frame_before_the_pipeline() {
   let fixture = home.path().join("sess").join("fixture.jsonl");
   write_corpus_fixture(&fixture, 10);
   let script = json!({
-      // One summarizer call (pi-durable cuts at entry boundaries): its
-      // request holds in flight far beyond the test's lifetime, so the
-      // compaction cannot settle before the client's reaction lands —
-      // the child is killed on drop, never waited out.
       "responses": [
           { "text": "corpus history summary: the scale corpus ran", "delayMs": 600_000 },
       ],
@@ -1613,10 +1540,6 @@ fn rpc_compact_flushes_the_start_frame_before_the_pipeline() {
       .any(|frame| is_response(frame, &compact_id)),
     "the compact response must not precede compaction_start: {before_start:?}"
   );
-  // The reaction: a `get_state` sent only after the start frame arrived
-  // still finds the compaction running, and answers before the
-  // compaction settles — the start frame reached the client while the
-  // pipeline was live, not behind it.
   let probe = client.command(&json!({ "type": "get_state" }));
   let (state, before_probe) = client.wait_response(&probe, TIMEOUT);
   assert_eq!(state["success"], true, "get_state: {state}");
@@ -1651,12 +1574,6 @@ fn rpc_compact_flush_is_bounded_against_a_stalled_reader() {
   let fixture = home.path().join("sess").join("fixture.jsonl");
   write_corpus_fixture(&fixture, 10);
   let script = json!({
-      // The faux harness's response budget is finite (repeat-last is a
-      // daemon-seam key the CLI harness ignores): the split-turn cut
-      // makes two concurrent summarizer calls, so the script queues
-      // one response each. The window holds the whole corpus in one
-      // summarizer input budget, so the history summary is one call
-      // rather than one per window.
       "contextWindow": CORPUS_CONTEXT_WINDOW,
       "responses": [
           { "text": "corpus history summary: the scale corpus ran" },
@@ -1664,21 +1581,8 @@ fn rpc_compact_flush_is_bounded_against_a_stalled_reader() {
       ],
   });
   let mut client = CorpusRpcChild::spawn_stalled(&fixture, &script);
-  // No reader thread touches stdout: the get_messages response (the
-  // session's whole serialized context, well over the pipe capacity)
-  // fills the pipe and the writer task blocks mid-write — the queued
-  // frames stay unwritten through the compaction.
   let messages = client.command(&json!({ "type": "get_messages" }));
   let id = client.command(&json!({ "type": "compact" }));
-  // The compaction runs BEHIND the stalled pipe: the durable
-  // compaction entry lands in the imported session's durable storage
-  // while no reader drains the child. The entry's appearance IS the
-  // readiness signal (polled, never a fixed sleep): a command wedged
-  // on the reader never lands it, and the poll deadline fails right
-  // here. The deadline is the suite's TIMEOUT: a wedge never lands the
-  // entry at all, while a landed one only takes longer on a loaded
-  // machine (the debug-build compaction alone takes 2.4-3.9 s at load
-  // ~55, and over 7 s beside the full nightly suite).
   let sessions_dir = fixture.parent().unwrap();
   let row_deadline = Instant::now() + TIMEOUT;
   let mut compacted_behind_the_stall = false;
@@ -1730,9 +1634,6 @@ fn rpc_prompt_admitted_compact_frames_flush_after_the_response() {
   });
   let mut client = CorpusRpcChild::spawn(&fixture, &script);
   let id = client.command(&json!({ "type": "prompt", "message": "/compact" }));
-  // Collect every frame until the prompt's response AND both
-  // compaction frames have arrived (the buffered frames flush at the
-  // handler's end, so they land right after the response).
   let deadline = Instant::now() + TIMEOUT;
   let mut seen: Vec<Value> = Vec::new();
   loop {

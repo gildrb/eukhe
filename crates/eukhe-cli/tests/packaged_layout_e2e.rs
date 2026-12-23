@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,15 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Kernel-packaging e2e: the packaged (exe-adjacent) release layout boots a
-//! session with NO `EUKHE_PACKAGE_DIR`, and the packaging script produces the
-//! release artifact.
-//!
-//! The staged layout is the release tarball's: the binary plus
-//! `package.json` (the version manifest), the `rlm/` sidecar, and
-//! `skills/` beside it, all resolved at runtime from the executable's
-//! directory.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -188,9 +169,6 @@ fn kernel_boot_script(receipt: &Path) -> serde_json::Value {
           { "content": [ { "type": "toolCall", "name": "python", "arguments": {
               "code": cell,
           } } ] },
-          // The next assistant message echoes the request's system prompt:
-          // binary-level proof that the staged skills dir reached the
-          // session's skill inventory.
           { "systemPrompt": true },
           { "text": "kernel boot verified" },
       ],
@@ -512,9 +490,6 @@ fn hostile_child_assertions(staged: &Path) {
     String::from_utf8_lossy(&output.stderr)
   );
 
-  // The missing-sidecar install failure stays the actionable one:
-  // exit 1 with the hint naming the STAGED dir — never the hostile
-  // kernel-python override error and never the decoy package dir.
   let output = box_
     .command(staged)
     .args(["kernel", "install"])
@@ -740,11 +715,6 @@ fn packaging_dry_run_produces_artifact() {
   std::fs::write(tree.path().join("README.md"), "# readme\n").unwrap();
   std::fs::write(tree.path().join("LICENSE"), "MIT License\n").unwrap();
   std::fs::write(tree.path().join("THIRD-PARTY-NOTICES"), "notices\n").unwrap();
-  // The fixture repo's version must be the workspace version: the packer
-  // derives the local build's version from it (`<workspace>-dev`, the
-  // decoder name and the two-sided version pin), while the staged decoder
-  // answers with the compiled-in version - a hardcoded version here breaks
-  // on every workspace bump.
   std::fs::write(
     tree.path().join("Cargo.toml"),
     format!(
@@ -754,10 +724,6 @@ fn packaging_dry_run_produces_artifact() {
   )
   .unwrap();
 
-  // The bundled catalog asset (catalog port C): the packer hard-fails
-  // without a validated asset, so the dry-run generates it first from the
-  // committed models.dev snapshot (deterministic, stdlib-only — the step
-  // the CI build jobs run) and passes it through.
   let assets = tempfile::TempDir::new().expect("catalog assets dir");
   let bundle = Command::new(python)
     .arg(
@@ -780,10 +746,6 @@ fn packaging_dry_run_produces_artifact() {
   );
 
   let out = tempfile::TempDir::new().expect("packaging out dir");
-  // Linux fail-closed: the packer accepts only a paired shipped ELF +
-  // decoder from split_debug.py, so the dry run first splits a tiny real
-  // ELF fixture — the same artifact shape the CI channel ships. The split
-  // fixture dir must outlive the invocation (_split_dir below).
   let (staged_binary, staged_decoder, _split_dir): (
     std::ffi::OsString,
     Option<std::ffi::OsString>,
@@ -1083,10 +1045,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
   digest
 }
 
-// ---------------------------------------------------------------------------
-// The pinned kernel, through the packaged binary
-// ---------------------------------------------------------------------------
-
 /// The Python version `rlm/kernel-toolchain.json` pins.
 fn pinned_python() -> String {
   let pin: serde_json::Value = serde_json::from_str(
@@ -1215,10 +1173,6 @@ fn a_fresh_home_without_python_fetches_the_pinned_python_and_runs_a_cell() {
     "the cell ran on the pinned Python; stdout: {stdout}\nstderr: {stderr}"
   );
   eprintln!("fresh HOME to the first cell: {elapsed:?}");
-  // The kernel started on the standard library: the env holds no
-  // third-party package but dill, at its locked version, which the
-  // runtime's namespace snapshot imports after the cell (the import hook
-  // installs it from Eukhe's lock).
   let mut site_packages: Vec<String> = std::fs::read_dir(kernel_dir.join("envs"))
     .expect("the envs")
     .flat_map(|env| {

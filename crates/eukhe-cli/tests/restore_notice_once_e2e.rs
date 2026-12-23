@@ -1,16 +1,3 @@
-//! A kernel restore notice shows once. A session's kernel holds a name
-//! and one that cannot revive; then the session's worker is replaced
-//! `RESTARTS` times (the worker is killed and the session opened again).
-//! Each new worker's kernel revives the first name, loses the other, and
-//! stores one `ipython_state_restored` notice (a full revival stores
-//! none), and the attached TUI attaches to the new worker and rebuilds its
-//! transcript from every stored message. The storage holds one notice for
-//! each restore, and the TUI transcript (the inline scrollback, each
-//! rebuild included) shows one restore row for each restore: an attach
-//! does not show the notices of earlier restores again.
-//!
-//! The test has its own binary: it sets the process environment that
-//! the in-process TUI reads.
 // The test is one linear script (the fn-length gate is style, not
 // correctness), and its async test future is stack-resident by shape.
 #![allow(clippy::large_futures, clippy::too_many_lines)]
@@ -35,42 +22,32 @@ use process::Daemon;
 mod durable_store;
 use durable_store::{session_dirs, try_read_transcript, Transcript};
 
-/// The worker replacements (each one a restore of the kernel namespace).
 const RESTARTS: usize = 3;
 
-/// The bound of every observation wait in this test.
 const WAIT_BOUND: Duration = Duration::from_secs(120);
 
-/// The row the TUI shows for a restore notice.
 const RESTORE_ROW: &str = "Restored Python kernel state";
 
-/// The prompt the driver sends to the worker of replacement `k`: the TUI
-/// shows it once it follows that worker.
 fn cycle_prompt(k: usize) -> String {
   format!("cycle {k}")
 }
 
-/// The prompt the TUI sends back once it shows [`cycle_prompt`] `k`.
 fn ack_prompt(k: usize) -> String {
   format!("ack {k}")
 }
 
-/// The stored transcript of the session under `session_dir`.
 fn stored(session_dir: &Path) -> Option<Transcript> {
   session_dirs(session_dir)
     .first()
     .and_then(|storage| try_read_transcript(storage))
 }
 
-/// The restore notices stored in the session under `session_dir`.
 fn stored_restores(session_dir: &Path) -> usize {
   stored(session_dir).map_or(0, |transcript| {
     transcript.custom_rows("ipython_state_restored").len()
   })
 }
 
-/// Whether a kernel snapshot of the session under `session_dir` (in the
-/// work root of its agent dir, `session_dir`'s parent) saved `x`.
 fn snapshot_holds_x(session_dir: &Path) -> bool {
   let Some(storage) = session_dirs(session_dir).into_iter().next() else {
     return false;
@@ -99,7 +76,6 @@ fn snapshot_holds_x(session_dir: &Path) -> bool {
   })
 }
 
-/// Poll `ready` until it holds; panic with `what` after [`WAIT_BOUND`].
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
   let deadline = Instant::now() + WAIT_BOUND;
   while !ready() {
@@ -108,7 +84,6 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
   }
 }
 
-/// Send `command` to the daemon on `socket` and return its response.
 fn request(socket: &Path, command: &serde_json::Value) -> serde_json::Value {
   let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect the daemon");
   stream
@@ -145,14 +120,12 @@ fn request(socket: &Path, command: &serde_json::Value) -> serde_json::Value {
   }
 }
 
-/// Send `command` and require its success.
 fn command_ok(socket: &Path, command: &serde_json::Value) -> serde_json::Value {
   let response = request(socket, command);
   assert_eq!(response["success"], true, "{command}: {response}");
   response
 }
 
-/// The live session rows of the daemon's list.
 fn live_rows(socket: &Path) -> Vec<serde_json::Value> {
   let listed = command_ok(socket, &serde_json::json!({ "type": "list" }));
   listed["data"]["sessions"]
@@ -164,11 +137,6 @@ fn live_rows(socket: &Path) -> Vec<serde_json::Value> {
     .collect()
 }
 
-/// Replace the session's worker `RESTARTS` times. Replacement `k` waits
-/// until the worker before it answered the TUI's last prompt (for `k > 1`
-/// its acknowledgement of [`cycle_prompt`] `k - 1`), kills the worker,
-/// opens the session again, waits for the new kernel's restore notice
-/// and prompts the new worker with [`cycle_prompt`] `k`.
 fn drive_restarts(socket: &Path, create_config: &serde_json::Value, session_dir: &Path) {
   wait_for("the kernel snapshot that saves x", || {
     snapshot_holds_x(session_dir)

@@ -1,17 +1,3 @@
-//! The text tables of the command output. Every table is a header row and
-//! data rows, two spaces between columns, each column as wide as its widest
-//! cell. Piped stdout gets the same layout as a terminal (padding is kept,
-//! never swapped for tabs), so scripts can split the lines on spaces.
-//!
-//! Two shapes exist because the TS product has two renderers, and they
-//! differ in both width measure and line ending:
-//!
-//! - [`format_table`] is TS `formatTable`: a cell's width is its terminal
-//!   display width, so a wide glyph (CJK, emoji) cannot drift the columns
-//!   after it, and every line keeps its trailing padding.
-//! - [`format_pad_end_table`] is TS `padEnd` + `trimEnd`: a cell's width is
-//!   its character count, and each line drops its trailing padding.
-
 use eukhe_tui::width::str_width;
 
 /// How a cell's width is measured.

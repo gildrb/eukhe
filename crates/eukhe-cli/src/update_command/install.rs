@@ -1,8 +1,3 @@
-//! What installed the running `eukhe`, read from the resolved path of the
-//! executable: the release installer (`install.sh`: a payload
-//! `<root>/eukhe-<version>/eukhe` and a launcher script that execs it), or a
-//! tool that owns the file (Nix, mise, an app bundle, a cargo build).
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 

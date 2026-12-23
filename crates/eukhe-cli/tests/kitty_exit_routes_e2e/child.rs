@@ -1,6 +1,3 @@
-//! The child half of the kitty-exit self-exec harness: the child-side
-//! dispatcher, the replay fixture, the interactive surface options, the
-//! mock supervisor, and the wire helpers.
 use super::*;
 
 pub(super) fn child_run(route: &str, socket: PathBuf) {
@@ -66,9 +63,6 @@ pub(super) fn child_run(route: &str, socket: PathBuf) {
         .expect("tokio runtime");
       runtime.block_on(async move {
         let options = child_options(socket);
-        // The CLI composition's agents-view flow: the view opens,
-        // the row's selection hands the pane to the chat, and the
-        // chat's parity exit ends the whole app.
         let view_options = AgentsViewOptions {
           socket_path: options.socket_path.clone(),
           cwd: options.cwd.clone(),
@@ -147,18 +141,12 @@ pub(super) fn child_run(route: &str, socket: PathBuf) {
         panic_after_frame: true,
         ..Default::default()
       };
-      // The panic is the point: the unwind guard's restore is the
-      // route under test. The panic escapes into libtest, which
-      // fails the child test with exit 101 — the parent asserts
-      // the restore bytes on the stream either way.
       let _ = eukhe_tui::app::run_app(Box::new(stream), &options, Box::new(|_text| {}));
     }
     other => panic!("unknown route {other}"),
   }
 }
 
-/// A tiny replay transcript (the replay surface needs a live session
-/// stream): two turns, then End.
 fn replay_stream() -> eukhe_tui::session::JsonlSessionStream {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let path = dir.path().join("replay.jsonl");
@@ -190,14 +178,10 @@ use eukhe_tui::interactive::{run_interactive, UiMode};
 mod terminal_options;
 use terminal_options::child_options;
 
-/// One attached session behind a mock supervisor socket (the
-/// kitty-release e2e's mock: every command answers; create/attach
-/// carry the shapes the surfaces need).
 pub(super) struct MockSupervisor {
   listener: std::os::unix::net::UnixListener,
 }
 
-/// The attach snapshot's message count (`row 0` .. `row 3`).
 const SEED_MESSAGES: usize = 4;
 
 impl MockSupervisor {
@@ -208,10 +192,6 @@ impl MockSupervisor {
   }
 
   pub(super) fn serve(self) {
-    // One thread per connection (the real daemon's shape): a
-    // handoff parks the view's roster connection for the flow's
-    // next run while the chat it opened dials its own, so the mock
-    // must serve both at once.
     for stream in self.listener.incoming() {
       match stream {
         Ok(stream) => {
@@ -304,8 +284,6 @@ impl MockSupervisor {
   }
 }
 
-/// One live roster entry (a running top-level session): the view's
-/// Running row Enter opens as an attach.
 fn live_roster_entry() -> Value {
   json!({
       "status": "running",

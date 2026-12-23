@@ -1,7 +1,3 @@
-//! ANSI styling of plain command output (chalk's rules): colors only on a
-//! terminal stdout without `NO_COLOR`. The decision is a value the caller
-//! makes once, so rendered text never depends on where stdout points.
-
 use std::io::IsTerminal as _;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

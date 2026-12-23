@@ -1,9 +1,3 @@
-//! Output rendering for the discovery commands: the daemon table (TS
-//! `cli/daemon-ps-format.ts`) and the chalk-colored action lines of
-//! `daemon-ps.ts`. Colors follow chalk's auto-detection: styled output only
-//! when stdout is a terminal and `NO_COLOR` is unset. Piped output (the
-//! differential corpus) is plain.
-
 use super::{DaemonInfo, DaemonStatus};
 use crate::styling::{Sgr, Styling};
 

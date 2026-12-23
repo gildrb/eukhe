@@ -1,9 +1,3 @@
-//! JSON output: the machine format is a contract. A `--json` result is one
-//! document on stdout — pretty-printed on a terminal, compact single-line
-//! when stdout is piped — and a `--json` failure is one single-line error
-//! document on stderr with stdout left empty. Serialization never passes
-//! silently: an error comes back to the caller, which prints it and fails.
-
 use std::io::IsTerminal as _;
 
 /// The output format an invocation selected: the human form, or the one
@@ -180,9 +174,6 @@ mod tests {
       json_error_reason(&operational, &operational.to_string()),
       "api_error"
     );
-    // A plain failure is never `unknown_command` or `invalid_arguments`:
-    // the UsageError carrier decides the argument classes, so even an
-    // "Unknown ..." message from a non-UsageError stays `api_error`.
     let daemon_usage_text = "Unknown state operand: --bogus";
     assert_eq!(
       json_error_reason(&anyhow::anyhow!(daemon_usage_text), daemon_usage_text),

@@ -1,8 +1,3 @@
-//! OS-level daemon discovery scans (TS `cli/daemon-ps.ts` scan half): the
-//! listening-socket census (`ss` on Linux, `lsof` on macOS), the pid census,
-//! and uptime enrichment. Parsing is pure and unit-tested against the exact
-//! tool output shapes.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

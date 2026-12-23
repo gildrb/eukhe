@@ -1,10 +1,3 @@
-//! The faux-scripted judge of a headless run's final answer (the
-//! `EUKHE_FAUX_SCRIPT` verification seam; the product never sets it): the
-//! script's `judge` key is an array of judge replies, served in order, one
-//! per judged run. A script without the key answers every request `PASS`
-//! (its scripted answers state no work left); a `judge` list that ran out
-//! answers no verdict.
-
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 

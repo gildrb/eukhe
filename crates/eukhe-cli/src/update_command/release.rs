@@ -1,9 +1,3 @@
-//! The newest release as the release workflow publishes it: `release.json`
-//! (version and tag) on the latest `eukhe-v*` release, `SHA256SUMS` and
-//! the platform archives `eukhe-<version>-<platform>.tar.xz` beside it (the
-//! `.tar.gz` twins stay for the Nix flake, installers without xz and the
-//! updaters of releases before the xz archives).
-
 use std::path::Path;
 use std::time::Duration;
 

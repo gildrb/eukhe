@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,26 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Real-pty e2e for the chat-open first frame (the operator's
-//! 2026-09-26 layout-shift report: the panel and its divider under the
-//! prompt bar painted ~1s after the view opened, and the splash
-//! flashed one row under the title before scrolling out on
-//! agents-view opens): the product's terminal renderer runs on a pty in
-//! a child process group, opening an existing session directly into
-//! content over a mock supervisor that delays the dock's data
-//! responses — the loaded-daemon repro.
-//!
-//! The pinned contract: a direct open paints ONE complete frame -- the
-//! transcript, the prompt-context row with the chat name, and the
-//! activity dock together -- and never paints the brand splash at any
-//! point. A splash-first startup frame or a late dock repaint (the
-//! transcript rows painted twice when the panel pops in) both fail the
-//! byte audit.
-//!
-//! The harness runs the child in its own process group inside this
-//! runner's session, with a mock supervisor socket and a non-blocking pty
-//! master; the byte-level waits serialize through a static lock.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -97,11 +67,6 @@ fn chat_open_first_frame_pins_the_first_paint() {
   };
   let mut harness = ChatOpenHarness::start();
 
-  // The one complete frame: the transcript content, the chat name in
-  // the prompt-context row, and the dock's panel row all land. Each
-  // wait is an observable-readiness barrier -- the mock's delayed
-  // responses ride the attach's own round trip, so the waits measure
-  // the fold, not a wall-clock window.
   harness.wait_from_start("settled answer", "the transcript painted");
   harness.wait_from_start("layout probe", "the chat name painted");
   harness.wait_from_start("1 heartbeat", "the dock panel painted");
@@ -180,9 +145,6 @@ impl ChatOpenHarness {
     .expect("open pty");
 
     let child = spawn_child(&socket, &pty.slave);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies
-    // with the child at teardown.
     std::mem::forget(dir);
     ChatOpenHarness {
       child,

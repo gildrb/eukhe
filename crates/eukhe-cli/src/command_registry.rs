@@ -1,5 +1,3 @@
-//! Command specs and help formatting, ported from `cli/command-registry.ts`.
-
 use crate::config::APP_NAME;
 use crate::table::pad_end;
 

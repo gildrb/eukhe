@@ -16,9 +16,6 @@ fn prompt(tone: PastePromptTone, allow_empty: bool) -> (Prompt, oneshot::Receive
   )
 }
 
-/// At the end of stdin the manual paste stays open (the browser callback
-/// ends the login), a blank-allowed prompt gets the blank answer, and any
-/// other prompt is cancelled.
 #[test]
 fn the_end_of_input_keeps_the_manual_paste_open() {
   let (muted, mut muted_answer) = prompt(PastePromptTone::Muted, false);
@@ -33,8 +30,6 @@ fn the_end_of_input_keeps_the_manual_paste_open() {
   assert_eq!(required_answer.try_recv(), Ok(None));
 }
 
-/// A blank line asks a prompt that needs an answer again; a line answers
-/// it trimmed.
 #[test]
 fn a_blank_line_asks_again_and_a_line_answers_trimmed() {
   let (required, mut answer) = prompt(PastePromptTone::Text, false);
@@ -46,8 +41,6 @@ fn a_blank_line_asks_again_and_a_line_answers_trimmed() {
   assert_eq!(String::from_utf8(out).unwrap(), "Enter:\n");
 }
 
-/// The URL, its instructions and the progress print in order; the
-/// prompt takes the next stdin line; the loop ends with the login.
 #[tokio::test]
 async fn serve_prints_the_url_and_answers_the_prompt_from_stdin() {
   let (requests_tx, requests) = mpsc::unbounded_channel();

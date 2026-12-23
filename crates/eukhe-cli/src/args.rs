@@ -1,8 +1,3 @@
-//! CLI argument parsing, a faithful port of `cli/args.ts` from the TypeScript
-//! product. The parser is intentionally hand-written: `--resume`/`--print`
-//! optionally consume the next token and diagnostics carry their own
-//! formatting, none of which a stock derive-based parser can express.
-
 use std::path::PathBuf;
 
 use eukhe_core::resources::SystemPromptInput;
@@ -528,9 +523,6 @@ pub fn parse_args(args: &[String]) -> Args {
         let value = require_value!(arg);
         result.wait_limit_ms = parse_positive(value, arg, MAX_U64, &mut result.diagnostics);
       }
-      // The removed goal: `--goal TEXT` is `--auto` with TEXT as the
-      // task, and `--goal-token-budget N` is the run's token limit
-      // (`--budget-tokens N`), with one note.
       "--goal" => {
         result.autonomous = true;
         goal_removed = true;

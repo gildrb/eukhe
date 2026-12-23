@@ -1,7 +1,3 @@
-//! `eukhe agents` opens the interactive agents view. Without a terminal it
-//! must refuse with a pointer to `eukhe list`, not fall into an empty
-//! print run that starts (and then cancels) the kernel setup.
-
 use std::process::Stdio;
 
 #[path = "support/eukhe.rs"]

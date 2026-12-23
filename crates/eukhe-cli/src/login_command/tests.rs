@@ -113,9 +113,6 @@ fn rows() -> Vec<ProviderRow> {
   ]
 }
 
-/// A provider with both logins takes its subscription unless `--key`; a
-/// key-only provider takes its key; `--key` and `--device` need a login of
-/// that kind.
 #[test]
 fn chooses_the_row_the_options_name() {
   let chosen = |provider: &str, credential, method| {

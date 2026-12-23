@@ -1,6 +1,3 @@
-//! Report tests (the TS `incident.test.ts` report/window/session-filter
-//! suites, asserted on plain text like the TS `stripAnsi` comparisons).
-
 use super::*;
 use eukhe_types::incident::parse_incident_log_line;
 use serde_json::json;

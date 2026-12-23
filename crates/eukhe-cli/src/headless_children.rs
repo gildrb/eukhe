@@ -1,25 +1,3 @@
-//! Subagents of a headless session (`-p`, `--mode json`, `--mode rpc`).
-//! The session runs in this process, but its children are ordinary daemon
-//! child sessions: they are spawned through the daemon supervisor with
-//! the same [`SupervisorChildSessions`] host a daemon worker uses, so
-//! model resolution, workspaces, kickoff, settle watching, rename, delete
-//! and hand-back stay one code path. The parent's in-process
-//! `eukhe.rlm.child` task long-polls each child through this host and
-//! admits its report into the parent conversation.
-//!
-//! The supervisor starts on demand: the first host call that reaches it
-//! ensures one listens at the run's daemon socket (a background start,
-//! which never replaces a running daemon). A run that never spawns never
-//! touches a daemon. A supervisor this run starts lives only as long as
-//! this process ([`SupervisorLife::Caller`]); a daemon that was already
-//! running is the user's and keeps running.
-//!
-//! On that supervisor the session registers as its children's parent
-//! ([`HeadlessParentLink`]) for the life of this process: a child's
-//! `agent_message.send(..., receiver_role="parent")` reaches the session's
-//! main conversation, and when this process ends, however it ends, the
-//! supervisor closes the children it still hosts.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 

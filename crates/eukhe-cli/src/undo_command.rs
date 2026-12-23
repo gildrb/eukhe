@@ -1,8 +1,3 @@
-//! `eukhe undo [<session>]` and `eukhe diff [<session>] [--all]`: a live
-//! session's workspace snapshots through the daemon (`undo_turn`,
-//! `get_turn_diff`). Without `<session>`, the one live session whose
-//! working directory is the current one.
-
 use std::path::PathBuf;
 
 use anyhow::{bail, Context as _, Result};

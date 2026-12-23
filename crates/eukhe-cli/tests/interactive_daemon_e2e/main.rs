@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,17 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the interactive TUI: spawn the real supervisor
-//! (`eukhe --mode daemon`, the same binary the interactive runtime
-//! launches when no daemon is running), then drive the TUI headlessly
-//! against a scripted daemon session — create/attach, prompt, streamed
-//! assistant output, session list, and a session switch — and assert on the
-//! rendered frames plus the daemon-side session state.
-//!
-//! The scripted engine seam (`create` config `script`) is the same faux
-//! provider contract `eukhe-daemon/tests/supervisor_e2e/main.rs` uses; the product
-//! never sets it.
 
 use std::fmt::Write as _;
 use std::os::unix::process::CommandExt;
@@ -100,14 +79,6 @@ impl Drop for Supervisor {
 /// Kill a leaked worker process (SIGKILL; it already failed the graceful
 /// path) and wait briefly for it to disappear.
 fn kill_worker(pid: u32) {
-  // The worker pid is a child of the supervisor we just killed, so it is
-  // not our child and cannot be waited on directly; poll its liveness.
-  // Best effort by design: this runs inside `Drop` (a failing test's
-  // unwind path included), where an assert would abort the process and
-  // orphan every other parallel test's daemons. The contractual
-  // worker-leak detection lives in `assert_daemon_stops_clean` (a plain
-  // test body, where a panic is a proper failure); here a surviving
-  // worker is re-killed and reported to stderr instead.
   for round in 0..2 {
     if let Ok(raw) = i32::try_from(pid) {
       // Ignored as before: the liveness poll below is the check.
@@ -139,15 +110,8 @@ struct DetachedDaemon {
 
 impl Drop for DetachedDaemon {
   fn drop(&mut self) {
-    // Best effort by design: this runs inside `Drop` (a failing test's
-    // unwind path included), where an assert would ABORT the process and
-    // orphan every other parallel test's daemons. A supervisor that
-    // misses the graceful exit deadline is SIGKILLed by pid instead.
     let supervisor_pid = graceful_shutdown(&self.socket);
     if let Some(pid) = supervisor_pid {
-      // Snapshot the supervisor's live worker children before it goes
-      // (they are detached, so they survive its death), then reap any
-      // that the graceful shutdown did not stop.
       let worker_pids = child_pids_of(pid);
       let deadline = Instant::now() + Duration::from_secs(10);
       while process_alive(pid) {
@@ -214,9 +178,6 @@ fn assert_daemon_stops_clean(socket: &Path) {
     );
     std::thread::sleep(Duration::from_millis(50));
   }
-  // Linux removes the socket file at the exit; off Linux the exit keeps
-  // it and the next start reclaims it
-  // (`assert_the_next_start_reclaims_the_socket`).
   #[cfg(target_os = "linux")]
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(socket),
@@ -373,12 +334,6 @@ fn sweep_orphan_test_daemons() {
     else {
       continue;
     };
-    // The orphan signature: a test-spawned daemon (its socket lives in a
-    // `tempfile`-created `.tmpXXXXXX` dir — the product's own daemons
-    // never use that prefix) whose parent is dead (ppid 1 after the
-    // killed run's reparent). A live run's daemon keeps its owning test
-    // binary as the parent, and the user's product daemons fail the
-    // path test, so neither is ever swept.
     let orphan_socket_dir = Path::new(socket)
       .parent()
       .and_then(Path::file_name)
@@ -419,31 +374,9 @@ fn spawn_supervisor_with(dir: &Path, configure: impl FnOnce(&mut Command)) -> Su
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
   let mut command = eukhe_command();
   daemon_mode_args(&mut command, &socket, &agent_dir);
-  // Ambient provider credentials (any provider key variable on the dev
-  // box) must not leak into the daemon's catalog:
-  // every spawned supervisor in this verifier serves fixtures whose only
-  // configured model comes from a models.json file, so the ambient
-  // catalog cannot widen a test's scope. The supervisor strips these from
-  // the session workers it spawns too (they inherit its environment).
-  scrub_provider_keys(&mut command)
-    // A full workspace run around this suite (the battery) can starve a
-    // freshly-launched session worker's boot far past the 30s default
-    // connect budget; the generous override keeps the suite's session
-    // creates deterministic under that load (the supervisor passes its
-    // environment to the workers it spawns).
-    .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000");
+  scrub_provider_keys(&mut command).env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000");
   configure(&mut command);
-  // Die with this test binary: a supervisor that outlives the process
-  // (a kill or abort runs no `Drop`) gets reparented to init and keeps
-  // running, so the kernel SIGKILLs it the moment its parent dies. The
-  // guard's protocol teardown below stays the normal exit path; this is
-  // the backstop. The per-test guards drop before the owning harness
-  // thread can exit, so the early-fire window is empty.
   let mut command = die_with_test_binary(&command);
-  // Ready means the socket accepts a connect: the file appears at the
-  // listener's `bind`, a beat before its `listen`, and a loaded host
-  // can stretch that beat -- a test that connected on the file alone
-  // got `Connection refused`.
   Supervisor(Daemon::spawn_listening(
     &mut command,
     &socket,

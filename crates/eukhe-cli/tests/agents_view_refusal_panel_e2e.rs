@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,13 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the agents view's refusal panel: a session
-//! open refused by a live foreign lease holder (the cross-product hold,
-//! the operator's case) hands back to the view with the multi-line
-//! refusal as its notice — and the view renders the panel with the full
-//! text, both ways out (the continue path and the take-over kill)
-//! visible and wrapped, never the one-line status truncation.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -95,13 +78,6 @@ async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
   std::fs::create_dir_all(&sessions).expect("sessions dir");
   let session_path = write_fixture(&sessions, "held-session", "held session");
 
-  // The foreign holder: this test process takes the runtime lease, the
-  // role the other product's daemon worker plays on the shared session
-  // store (the same recipe as the print-mode guard's foreign-holder
-  // test). A durable worker leases the session's storage directory (the
-  // legacy file's import target, `<sessions>/held-session/`), so that is
-  // the lease the holder takes. The lease-enable env is consumed at the
-  // acquire itself.
   std::env::set_var(eukhe_daemon::lease::SESSION_LEASES_ENABLED_ENV, "1");
   std::env::set_var(
     eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV,

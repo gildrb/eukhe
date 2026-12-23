@@ -1,25 +1,3 @@
-//! A fake `signal-cli` for the gateway e2e tests, speaking what the
-//! gateway speaks (`crates/eukhe-gateway/src/signal/rpc.rs`): the gateway
-//! starts `<cliPath> -a <account> jsonRpc` and exchanges newline-delimited
-//! JSON-RPC 2.0 over the child's stdio - its requests on the child's stdin
-//! (`send`, `sendTyping`, `sendReceipt`), the answers by id and the
-//! `receive` notifications (receive mode on-start: `params {envelope,
-//! account}`) on its stdout.
-//!
-//! `cliPath` is a `/bin/sh` script (shell builtins only, so it runs under an
-//! `env -i` PATH) that relays its stdin into one FIFO and a second FIFO into
-//! its stdout, line by line; the test end serves both FIFOs. A plain line
-//! loop on purpose: an earlier harness relayed a Unix socket into the
-//! child's stdout pipe with `std::io::copy` (Linux takes its `splice` path
-//! there), and the gateway never got the phone's first line: the socket's
-//! queue was drained, the pipe stayed empty, so the gateway answered
-//! nothing, not even a phone command. A read/write loop delivers each line.
-//!
-//! The phone side ([`FakeSignalCli::say`], [`FakeSignalCli::wait_reply`],
-//! [`FakeSignalCli::settle_run`]) is what assertions use: send a text, wait
-//! for the reply that contains X, and read every reply of the run once it
-//! ended (to assert none contains Y).
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::fs::File;

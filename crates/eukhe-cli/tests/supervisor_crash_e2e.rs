@@ -1,16 +1,3 @@
-//! A supervisor crash heals (audit F2): the supervisor dies by SIGKILL in
-//! the middle of a run, the attached TUI's lost-daemon recovery relaunches
-//! a daemon of this build through the CLI launcher (the code `eukhe` wires
-//! as `CliLauncher`), the new supervisor adopts the live worker, and the run
-//! finishes on it.
-//!
-//! The test has its own binary: the relaunched supervisor inherits this
-//! process's environment (its agent dir), which a shared test binary
-//! could change under it.
-// Pedantic-gate dispositions for THIS test root: the crash flow is one
-// linear harness script (the fn-length gate is style, not correctness),
-// and its async test future is stack-resident by shape (boxing it for a
-// lint tick is churn with no correctness gain).
 #![allow(clippy::large_futures, clippy::too_many_lines)]
 
 use std::future::Future;
@@ -37,7 +24,6 @@ use durable_store::{read_transcript, session_dirs, try_read_transcript, Transcri
 #[path = "../../eukhe-daemon/tests/support/process_table.rs"]
 mod process_table;
 
-/// The texts of the stored model messages of `role`, in order.
 fn role_texts(transcript: &Transcript, role: &str) -> Vec<String> {
   transcript
     .entries
@@ -57,16 +43,10 @@ fn role_texts(transcript: &Transcript, role: &str) -> Vec<String> {
     .collect()
 }
 
-/// The faux generation's hold: long enough that the kill, the relaunch,
-/// and the reattach all land inside the run.
 const RUN_HOLD_MS: u64 = 20_000;
 
-/// The bound of every observation wait in this test.
 const WAIT_BOUND: Duration = Duration::from_secs(90);
 
-/// The launcher the TUI's lost-daemon recovery calls: the CLI launch path
-/// (`ensure_daemon_running_with`) with this build's `eukhe` binary as a
-/// background caller, as `CliLauncher` runs it with the current executable.
 struct BuildLauncher {
   socket: PathBuf,
   cwd: PathBuf,
@@ -92,10 +72,6 @@ impl DaemonLauncher for BuildLauncher {
   }
 }
 
-/// Stops the daemon on `socket` by protocol (it stops the workers it
-/// adopted) and waits for its exit, then SIGKILLs the `workers` that are
-/// still alive. It runs on a failing test's unwind too, so the test leaks
-/// no processes and the temp dir outlives every writer.
 struct Teardown {
   socket: PathBuf,
   workers: Vec<u32>,
@@ -103,9 +79,6 @@ struct Teardown {
 
 impl Drop for Teardown {
   fn drop(&mut self) {
-    // A sync `shutdown` request (this runs inside the async test's
-    // runtime). Best effort: the answer is the sync point, the
-    // supervisor's exit the end.
     if let Ok(stream) = eukhe_types::platform::transport::connect_std(&self.socket) {
       let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
       let writer = stream.try_clone();
@@ -148,7 +121,6 @@ impl Drop for Teardown {
   }
 }
 
-/// The supervisor pid the daemon on `socket` greets with.
 async fn supervisor_pid(socket: &Path) -> u32 {
   let (client, _events) = DaemonClient::connect(socket)
     .await
@@ -161,8 +133,6 @@ async fn supervisor_pid(socket: &Path) -> u32 {
   pid
 }
 
-/// Liveness that ignores zombies. Best effort (it runs in `Drop`): a
-/// probe that cannot answer reads as gone.
 fn process_alive(pid: u32) -> bool {
   matches!(
     eukhe_types::platform::process::is_process_alive(pid),
@@ -172,9 +142,6 @@ fn process_alive(pid: u32) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
-  // The daemon binds only in a private (0700) directory. Canonical, so the
-  // socket path the test names is the one the supervisor records its
-  // workers under (`/tmp` reads `/private/tmp` on macOS).
   let dir = tempfile::Builder::new()
     .prefix("supervisor-crash-")
     .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -185,10 +152,6 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let socket = root.join("daemon.sock");
-  // Every supervisor of this test (the first one and the relaunch)
-  // inherits this environment: the temp agent dir, this checkout's
-  // kernel runtime, no ambient provider keys, and the short lost-exit
-  // window (a worker of a failing run cannot outlive the test long).
   std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
   std::env::set_var(
     "EUKHE_KERNEL_PYTHON",
@@ -252,9 +215,6 @@ async fn a_killed_supervisor_is_relaunched_and_the_run_finishes() {
         .into_iter()
         .map(|(_, descriptor)| u32::try_from(descriptor.pid).expect("pid fits u32"))
         .collect();
-    // An independent census agrees: the supervisor's `worker` children
-    // in the process table are exactly the recorded ones (a duplicate
-    // worker the records miss fails here).
     let mut census: Vec<u32> = process_table::snapshot()
       .into_iter()
       .filter(|row| row.ppid == first_supervisor && row.runs(&["worker"]))

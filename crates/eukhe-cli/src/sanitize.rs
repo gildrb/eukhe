@@ -1,8 +1,3 @@
-//! Remote-text hygiene for human output. Session names, notes, model
-//! answers, and log lines are data, never instructions: a crafted name can
-//! rewrite the terminal or impersonate CLI output. Human output strips the
-//! controls that can do that; JSON keeps the raw value.
-
 /// Characters that can reorder, hide, or spoof displayed text: bidi
 /// controls, zero-width and soft-break format characters, and the BOM.
 pub(crate) fn is_invisible_format(c: char) -> bool {

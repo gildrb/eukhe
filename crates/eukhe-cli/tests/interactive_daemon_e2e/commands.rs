@@ -1,6 +1,3 @@
-//! Attach, prompt, and slash-command verifiers: the daemon spawn, the
-//! command menu, the model picker and effort, compaction, and the session tree.
-
 use super::*;
 
 #[tokio::test]
@@ -68,10 +65,6 @@ async fn tui_attaches_prompts_streams_lists_and_switches() {
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
       eukhe_tui::interactive::HeadlessStep::Submit("again".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // Session list (the read-only info panel over the dock), then
-      // close it and switch to the second session by id: the
-      // transcript must rebuild from its (empty) snapshot and the next
-      // prompt must run against the switched session.
       eukhe_tui::interactive::HeadlessStep::Submit("/list".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "live sessions:".to_string(),
@@ -178,10 +171,6 @@ async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let socket = dir.path().join("spawned.sock");
   std::env::set_var("EUKHE_CODING_AGENT_DIR", &agent_dir);
-  // The internally-spawned supervisor inherits this process's env: give
-  // its session workers the short supervisor-lost exit window so a killed
-  // supervisor cannot leak them into later test binaries (the
-  // `spawn_supervisor` fixture sets the same variable on its children).
   std::env::set_var(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -272,9 +261,6 @@ async fn ensure_daemon_running_spawns_supervisor_and_tui_attaches() {
     Some("spawned hello")
   );
 
-  // The product contract under test: shut the spawned supervisor down by
-  // protocol and require the process tree to actually exit (the guard
-  // stays as the panic backstop; this call asserts the clean stop).
   assert_daemon_stops_clean(&socket);
   #[cfg(not(target_os = "linux"))]
   assert_the_next_start_reclaims_the_socket(&socket, dir.path()).await;
@@ -293,9 +279,6 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The faux engine (`engine: "faux"`) drives the real agent engine over
-  // the scripted faux provider, so the worker's session-command admission
-  // path runs exactly as in the product.
   let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "scripted reply" },
     ] });
@@ -347,9 +330,6 @@ async fn tui_dispatches_slash_commands_menu_and_suggestions() {
       // The autocomplete menu: typed input like a user keystroke by
       // keystroke, completed with Enter, then submitted.
       eukhe_tui::interactive::HeadlessStep::Type("/".to_string()),
-      // A real user pauses between keystrokes: the parked suggestion
-      // request materializes (the dropdown opens) before Enter, the
-      // state the terminal loop reaches after one input-idle tick.
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
       eukhe_tui::interactive::HeadlessStep::Type("aut".to_string()),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
@@ -473,14 +453,6 @@ async fn tui_model_picker_applies_and_effort_reports() {
     ] });
   std::fs::write(dir.path().join("script.json"), script.to_string()).expect("write script");
   let supervisor = spawn_supervisor(dir.path());
-  // The catalog snapshot the composition root injects (available models
-  // over the same registry). The registry scope is pinned hermetically:
-  // the auth storage reads no ambient environment, so an ambient provider
-  // credential (a provider key on the dev box makes that provider's
-  // bundled models available) cannot leak the bundled catalog in —
-  // the models.json mock is the ONLY available model, per the assertion's
-  // intent. `spawn_supervisor` strips the same variables from the daemon
-  // side.
   let auth = eukhe_core::auth::AuthStorage::in_memory_without_env(
     &eukhe_core::auth::AuthStorageData::default(),
     std::sync::Arc::new(eukhe_core::auth::NoOAuth),
@@ -591,9 +563,6 @@ async fn tui_model_picker_applies_and_effort_reports() {
     "the /effort command reported the TS unsupported-model note:\n{rendered}"
   );
 
-  // The switch persisted: the session's durable agent (`pi.agent`) holds
-  // the picked model (the durable session keeps the current choice in
-  // that document instead of `model_change` history rows).
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let agent = read_transcript(&storages[0]).agent;
@@ -726,9 +695,6 @@ async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_fla
     "a map-addressable model must not report the unsupported-model note:\n{rendered}"
   );
 
-  // The applied level persisted: the session's durable agent (`pi.agent`)
-  // holds xhigh (the durable session keeps the current choice in that
-  // document instead of `thinking_level_change` history rows).
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one session storage: {storages:?}");
   let agent = read_transcript(&storages[0]).agent;
@@ -861,9 +827,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // TS `getCompactionSettings` feeds every compaction path, `/compact`
-  // included: the settings-pinned cut budget keeps this run small while
-  // exercising the same keep-recent cut the default budget drives.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "compaction": { "keepRecentTokens": 10 } }).to_string(),
@@ -871,20 +834,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
   .expect("write settings");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The session shape (TS-binary-verified): a large
-  // first turn gives the compactor history to summarize, the small
-  // second turn crosses the 10-token keep-recent budget AT its user
-  // message — a non-split cut that keeps the whole second turn — and
-  // the third scripted response is the summarizer's summary. Its delay
-  // holds the compaction in flight for the loader window: 1.5s is the
-  // load-realistic bound (the healthy loop paints hundreds of frames
-  // in that window, so the loader evidence below still captures on the
-  // mission box's ambient daemon load — at the original 300ms the loop
-  // stalled past the window in ~half the runs, batching the start and
-  // finish events into one iteration). The cut must stay on the user
-  // message: a mid-turn (assistant) cut is a split-turn compaction that
-  // makes TWO summarizer wire calls (TS parity), which this
-  // single-summary script does not serve.
   let filler = "history ".repeat(150);
   let script = serde_json::json!({
       "engine": "faux",
@@ -945,13 +894,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
         "second, and please keep this second parity turn short and intact".to_string(),
       ),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // The collapsible block (TS `applyChatExpansion` fanning
-      // `toolOutputExpanded` into `CompactionSummaryMessageComponent`):
-      // Ctrl+O twice walks overview -> details -> all. A detail
-      // change applies to the live area and the rows committed after
-      // it (S8.5), so the walk comes before `/compact`: the summary
-      // the rebuild commits renders expanded, the markdown body plus
-      // the token metadata.
       ctrl_o(),
       ctrl_o(),
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
@@ -980,16 +922,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     }
   }
   let rendered = outcome.frames.join("\n");
-  // The loader (TS `Compacting context (focus: ...)... (Ctrl+C to
-  // cancel)`) is a soft, best-effort capture: its in-flight window is
-  // delayMs-paced, and on a box loaded by the fleet's daemons the render
-  // loop can stall past the whole window — the compaction-started and
-  // compaction-finished events then apply in one batched iteration (the
-  // loop drains the queued events before it paints), so no captured frame
-  // ever shows the loader row. Any finite pacing window leaves that race,
-  // so frame-level loader assertions belong in a sandboxed run on an
-  // idle box. Here the observed loader row is evidence only; the hard
-  // asserts below pin the settled outcome — the parity-critical claims.
   let loader = "Compacting context (focus: focus on the goal)... (Ctrl+C to cancel)";
   let loader_frames = outcome
     .frames
@@ -1008,13 +940,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     rendered.contains("the session story"),
     "the summary text rendered:\n{rendered}"
   );
-  // The rebuild is a new run of the transcript, not an edit (S8.8): the
-  // scrollback keeps the old transcript as written -- the compacted-away
-  // first turn stays above -- and one dim `transcript rebuilt` separator
-  // row heads the rebuilt transcript below it. Nothing was cleared
-  // (S8.9). The rebuilt part presents the retained tail first, then the
-  // summary (TS `orderMessagesForTranscript`), and the compacted-away
-  // first turn is gone from it.
   let last = outcome.frames.last().expect("the settled frame");
   let rows: Vec<&str> = last.lines().collect();
   let separators: Vec<usize> = rows
@@ -1055,10 +980,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     "the compacted-away first turn dropped from the rebuilt transcript:\n{last}"
   );
 
-  // The collapsible block: the summary committed after the walk to
-  // `all`, so the rebuilt transcript shows it expanded -- the markdown
-  // body and the dim metadata row (TS `new Markdown(summary, ...)` + the
-  // `Compacted from N tokens \u{b7} focus: ...` row).
   assert!(
     rendered.contains(" - expanded"),
     "the Ctrl+O walk reached the `all` detail level:\n{rendered}"
@@ -1075,9 +996,6 @@ async fn tui_compact_shows_the_loader_then_the_summary_and_rebuilds() {
     rebuilt.contains("Summary") && !rebuilt.contains("## Summary"),
     "the expanded body renders the summary markdown, not the EventSummary flatten:\n{last}"
   );
-  // The third Ctrl+O wrapped back to overview (the status line drops the
-  // `expanded` segment), and the scrollback keeps the block as it got it
-  // (S8.5): the committed rows are never written again.
   let status = rows.last().expect("the status line");
   assert!(
     !status.contains(" - expanded") && !status.contains(" - details"),
@@ -1487,9 +1405,6 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     initial_message: None,
     theme: "forge".to_string(),
     code_block_indent: "  ".to_string(),
-    // The default tree filter keeps every message row visible, and the
-    // branch-summary prompt is skipped so navigation needs no
-    // summarizer call (TS `branchSummary.skipPrompt`).
     tree_filter_mode: "default".to_string(),
     branch_summary_skip_prompt: true,
     show_images: true,
@@ -1595,12 +1510,6 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     rendered.contains("post-fork answer"),
     "the forked session ran a turn:\n{rendered}"
   );
-  // The navigation: TS `showStatus("Navigated to selected point")` plus
-  // the transcript rebuilt on the moved branch. Each rebuild is a new
-  // run of the transcript, not an edit (S8.8): the scrollback keeps the
-  // old transcript as written, one dim `transcript rebuilt` separator
-  // row heads the new one below it, and nothing was cleared (S8.9). The
-  // fork and the navigation each wrote one; the leaf no-op wrote none.
   assert!(
     rendered.contains("Navigated to selected point"),
     "the navigation note rendered:\n{rendered}"
@@ -1651,10 +1560,6 @@ async fn tui_session_tree_navigates_forks_and_clones() {
     moved.contains("first answer") && moved.contains("Navigated to selected point"),
     "the moved branch kept the target path:\n{settled}"
   );
-  // The daemon's fork of a persisted session writes a new storage beside
-  // the source (TS `createBranchedSession` writes a new session file):
-  // the forked turn lands in the new storage, and the source keeps its
-  // second turn untouched.
   let storages = session_dirs(&session_dir);
   assert_eq!(
     storages.len(),

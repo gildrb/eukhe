@@ -1,11 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -14,13 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the agents-view reply composer (TS
-//! `sendReply` through the real daemon): the space-armed composer sends
-//! a live session's reply through the UNATTACHED roster client (the
-//! view never attaches — the supervisor must route the prompt), and a
-//! saved fixture row resumes into a fresh session whose file carries the
-//! reply — `create` with the session path, then the prompt.
 
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
@@ -204,11 +189,6 @@ async fn reply_to_live_session_delivers_the_prompt() {
     roster_carries(50),
     "the raw roster never carried the created session"
   );
-  // Warm the session up (one prompt turn through the daemon): a
-  // message-less top-level draft (lifecycle "draft") never surfaces as
-  // a roster row (TS `shouldShowAgentsViewSession`), so the view's
-  // reply target needs the session live with a first exchange — and
-  // the warm-up turn must COMPLETE before the view runs.
   let warmed = ask(
     &supervisor.0.socket,
     &serde_json::json!({
@@ -281,10 +261,6 @@ async fn reply_to_live_session_delivers_the_prompt() {
     "the send's status rendered ({} frames):\n{rendered}",
     outcome.frames.len()
   );
-  // The reply ran on the targeted session: its last assistant text
-  // echoes the prompt through the faux script.
-  // The reply's turn runs behind the send's ack: poll the session's
-  // last assistant text until the reply's scripted answer lands.
   let mut last = String::new();
   let reply_landed = (0..50).any(|attempt| {
     if attempt > 0 {
@@ -362,10 +338,6 @@ async fn reply_to_saved_session_resumes_and_sends() {
     rendered.contains("Reply sent"),
     "the resume's status rendered:\n{rendered}"
   );
-  // The fixture's session carries the reply: its first open imported the
-  // legacy file into its durable storage (`<sessions>/resume-01/`), and
-  // the resumed session appended the user message there (the turn
-  // persists behind the send's ack — poll until it lands).
   let storage = legacy_storage(&fixture);
   let mut texts = Vec::new();
   let reply_persisted = (0..50).any(|attempt| {

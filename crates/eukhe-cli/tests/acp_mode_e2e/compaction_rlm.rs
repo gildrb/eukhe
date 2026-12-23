@@ -1,13 +1,7 @@
-//! CLI session options, threshold and overflow compaction, RLM subagent
-//! settle, heartbeats, and user bash.
-
 use super::*;
 
 #[test]
 fn acp_daemon_attached_forwards_cli_session_options() {
-  // --append-system-prompt and --skill land in the daemon worker's system
-  // prompt; the turn's one answer ends it.
-  // Outside the agent dir: only --skill loads it.
   let skill_home = tempfile::TempDir::new().unwrap();
   let skill_dir = skill_home.path().join("argv-skill");
   std::fs::create_dir_all(&skill_dir).unwrap();
@@ -269,10 +263,6 @@ fn acp_overflow_recovery_compacts_and_retries_the_turn() {
     "nothing fires below the headroom"
   );
 
-  // The overflow probe: the arm compacts once (the summarizer consumed
-  // the third scripted response) and the retried turn recovers. The
-  // daemon path releases the prompt slot before it answers the seed
-  // turn, so the probe cannot bounce off the running-turn guard.
   let prompt = client.request(
     "session/prompt",
     &json!({

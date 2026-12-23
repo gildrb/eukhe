@@ -1,7 +1,3 @@
-//! Session-list rendering for the `list` command: summary validation, display
-//! ids, and the fixed-column table, ported from `cli/daemon-list-format.ts`,
-//! `core/session-id.ts`, and the summary guards in `cli/daemon-command.ts`.
-
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 

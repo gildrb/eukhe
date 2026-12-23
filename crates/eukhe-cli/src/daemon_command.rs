@@ -1,13 +1,3 @@
-//! The daemon-backed command runner behind the public commands `list`,
-//! `sessions`, `stop`, `rename`, `state`, `effects`, `send`, and
-//! `schedule`: argument parsing, request shaping, and output rendering.
-//! Ported from
-//! `cli/daemon-command.ts` (the `handleDaemonCommand` surface reachable
-//! from public routing).
-//!
-//! `schedule` maps to the internal `cron` command and `stop` to `kill`, exactly
-//! like `runInternalAgentCommand`/`runNestedAgentCommand` in public-command.ts.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -318,10 +308,6 @@ fn require_active_session_id(args: &[String]) -> Result<String> {
   Ok(id)
 }
 
-// ---------------------------------------------------------------------------
-// list
-// ---------------------------------------------------------------------------
-
 /// `sessions` renders the same RPC as `list` as an operator table, or one
 /// compact JSON row per session (identity, status, model, timestamps, branch).
 fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> Result<()> {
@@ -434,10 +420,6 @@ fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) ->
   }
 }
 
-// ---------------------------------------------------------------------------
-// kill (stop)
-// ---------------------------------------------------------------------------
-
 fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let active_session_id = require_active_session_id(args)?;
   let response = client.request(DaemonCommand::Kill {
@@ -492,10 +474,6 @@ fn response_value(response: &DaemonResponse) -> Value {
   value
 }
 
-// ---------------------------------------------------------------------------
-// rename
-// ---------------------------------------------------------------------------
-
 fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let active_session_id = require_active_session_id(args)?;
   let name = args[1..].join(" ").trim().to_string();
@@ -518,10 +496,6 @@ fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     Ok(())
   })
 }
-
-// ---------------------------------------------------------------------------
-// state
-// ---------------------------------------------------------------------------
 
 /// `state [<agent>] [--since <cursor>] [--follow]` and `state rewind-plan
 /// <cursor> [<agent>]`: the session state tree of one live agent.
@@ -750,10 +724,6 @@ fn state_op_line(op: &StateTreeOp) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// effects
-// ---------------------------------------------------------------------------
-
 /// What one `eukhe effects` run asks.
 #[derive(Debug, PartialEq, Eq)]
 struct EffectsRequest<'a> {
@@ -895,10 +865,6 @@ fn effects_lines(effects: &[UnknownEffect]) -> Vec<String> {
     .collect()
 }
 
-// ---------------------------------------------------------------------------
-// send
-// ---------------------------------------------------------------------------
-
 struct ParsedSendArgs {
   target_active_session_id: String,
   from_active_session_id: Option<String>,
@@ -1003,10 +969,6 @@ fn parse_send_args(args: &[String]) -> Result<ParsedSendArgs> {
     delivery_mode,
   })
 }
-
-// ---------------------------------------------------------------------------
-// cron (schedule)
-// ---------------------------------------------------------------------------
 
 fn run_cron(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let subcommand = args.first().map_or("list", String::as_str);

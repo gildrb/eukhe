@@ -1,10 +1,3 @@
-//! The composition root's provider auth flows behind the TUI's `/login`
-//! and `/logout` (TS `ProviderAuthFlows`): the provider catalog rows with
-//! their auth status, the API-key store, the MCP device flow, and the
-//! four subscription logins (`subscription_login`: the Codex
-//! Subscription, Anthropic, GitHub Copilot, and xAI pi-ai OAuth flows on
-//! the inline auth panel, and the credential writes).
-
 use std::path::{Path, PathBuf};
 
 use eukhe_core::auth::{AuthCredential, AuthSource, AuthStatus};
@@ -284,9 +277,6 @@ impl ProviderAuthCommands for ProviderAuth {
     let cwd = self.cwd.clone();
     let agent_dir = self.agent_dir.clone();
     Box::pin(async move {
-      // The auth-store writes, the MCP manager locks, and the
-      // panel round-trips stay off the async workers (a prompt's
-      // answer arrives from the TUI loop's thread).
       tokio::task::spawn_blocking(move || {
         login_blocking_on_panel(&provider_row, cwd, agent_dir, panel)
       })
@@ -303,12 +293,6 @@ impl ProviderAuthCommands for ProviderAuth {
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
     let provider = self.clone();
     Box::pin(async move {
-      // The lookup is warning-only (TS ignores auth lookup failures
-      // the same way), so a hung `!command` credential must not pin
-      // the session surface: the TS resolution caps command
-      // execution at 10s (`execSyncHidden`/`spawnSyncHidden`
-      // `timeout: 10000`), and the check resolves no-warning at the
-      // same bound.
       let lookup =
         tokio::task::spawn_blocking(move || provider.anthropic_subscription_warning_blocking());
       match tokio::time::timeout(std::time::Duration::from_secs(10), lookup).await {
@@ -363,10 +347,6 @@ impl ProviderAuth {
     {
       let mut rows: Vec<ProviderRow> = Vec::new();
 
-      // The subscription OAuth rows (TS `getOAuthProviders`).
-      // Every flow is ported: the rows select and their logins
-      // run through the panel (the menu rule's unavailable
-      // marking stays for the surfaces a future row may lack).
       for (id, name) in SUBSCRIPTION_PROVIDERS {
         let (credential, status) = provider.credential_status(id);
         rows.push(ProviderRow {
@@ -518,11 +498,6 @@ pub(crate) fn login_blocking(
   api_key: Option<String>,
 ) -> ProviderAuthOutcome {
   if provider_row.auth_type == AuthType::Oauth {
-    // The panel-driven flows (the MCP logins, the subscription
-    // logins) run on the panel. An OAuth row reaching this
-    // non-panel body answers the silent cancel -- the session
-    // routes the panel rows to the panel body, and no row dead-ends
-    // in an after-selection error wall.
     return ProviderAuthOutcome::Cancelled;
   }
   let Some(api_key) = api_key.filter(|key| !key.is_empty()) else {
@@ -579,12 +554,6 @@ fn login_blocking_on_panel(
       ProviderAuthOutcome::Status(outcome)
     };
   }
-  // The four subscription logins (TS `loginProvider`'s dispatch to the
-  // AI library's `openaiCodex`, `anthropic`, `githubCopilot`, and `xai`
-  // OAuth providers): the provider's pi-ai flow -- the browser
-  // authorization URL block and the manual paste racing the localhost
-  // callback, or the device flow -- and the credential write, all
-  // through the inline auth panel (TS the login dialog).
   if let Some(flow) = eukhe_core::auth::subscription_oauth_flow(&provider_row.id) {
     return crate::public_command::current_thread_runtime().map_or_else(
       |error: std::io::Error| {
@@ -601,9 +570,6 @@ fn login_blocking_on_panel(
       },
     );
   }
-  // Any other row that reaches the panel body answers the silent
-  // cancel (the session routes only the ported rows here -- never an
-  // error wall).
   ProviderAuthOutcome::Cancelled
 }
 

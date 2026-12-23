@@ -1,9 +1,3 @@
-//! The harness of the e2es that run an install of the release installer
-//! on a pty: the terminal child (the test binary in child mode becomes the
-//! install's launcher on a fresh pty), the pty reader, the launcher script
-//! install.sh writes, and the daemon wire calls a test makes beside the
-//! client (hello, one command, protocol shutdown).
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::io::{BufRead, BufReader, Read, Write};

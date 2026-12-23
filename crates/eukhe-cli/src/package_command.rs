@@ -1,7 +1,3 @@
-//! Package command validation and help, ported from
-//! `package-manager-cli.ts` (`handlePackageCommand`, `parsePackageCommand`,
-//! `printPackageCommandHelp`).
-
 use eukhe_core::packages::{PackageManager, ProgressEvent, ProgressEventKind, UserOrProject};
 
 use crate::config::{get_agent_dir, APP_NAME, CONFIG_DIR_NAME};

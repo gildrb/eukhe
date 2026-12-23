@@ -1,10 +1,3 @@
-//! Several accounts of one provider, end to end: the real binary in
-//! headless print mode, an isolated HOME, and a local mock provider that
-//! answers the first account's key with a usage limit (429) and the second
-//! account's key with an answer. The run goes on with the second account
-//! of the same provider and model, its report names the switch, and the
-//! first account's limit is stored on it.
-
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

@@ -1,11 +1,3 @@
-//! `model.backups` failover in print mode: the session's primary
-//! (`mock-anthropic/claude-mock`) fails its send with a dead end, the run
-//! switches to the chain's first entry (`mock-openai/gpt-mock`), finishes
-//! the interrupted turn there (tool call and answer), and writes one
-//! `eukhe.model_backup_switch` row per switch; a fresh run of the same
-//! session re-derives the switch from the still-dead primary; with every
-//! entry dead the run ends once on the original error.
-
 use std::path::Path;
 use std::process::Output;
 

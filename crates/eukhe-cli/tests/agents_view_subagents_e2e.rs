@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,15 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the subagent panel surface of the agents view:
-//! a fixture roster (saved sessions on disk, one child under a parent and a
-//! grandchild under the child) behind a real supervisor, with the headless
-//! agents-view plan expanding the parent's list (the per-child detail rows),
-//! drilling into the child's transcript (whose frames pin the `depth N`
-//! tray label), and returning to the view with the carried selection —
-//! where the now-live resumed child renders per TS parity (a top-level
-//! runtime row keeping its persisted depth) and Enter re-opens it.
 
 use std::path::{Path, PathBuf};
 
@@ -112,9 +93,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The fixture roster: a parent orchestrator, one child under it, and a
-  // grandchild under the child (the catalog carries the linkage through
-  // the session headers' parentSession/rlmDepth).
   let parent_path = write_fixture(
     &session_dir,
     "orchestrator",
@@ -161,10 +139,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
       .expect("agents view run")
       .outcome;
 
-  // Collapsed: the parent row and its `2 inactive subagents` line —
-  // the label aggregates the whole not-running descendant tree (the
-  // child and the grandchild under it), with both reachable only
-  // through the line.
   let collapsed = first_frame_of(&view.frames, "orchestrator chat");
   assert!(
     collapsed.contains("+ 2 subagents (0 running)"),
@@ -175,9 +149,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     "the child stays hidden until the parent expands:\n{collapsed}"
   );
 
-  // Expanded: the parent's summary row flips its marker, the child
-  // detail row renders nested, and the child's own collapsed summary
-  // row keeps the grandchild hidden until the child expands too.
   let expanded = first_frame_of(&view.frames, "worker alpha");
   assert!(
     expanded.contains("- 2 subagents (0 running)"),
@@ -206,9 +177,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     "the child has the grandchild under it"
   );
 
-  // The drilled-in child's transcript: its rows render, and the tray
-  // carries the subagent session's `depth N` label (TS
-  // `getTrayLocationLabel`).
   let child_options = eukhe_tui::interactive::InteractiveOptions {
     budget: None,
     models: None,
@@ -269,18 +237,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     "the agents-back key returned to the view"
   );
 
-  // View run 2 (the flow's carried state): the drilled-in child is now
-  // a live session that STAYS a child row: the live `top-level` runtime
-  // carries the opened file's spawn-time parent binding one level below
-  // the parent, so the view renders it behind the parent's summary (in
-  // the parent's aggregate — a top-level flip would leave the grandchild
-  // alone behind it), revealed by the expansion with its persisted
-  // `rlmDepth` and its own saved descendants (the grandchild) behind its
-  // own collapsed summary row.
-  // Expand the parent from its own selected row (the child sits hidden
-  // behind the collapsed summary, so the carried selection falls back to
-  // the parent and re-syncs to it), then walk to the child — its summary
-  // row, then the child — and open it.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },
@@ -305,10 +261,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
       .await
       .expect("agents view re-run")
       .outcome;
-  // The settled frame is the one the saved-catalog scan landed in (the
-  // first frame now renders from the live roster alone — TS
-  // `applySessionList` before `armSavedSearchFetch` applies — so the
-  // mount frame predates the saved rows and their summary markers).
   let returned = first_frame_of(&back.frames, "orchestrator chat");
   assert!(
         returned.contains("+ 2 subagents (0 running)"),
@@ -335,9 +287,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     expanded.contains("orchestrator chat"),
     "the parent stays reachable as its own saved-catalog row:\n{expanded}"
   );
-  // The carried selection restored onto the resumed child's live row:
-  // Enter re-opened that session (its live active id), and the open
-  // carried the row's persisted depth for the tray label.
   assert_eq!(
     back.selection,
     Some(SessionSelection::Attach(
@@ -366,9 +315,6 @@ async fn agents_view_fires_user_keybindings_from_settings() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The settings fixture: one agents-view binding overridden exactly
-  // like a user's `~/.eukhe/keybindings.json` would, loaded
-  // through the exact `KeybindingsManager::create` path the CLI uses.
   std::fs::write(
     agent_dir.join("keybindings.json"),
     r#"{ "app.agents.open": "ctrl+g" }"#,

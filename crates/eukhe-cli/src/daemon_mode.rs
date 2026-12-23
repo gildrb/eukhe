@@ -1,11 +1,3 @@
-//! `--mode daemon`: the supervisor process. The interactive client spawns
-//! this mode (detached) when no daemon is listening, so `eukhe` alone
-//! is enough to bring the full session stack up (port of the TS
-//! `daemon-mode.ts` entry: the CLI process becomes the supervisor).
-//!
-//! A supervisor started for one headless client's subagents lives only as
-//! long as that client ([`DAEMON_OWNER_STDIN_ENV`]).
-
 use std::io::Read as _;
 
 use anyhow::{Context as _, Result};

@@ -1,9 +1,3 @@
-//! `rlm.query` end to end: the real binary in print mode, an isolated
-//! HOME, the scripted faux provider (`EUKHE_FAUX_SCRIPT`) and a real
-//! kernel. A cell asks a sub-model about a context it holds as data and
-//! prints only the answer's length: the answer is a Python value, and the
-//! transcript grows by the cell's own call and result, nothing else.
-
 #[path = "support/eukhe.rs"]
 mod eukhe;
 use eukhe::eukhe_command;

@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,22 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Real-terminal e2e for the inline auth panel (the `/login`
-//! subscription login's paste prompt): the product's terminal renderer
-//! runs on a pty, and the harness proves the login flow NEVER takes the
-//! terminal over -- no screen clear, no bracketed-paste release (the old
-//! suspend bracket) -- while the panel and its paste field render in the
-//! live area (the TS `LoginDialogComponent` surface).
-//!
-//! The child halves re-execute this binary in terminal mode against a
-//! mock supervisor: the `/login` subscription child (a scripted
-//! provider-auth hook that drives the panel through a paste prompt) and
-//! the `/mcp`-view child (a scripted client-auth hook + the roster whose
-//! Enter runs the login). The byte stream the pty collects is the
-//! product's own rendering path. A plain `cargo test` run (no
-//! `EUKHE_LOGIN_PANEL_CHILD_SOCKET`) passes trivially — only the parent
-//! tests drive the real path.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -311,9 +285,6 @@ impl ProviderAuthCommands for ScriptedModelPickerAuth {
       status: None,
       flow: AuthFlow::ApiKeyPrompt,
       configured: false,
-      // The menu rule: a working API-key login row is available
-      // (Enter routes the picked model's sign-in through it; an
-      // unavailable row renders dimmed and inert).
       available: true,
       account: None,
     };
@@ -412,9 +383,6 @@ fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
   harness.write(b"/login\r");
   harness.wait_from_start("Search providers", "the provider selector panel");
 
-  // Enter selects the Codex Subscription row: the login flow starts.
-  // The window from here to the settled status is the takeover-free
-  // proof.
   let mark = harness.mark();
   harness.write(b"\r");
   harness.wait_from(mark, "Opening the browser...", "the progress line");
@@ -461,16 +429,8 @@ fn mcp_view_enter_login_renders_inline_without_a_terminal_takeover() {
   harness.write(b"/mcp\r");
   harness.wait_from_start("Linear", "the connections view row");
 
-  // Enter runs the row's login flow: the panel mounts inline (the TS
-  // login dialog), the flow's progress renders, and the settled status
-  // lands as a transcript note — the window from here proves no
-  // terminal takeover.
   let mark = harness.mark();
   harness.write(b"\r");
-  // The frame scheduler coalesces (a fast scripted flow can settle
-  // inside one frame), so the wait pins the settle note's word --
-  // unique after the view closed -- and the window assertion below
-  // proves the panel mounted inline (its title's first word).
   harness.wait_from(mark, "Connected", "the settled login status");
 
   let window = harness.window_since(mark);
@@ -504,18 +464,11 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
 
   harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-  // `/model chat` opens the hub at the chat role's models: the
-  // unauthenticated provider's row stays
-  // visible and carries the sign-in marking (the TS "require sign in"
-  // trailing).
   harness.write(b"/model chat\r");
   harness.wait_from_start("Search models", "the model picker");
   harness.wait_from_start("GLM 5.3 Fast", "the unauthenticated provider's model row");
   harness.wait_from_start("require sign in", "the row's sign-in marking");
 
-  // Enter selects the model: the daemon's typed not-signed-in refusal
-  // routes the sign-in flow — the note explains why, the `/login`
-  // provider menu mounts, the provider's row is preselected.
   let mark = harness.mark();
   harness.write(b"\r");
   harness.wait_from(
@@ -531,13 +484,6 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
   harness.wait_from(mark, "Enter API key:", "the API-key prompt");
   harness.write(b"sk-fake\r");
 
-  // The sign-in automatically applies the parked model. The login's
-  // status row and the switch's `Model:` row are back-to-back TS
-  // `showStatus` notes — the model note rewrites the login note in
-  // place (the last-wins rule), so the pty only ever carries the
-  // final row: the `Model:` retry landing is itself the proof the
-  // login succeeded (the retry fires only on the parked provider's
-  // successful login).
   harness.wait_from(mark, "Model: glm-5.3-fast", "the automatic model retry");
 
   // The old dead-end refusal never appeared: the daemon rejection the
@@ -595,9 +541,6 @@ impl LoginPanelHarness {
     .expect("open pty");
 
     let child = spawn_child(&socket, &pty.slave, child_test);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies
-    // with the child at teardown.
     std::mem::forget(dir);
     LoginPanelHarness {
       child,
@@ -738,10 +681,6 @@ impl MockSupervisor {
           "clientId": "mock",
       }),
     );
-    // The model-picker sign-in child's set_model sequence: the
-    // unsigned provider's first switch answers with the daemon's
-    // typed refusal (the wire shape `resolve_set_model_selection`
-    // produces), the post-login retry succeeds.
     let mut set_model_count = 0usize;
     let mut line = String::new();
     loop {
@@ -784,9 +723,6 @@ impl MockSupervisor {
         "set_model" => {
           set_model_count += 1;
           if set_model_count == 1 {
-            // The not-signed-in class: the typed refusal the
-            // TUI routes to the sign-in flow (never the old
-            // dead-end "Model not found" text).
             write_json(
               &mut writer,
               &json!({
@@ -815,11 +751,6 @@ impl MockSupervisor {
           }
         }
         "get_model_catalog" => {
-          // The model-picker sign-in child's catalog: the
-          // unauthenticated provider's model stays listed
-          // (discovery), the provider stays unconfigured (the
-          // row keeps its "require sign in" marking and the
-          // selection routes to the login flow).
           write_json(
             &mut writer,
             &json!({

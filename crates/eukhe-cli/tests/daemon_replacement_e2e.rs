@@ -1,13 +1,3 @@
-//! The launcher replaces a daemon it cannot use (an older eukhe version, a
-//! renamed `eukhe-<suffix>` build answering another protocol name) only on
-//! an interactive start, never replaces a newer daemon or a daemon of a
-//! background client's start, and `shutdown --force` stops a renamed
-//! daemon found by its socket.
-//!
-//! Every launcher run is this test binary re-exec'd in a child mode with
-//! the fixture's state environment pinned on its spawn (agent dir, TMPDIR,
-//! no inherited daemon socket), so the supervisor it starts never touches
-//! the ambient environment's real paths.
 #![cfg(unix)]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -23,8 +13,6 @@ use eukhe_client::daemon_build::{Build, Caller};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 
-/// Environment keys a surrounding eukhe session sets; none may leak into
-/// the launcher or the supervisors it spawns.
 const SCRUB_ENV: [&str; 10] = [
   "EUKHE_DAEMON_SOCKET",
   "EUKHE_INTERNAL_DAEMON_WORKER",
@@ -38,21 +26,12 @@ const SCRUB_ENV: [&str; 10] = [
   "EUKHE_INTERNAL_SESSION_LEASE_OWNER_ID",
 ];
 
-/// Child mode: run the launcher against this socket and print the outcome.
 const LAUNCHER_SOCKET_ENV: &str = "EUKHE_TEST_REPLACEMENT_LAUNCHER_SOCKET";
-/// Child mode: the launcher's caller, `interactive` or `background`.
 const LAUNCHER_CALLER_ENV: &str = "EUKHE_TEST_REPLACEMENT_LAUNCHER_CALLER";
-/// Child mode: the client build the launcher runs as, `<version> <build
-/// id>`.
 const LAUNCHER_BUILD_ENV: &str = "EUKHE_TEST_REPLACEMENT_LAUNCHER_BUILD";
-/// Child mode: serve a renamed build's daemon hello on this socket.
 const FOREIGN_SOCKET_ENV: &str = "EUKHE_TEST_FOREIGN_DAEMON_SOCKET";
-/// The line the foreign child prints once its socket listens.
 const FOREIGN_READY: &str = "foreign daemon listening";
-/// The version an outdated mock daemon reports.
 const OLD_VERSION: &str = "0.0.1-old";
-/// The older client build of the replacement ping-pong (an old `eukhe
-/// dashboard`).
 const PING_PONG_OLD: Build<'static> = Build {
   version: "0.9.9-main.46",
   id: "eukhe-daemon-rs-0.9.9-main.46",
@@ -62,7 +41,6 @@ fn cli_binary() -> PathBuf {
   PathBuf::from(env!("CARGO_BIN_EXE_eukhe"))
 }
 
-/// Pin the state environment of a spawned process inside `root`.
 fn pin_state_env(command: &mut Command, root: &Path) {
   let agent_dir = root.join("agent");
   let tmp_dir = root.join("tmp");
@@ -82,16 +60,12 @@ fn pin_state_env(command: &mut Command, root: &Path) {
   }
 }
 
-/// Run the launcher (`ensure_daemon_running_with`, the path every
-/// daemon-backed mode takes first) in a child process, as `client` started
-/// by `caller`.
 fn run_launcher(root: &Path, socket: &Path, client: Build<'_>, caller: Caller) -> Output {
   launcher_command(root, socket, client, caller)
     .output()
     .expect("spawn launcher child")
 }
 
-/// The command of a [`run_launcher`] child.
 fn launcher_command(root: &Path, socket: &Path, client: Build<'_>, caller: Caller) -> Command {
   let caller = match caller {
     Caller::Interactive => "interactive",
@@ -112,8 +86,6 @@ fn launcher_command(root: &Path, socket: &Path, client: Build<'_>, caller: Calle
   command
 }
 
-/// The lines an interactive start told the user (on the child's stderr):
-/// the older daemon it waits for, the replacement it made.
 fn told_lines(stderr: &[u8]) -> Vec<String> {
   String::from_utf8_lossy(stderr)
     .lines()
@@ -122,8 +94,6 @@ fn told_lines(stderr: &[u8]) -> Vec<String> {
     .collect()
 }
 
-/// The launcher outcome lines the child printed (`ready: ...`,
-/// `error: ...`), libtest's own output filtered out.
 fn launcher_report(output: &Output) -> Vec<String> {
   assert!(
     output.status.success(),
@@ -138,7 +108,6 @@ fn launcher_report(output: &Output) -> Vec<String> {
     .collect()
 }
 
-/// The launcher report of a start that kept the daemon with `notice`.
 fn kept(notice: &str) -> Vec<String> {
   vec![format!("ready: Kept {{ notice: {notice:?} }}")]
 }
@@ -147,8 +116,6 @@ fn current() -> Vec<String> {
   vec!["ready: Current".to_string()]
 }
 
-/// A socket path in a private directory (the agent dir, mode 0700): a
-/// supervisor binds its socket only there.
 fn private_socket(root: &Path) -> PathBuf {
   let dir = root.join("agent");
   std::fs::create_dir_all(&dir).expect("agent dir");
@@ -156,8 +123,6 @@ fn private_socket(root: &Path) -> PathBuf {
   dir.join("d.sock")
 }
 
-/// Child mode for the launcher runs (a plain test run without the env var
-/// passes trivially).
 #[test]
 fn launcher_child_mode() {
   let Some(socket) = std::env::var_os(LAUNCHER_SOCKET_ENV) else {
@@ -188,12 +153,6 @@ fn launcher_child_mode() {
   }
 }
 
-/// Child mode: a renamed supervisor stand-in. Its argv is the renamed
-/// daemon's (`eukhe-old ... --mode daemon --daemon-socket <socket>`, set
-/// by the spawner through argv0 and libtest's trailing filters), every
-/// connection gets the old protocol name's hello, and every command but
-/// `shutdown` gets an empty success. It ignores `shutdown`: only a signal
-/// stops it.
 #[test]
 fn foreign_daemon_child_mode() {
   let Some(socket) = std::env::var_os(FOREIGN_SOCKET_ENV) else {
@@ -234,7 +193,6 @@ fn foreign_daemon_child_mode() {
   }
 }
 
-/// Spawn the foreign stand-in on `socket` and wait for its ready line.
 fn spawn_foreign_daemon(root: &Path, socket: &Path) -> Child {
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
@@ -258,7 +216,6 @@ fn spawn_foreign_daemon(root: &Path, socket: &Path) -> Child {
   child
 }
 
-/// Kills the foreign stand-in on scope exit when a test left it running.
 struct ForeignDaemon(Child);
 
 impl Drop for ForeignDaemon {
@@ -268,7 +225,6 @@ impl Drop for ForeignDaemon {
   }
 }
 
-/// Wait (bounded) for the stand-in to exit; its exit status.
 fn wait_exit(child: &mut Child) -> Option<std::process::ExitStatus> {
   let deadline = Instant::now() + Duration::from_secs(15);
   loop {
@@ -282,7 +238,6 @@ fn wait_exit(child: &mut Child) -> Option<std::process::ExitStatus> {
   }
 }
 
-/// The hello of whatever listens on `socket` now.
 fn read_hello(socket: &Path) -> Value {
   let stream = eukhe_types::platform::transport::connect_std(socket).expect("daemon socket");
   stream
@@ -295,7 +250,6 @@ fn read_hello(socket: &Path) -> Value {
   serde_json::from_str(&hello).expect("parse hello")
 }
 
-/// The replacement supervisor's identity fields from its hello.
 fn identity(hello: &Value) -> Value {
   json!({
       "protocol": hello["protocol"]["name"],
@@ -307,8 +261,6 @@ fn current_identity() -> Value {
   json!({ "protocol": "eukhe.daemon", "appVersion": eukhe_build_info::VERSION })
 }
 
-/// Cleanup for a supervisor the launcher spawned detached: force-shutdown
-/// over the wire, SIGKILL when it does not stop.
 struct DetachedDaemon {
   socket: PathBuf,
 }
@@ -344,10 +296,6 @@ impl Drop for DetachedDaemon {
     while eukhe_types::platform::transport::connect_std(&self.socket).is_ok() {
       if Instant::now() > deadline {
         if let Some(pid) = pid.and_then(|pid| i32::try_from(pid).ok()) {
-          // The pid comes from this fixture supervisor's own
-          // hello; it owns its session, so the group kill takes
-          // its workers with it. Ignored as before: best-effort
-          // teardown.
           let pid = nix::unistd::Pid::from_raw(pid);
           let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
           let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
@@ -359,24 +307,16 @@ impl Drop for DetachedDaemon {
   }
 }
 
-/// A mock supervisor: its build, its schema, whether it refuses an idle
-/// shutdown, and the resident sessions its `list` answers with.
 struct MockDaemon {
   version: String,
   build_id: String,
   schema: &'static str,
-  /// Refuses `shutdown` with `ifIdle` (a session holds work, or a worker
-  /// does not answer its quiesce); the test may change it.
   refuses_idle_shutdown: Arc<AtomicBool>,
-  /// The resident session summaries of its `list`; the test may change
-  /// them.
   sessions: Arc<Mutex<Vec<Value>>>,
-  /// Counts its drains (`shutdown` without `ifIdle`).
   drains: Arc<AtomicUsize>,
 }
 
 impl MockDaemon {
-  /// An idle mock of `version` and `build_id` with this build's schema.
   fn idle(version: &str, build_id: &str) -> Self {
     Self {
       version: version.to_string(),
@@ -388,8 +328,6 @@ impl MockDaemon {
     }
   }
 
-  /// A mock with a turn in flight: it refuses an idle shutdown and lists
-  /// the streaming session.
   fn busy(version: &str, build_id: &str) -> Self {
     let mock = Self::idle(version, build_id);
     mock.refuses_idle_shutdown.store(true, Ordering::SeqCst);
@@ -398,11 +336,6 @@ impl MockDaemon {
     mock
   }
 
-  /// A 0.10.78 supervisor as it was released: its schema (this build
-  /// cannot attach to it) and its build id, refusing an idle shutdown.
-  /// Its version is [`OLD_VERSION`], so this build (a `-dev` build in a
-  /// test run, which ranks below every 0.10 release) ranks above it as
-  /// 0.10.79 ranks above 0.10.78.
   fn release_0_10_78() -> Self {
     let mock = Self {
       schema: "protocol-7-schema-31-556a78d5ef8d",
@@ -413,8 +346,6 @@ impl MockDaemon {
   }
 }
 
-/// A resident session's summary as a 0.10.78 supervisor lists it: idle, or
-/// streaming a turn.
 fn session_row(name: &str, streaming: bool) -> Value {
   json!({
       "id": format!("{:0>12}", name.len()), "lifecycle": "live",
@@ -427,9 +358,6 @@ fn session_row(name: &str, streaming: bool) -> Value {
   })
 }
 
-/// The row a 0.10.78 supervisor lists for a resident worker that does not
-/// answer (`offline_summary`): the hung child worker of a parent that is
-/// gone, which also never answers the idle shutdown's quiesce.
 fn unanswering_row(worker_id: &str) -> Value {
   json!({
       "id": worker_id, "lifecycle": "recovering", "activity": "idle",
@@ -439,12 +367,6 @@ fn unanswering_row(worker_id: &str) -> Value {
   })
 }
 
-/// An in-process supervisor stand-in of the eukhe protocol: the hello of
-/// `mock` with the idle-shutdown capability. Each `shutdown` request is
-/// counted. One with `ifIdle` is refused while the mock refuses idle
-/// shutdowns; a drain always stops it; an agreed stop stops its listener.
-/// `list` answers with the mock's sessions; every other command gets an
-/// empty success.
 async fn serve_mock_daemon(
   listener: tokio::net::UnixListener,
   socket: PathBuf,
@@ -512,7 +434,6 @@ async fn serve_mock_daemon(
   let _ = std::fs::remove_file(socket);
 }
 
-/// Serve `mock` on `socket`: its task and its count of shutdown requests.
 fn start_mock(socket: &Path, mock: MockDaemon) -> (tokio::task::JoinHandle<()>, Arc<AtomicUsize>) {
   let shutdowns = Arc::new(AtomicUsize::new(0));
   let listener = tokio::net::UnixListener::bind(socket).expect("bind mock daemon");
@@ -525,12 +446,10 @@ fn start_mock(socket: &Path, mock: MockDaemon) -> (tokio::task::JoinHandle<()>, 
   (task, shutdowns)
 }
 
-/// [`run_launcher`] off the runtime that serves the mocks; its report.
 async fn launch(root: &Path, socket: &Path, client: Build<'static>, caller: Caller) -> Vec<String> {
   launcher_report(&launch_output(root, socket, client, caller).await)
 }
 
-/// [`run_launcher`] off the runtime that serves the mocks; its output.
 async fn launch_output(
   root: &Path,
   socket: &Path,
@@ -543,7 +462,6 @@ async fn launch_output(
     .expect("launcher join")
 }
 
-/// The hello of whatever listens on `socket`, off the runtime.
 async fn hello_now(socket: &Path) -> Value {
   let socket = socket.to_path_buf();
   tokio::task::spawn_blocking(move || read_hello(&socket))
@@ -551,19 +469,14 @@ async fn hello_now(socket: &Path) -> Value {
     .expect("hello join")
 }
 
-/// What a client says when it keeps an older daemon.
 fn older_daemon_notice(daemon_version: &str) -> String {
   format!("The background service runs eukhe {daemon_version}; it restarts on the next idle interactive start (or run: eukhe shutdown).")
 }
 
-/// What an older client says about a newer daemon.
 fn older_client_notice(client_version: &str, daemon_version: &str) -> String {
   format!("this eukhe (v{client_version}) is older than the running daemon (v{daemon_version}): update or run `eukhe shutdown`")
 }
 
-/// An idle daemon of an older eukhe version is shut down and replaced by
-/// this build on an interactive start; the launcher reports a current
-/// daemon.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_older_version_daemon_is_replaced() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -585,9 +498,6 @@ async fn an_idle_older_version_daemon_is_replaced() {
   assert_eq!(identity(&hello_now(&socket).await), current_identity());
 }
 
-/// The default sockets of the fixture's pinned state env: this build's in
-/// the agent dir's run dir, and the one releases up to 0.10.73 listened on
-/// in the temp dir (`eukhe-<uid>`, mode 0700 as they made it).
 fn default_sockets(root: &Path) -> (PathBuf, PathBuf) {
   let legacy_dir = root.join("tmp").join(format!(
     "eukhe-{}",
@@ -602,9 +512,6 @@ fn default_sockets(root: &Path) -> (PathBuf, PathBuf) {
   )
 }
 
-/// An idle daemon of an earlier release on the old default socket (in the
-/// temp dir) is stopped by an interactive start on the new default socket,
-/// which starts this build's daemon in the run dir.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_earlier_release_on_the_old_default_socket_is_retired() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -632,9 +539,6 @@ async fn an_idle_earlier_release_on_the_old_default_socket_is_retired() {
   assert_eq!(identity(&hello_now(&socket).await), current_identity());
 }
 
-/// A background start leaves the earlier release's daemon alone, and a
-/// busy one keeps serving its sessions after an interactive start: either
-/// way this build's daemon starts in the run dir beside it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_earlier_release_with_work_or_a_background_start_keeps_its_daemon() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -676,9 +580,6 @@ async fn an_earlier_release_with_work_or_a_background_start_keeps_its_daemon() {
   old.abort();
 }
 
-/// A daemon of an older eukhe version with a turn in flight keeps running:
-/// the launcher uses it (this build speaks its protocol) and reports the
-/// notice naming its version, without asking it to stop.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_busy_older_version_daemon_is_kept_with_a_notice() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -703,7 +604,6 @@ async fn a_busy_older_version_daemon_is_kept_with_a_notice() {
   old.abort();
 }
 
-/// The line a start says once it replaced a daemon of `version`.
 fn replaced_line(version: &str) -> String {
   format!(
     "Replaced the background service (eukhe {version}) with eukhe {}; its sessions resume here.",
@@ -711,14 +611,6 @@ fn replaced_line(version: &str) -> String {
   )
 }
 
-// Regression (`eukhe update` 0.10.78 -> 0.10.79): the new `eukhe` exited
-// with "An incompatible Eukhe daemon is running ... (the running daemon
-// has active work). Run: eukhe shutdown --force" while every session was
-// idle. The 0.10.78 supervisor refuses the idle shutdown whenever one
-// resident worker does not answer its quiesce in time (two hung child
-// workers whose parent was gone), and lists every session idle. The start
-// reads that list, drains the daemon itself, starts this build's daemon,
-// and says so in one line.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_0_10_78_daemon_that_refuses_with_every_session_idle_is_drained_and_replaced() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -752,9 +644,6 @@ async fn a_0_10_78_daemon_that_refuses_with_every_session_idle_is_drained_and_re
   assert_eq!(identity(&hello_now(&socket).await), current_identity());
 }
 
-/// A 0.10.78 daemon with a turn in flight is never stopped under it: the
-/// start says once what it waits for, and replaces the daemon once the
-/// turn ended (the supervisor then agrees to the idle shutdown).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_0_10_78_daemon_with_a_turn_in_flight_is_replaced_once_the_turn_ends() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -841,12 +730,6 @@ async fn a_0_10_78_daemon_with_a_turn_in_flight_is_replaced_once_the_turn_ends()
   assert_eq!(identity(&hello_now(&socket).await), current_identity());
 }
 
-// Regression (the replacement ping-pong): an old `eukhe dashboard`
-// (0.9.9-main.46) replaced the daemon of a new TUI, whose relaunch of the
-// lost daemon replaced it back, forever. A background start (the
-// dashboard, the gateway, ACP, the TUI's relaunch) keeps an idle older
-// daemon; only an interactive start replaces it, once. After that, the old
-// build's starts keep the newer daemon and say why.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_daemon_is_replaced_once_and_only_by_an_interactive_start() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -897,9 +780,6 @@ async fn an_older_daemon_is_replaced_once_and_only_by_an_interactive_start() {
   );
 }
 
-/// The exact pair of the ping-pong: a 0.9.9-main.46 client finds an idle
-/// 0.10.40 daemon. Neither its interactive start nor its background start
-/// replaces it; both use it and say that this eukhe is older.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_client_keeps_a_newer_daemon_with_its_message() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -924,8 +804,6 @@ async fn an_older_client_keeps_a_newer_daemon_with_its_message() {
   newer.abort();
 }
 
-/// An older client that cannot speak the newer daemon's protocol exits
-/// with its message and leaves the daemon running.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_client_exits_with_its_message_on_an_incompatible_newer_daemon() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -951,8 +829,6 @@ async fn an_older_client_exits_with_its_message_on_an_incompatible_newer_daemon(
   newer.abort();
 }
 
-/// A daemon of this version but another build is not replaced, even by an
-/// idle interactive start; the launcher names the build that runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_build_of_this_version_is_kept_with_a_notice() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -977,9 +853,6 @@ async fn another_build_of_this_version_is_kept_with_a_notice() {
   other.abort();
 }
 
-/// A renamed build's daemon answering another protocol name holds the socket:
-/// an interactive start finds it through the socket, stops it (SIGTERM),
-/// and starts this build — no startup timeout.
 #[test]
 fn a_foreign_protocol_daemon_is_stopped_and_replaced() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -1003,11 +876,6 @@ fn a_foreign_protocol_daemon_is_stopped_and_replaced() {
   assert_eq!(identity(&read_hello(&socket)), current_identity());
 }
 
-/// A supervisor of this very build is current everywhere: `status --json`
-/// reports it `current` with this build's identity, and a second client
-/// start uses it instead of replacing it (the same supervisor pid keeps
-/// the socket). A daemon judged stale here would be shut down and
-/// respawned on every client start.
 #[test]
 fn a_daemon_of_this_build_is_current_and_kept_by_the_next_client_start() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -1075,11 +943,6 @@ fn a_daemon_of_this_build_is_current_and_kept_by_the_next_client_start() {
   );
 }
 
-// Regression (the replacement ping-pong), on a real supervisor: two client
-// builds share one socket. The new build's daemon runs; the old build's
-// background reconnects and interactive starts keep it and say that the
-// old client is older; the new build's starts keep it. Round after round,
-// the same supervisor serves: no client replaces another's daemon.
 #[test]
 fn two_client_builds_do_not_replace_each_other() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -1111,8 +974,6 @@ fn two_client_builds_do_not_replace_each_other() {
   );
 }
 
-/// Run a discovery command against the renamed daemon's socket (the way
-/// the user's own default socket is targeted); its JSON report.
 fn run_discovery(root: &Path, socket: &Path, args: &[&str]) -> (Value, Option<i32>) {
   let mut command = Command::new(cli_binary());
   command.args(args).stdin(Stdio::null());
@@ -1129,11 +990,6 @@ fn run_discovery(root: &Path, socket: &Path, args: &[&str]) -> (Value, Option<i3
   (report, output.status.code())
 }
 
-/// `status` and `shutdown --force` find a renamed daemon (its process name
-/// is not `eukhe`, and its hello carries no pid) by the process holding its
-/// socket: `status` names its pid and calls it stale (another protocol),
-/// and `shutdown --force` stops it although it ignores the shutdown
-/// request.
 #[test]
 fn shutdown_force_stops_a_renamed_daemon_found_by_its_socket() {
   let fixture = tempfile::tempdir().expect("fixture");

@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,12 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the agents-view entry anchor: the agents-back
-//! handoff opens the view anchored on the session just left (TS
-//! `launchAgentsView`), and the entry selection lands on that session's row
-//! instead of the first row — proven by Enter opening the anchor's file,
-//! not the first-listed session's.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -79,11 +63,6 @@ async fn entry_anchor_selects_the_left_session() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The fixture roster: two saved sessions. Rows sort by last activity
-  // (the saved file's mtime) with the title as the tie-break, so the
-  // later-written cron session lists first either way: a first-row default
-  // would open the cron session, and the anchor is the second-listed
-  // gateway session.
   let gateway_path = write_fixture(
     &session_dir,
     "gateway-01",
@@ -222,9 +201,6 @@ async fn rename_saved_session_renames_the_row_and_the_file() {
       .is_some_and(|frame| frame.contains("renamed agent")),
     "the final frame lists the new name:\n{rendered}"
   );
-  // The old name left the row: the catalog loads once and is never
-  // refetched, so this pins the in-place saved-row patch in
-  // `rename_result` (the status alone never proves it).
   assert!(
     outcome
       .frames
@@ -232,10 +208,6 @@ async fn rename_saved_session_renames_the_row_and_the_file() {
       .is_some_and(|frame| !frame.contains("gateway worker")),
     "the final frame dropped the old name:\n{rendered}"
   );
-  // The rename imported the legacy fixture into its durable storage
-  // (`<sessions>/ren-01/`) and committed the name to the session's
-  // `eukhe.daemon.session` document there; the legacy file stays as
-  // written.
   let storage = legacy_storage(&path);
   assert!(
     storage_contains(&storage, "\"renamed agent\""),

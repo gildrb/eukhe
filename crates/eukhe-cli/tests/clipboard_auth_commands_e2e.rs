@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,13 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the clipboard/auth command group: a
-//! scripted daemon session driven headlessly — `/copy` emits the TS OSC 52
-//! clipboard sequence after a turn, `/import` replaces the session from a
-//! fixture JSONL (with the missing-cwd confirm retry and the TS file error),
-//! and `/login` + `/logout` run the provider auth flows through a scripted
-//! hook.
 
 use std::path::Path;
 use std::time::Duration;
@@ -92,11 +75,6 @@ fn spawn_supervisor(dir: &Path) -> Supervisor {
     Duration::from_secs(15),
   ))
 }
-
-// ---------------------------------------------------------------------------
-// Scripted hooks (the composition-root seams; the real implementations live
-// inside the crate, so the verifier drives the traits directly).
-// ---------------------------------------------------------------------------
 
 use std::sync::{Arc, Mutex};
 
@@ -335,10 +313,6 @@ fn enter() -> eukhe_tui::interactive::HeadlessStep {
   ))
 }
 
-// ---------------------------------------------------------------------------
-// /copy
-// ---------------------------------------------------------------------------
-
 /// `/copy` before any assistant message answers the TS error row; after a
 /// turn it copies the last assistant text through the OSC 52 channel (the
 /// headless capture holds the exact TS sequence).
@@ -518,9 +492,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
     }
   }
   let label = "Clipboard request sent; paste in the local terminal to verify delivery";
-  // Every copy registered: the headless OSC 52 sink is one buffer for
-  // the whole run, so the exact TS sequence appears three times
-  // concatenated - one emission per copy.
   let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
   let emission = format!("\x1b]52;c;{encoded}\x07");
   let joined = outcome.clipboard_emissions.join("");
@@ -529,9 +500,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
     emission.repeat(3),
     "every copy ran the OSC 52 chain"
   );
-  // The coalesced toast acknowledges the count: three consecutive copies
-  // read as one "(x3)" toast, never stacked duplicate rows (the plan's
-  // WaitRender observed the label land; the run's frames confirm).
   let coalesced_label = format!("{label} (x3)");
   assert!(
     outcome
@@ -555,10 +523,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
     "the expired toast auto-dismisses:\n{last}"
   );
 }
-
-// ---------------------------------------------------------------------------
-// /import
-// ---------------------------------------------------------------------------
 
 /// `/import` on a missing file answers the TS error; on the exported
 /// fixture it replaces the session after the confirm; on a fixture whose
@@ -753,10 +717,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     "the usage error renders"
   );
 }
-
-// ---------------------------------------------------------------------------
-// /login + /logout
-// ---------------------------------------------------------------------------
 
 /// `/login` opens the provider selector, prompts for the key in the panel,
 /// and stores it through the hook; `/logout` lists the stored credential

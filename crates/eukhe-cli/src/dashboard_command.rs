@@ -1,11 +1,3 @@
-//! `dashboard`: serve the web dashboard on 127.0.0.1 and open it in the
-//! browser. The tab chats with the session the CLI uses, browses the chat
-//! memory, and controls the session. The URL's fragment holds the
-//! pairing token (kept in the agent dir; `--rotate-token` replaces it).
-//! `--no-open` only prints the URL; `--allow-host` names a host a
-//! forwarder (`tailscale serve`) exposes the dashboard under. Runs in the
-//! foreground until Ctrl+C.
-
 use anyhow::Context;
 
 /// Whether `dashboard` opens the browser.

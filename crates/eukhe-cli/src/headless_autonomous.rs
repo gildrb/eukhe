@@ -1,9 +1,3 @@
-//! The autonomous run of headless print/json/rpc runs: the CLI flags turn
-//! the run on for the session's main conversation. Its checks are the
-//! `--accept-*` checks (the intent check when none is given) and its
-//! limits the `--budget-*` limits; its stop surfaces through them (the
-//! checks' label and exit, the budget line).
-
 use eukhe_core::autonomous::AgentAutonomousConfig;
 
 use crate::args::AutonomousConfig;

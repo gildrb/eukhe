@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,15 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the agents-view session search: a fixture
-//! roster (saved-catalog sessions on disk) behind a real supervisor, with
-//! the headless agents-view plan typing queries and asserting the redesigned
-//! picker contract (Kevin's 2026-09-23 directive): queries match the
-//! session NAME, the durable session ID, and the CWD — never first
-//! messages, transcript text, or file paths — and hits
-//! render as one flat, relevance-ranked list. `EUKHE_SEARCH_FRAMES_DIR`
-//! dumps every frame for before/after evidence captures.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -106,11 +87,6 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The fixture roster: a named session whose transcript ALSO mentions
-  // the query word, several sibling sessions whose transcripts mention
-  // it but whose names do not, an id-only target (name without the id
-  // fragment), and a session whose transcript text exists nowhere in its
-  // identity fields.
   let fast_path = write_fixture(
     &session_dir,
     "fast-01",
@@ -164,11 +140,6 @@ async fn search_matches_names_ids_and_cwd_never_transcripts() {
   };
   let plan = AgentsHeadlessPlan {
     steps: vec![
-      // The full-roster gate: all four fixtures sit in the row
-      // model before any query filters them, so every later
-      // settle rides the render cadence alone, never the scan's
-      // data arrival (the registered render/data-arrival race
-      // closes by construction).
       AgentsStep::WaitRender {
         needle: "4 inactive".to_string(),
         timeout_ms: 10_000,
@@ -275,9 +246,6 @@ async fn ranked_hits_sort_by_relevance_then_recency() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // Three name-prefix hits for "run": two same-length prefixes (tie on
-  // tier quality, title breaks the tie) and one longer prefix (worse
-  // tier quality ranks it below them).
   write_fixture(
     &session_dir,
     "run-books-01",
@@ -320,11 +288,6 @@ async fn ranked_hits_sort_by_relevance_then_recency() {
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::Type("run".to_string()),
-      // The full-catalog count gate: the plan cannot reach Done
-      // before the scan's rows rendered under the query (a
-      // wall-clock settle only wins on an idle machine — the
-      // registered render/data-arrival race this barrier closes
-      // by construction, red-agentsview-search-ranked-hits-20260926-1).
       AgentsStep::WaitRender {
         needle: "3 inactive".to_string(),
         timeout_ms: 10_000,

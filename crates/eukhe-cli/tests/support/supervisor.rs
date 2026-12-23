@@ -7,8 +7,6 @@ use super::process::Daemon;
 
 pub(super) struct Supervisor(pub(super) Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers (a failing test must not leak worker processes).
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -16,7 +14,6 @@ impl Drop for Supervisor {
   }
 }
 
-/// Stop the daemon on `socket` by protocol; kill the child when it fails.
 fn graceful_shutdown(socket: &Path) {
   let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
     return;

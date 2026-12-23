@@ -15,9 +15,6 @@ fn command(verb: Verb, account: &str, amounts: BudgetLimits, output: Format) -> 
   }
 }
 
-/// Each subcommand with its options: the daemon's account by default, the
-/// amounts in their stored units (`--time` a duration), `--opt=value` and
-/// `--opt value` alike.
 #[test]
 fn the_subcommands_read_their_account_and_amounts() {
   let none = BudgetLimits::default();
@@ -69,7 +66,6 @@ fn the_subcommands_read_their_account_and_amounts() {
   );
 }
 
-/// What does not parse names what is wrong.
 #[test]
 fn bad_invocations_name_what_is_wrong() {
   assert_eq!(
@@ -101,10 +97,6 @@ fn bad_invocations_name_what_is_wrong() {
   );
 }
 
-/// On the ledger file: the daemon's account has no budget until `set`
-/// gives it one; a second `set` replaces the run's limit from what is
-/// free; `add` raises it; `show` reads it; `audit` replays its records
-/// exactly. Each limit is the principal's: its source is `set`.
 #[test]
 fn the_daemon_account_is_set_reset_added_to_shown_and_audited_on_its_ledger() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -157,8 +149,6 @@ fn the_daemon_account_is_set_reset_added_to_shown_and_audited_on_its_ledger() {
   );
 }
 
-/// The printed forms: the report's detail line or `no budget set` under
-/// the account's name, and the JSON documents.
 #[test]
 fn answers_print_under_the_accounts_name() {
   let report = BudgetReport {

@@ -1,12 +1,3 @@
-//! `eukhe kernel install [--check]` and `eukhe kernel lock <requirement>...`.
-//!
-//! The kernel runs on one pinned Python that Eukhe fetches itself the
-//! first time a kernel is needed, so `install` is never required: it does
-//! the same fetch now (before going offline, or to show its progress in a
-//! setup script). `--check` reports the state on disk without network.
-//! `lock` adds packages to the project's lock, the only way a kernel
-//! installs a package outside Eukhe's own lock.
-
 use eukhe_core::kernel::{
   ensure_kernel_python, kernel_state, lock_project_packages, pinned_python_version,
   unused_kernel_venv, EnsureKernelPythonOptions, KernelFetchState,

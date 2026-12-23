@@ -1,14 +1,3 @@
-//! `jobs.wait`, the agent's one blocking wait (finish drill, REPORT.md
-//! root cause 3 and 4): the real binary in print mode, an isolated HOME,
-//! the scripted faux provider (`EUKHE_FAUX_SCRIPT`), a real kernel and a
-//! 5 s blocking budget. The long job runs until a gate file opens, so it
-//! outlives the budget whatever the machine's load, as the drill's 45 s
-//! job outlived the 30 s one; every short call (the wait's own cell, the
-//! commit) settles well inside the budget on a loaded machine, where a
-//! cell can wait seconds for the CPU. On a 500 ms budget with a 3 s
-//! sleep, a loaded run detached the wait's cell before it reached its
-//! wait, detached the commit, and let the job end before the next call.
-
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};

@@ -1,8 +1,3 @@
-//! The runtime boundary: typed execution modes and options, mirroring the
-//! `resolveAppMode` / `runtimeConfigFromArgs` split in `main.ts`. Crates that
-//! provide the real runtime (eukhe-core session engine, eukhe-daemon workers,
-//! eukhe-tui) plug in behind [`Runtime::run`] at merge time.
-
 use std::path::PathBuf;
 
 use eukhe_core::durable::SessionHost;
@@ -274,9 +269,6 @@ pub fn runtime_config_from_args(
   session_dir: Option<PathBuf>,
   app_mode: AppMode,
 ) -> Result<RuntimeConfig, PromptFileError> {
-  // isLocalPath (the compiled core's): only npm:/git:/github:/http(s):/ssh:
-  // sources are not local; everything else resolves against the session
-  // cwd (utils/paths.ts).
   let resolve_cli_path = |paths: &[String]| -> Vec<PathBuf> {
     paths
       .iter()

@@ -1,8 +1,3 @@
-//! `eukhe completion <bash|zsh|fish|nu>`: the shell completion script,
-//! generated from the command table and the option groups the help prints
-//! (`command_registry`), so a command, a subcommand or an option completes
-//! the moment it is in the help.
-
 use crate::command_registry::{
   command_aliases, get_child_command_specs, top_level_options, CommandSpec, COMMAND_SPECS,
 };

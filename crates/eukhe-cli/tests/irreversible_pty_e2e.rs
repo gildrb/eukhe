@@ -1,20 +1,3 @@
-//! Real-pty e2e of irreversible effects in the terminal UI: the product's
-//! renderer runs on a pty against a real supervisor, and a scripted run
-//! commits an edit and pushes it to a local bare repository.
-//!
-//! - The push runs unasked: the remote has the commit when the run ends.
-//! - The end-of-run message names it, once; a later run with nothing
-//!   irreversible shows none.
-//! - `/effects` lists the session's ledger.
-//! - `/undo` (twice: the second prompt, then the first) restores the file
-//!   and names the push it cannot take back.
-//!
-//! The child is this binary re-executed in child mode in its own process
-//! group with the pty slave as its terminal. Every wait reads the pty as
-//! it becomes readable (poll) into the virtual terminal the inline writer
-//! is checked against, until the rendered lines show the text or the
-//! deadline.
-
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -204,9 +187,6 @@ fn an_irreversible_step_runs_unasked_and_the_tui_reports_lists_and_names_it() {
     "/undo restored the file"
   );
 
-  // On the rendered screen and its scrollback (redraws land on the same
-  // cells): the end-of-run notice once, from the first run only; the
-  // ledger and the second undo name the push itself.
   let lines = tty.lines();
   assert_eq!(
     lines.iter().filter(|line| line.contains(REPORT)).count(),

@@ -1,26 +1,3 @@
-//! The composition root's subscription logins (TS `auth-flows.ts`'s
-//! `showLoginDialog` over the AI library's `openaiCodex`, `anthropic`,
-//! `githubCopilot`, and `xai` OAuth providers): each provider's pi-ai flow
-//! ([`OAuthAuth::login`]) runs against the inline auth panel — the browser
-//! URL block, the prompts, the progress lines, the manual paste racing the
-//! localhost callback — and the credential lands under the provider's id
-//! in the TS `auth.json` wire shape. Nothing touches the plain terminal.
-//!
-//! The panel keeps the paste loop's behavior: a paste that carries no
-//! code, reports a sign-in error, or echoes another login's state is
-//! rejected with a notice and the paste field re-mounts (the flow never
-//! sees it); a login that fails after its code reached the flow (the
-//! token exchange) shows the retry notice and starts the login again.
-//! The panel has no picker, so a method selection takes the flow's first
-//! (default) option, the browser login, unless the surface asks for the
-//! device-code login (`eukhe login --device`).
-//!
-//! Cancellation (#2770): the panel handle's shared flag is the seam -- the
-//! driving pane marks it on exit, the login's abort signal follows it, and
-//! the flag is checked again before the credential write, so an exited
-//! pane never lands a credential (a task abort cannot reach the started
-//! blocking body). An Esc on a prompt ends the login silently.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

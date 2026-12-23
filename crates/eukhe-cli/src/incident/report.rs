@@ -1,6 +1,3 @@
-//! The incident timeline report (TS `buildIncidentReport` and its
-//! aggregation/rendering helpers).
-
 use eukhe_bend::rules::shape::INCIDENT_RULES;
 use eukhe_types::incident::{
   collect_incident_events, collect_worker_pid_map, compute_incident_anomalies,

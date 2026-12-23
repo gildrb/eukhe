@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,15 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the `/mcp` service catalog view: a
-//! settings-declared stdio MCP server (the committed echo fixture) must
-//! appear in the daemon's `get_mcp_connections` roster and in the
-//! resolved service cards, answered from local state (no kernel
-//! round-trip, so the view opens instantly), and the headless TUI
-//! driving `/mcp` must render the inline view — the connected card with
-//! its status, one fixed detail line, the key hint — while the
-//! login/logout argument arms keep their notes.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -268,9 +249,6 @@ async fn assert_roster_answers_fast(socket: &Path, dir: &Path) {
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
     .await
     .expect("connect supervisor");
-  // The worker's created flag commits before the create response, but
-  // a fresh supervisor can still be settling: retry within the
-  // overall deadline, and every single request must answer fast.
   let deadline = Instant::now() + Duration::from_mins(2);
   let mut last_error = String::new();
   let data = loop {
@@ -363,11 +341,6 @@ async fn mcp_view_lists_the_configured_mock_connection() {
   // Part A: the daemon seam answers from local state, instantly.
   assert_roster_answers_fast(&supervisor.0.socket, dir.path()).await;
 
-  // Part B: the rendered surface. Escape closes; a second open plus
-  // Enter resolves to the fixture's login command (this client wires no
-  // auth hook, so the command lands in the not-available note — the
-  // login/logout arms still route through the client seam); the
-  // argument-only invocations keep their notes.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("/mcp".to_string()),
@@ -432,10 +405,6 @@ async fn mcp_view_lists_the_configured_mock_connection() {
       .any(|frame| !frame.contains("Search MCP connections")),
     "the view closed on Esc:\n{rendered}"
   );
-  // Enter dispatched the selected connection's login command, and the
-  // logout argument arm kept its routing: without a client auth hook
-  // both land in the not-available note (the same client seam the
-  // client_auth unit tests cover for the wired wording).
   assert!(
     rendered.contains("/mcp is not available in this client yet"),
     "Enter dispatched the login and the logout arm stayed routed:\n{rendered}"
@@ -470,9 +439,6 @@ async fn get_mcp_connections_answers_instantly_mid_turn() {
     })
     .await
     .expect("start the held turn");
-  // The held turn's admission settles before the probe: the scripted
-  // response keeps the stream closed for the whole assertion window, so
-  // the session slot stays held across the provider wait.
   tokio::time::sleep(Duration::from_millis(1_000)).await;
   let started = Instant::now();
   let data = client

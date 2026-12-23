@@ -1,43 +1,6 @@
 // Harness fns are linear scripts.
 #![allow(clippy::too_many_lines)]
 
-//! Real-terminal e2e for `/restart` across two builds: what happens to the
-//! daemon a client is attached to when the install moves to another
-//! version.
-//!
-//! Two `eukhe` builds of this source, versions `<series>.1` (old) and
-//! `<series>.2` (new), built as the release workflow builds a release:
-//! `EUKHE_RELEASE_VERSION` set, `cargo build -p eukhe-cli --bin eukhe`.
-//! The test builds them itself (debug profile) into
-//! `<target>/restart-e2e/<version>`, one target dir per version so a rerun
-//! rebuilds only what changed; the first run compiles the workspace twice.
-//! Each runs from an install laid out as install.sh lays it out
-//! (`root/eukhe-<v>/`, `bin/eukhe` the launcher); the test moves the
-//! launcher to a payload the way an update leaves it, and `/restart` reads
-//! the target from the launcher. Readiness is the pty stream, the daemon's
-//! hello and `wait_for_idle`; a turn is held at the faux provider's
-//! `holdUntilReleased` gate (the request connected to a socket the test
-//! owns) until the test closes it. A session reopened on a new daemon is
-//! woken there by the supervisor on the faux script file the client's
-//! attach names (`recoveryConfig.script`, as a create's `script`), read
-//! when the worker starts: the test rewrites the script before such a
-//! start.
-//!
-//! - Idle daemon: `/restart` onto the new version stops the old daemon,
-//!   the new version serves the socket, and the session reopens from
-//!   storage and answers.
-//! - Busy daemon: `/restart` keeps the daemon running its turn, the client
-//!   restarts onto the new version (same protocol and schema) and shows
-//!   the held answer; a later interactive start on the idle daemon moves
-//!   it to the new version.
-//! - Incompatible target: the client stays (the plan's stay message) and
-//!   keeps working on the old daemon, busy (`WaitForIdle`) and idle with
-//!   an older target (`Blocked`). The incompatible build is the new build
-//!   behind a launcher payload whose `--build-identity` answer carries
-//!   another `schemaId`: the plan reads a target only through that answer
-//!   and the daemon's hello, so this is what a build of another schema
-//!   presents, without compiling a third build of a changed wire.
-
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};

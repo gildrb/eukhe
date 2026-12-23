@@ -1,11 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -14,11 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! eukhe-cli: the `eukhe` binary. The argument surface, command routing,
-//! help output, and validation are faithful ports of the TypeScript product's
-//! `packages/coding-agent/src/main.ts` and `src/cli/*.ts`. Runtime execution
-//! lives behind the [`mode::Runtime`] boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -202,9 +189,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   }
 
   let mut parsed = args::parse_args(&args);
-  // Help is recognized before any other validation: a `--help` anywhere
-  // prints help and exits 0, even next to invalid options. `--version`
-  // comes next; only then do the parse diagnostics fail the run.
   let banner = parsed
     .help
     .then(command_registry::format_top_level_help)
@@ -248,9 +232,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   }
 
   if parsed.export.is_some() {
-    // The TS product only reaches the export subsystem through the
-    // `session export <file> [output]` rewrite; a standalone `--export`
-    // already exited as a removed-flag diagnostic above.
     let cwd = std::env::current_dir().map_err(CliError::ExportCwd)?;
     return Ok(session_export::run(
       &parsed,
@@ -267,10 +248,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     return Err(CliError::FileArgsInProtocolMode);
   }
 
-  // Daemon worker processes start with the worker role env var set (TS
-  // `isDaemonWorkerProcess`, scoped to daemon-mode argv, checked after the
-  // shared mode validations): route straight into the worker runtime. The
-  // supervisor launches workers as `eukhe worker`.
   let is_worker_process =
     std::env::var(eukhe_daemon::worker::WORKER_ROLE_ENV).unwrap_or_default() == "1";
   if is_worker_process
@@ -316,9 +293,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   }
 
   let agent_dir = crate::config::get_agent_dir();
-  // The one sessionDir precedence (flag, environment, the cwd-scoped
-  // setting, default); the default stays `None` here, the agent dir's
-  // `sessions`.
   let session_dir = eukhe_core::settings::resolve_session_dir(
     parsed.session_dir.as_deref().map(std::path::Path::new),
     &eukhe_core::settings::SettingsManager::create(&cwd, &agent_dir),
@@ -328,9 +302,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   let session_dir = (session_dir.source != eukhe_core::settings::SessionDirSource::Default)
     .then_some(session_dir.path);
 
-  // TS main's startup branches read piped stdin for every mode but the
-  // stdio-protocol ones (rpc/acp/daemon keep stdin for the transport),
-  // with the idle window so an open, silent pipe cannot hang the boot.
   let stdin_content = (!matches!(app_mode, AppMode::Rpc | AppMode::Acp | AppMode::Daemon))
     .then(|| {
       piped_stdin::read_piped_stdin(piped_stdin::resolve_stdin_idle_timeout_ms(
@@ -340,9 +311,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
       ))
     })
     .flatten();
-  // TS `prepareInitialMessage`: `@file` arguments expand into text and
-  // image attachments for the initial prompt; the file blocks ride
-  // every mode's first message, the images the non-interactive prompt.
   let (file_text, initial_images) = if parsed.file_args.is_empty() {
     (None, Vec::new())
   } else {

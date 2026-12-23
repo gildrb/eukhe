@@ -1,6 +1,3 @@
-//! Pane verifiers: session rename, the side-question pane, the settings
-//! menu, and the completion menu's Esc.
-
 use super::*;
 
 /// `/name` and its `/rename` alias (TS `handleNameCommand`): the rename
@@ -104,19 +101,10 @@ async fn tui_side_question_pane_flow() {
       eukhe_tui::interactive::HeadlessStep::Submit(
         "/btw what is the capital of France".to_string(),
       ),
-      // The side question runs outside the turn state (the WaitIdle
-      // barrier cannot see it), and its answer is a daemon-driven
-      // stream: wait for the rendered condition (early exit) instead
-      // of a fixed wall-clock window.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Paris, obviously".to_string(),
         timeout_ms: 30_000,
       },
-      // The pane's run must SETTLE before the follow-up: TS's
-      // active-run guard drops a follow-up submitted while the run
-      // is still streaming (it keeps the draft and warns). The
-      // settled hint row ("reply to follow up") is the pane's own
-      // idle marker, so wait for it — never a fixed window.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "reply to follow up".to_string(),
         timeout_ms: 30_000,
@@ -129,9 +117,6 @@ async fn tui_side_question_pane_flow() {
         needle: "Second answer".to_string(),
         timeout_ms: 30_000,
       },
-      // Settle again: an Esc against a still-running pane would
-      // CANCEL the run instead of closing the pane (TS's two-stage
-      // escape), so the close step needs the pane idle too.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "reply to follow up".to_string(),
         timeout_ms: 30_000,
@@ -144,9 +129,6 @@ async fn tui_side_question_pane_flow() {
         timeout_ms: 30_000,
       },
       eukhe_tui::interactive::HeadlessStep::SettleIdle,
-      // Esc returns to the main thread: the pane's hint row is the
-      // surface's own state, so wait for it to leave the newest
-      // frame.
       escape,
       eukhe_tui::interactive::HeadlessStep::WaitGone {
         needle: "esc to return to session".to_string(),
@@ -204,9 +186,6 @@ async fn tui_side_question_pane_flow() {
     !last.contains("esc to return to session"),
     "esc closed the pane:\n{last}"
   );
-  // The side turns never reached the session transcript (TS: side
-  // questions are not durable): the session file has no side-question
-  // user rows.
   let mut leaked = false;
   for entry in std::fs::read_dir(&session_dir)
     .expect("read session dir")

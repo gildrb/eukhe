@@ -1,7 +1,3 @@
-//! The stored accounts of each provider: the listing `/accounts` and
-//! `eukhe provider accounts` print, and the removal of one account behind
-//! `/logout <provider> [n|identity]` and `eukhe provider logout`.
-
 use std::path::Path;
 
 use eukhe_core::auth::{Account, AccountSelector, AuthStorage};

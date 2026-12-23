@@ -1,7 +1,5 @@
 use super::*;
 
-/// What the bash script offers for `line` (the cursor at its end; a
-/// trailing space starts a new word).
 fn bash_offers(line: &str) -> Vec<String> {
   let words: Vec<String> = line.split(' ').map(quoted).collect();
   let program = format!(
@@ -54,7 +52,6 @@ fn bash_completes_commands_subcommands_options_and_values() {
   );
 }
 
-/// Every option the help lists is one the parser reads.
 #[test]
 fn every_listed_option_parses() {
   let unknown: Vec<&str> = top_level_options()

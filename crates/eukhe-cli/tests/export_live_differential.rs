@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,19 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Differential parity for the live-session HTML export: the same fixture
-//! session (a custom-tool call that no renderer covers) resumed and
-//! exported through the TS daemon and the Rust daemon produces the same
-//! export data — the tools section (TS `state.tools` embedded
-//! name/description/parameters), the entries, the header, and the
-//! pre-render section's omission. `systemPrompt` presence is compared,
-//! not content: the layered prompt supersedes TS-prompt byte parity.
-//!
-//! Both sides run the export where the product runs it: the daemon
-//! worker's `export_html` wire command (TS `session.exportToHtml` with
-//! the tool renderer; the Rust worker's `ExportCommands`). The TS daemon
-//! is ground truth; the test skips when the TS binary is not installed.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -388,9 +365,6 @@ fn differential_live_export_matches_ts_binary() {
     ts_data["tools"]
   );
 
-  // The custom-tool call has no renderer in the TS export either: it
-  // writes no pre-rendered section, so the template's generic tool view
-  // applies identically in both.
   assert!(
     ts_data.get("renderedTools").is_none(),
     "TS renderedTools omitted: {}",

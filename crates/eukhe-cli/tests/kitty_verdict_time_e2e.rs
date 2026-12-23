@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::cast_possible_truncation,
@@ -11,62 +6,6 @@
   clippy::cast_precision_loss,
   clippy::too_many_lines
 )]
-
-//! Real-pty e2e for the kitty probe's VERDICT TIME: when the detector
-//! concludes on a terminal that never answers the kitty query. The
-//! once-per-process probe (see `enhanced_keys`) resolves in three shapes:
-//! - a kitty terminal: the flags reply arrives and the probe returns
-//!   `Ok(true)` at the answer (the push is on the wire);
-//! - a DA1-answering non-kitty terminal (the COMMON non-kitty class:
-//!   xterm-likes, tmux, screen all answer the primary-device-attributes
-//!   query locally in ~1-10ms): the flags filter matches the DA1 reply too
-//!   (upstream crossterm's design = the kitty spec's own detection recipe),
-//!   and the check returns `Ok(false)` AT THE DA1 ARRIVAL — the verdict
-//!   lands at the answer, never at the deadline;
-//! - a fully-silent pty (no DA1 ever — CI harnesses, scripted spigots):
-//!   nothing matches until the check's answer window lapses at its 250ms
-//!   deadline — the one class that pays it.
-//!
-//! The verdict time is invisible on the wire by itself (a no-kitty settle
-//! writes no bytes), so this e2e locks it through the two wire-visible
-//! consequences, both differential against the silent class:
-//! 1. THE BINARY UPGRADE-WINDOW DIFFERENTIAL. A kitty flags reply that
-//!    arrives AFTER the conclusion can never upgrade: the check has
-//!    returned, the reply is parked by crossterm's filters and nothing
-//!    re-examines it (the once-per-process probe never re-arms). So on a
-//!    DA1-answering terminal a flags reply at query+60ms finds the window
-//!    CLOSED (no flags push), while the SAME reply at query+100ms on a
-//!    silent pty finds it OPEN (the push lands — the deadline is 250ms
-//!    out). The pair proves the DA1 class concluded at its answer, orders
-//!    of magnitude before the deadline, with no clock assertions.
-//! 2. THE RACED SUSPEND'S TEARDOWN BYTES. A mode transition raced inside
-//!    the answer window (the suspend keybinding's teardown handoff) takes
-//!    the enhanced-keys mode lock, which the probe's reader thread holds
-//!    for exactly the check's remaining window — the documented once-per-
-//!    process cost (a suspend racing the first mount's probe window stalls
-//!    behind the check's bound before its teardown starts). The teardown
-//!    writes bracketed-paste off AFTER acquiring that lock, so its wire
-//!    time is max(suspend dispatch, the verdict). On the DA1 class the
-//!    restore lands with the dispatch (~+65ms); on a silent pty it is
-//!    pinned to the deadline (~+250ms) — the same 200ms red/green line
-//!    separates both sides of the contract.
-//!
-//! The harness reuses the kitty-probe family's pty shape (the child claims
-//! its own session and controlling tty), which makes the app's own SIGTSTP
-//! a discarded signal for the orphaned process group — the suspend cycle
-//! completes as teardown-then-resume instead of stopping the child. The
-//! teardown bytes are written BEFORE the stop signal is raised either way,
-//! so the measurement is the stop's fate-independent prefix (and the
-//! discard keeps the test runnable in every gate shape, no runner-session
-//! contract needed).
-//!
-//! `EUKHE_KITTY_VERDICT_SWEEP=1` (unset in CI — the test returns trivially)
-//! turns the same harness into the characterization sweep: the DA1-class
-//! conclusion scan (flags replies at +20..+80ms — the last offset that
-//! still upgrades brackets the verdict), the silent-class upgrade cliff
-//! (+100..+280ms — the effective answer window's tail), the raced-suspend
-//! restore curve per class at +30/+60/+120/+200ms, and the kitty control's
-//! push time. One JSON row per cell on stdout, chunk-timed by the ledger.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -195,9 +134,6 @@ fn a_da1_terminal_concludes_before_the_ms60_late_kitty_reply() {
          conclusion did not happen at the DA1 answer, so the verdict waits \
          for the window and the ~50ms pole is gone"
   );
-  // Served-path #2: the parked late reply must stay inert — the surface
-  // keeps rendering input (crossterm parks the flags/DA1 events behind
-  // the app reader's filter forever; nothing may wedge).
   harness.write(EARLY_KEY);
   let latency = harness
     .time_until_painted_since(EARLY_KEY, Duration::from_secs(5))
@@ -226,10 +162,6 @@ fn a_da1_terminal_concludes_before_the_ms100_late_kitty_reply() {
   harness.write(KITTY_ANSWER);
   VerdictHarness::sleep_until(t_query + Duration::from_millis(700));
   harness.drain_until_quiet(10);
-  // The coarser pole cell: the +100ms reply is load-robust headroom for
-  // the +60ms cell — a load-smeared conclusion still closes the window
-  // before +100ms, while a broken DA1 path (the verdict at the deadline)
-  // upgrades here too.
   assert!(
     !contains(&harness.output(), KITTY_FLAGS_PUSH),
     "a DA1-answering terminal upgraded from a +100ms flags reply — the \
@@ -252,12 +184,6 @@ fn the_same_ms100_reply_on_a_silent_pty_still_upgrades() {
   // The fully-silent class up to the reply: nothing answers the query.
   VerdictHarness::sleep_until(t_query + Duration::from_millis(100));
   harness.write(KITTY_ANSWER);
-  // The differential control: the SAME reply that never upgrades on the
-  // DA1-answered terminal upgrades here — the window is still open at
-  // +100ms because no verdict has happened. This is also the late-kitty
-  // catch contract itself (the deadline exists FOR this class: a kitty
-  // terminal over a slow hop answers at RTT, and the window must still
-  // catch it).
   let mark = harness.mark();
   harness.wait_from(mark, KITTY_FLAGS_PUSH, "the late flags push");
   harness.assert_query_count(1);
@@ -296,9 +222,6 @@ fn a_raced_suspend_on_a_da1_terminal_does_not_wait_for_the_deadline() {
     .expect("the kitty capability query is on the wire");
   VerdictHarness::sleep_until(t_query + Duration::from_millis(15));
   harness.write(DA1_ANSWER);
-  // Race the suspend's teardown at +60ms: the verdict happened at the
-  // DA1 answer, so the mode lock is free and the teardown bytes land
-  // with the dispatch, far under the deadline.
   VerdictHarness::sleep_until(t_query + Duration::from_millis(60));
   let mark = harness.mark();
   harness.write(SUSPEND_KEY);
@@ -326,11 +249,6 @@ fn a_raced_suspend_on_a_silent_pty_keeps_the_deadline() {
   let t_query = harness
     .chunk_time_of(KITTY_QUERY)
     .expect("the kitty capability query is on the wire");
-  // The fully-silent class: the same raced teardown waits out the
-  // answer window — the mode lock is held by the probe's check until
-  // the 250ms deadline, and the teardown cannot precede it. This is the
-  // differential's silent arm AND the deadline's own lock: an answer
-  // window cut below the line reds here.
   VerdictHarness::sleep_until(t_query + Duration::from_millis(60));
   let mark = harness.mark();
   harness.write(SUSPEND_KEY);
@@ -422,9 +340,6 @@ fn verdict_time_characterization_sweep() {
     harness.finish();
   }
 
-  // (C) The raced-suspend restore curve per class: the teardown bytes at
-  // max(dispatch, verdict) — the silent class pins to the deadline, the
-  // answered classes land with the dispatch.
   for (class, answer) in [
     ("da1", Some(DA1_ANSWER)),
     ("silent", None),
@@ -507,9 +422,6 @@ impl VerdictHarness {
     .expect("open pty");
 
     let child = spawn_child(&socket, &pty.slave);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies with
-    // the child at teardown.
     std::mem::forget(dir);
     VerdictHarness {
       child,

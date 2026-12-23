@@ -1,10 +1,3 @@
-//! `eukhe session export <session> [output]`: the HTML export of a saved
-//! session -- a durable storage directory or a legacy `.jsonl` file (TS
-//! main.ts' `--export` branch, reached through the `session export`
-//! rewrite; the export itself is eukhe-core's `export_from_path`). The
-//! `theme` setting resolves through the terminal UI's sources (resource
-//! themes, `--theme` paths, `<agent-dir>/themes`).
-
 use std::path::Path;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

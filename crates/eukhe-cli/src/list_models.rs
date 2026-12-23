@@ -1,9 +1,3 @@
-//! `eukhe model list [search]`: the models catalog table. Port of
-//! `cli/list-models.ts` -- the local registry's available models, fuzzy
-//! search, and the provider/model/context/max-out/thinking/images table,
-//! plus an `account` column marking the models the provider's own listing
-//! left out at the last `eukhe model refresh`.
-
 use eukhe_models::overlay::RefreshOverlay;
 use eukhe_types::ai::AccountOffer;
 

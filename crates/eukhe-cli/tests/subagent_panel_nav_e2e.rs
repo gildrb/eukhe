@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,14 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the subagent panel's keyboard path from the main
-//! chat (Kevin's live-dogfood ruling, TS parity): the attached session with a
-//! ledger-seeded child renders the subagent summary box; Down at the end of
-//! the prompt hands the focus to the panel (the unfocused `↓ select` hint
-//! flips to `Enter/→ open`); Enter opens the scoped agents view listing the
-//! child; Enter drills into the child's transcript (the ancestor carry); and
-//! the agents-back key returns from the child to the agents view.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -136,9 +118,6 @@ fn session_options(
 
 #[tokio::test]
 async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
-  // A short canonical root: the daemon names sessions by canonical path
-  // (`/var` reads `/private/var` on macOS), and the worker sockets beside
-  // the supervisor's must stay within the AF_UNIX path limit.
   let dir = tempfile::Builder::new()
     .tempdir_in("/tmp")
     .expect("temp dir");
@@ -148,9 +127,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(&root);
 
-  // The family fixture: a parent with a transcript, and a child under it
-  // (the linkage the ledger edge carries, with the child's own exchange
-  // for its transcript frames).
   let parent_path = write_fixture(
     &session_dir,
     "panel-nav-parent",
@@ -167,9 +143,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
     Some(1),
     &[("do the work", "work complete alpha")],
   );
-  // The durable spawn edge: the roster surfaces the child as the parent's
-  // passive descendant (the `roster_subscribe` seed walks it), so the
-  // attached parent renders the subagent summary box from the real daemon.
   let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
   ledger
     .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
@@ -181,10 +154,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
     })
     .expect("append spawn edge");
 
-  // Run 1 — the attached parent's main chat: Down at the end of the empty
-  // prompt focuses the activity dock, and Enter opens the scoped agents
-  // view DIRECTLY (the operator's direct-navigation redesign — the
-  // grouped activity panel is gone, no intermediate step).
   let parent_options = session_options(
     &supervisor.0.socket,
     &session_dir,
@@ -279,10 +248,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
     Some(SessionSelection::Resume(child_path.clone())),
     "Enter on the child row opened the child's transcript"
   );
-  // The scoped view lists the child as a top-level row (the scope root is
-  // excluded from its own subtree), so the open carries no ancestor
-  // expansion chain — the return re-entry lands back in the scope frame
-  // (TS `openSelected` on a direct scoped child).
   assert!(
     view.expanded_ancestors.is_empty(),
     "a direct scoped child carries no expansion ancestors: {:?}",
@@ -290,9 +255,6 @@ async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
   );
   assert_eq!(view.opened_rlm_depth, Some(1), "the child's rlmDepth");
 
-  // Run 3 — the child's transcript: its rows render with the `depth 1`
-  // tray label, and the agents-back key returns to the agents view (the
-  // TS escape path back from the nested transcript).
   let child_options = session_options(
     &supervisor.0.socket,
     &session_dir,
@@ -361,9 +323,6 @@ async fn the_prompt_context_bills_a_passive_subagents_spend() {
     append_billed_turn(path, id, input, output, cost);
   }
 
-  // The durable spawn edge: the roster surfaces the child as the
-  // parent's passive descendant, so the attached parent's chat label rolls
-  // the child's spend up from the real daemon's seeded row.
   let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
   ledger
     .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
@@ -396,9 +355,6 @@ async fn the_prompt_context_bills_a_passive_subagents_spend() {
   let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
     .await
     .expect("parent session run");
-  // The prompt-context row: the chat name plus one cost span,
-  // the family rollup - the parent's own $1.00 plus the passive child's
-  // $0.30 - with no split.
   let context_row = frame_of(&run.frames, "$1.30")
     .lines()
     .find(|line| line.contains("$1.30"))
@@ -424,9 +380,6 @@ async fn the_prompt_context_bills_a_deleted_subagents_spend() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The parent ($1.00 own) and its child, whose transcript lives under
-  // the parent's session-artifacts tree (the real RLM child location:
-  // the flat catalog never lists it, so the child has no row anywhere).
   let parent_path = write_fixture(
     &session_dir,
     "title-del-parent",
@@ -452,9 +405,6 @@ async fn the_prompt_context_bills_a_deleted_subagents_spend() {
   append_billed_turn(&parent_path, "dm1a", 100, 10, 1.0);
   append_billed_turn(&child_path, "dm1c", 50, 5, 0.3);
 
-  // The durable spawn edge plus the RLM delete's tombstone carrying
-  // the captured usage (the amendment the stop finalize appends after
-  // the flush barrier): the child's spend survives the deletion.
   let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
   ledger
     .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
@@ -499,9 +449,6 @@ async fn the_prompt_context_bills_a_deleted_subagents_spend() {
   let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
     .await
     .expect("parent session run");
-  // The prompt-context row: the parent's own $1.00 plus the
-  // deleted child's $0.30, the family rollup - the child's spend
-  // bills through the bucket even though no row exists for it.
   let context_row = frame_of(&run.frames, "$1.30")
     .lines()
     .find(|line| line.contains("$1.30"))

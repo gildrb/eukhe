@@ -1,6 +1,3 @@
-//! `eukhe chat import sessions` opens the chat memory in-process: it imports
-//! the sessions without starting or replacing a daemon.
-
 use std::process::Stdio;
 
 #[path = "support/eukhe.rs"]

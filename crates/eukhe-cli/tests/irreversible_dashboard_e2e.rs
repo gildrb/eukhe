@@ -1,13 +1,3 @@
-//! Real-daemon e2e of irreversible effects over the dashboard: the
-//! dashboard's bridge serves a tab against a real supervisor, and a
-//! scripted run commits an edit and pushes it to a local bare repository.
-//!
-//! - The push runs unasked: the remote has the commit when the run ends.
-//! - The end-of-run message reaches the tab once, in the words every
-//!   surface shows; a later run with nothing irreversible carries none.
-//! - `/effects` (`get_ran_effects`) answers the session's ledger.
-//! - `/undo` (`undo_turn`, twice: the second prompt, then the first)
-//!   restores the file and names the push it cannot take back.
 #![cfg(unix)]
 
 use std::future::Future;
@@ -30,19 +20,14 @@ mod process;
 use eukhe::{daemon_mode_args, eukhe_command, scrub_provider_keys};
 use process::Daemon;
 
-/// The model's one step: commit an edit, then push it.
 const STEP: &str = "echo two >> notes.txt && git -c user.name=t -c user.email=t@e commit -qam two && git push -q origin main";
 
-/// The push, as the end-of-run message, `/effects` and `/undo` name it.
 const PUSH_LINE: &str = "- e1 git push -q origin main (exec+net)";
 
-/// The pairing token the test stores.
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// A run and a snapshot restore each wait on the daemon.
 const DEADLINE: Duration = Duration::from_secs(90);
 
-/// The daemon runs already (the test started it).
 struct Running;
 
 impl DaemonLauncher for Running {
@@ -53,14 +38,12 @@ impl DaemonLauncher for Running {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
-/// A paired tab and every pushed frame it heard so far.
 struct Tab {
   socket: Socket,
   heard: Vec<Value>,
 }
 
 impl Tab {
-  /// Open the bridge's socket as the served page does, and pair.
   async fn open(port: u16) -> Tab {
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
       .await
@@ -107,7 +90,6 @@ impl Tab {
     }
   }
 
-  /// Send a request; its answer. Frames pushed meanwhile are kept.
   async fn request(&mut self, frame: Value) -> Value {
     self.send(&frame).await;
     loop {
@@ -119,7 +101,6 @@ impl Tab {
     }
   }
 
-  /// Hear pushed frames until the frames heard pass `done`.
   async fn hear_until(&mut self, done: impl Fn(&[Value]) -> bool) {
     while !done(&self.heard) {
       let frame = self.next().await;
@@ -127,7 +108,6 @@ impl Tab {
     }
   }
 
-  /// The words of a `run` command's reply.
   async fn run_text(&mut self, id: u64, command: Value) -> Value {
     let reply = self
       .request(json!({ "id": id, "op": "run", "command": command }))
@@ -137,7 +117,6 @@ impl Tab {
   }
 }
 
-/// How many `agent_end` events the tab heard.
 fn ends(heard: &[Value]) -> usize {
   heard
     .iter()
@@ -145,7 +124,6 @@ fn ends(heard: &[Value]) -> usize {
     .count()
 }
 
-/// Run `git` in `dir`; its trimmed stdout.
 fn git(dir: &Path, args: &[&str]) -> String {
   let output = Command::new("git")
     .args(args)
@@ -164,8 +142,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
   String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// `work` (one commit of `notes.txt`) pushed to the bare `root/remote.git`,
-/// its `origin`.
 fn seed_repos(root: &Path, work: &Path) {
   let remote = root.join("remote.git");
   std::fs::create_dir_all(work).expect("workspace");

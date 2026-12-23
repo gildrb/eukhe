@@ -1,13 +1,3 @@
-//! The composition root's MCP auth flows behind the TUI's
-//! `/mcp login <name>` and `/mcp logout <name>`: resolve the server
-//! through the settings + builtin catalog, run the eukhe-core OAuth login
-//! against the inline auth panel (the authorization URL block and the
-//! paste fallbacks render in the TUI; the browser launch rides the
-//! request), and persist the endpoint-bound credential in the shared auth
-//! store. The TS interactive client runs the same
-//! flow in its own process (auth-flows.ts `runMcpLogin`) and reloads the
-//! session; this build surfaces the activation state instead (the skill
-//! gating resolves at session build).
 use std::path::PathBuf;
 use std::pin::Pin;
 
@@ -18,11 +8,6 @@ use eukhe_core::mcp::{McpLoginUi, McpManager, McpManagerOptions, OAuthHttp, Reqw
 use eukhe_tui::auth_panel::{PastePromptTone, PasteStyle};
 use eukhe_tui::client_auth::{AuthFuture, ClientAuthCommands};
 
-/// The CLI's live MCP manager: the shared auth store, settings-declared
-/// user servers (`mcpServers`), and local service-catalog sources
-/// (`mcpCatalogSources`) all re-read per resolve -- the same closures TS
-/// `createAgentSessionServices` wires into every CLI session. A run's
-/// `mcp.begin_login` is refused; signing in is `/mcp login`.
 pub(crate) fn cli_mcp_manager(cwd: &std::path::Path, agent_dir: &std::path::Path) -> McpManager {
   let user_cwd = cwd.to_path_buf();
   let user_agent_dir = agent_dir.to_path_buf();
@@ -68,16 +53,12 @@ impl TerminalMcpAuth {
     }
   }
 
-  /// The manager that resolves integrations the same way the session
-  /// engine's gating does (settings `mcpServers` + the builtin catalog):
-  /// the crate's one live-manager construction.
+  /// The manager that resolves integrations like the session engine's gating: settings and builtin catalog.
   fn manager(&self) -> McpManager {
     cli_mcp_manager(&self.cwd, &self.agent_dir)
   }
 
-  /// Run one login against an injectable UI/transport (the product uses
-  /// the inline auth panel and the reqwest transport; tests script the
-  /// flow).
+  /// Run one login against an injectable UI/transport (the product uses the inline panel).
   async fn login_with(
     &self,
     server: &str,
@@ -95,9 +76,7 @@ impl TerminalMcpAuth {
     ))
   }
 
-  /// The login against the inline auth panel (TS `LoginDialogComponent`'s
-  /// surface): progress lines, the authorization URL block, and the
-  /// paste fallbacks render in the TUI; nothing touches the terminal.
+  /// The login against the inline auth panel: progress, URL, paste fallbacks; never touches the terminal.
   async fn login_inner(
     &self,
     server: &str,
@@ -107,10 +86,7 @@ impl TerminalMcpAuth {
     self.login_with(server, &ui, &ReqwestOAuthHttp::new()).await
   }
 
-  /// The inline paste panel's flow (TS `McpTokenPastePanelComponent`):
-  /// prompt for the ONE credential a pasteable service collects (the
-  /// masked field never renders the secret), store it bound to the
-  /// endpoint, verify.
+  /// The inline paste panel's flow: the one credential, bound to the endpoint, verified.
   async fn paste_inner(
     &self,
     server: &str,
@@ -186,11 +162,6 @@ impl ClientAuthCommands for TerminalMcpAuth {
   }
 }
 
-/// The login's inline-panel surface (TS the OAuth login dialog renders in
-/// the TUI): progress lines, the authorization URL block (the browser
-/// launch rides the request; the panel only renders), and the paste
-/// fallbacks drive the auth panel through the request channel; the flow
-/// never touches the terminal.
 struct PanelMcpLoginUi {
   panel: eukhe_tui::auth_panel::AuthPanelHandle,
 }
@@ -250,8 +221,6 @@ mod tests {
   use std::collections::HashMap;
   use std::sync::Arc;
 
-  /// A scripted transport (exact URL -> response), mirroring the eukhe-core
-  /// login tests' fixture: a plain origin-level authorization server.
   struct ScriptedHttp(HashMap<String, eukhe_core::mcp::OAuthHttpResponse>);
 
   impl ScriptedHttp {
@@ -310,8 +279,6 @@ mod tests {
     }
   }
 
-  /// A paste UI that derives the redirect from the authorization URL
-  /// (the eukhe-core login tests' `PasteUi` shape).
   struct PasteUi {
     auth_url: std::sync::Arc<std::sync::Mutex<String>>,
   }

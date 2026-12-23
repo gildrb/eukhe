@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,23 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Lock-convention compatibility, binary level: the TS `eukhe` and the
-//! Rust `eukhe` must agree on the lock artifact at `<file>.lock`.
-//!
-//! The TS product locks files with `proper-lockfile`: an empty DIRECTORY at
-//! `{file}.lock` whose mtime is refreshed while held and judged for
-//! staleness on contention. Its release path `rmdir`s the lock path, so a
-//! regular FILE there is fatal to the TS product (`ENOTDIR`), and a stale
-//! directory is reclaimed as a crashed holder's artifact. Pre-compat Rust
-//! builds created flock FILEs there, which wedged real TS installs. These
-//! tests pin the ground truth with the installed TS binary (fixture agent
-//! dirs only; skipped when the binary is absent) and assert the Rust side
-//! produces exactly the artifacts the TS side tolerates.
-//!
-//! Note the deliberate asymmetry: when a stale FILE artifact blocks it, the
-//! Rust binary heals the artifact and proceeds (self-healing its own legacy
-//! output), while the TS binary fails. Both behaviors are asserted as-is.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -138,9 +111,6 @@ fn assert_settings_has_server(sandbox: &Path, name: &str) {
 
 #[test]
 fn ts_binary_fails_on_stale_lock_file_artifact() {
-  // The regression that wedged a real TS install: a pre-compat Rust flock
-  // FILE at `<file>.lock`. The TS release path rmdir()s the lock path and
-  // dies with ENOTDIR; the write is refused.
   let Some(ts) = ts_binary() else {
     eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
     return;
@@ -205,9 +175,6 @@ fn ts_binary_reclaims_stale_lock_directory_artifact() {
 
 #[test]
 fn ts_binary_sees_a_rust_held_lock_as_contention() {
-  // A Rust-held lock must be indistinguishable from a TS-held lock: an
-  // empty directory at the lock path, fresh mtime, and the TS side reports
-  // plain contention (ELOCKED) and cleans up after itself.
   let Some(ts) = ts_binary() else {
     eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
     return;

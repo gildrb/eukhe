@@ -1,6 +1,3 @@
-//! The ACP protocol surface: initialize, prompt streaming, error shapes,
-//! MCP admission, and the daemon-attached cancel and close paths.
-
 use super::*;
 
 /// Whether `update` carries the run's budget report: every run has a
@@ -75,12 +72,6 @@ fn acp_prompt_stream_completion_envelope_and_stop_reason_match_ts() {
     );
   let (prompt_response, updates) = client.wait_response(prompt, TIMEOUT);
 
-  // Frame shape sequence from ts-happy_path.jsonl: the chunk stream, the
-  // response boundary, the completion event, the terminal envelope, and
-  // then the response. The faux provider emits its text in one chunk.
-  // The run's budget reports ride beside them. The eukhe-only frames go
-  // out as `_eukhe/session_info`, never as `session/update`; the turn's
-  // `_eukhe/run_report` comes last.
   assert!(
     updates.iter().any(is_budget_frame),
     "the run reports its budget: {updates:#?}"
@@ -449,9 +440,6 @@ fn acp_mcp_admission_rejects_invalid_params_with_the_ts_reasons() {
 
 #[test]
 fn acp_mcp_schema_invalid_entries_are_dropped_like_the_sdk() {
-  // The SDK zod filter (`vecSkipError(zMcpServer)`) silently drops
-  // entries that miss required fields; admission succeeds with the
-  // surviving list — the live TS behavior.
   let script = json!({ "responses": ["unused"] });
   let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
   let init = client.request("initialize", &initialize_params());
@@ -495,9 +483,6 @@ fn acp_mcp_long_names_fail_at_tool_derivation_with_internal_error() {
 
 #[test]
 fn acp_daemon_attached_cancels_mid_turn() {
-  // A scripted worker with a slow turn: the cancel lands while the
-  // turn runs, and the prompt resolves `{stopReason: "cancelled"}`
-  // with no boundary frames — the TS daemon-attached cancel shape.
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "responses": [{ "text": "a slow answer", "delayMs": 8000 }] }),

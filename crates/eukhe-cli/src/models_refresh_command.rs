@@ -1,9 +1,3 @@
-//! `eukhe model refresh [<provider>...] [--json]` (also `eukhe models
-//! refresh`): asks the providers' own model-listing endpoints for the
-//! models they offer now and adds the ones the built-in catalog lacks to
-//! the local overlay (`eukhe_core::models::refresh`). The one command that
-//! fetches model lists; nothing fetches them on its own.
-
 use std::io::IsTerminal;
 use std::time::SystemTime;
 
@@ -51,9 +45,6 @@ pub fn run_models_refresh_command(args: &[String]) -> i32 {
         Ok(refreshed) => refreshed,
         Err(error) => return crate::public_command::fail(error),
       };
-      // A partial failure is a failed command: the report still prints (the
-      // document and the lines carry each provider's outcome), and the exit
-      // says so, like `usage` does. `Skipped` is a no-op, not a failure.
       let failed = any_provider_failed(&refreshed.report);
       let printed = match command.output {
         Format::Json => crate::json_out::print_json_document(&refreshed.report),
