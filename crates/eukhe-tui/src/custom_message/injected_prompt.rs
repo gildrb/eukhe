@@ -96,27 +96,27 @@ pub enum RuleInjectionReason {
   Warning,
 }
 
+struct RuleParts {
+  opening: &'static str,
+  closing: &'static str,
+  label: &'static str,
+}
+
 impl RuleInjectionReason {
   const ALL: [Self; 2] = [Self::Interrupted, Self::Warning];
 
-  const fn opening(self) -> &'static str {
+  const fn parts(self) -> RuleParts {
     match self {
-      Self::Interrupted => "<system-interrupt",
-      Self::Warning => "<system-reminder",
-    }
-  }
-
-  const fn closing(self) -> &'static str {
-    match self {
-      Self::Interrupted => "</system-interrupt>",
-      Self::Warning => "</system-reminder>",
-    }
-  }
-
-  const fn label(self) -> &'static str {
-    match self {
-      Self::Interrupted => "interrupted",
-      Self::Warning => "warning",
+      Self::Interrupted => RuleParts {
+        opening: "<system-interrupt",
+        closing: "</system-interrupt>",
+        label: "interrupted",
+      },
+      Self::Warning => RuleParts {
+        opening: "<system-reminder",
+        closing: "</system-reminder>",
+        label: "warning",
+      },
     }
   }
 }
@@ -256,14 +256,14 @@ fn parse_rule_blocks(text: &str) -> Vec<RuleInjection> {
   let mut rules = Vec::new();
   let mut rest = text;
   while let Some((start, reason)) = find_rule_open(rest) {
-    let tag_len = reason.opening().len();
+    let tag_len = reason.parts().opening.len();
     let after_name = &rest[start + tag_len..];
     let Some(open_end) = open_tag_end(after_name) else {
       break;
     };
     let attrs = parse_attrs(&after_name[..open_end]);
     let after_open = &after_name[open_end + 1..];
-    let closing = reason.closing();
+    let closing = reason.parts().closing;
     let (body, next) = match after_open.find(closing) {
       Some(close) => (&after_open[..close], &after_open[close + closing.len()..]),
       None => (after_open, ""),
@@ -288,7 +288,7 @@ fn find_rule_open(text: &str) -> Option<(usize, RuleInjectionReason)> {
   RuleInjectionReason::ALL
     .into_iter()
     .filter_map(|reason| {
-      let opening = reason.opening();
+      let opening = reason.parts().opening;
       let index = text.find(opening)?;
       let after = &text[index + opening.len()..];
       after
@@ -506,7 +506,7 @@ fn rule_header(rule: &RuleInjection) -> String {
     parts.push(rule.rule.clone());
   }
   if let Some(reason) = rule.reason {
-    parts.push(reason.label().to_string());
+    parts.push(reason.parts().label.to_string());
   }
   if let Some(location) = &rule.location {
     parts.push(format!("where: {location}"));
