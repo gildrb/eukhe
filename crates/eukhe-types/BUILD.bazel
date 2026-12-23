@@ -3,4 +3,5 @@ load("//bazel:defs.bzl", "eukhe_rust_library")
 eukhe_rust_library(
     name = "eukhe_types",
     deps = [],
+    unit_tests = True,
 )

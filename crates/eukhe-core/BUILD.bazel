@@ -17,5 +17,10 @@ eukhe_rust_library(
         "//crates/eukhe-budget:eukhe_budget",
         "//crates/eukhe-tiny:eukhe_tiny",
     ],
-    extra_compile_data = [":test_support", "//:rlm/kernel-toolchain.json"],
+    extra_compile_data = [
+        ":test_support",
+        "//:rlm/kernel-toolchain.json",
+        "//crates/eukhe-theme:test_support",
+    ],
+    unit_tests = True,
 )

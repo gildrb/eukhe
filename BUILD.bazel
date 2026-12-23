@@ -6,6 +6,28 @@ exports_files([
 ])
 
 filegroup(
+    name = "workspace_data",
+    srcs = glob(
+        [
+            "rlm/**",
+            "skills/**",
+            "bend/**",
+            "spec/**",
+            "proof/**",
+            "laws/**",
+            "*.md",
+            "*.toml",
+            "*.lock",
+            "Cargo.toml",
+            "Cargo.lock",
+            ".github/scripts/**",
+        ],
+        exclude = ["**/target/**", "**/node_modules/**"],
+        allow_empty = True,
+    ),
+)
+
+filegroup(
     name = "build_inputs",
     srcs = glob(
         [
