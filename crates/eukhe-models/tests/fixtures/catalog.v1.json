@@ -4981,9 +4981,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.869,
-        "output": 2.63,
-        "cacheRead": 0.03,
+        "input": 0.9,
+        "output": 2.7,
+        "cacheRead": 0.0297,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5405,9 +5405,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.14,
-        "output": 0.28,
-        "cacheRead": 0.003,
+        "input": 0.126,
+        "output": 0.252,
+        "cacheRead": 0.0027,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5430,9 +5430,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.387,
-        "output": 0.783,
-        "cacheRead": 0.00324,
+        "input": 0.3655,
+        "output": 0.7395,
+        "cacheRead": 0.00306,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5809,9 +5809,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.25,
-        "output": 2,
-        "cacheRead": 0.1,
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.06,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -5947,9 +5947,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.035,
-        "output": 0.1405,
-        "cacheRead": 0.0015,
+        "input": 0.0195,
+        "output": 0.07175,
+        "cacheRead": 0.001025,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5975,7 +5975,7 @@
       "cost": {
         "input": 0.06,
         "output": 0.24,
-        "cacheRead": 0.012,
+        "cacheRead": 0.01,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -8427,13 +8427,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.15,
-        "output": 0.6,
-        "cacheRead": 0.003,
+        "input": 0.019,
+        "output": 0.13,
+        "cacheRead": 0.0006,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 393216,
+      "maxTokens": 4096,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -8801,7 +8801,7 @@
         "input": 0.1,
         "output": 0.5,
         "cacheRead": 0.004,
-        "cacheWrite": 0
+        "cacheWrite": 0.125
       },
       "contextWindow": 1048576,
       "maxTokens": 524288,
@@ -9027,9 +9027,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.2298,
-        "output": 8.991,
-        "cacheRead": 0.17205,
+        "input": 0.3,
+        "output": 8,
+        "cacheRead": 0.15,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -9532,7 +9532,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 262144,
-      "maxTokens": 65536,
+      "maxTokens": 131072,
       "thinkingLevelMap": {
         "minimal": null,
         "high": null,
@@ -9696,25 +9696,6 @@
       }
     },
     {
-      "id": "scaledown/toolcall-fast:free",
-      "name": "Toolcall Fast (free)",
-      "api": "openai-completions",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "reasoning": false,
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0
-      },
-      "contextWindow": 100000,
-      "maxTokens": 90000
-    },
-    {
       "id": "scaledown/toolcall:free",
       "name": "Toolcall (free)",
       "api": "openai-completions",
@@ -9841,9 +9822,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.02475,
-        "output": 0.099,
-        "cacheRead": 0.01176,
+        "input": 0.06,
+        "output": 0.24,
+        "cacheRead": 0.012,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -10065,31 +10046,6 @@
       }
     },
     {
-      "id": "z-ai/glm-5.3:free",
-      "name": "GLM 5.3 (free)",
-      "api": "openai-completions",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "reasoning": true,
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0
-      },
-      "contextWindow": 1048576,
-      "maxTokens": 131072,
-      "thinkingLevelMap": {
-        "minimal": null,
-        "medium": null,
-        "max": "max",
-        "off": null
-      }
-    },
-    {
       "id": "z-ai/glm-5.3:tee",
       "name": "GLM 5.3 (TEE)",
       "api": "openai-completions",
@@ -10277,9 +10233,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.2298,
-        "output": 8.991,
-        "cacheRead": 0.17205,
+        "input": 0.3,
+        "output": 8,
+        "cacheRead": 0.15,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -11150,7 +11106,7 @@
         "cacheRead": 0.05,
         "cacheWrite": 0
       },
-      "contextWindow": 1000000,
+      "contextWindow": 1048576,
       "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
@@ -11826,13 +11782,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.417,
-        "output": 1.2505,
-        "cacheRead": 0.021,
+        "input": 0.834,
+        "output": 2.501,
+        "cacheRead": 0.042,
         "cacheWrite": 0
       },
-      "contextWindow": 1024000,
-      "maxTokens": 64000,
+      "contextWindow": 1048576,
+      "maxTokens": 131072,
       "thinkingLevelMap": {
         "minimal": null,
         "low": null,
@@ -11914,6 +11870,54 @@
         "xhigh": "xhigh",
         "max": "max",
         "off": null
+      }
+    },
+    {
+      "id": "upstage/solar-mini-4.5",
+      "name": "Solar Mini 4.5",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.03,
+        "output": 0.12,
+        "cacheRead": 0.003,
+        "cacheWrite": 0
+      },
+      "contextWindow": 524288,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": "none"
+      }
+    },
+    {
+      "id": "upstage/solar-pro-4",
+      "name": "Solar Pro 4",
+      "api": "anthropic-messages",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.03,
+        "cacheWrite": 0
+      },
+      "contextWindow": 524288,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": "none"
       }
     },
     {
