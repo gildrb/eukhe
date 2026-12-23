@@ -1,7 +1,3 @@
-//! The same-model stream retry budget (`model.streamRetries`): the
-//! decision (decide.rs `after_reply`, `spends_stream`) and the cut
-//! classification (eukhe-ai `is_stream_cut`).
-
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, is_stream_cut};
 use eukhe_types::pi_ai::{AssistantMessage, StopReason};
 

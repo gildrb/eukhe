@@ -1,9 +1,3 @@
-//! A probed tool (a file write) cut by a restart: its probe says what the
-//! world shows of the change the call was making, the compiled core
-//! (`bend/once.bend`) what the restart does with it (evidence first, then
-//! a repeat only for a repeat-safe tool, spec O13), and every call it
-//! treats as not run enters the effects ledger in the same commit.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

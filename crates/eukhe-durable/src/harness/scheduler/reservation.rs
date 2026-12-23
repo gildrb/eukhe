@@ -1,6 +1,3 @@
-//! Serial reservation on the Session line: the drain loop, definition
-//! resolution with migration (spec §5.4), blocked tasks, and inspection.
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -224,11 +221,6 @@ impl Inner {
       // The drain loop's first pass.
       state.dirty = false;
     }
-    // TS defers the drain by one microtask so it never commits from inside
-    // a commit or registry listener, and its reservation commit then
-    // enqueues at once. Enqueueing that commit here (it runs after the
-    // listener's commit) keeps its place on the Session line ahead of the
-    // work the listener's commit woke, as in TS.
     let first = self.reserve();
     tokio::spawn(self.arc().drain(first));
   }
@@ -313,10 +305,6 @@ impl Inner {
         for id in candidates {
           let record = {
             let mut state = inner.lock();
-            // Live tasks it waits for before its next invocation
-            // (`waiting_on`), found up to the first: it returns
-            // once what it waits for ends, its record changes, or
-            // the work below it ends.
             let ready = state.live.get(&id).filter(|record| {
               state.busy(record).is_none() && state.waiting_on(record).next().is_none()
             });
@@ -354,9 +342,6 @@ impl Inner {
               if migrated.is_some() || running.status() != record.state.status() {
                 tx.set_task(with_state(resolved, running))?;
               }
-              // Registered on the line, so marks and later
-              // reservations see it and close joins it; `end`
-              // makes it a candidate again.
               inner.lock().runnable.shift_remove(&id);
               let invocation = inner.create_invocation(&record, mode);
               staged

@@ -1,10 +1,3 @@
-//! LAWS.bend H4.7: a retry after a noted reply never sends the
-//! request that was cut. A model that loops on a request, as a greedy one
-//! does every time, loops on the same request again; the retry's request
-//! ends with a note that names the retry's attempt and what went wrong
-//! (law `run_retry_sends_a_new_request`), and the run never logs that note
-//! (law `run_note_is_never_logged`).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::{

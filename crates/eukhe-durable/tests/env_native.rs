@@ -1,5 +1,3 @@
-//! Port of `test/env-node.test.ts` (Linux and macOS cases).
-
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::os::unix::fs::symlink;

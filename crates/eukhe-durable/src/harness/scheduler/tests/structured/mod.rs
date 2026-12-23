@@ -1,14 +1,3 @@
-//! Port of `test/harness-structured.test.ts`: structured concurrency of
-//! tasks (ownership, waits, held outcomes, bottom-up aborts, recovery, and
-//! the built-in tool rounds).
-//!
-//! The TS module-level `behaviors`, `gates`, and `log` maps are per-test
-//! state here: every test builds its own [`Script`], whose `test.node` task
-//! runs the behaviors scripted for its input name. Values the TS tests keep
-//! in closure variables (`let child`, `found.ids`, `found.outcomes`) live in
-//! the script's slots and lists, so behaviors reach them through the script
-//! they receive instead of capturing it.
-
 mod abort_order;
 mod boundaries;
 mod chat;

@@ -1,7 +1,3 @@
-//! `NativeFileWatcher` driven directly: the watch cases of the env
-//! conformance suite and `NativeExecutionEnv watch limits`
-//! (`test/env-node-conformance.test.ts`), in native and polling modes.
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

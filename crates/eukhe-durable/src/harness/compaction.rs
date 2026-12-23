@@ -1,12 +1,3 @@
-//! Built-in compaction task (`harness/compaction.ts`, spec §8.7): select an
-//! old prefix of the model context, summarize it, and place a summary entry
-//! whose `head` is the first kept entry. A compaction the generation owns
-//! blocks it and appends directly; a conversation-owned one places its
-//! summary through a write submission.
-//!
-//! `createCompaction` lives in [`crate::harness::live::run`] with the other
-//! run helpers, so admission and conversations do not depend on this module.
-
 mod prompt;
 mod range;
 #[cfg(test)]
@@ -413,13 +404,6 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   .simple_stream_options();
   options.stream.cache_retention = Some(CacheRetention::None);
   options.stream.max_tokens = Some(request_max_tokens(request.max_tokens)?);
-  // The deadline aborts this one request, not the task: a summarization
-  // stream that keeps sending events never trips the stream-idle
-  // deadline, and the generation waiting on a blocking compaction must
-  // not wait on the provider's pace (`maxRequestMs`). The combined
-  // signal stays alive here: `any` registers its follower weakly on
-  // each source, so the deadline controller's abort reaches the shared
-  // state only while a caller holds it.
   let deadline_controller = AbortController::new();
   let signal = AbortSignal::any(&[runtime.signal(), deadline_controller.signal()]);
   options.stream.request.signal = Some(signal.clone());
@@ -485,10 +469,6 @@ async fn classify(
     && is_retryable_assistant_error(&message)
     && policy.enabled
     && request.attempt <= u64::from(policy.max_retries);
-  // Full jitter under the policy's step, never before the server's
-  // Retry-After (committed with the checkpoint, like generation); a
-  // server wait above the cap sends no retry and fails with the
-  // server's time (H5).
   let wait = retryable.then(|| {
     let attempt = u32::try_from(request.attempt).unwrap_or(u32::MAX);
     let delay = RetryDelay {

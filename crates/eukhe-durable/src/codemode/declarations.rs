@@ -1,8 +1,3 @@
-//! Port of the parts of pi-codemode `declarations.ts` durable code mode
-//! uses: TypeScript types of JSON Schemas, and a tool's signature and
-//! sample. `renderDeclarations`, `renderGlobal`, and `docComment` are not
-//! ported: nothing here renders a whole `declare` block.
-
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -368,9 +363,6 @@ fn constraint_tags(schema: &Value) -> String {
   let Value::Object(property) = schema else {
     return String::new();
   };
-  // Optional fields such as Pydantic's `int | None` keep their constraints
-  // in the non-null branch. The branch's constraints apply together with
-  // the property's, so both are read.
   let variants = first_array(property.get("anyOf"), property.get("oneOf"));
   let non_null: Vec<&Value> = variants.map_or_default(|variants| {
     variants

@@ -1,5 +1,3 @@
-//! `describe("recovery through ownership edges")` over durable JSONL storage.
-
 use super::{
   create, in_conversation, inspected, jsonl, open_nodes, outcome_of, owned_conversation, parent_of,
   running, status, store_path, until, Behavior, Script, BACKGROUND,

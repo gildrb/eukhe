@@ -1,5 +1,3 @@
-//! Generation test suites.
-
 mod deferred;
 mod forced;
 mod generation;

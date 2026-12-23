@@ -1,8 +1,3 @@
-//! Scripts that survive a crash or a close/reopen: the rerun replays the
-//! journal without running finished nested calls again and reaches the same
-//! result; a changed sandbox, module version, passed deadline, or a script
-//! that takes another path ends the call with an error.
-
 use std::path::Path;
 use std::sync::Arc;
 

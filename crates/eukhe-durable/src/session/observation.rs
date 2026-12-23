@@ -1,6 +1,3 @@
-//! Committed observation: the Session-to-Chord state source bridge and the
-//! serialized exact-frame watch.
-
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
@@ -390,8 +387,8 @@ impl WatchPhase {
   #[must_use]
   fn end(&self) -> Option<&WatchEnd> {
     match self {
+      Self::NotStarted | Self::Idle | Self::Scheduled | Self::Running => None,
       Self::Terminated(end) => Some(end),
-      _ => None,
     }
   }
 }

@@ -1,10 +1,3 @@
-//! The journal: the records of a session tree, in order, the live tree
-//! they make, and the core that decides each record: a stepper of the
-//! compiled Bend core (`bend/ffi_tree.bend` over the core of
-//! `bend/tree.bend`). The core's state is the live tree (node ids, parents
-//! and value indexes) and the journal, kept in the Bend heap; a record and
-//! a question cross the wire, the tree does not.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};

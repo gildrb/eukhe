@@ -1,8 +1,3 @@
-//! Port of pi-codemode `identifier.ts`: the identifier a script uses for a
-//! tool, and whether a text is one. The rule runs as the compiled Bend core
-//! (`eukhe_bend::rules::codemode_id`; `bend/codemode_id.bend`,
-//! `laws/codemode_id.bend`).
-
 use eukhe_bend::rules::codemode_id;
 use eukhe_bend::{expect_core, Entry};
 

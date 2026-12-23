@@ -1,6 +1,3 @@
-//! Port of `test/harness-nested-tools-restart.test.ts`: nested tool calls
-//! across a restart.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 

@@ -1,7 +1,3 @@
-//! The task graph view (`harness/task-graph.ts`, spec §9.5): every live task
-//! of the Session, built lazily on the Session line and advanced from the
-//! Session's commit publications.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -270,9 +266,6 @@ impl Revision for TaskGraph {
       ));
       changed.insert(key, Some(next));
     }
-    // After the tasks, so a conversation created with its owner task in one
-    // commit finds the owner's node. Change order within a publication is
-    // unspecified, so each owner's list is sorted again.
     let mut created: Vec<(String, Vec<ConversationId>)> = Vec::new();
     for change in &publication.changes {
       let CommitChange::Conversation(conversation) = change else {

@@ -1,6 +1,3 @@
-//! Task and idle waits: a terminal receipt, or no live non-background task in
-//! an ordinary traversal scope.
-
 use std::future::Future;
 
 use eukhe_chord::context::Context;

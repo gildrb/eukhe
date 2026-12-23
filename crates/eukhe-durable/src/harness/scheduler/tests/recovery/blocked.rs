@@ -1,5 +1,3 @@
-//! TS `describe("blocked tasks")`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

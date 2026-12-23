@@ -1,11 +1,3 @@
-//! Range selection and context size (spec §8.3, §8.7): pure functions of a
-//! [`ContextView`] shared by the compaction task and generation's threshold
-//! and overflow checks. The compiled core decides where a compaction cuts
-//! and which threshold a context compacts at
-//! (`eukhe_bend::rules::infer_threshold`, laws `infer_threshold_plan_exact`,
-//! `infer_threshold_cut_within_target`, `infer_threshold_target_under`);
-//! this module counts the tokens and finds the places a cut may keep from.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

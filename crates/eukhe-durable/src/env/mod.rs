@@ -1,10 +1,3 @@
-//! Execution environments: the file system and shell an agent's tools act
-//! on. Port of `env/index.ts`.
-//!
-//! Fallible operations return [`Result`]: expected failures are values, never
-//! panics. The TS helpers `ok`, `err`, `getOrThrow`, `getOrUndefined`, and
-//! `toError` are the std [`Result`] API (`Ok`, `Err`, `?`, `.ok()`).
-
 mod decode;
 mod line_scan;
 mod native;

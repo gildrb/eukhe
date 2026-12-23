@@ -1,7 +1,3 @@
-//! Helpers every storage backend shares. The TS backends each carry their own
-//! copy of these (`cursorId`, `page`, `isAliveAt`, `isCurrentOnly`); the Rust
-//! port keeps one.
-
 use eukhe_bend::rules::scan;
 use eukhe_bend::{expect_core, Entry};
 

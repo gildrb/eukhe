@@ -1,7 +1,3 @@
-//! Upkeep of the ownership index and the candidate sets: each committed task
-//! record updates them, chain loads install known nodes, and a sweep drops
-//! the nodes no live work hangs below any more.
-
 use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskStatus};
 
 use super::ownership::{cancellation_intent, parent_of, Node, TaskNode};
@@ -26,11 +22,6 @@ impl State {
       self.finalize_checks.shift_remove(&id);
       let node = TaskNode::of(record);
       self.settled.insert(id, node);
-      // The nearest live task above ended ordinary work may be free
-      // now: one holding its outcome, or an aborting one. Found before
-      // anything is forgotten: the walk up to the task it held passes
-      // the ended tasks between them. Its chain is loaded, as every
-      // commit that ends a task loads the chains of `unloaded` first.
       if let Some(above) = self.nearest_live_above(node, None) {
         let owner = above.id;
         if above.state.status() == TaskStatus::Completing {

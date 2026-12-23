@@ -1,7 +1,3 @@
-//! The Harness: a Session kernel extended with conversation handles, a
-//! registry, a task scheduler, and submissions (`harness/harness.ts`, spec
-//! §2.2).
-
 mod continuation;
 mod conversation;
 

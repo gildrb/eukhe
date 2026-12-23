@@ -1,31 +1,3 @@
-//! The state tree of a session: the session tree whose nodes are the
-//! records of the storage. It is derived from the commit stream: each
-//! commit becomes `Do` records of the journal.
-//!
-//! The tree:
-//! - a conversation hangs under the conversation of the task that owns
-//!   it, else under the conversation it forks from, else under the root;
-//! - an entry, a task and a submission hang under their conversation;
-//! - a document hangs under its scope: the root (a session document), its
-//!   conversation, or the conversation of its task.
-//!
-//! The parent of each node is a conversation or the root, and a
-//! conversation is never deleted: a stored history that drops the early
-//! states of a terminal task still gives every node its parent.
-//!
-//! Ids go to the keys in the order the tree first sees them, so a parent
-//! always has a smaller id than its children. The ids and the cursor hold
-//! for one tree only: a tree built again from a stored history can see
-//! the records in another order, because the history keeps no early state
-//! of a terminal task.
-//!
-//! A node value is the record as JSON for a conversation, a task and a
-//! submission. An entry and a document keep a reference only (an entry
-//! is immutable; the storage holds the content of a document at each
-//! commit): an entry keeps its kind, conversation, head and task; a
-//! document keeps its kind, key, scope, the commit that created it, and
-//! the commit that last changed it.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -1,26 +1,3 @@
-//! The provider request as an exactly-once effect (spec O2, O4, O7).
-//!
-//! A request is intended when its `Request` checkpoint commits, started
-//! each time the `request` phase commits one more send before it goes out,
-//! and finished when its reply commits (the assistant entry, its usage and
-//! the next checkpoint in one commit, so a reply that arrived is never
-//! asked for again). A restart that finds it sent and unanswered cannot
-//! tell what the provider did: the compiled core (`bend/once.bend`,
-//! `eukhe_bend::rules::once`) says whether it goes out again. Every send
-//! carries the same idempotency key ([`key`], the `Idempotency-Key`
-//! header, committed in the `Request` checkpoint with the first send and
-//! read back by every resend). It goes out again only when its provider
-//! declares that it drops every repeat of the key (`dedups_requests`,
-//! models.json `"requestDedup": "lasting"`; no shipped provider does), at
-//! most `request_resends` times (`retry.maxResends`, default 2; laws
-//! `once_undeduped_sends_once`, `once_keyed_sends_capped`). Otherwise the
-//! request ends unknown: it is noted in the conversation's
-//! `eukhe.effects` ledger, its reservation stays charged, and the run goes
-//! on with a new request (the next attempt: a new effect with its own key
-//! and reservation, sr141), at most `retry.maxRetries` times in a row;
-//! past that, and when its run was stopped, the run ends with an error
-//! that says so.
-
 use eukhe_bend::rules::once::{self, Dedup, Mode, Policy, Record, Seen, Verdict};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::to_json;

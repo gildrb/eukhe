@@ -1,5 +1,3 @@
-//! `describe("recovery")` over durable JSONL storage.
-
 use super::{
   completed_state, failed_state, json, jsonl, open_nodes, outcome_of, parent_of, seed, state,
   store_path, until, until_status, waiting_state, Opened, Patch, Script, Seeded,

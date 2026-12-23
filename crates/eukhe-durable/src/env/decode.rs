@@ -1,10 +1,3 @@
-//! Decoding that matches `new TextDecoder().decode(bytes)` of the whole input
-//! when the input arrives in pieces. Port of `env/decode.ts`.
-//!
-//! Node's streaming decoder with BOM handling can drop a U+FEFF that follows a
-//! chunk boundary, not only a leading byte-order mark, so these decoders turn
-//! BOM handling off and drop a leading mark themselves.
-
 /// Where decoded text goes: a string, or only its UTF-8 length.
 trait Utf8Sink {
   fn push_str(&mut self, text: &str);

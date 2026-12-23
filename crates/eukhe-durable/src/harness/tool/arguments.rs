@@ -1,20 +1,3 @@
-//! Charitable argument repair (omp ADR 0020): strict on a tool's contract,
-//! charitable on the model's dialect. Before validation, a call's arguments
-//! pass through the tool's declared [`ArgDialect`]: a JSON-encoded key
-//! (`"\"path\""`) and an alias key become the canonical name, and a value in
-//! another spelling of its declared type becomes that type (a string of a
-//! boolean, number, object or array; a lone string for an array of strings;
-//! a number or boolean for a string). Each repair is kept as a [`Repair`]
-//! that rides with the call as a warning. Arguments that are not JSON, a key
-//! of another dialect, an unknown key of a closed schema, or two keys for one
-//! argument is a typed [`ArgumentError`] that names the fix.
-//!
-//! The decisions run as the compiled Bend core (`eukhe_bend::rules::
-//! arg_repair`, `bend/arg_repair.bend`, laws `laws/arg_repair.bend`): this
-//! module decodes the JSON (the key's JSON string layers, a string's f64
-//! and container readings) and turns the core's answer into the repaired
-//! arguments and their receipts.
-
 use std::fmt;
 
 use eukhe_ai::utils::json_parse::{

@@ -1,17 +1,3 @@
-//! Linux native watches: one non-blocking inotify instance per watcher, read
-//! on the tokio reactor, with libuv's mapping of events to file names.
-//!
-//! libuv (`src/unix/linux.c`) adds every `fs.watch` path with
-//! `IN_ATTRIB | IN_CREATE | IN_MODIFY | IN_DELETE | IN_DELETE_SELF |
-//! IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO`, shares one watch descriptor
-//! between paths naming the same inode, and reports every event of a known
-//! descriptor with the entry name, or with the basename of the descriptor's
-//! first path when the event names none (events on the watched inode itself,
-//! including `IN_IGNORED` once the kernel dropped the watch). It never reports
-//! an error status for inotify handles, so Node's watcher `'error'` event
-//! cannot happen here: a watched directory that disappears produces an event
-//! (and a rescan) like any other.
-
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, RawFd};

@@ -1,6 +1,3 @@
-//! Application-owned registry of extensions (`harness/registry.ts`), and
-//! the fixed tool roster.
-
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

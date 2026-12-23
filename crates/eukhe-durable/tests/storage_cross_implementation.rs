@@ -1,13 +1,3 @@
-//! Cross-implementation check against the TS package (no TS test file).
-//!
-//! `fixtures/storage_cross` was written by `@earendil-works/pi-durable` 1.1
-//! (`main` at `42a3497d0`):
-//! `trace.json` records a representative commit history (mints, commit
-//! batches, sequences) and a read plan with each result as TS `JSON.stringify`
-//! text; `jsonl/` holds that history as written by the TS `JsonlStorage`
-//! after a close and a reopen. Rust must read the TS files identically and
-//! write byte-identical JSONL files.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

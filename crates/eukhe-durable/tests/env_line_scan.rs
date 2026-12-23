@@ -1,5 +1,3 @@
-//! Port of `test/env-line-scan.test.ts`.
-
 use eukhe_durable::env::{LineScanner, StreamDecoder};
 
 /// mulberry32, as the TS test seeds it.

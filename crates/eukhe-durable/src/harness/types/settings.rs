@@ -1,6 +1,3 @@
-//! Harness-wide run policy and Harness options (TS `HarnessSettings`,
-//! `Settings`, the policies, `ConversationStreamOptions`, `HarnessOptions`).
-
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};

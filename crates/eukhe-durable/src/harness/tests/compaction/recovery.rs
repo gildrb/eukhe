@@ -1,5 +1,3 @@
-//! "compaction recovery" and "blocked compaction".
-
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 

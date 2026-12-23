@@ -1,5 +1,3 @@
-//! Examples owned by this module; see `main.rs`.
-
 #[expect(dead_code, reason = "`main` only serves `cargo run --example`")]
 #[path = "../../examples/08-harness-conversations.rs"]
 mod ex08_harness_conversations;

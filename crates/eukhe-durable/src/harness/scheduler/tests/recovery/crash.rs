@@ -1,10 +1,3 @@
-//! TS `describe("task crash recovery")`.
-//!
-//! Crash simulation: the crashed Harness is abandoned without close, its held
-//! storage commit never lands, and its blocked handlers never return. A new
-//! Harness then opens the same storage. The crashed Harness stays in scope
-//! until the test ends, so its blocked handler futures stay pending.
-
 use std::sync::Arc;
 
 use super::{create_in, until, Log, Step};

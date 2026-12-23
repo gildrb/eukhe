@@ -1,6 +1,3 @@
-//! Conversation handles: the stateless host handle bound to a Harness, and
-//! the invocation-bound handle tasks and tools receive.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

@@ -1,9 +1,3 @@
-//! The rounds in a row with the same tool calls and the same results
-//! (LAWS.bend H4.8, law `rec_never_runs_a_repeat`; omp
-//! `tool-call-loop-guard.ts`, whose `wait` exemption is here a result that
-//! changes). The count comes from the request's context, so a restart
-//! keeps it and a failed reply (not in the context) never adds to it.
-
 use std::borrow::Borrow;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;

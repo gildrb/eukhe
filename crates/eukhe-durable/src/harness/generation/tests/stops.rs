@@ -1,11 +1,3 @@
-//! The Directors at a candidate stop (laws/stop.bend): a reply with no
-//! tool call and no text never ends the run as its answer; any other
-//! whole reply stands, whatever it says, as does one that stops while the
-//! session owns running work. A reply that hit the output limit in the
-//! middle of its text, with room left in the window, is kept as the answer
-//! (laws/stop/cut.bend). The round cap's note tells the model the tool
-//! rounds left once few remain.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{faux_text, faux_thinking, RegisterFauxProviderOptions};

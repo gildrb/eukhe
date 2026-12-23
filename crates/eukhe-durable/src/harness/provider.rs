@@ -1,6 +1,3 @@
-//! The `pi.provider` document: a stable provider-facing identity per
-//! conversation (`harness/provider.ts`).
-
 use eukhe_ai::utils::uuid::uuidv7;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, JsonValue};
@@ -20,9 +17,6 @@ pub struct ProviderState {
 
 fn initial_provider_state() -> ProviderState {
   ProviderState {
-    // `uuidv7()` fails only when the per-millisecond sequence is
-    // exhausted or the OS random source fails; TS throws there, which a
-    // document initializer (`fn() -> T`) cannot carry.
     #[expect(
       clippy::expect_used,
       reason = "document initializers are infallible; see above"

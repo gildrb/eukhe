@@ -1,12 +1,3 @@
-//! Built-in generation task (`harness/generation.ts`, spec §7.4, §8.2-8.5):
-//! prepares the positional system prompt and tool loadout, requests or polls
-//! the model, retries, and classifies the response. The run's inputs live in
-//! `pi.live.run`.
-//!
-//! `startRun`, `createGeneration`, `handOver`, `convertPartial`, and
-//! `appendAssistant` live in [`crate::harness::live::run`] so admission and
-//! conversations do not depend on this module.
-
 mod classify;
 mod decide;
 mod deferred;
@@ -460,11 +451,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     return Err(phase_mismatch("prepare"));
   };
   let conversation_id = runtime.conversation_id();
-  // A hook may hold the preparation (a paused run waits here) and then ask
-  // that the inputs queued meanwhile join this request: the queued steers
-  // and writes are placed as the `postTools` boundary places them, before
-  // the context is read. A queued reset waits for the next boundary, which
-  // ends the run at it.
   let place = Mutex::new(None);
   let api = runtime.hook_api();
   let hooked = runtime
@@ -679,9 +665,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             "Conversation {conversation_id} has no entries to send"
           )));
         };
-        // Checked in this commit, so a compaction admitted during
-        // preparation counts. A queued summary is a compaction not yet
-        // placed: another would summarize the history it replaces.
         if background
           && tx
             .doc(&LIVE_DOC, conversation_id)
@@ -735,9 +718,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   reason = "one TS phase, kept whole to read against it"
 )]
 async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
-  // The checkpoint with one more send (and the request's key) on record:
-  // committed before the request goes out (spec O1: started before each
-  // launch).
   let mut started = task.checkpoint.clone();
   if let GenerationCheckpoint::Request { sends, .. } = &mut started {
     *sends = sends.saturating_add(1);
@@ -758,12 +738,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   else {
     return Err(phase_mismatch("request"));
   };
-  // Exactly-once (spec O2, O4, O7): a first send launches; after a
-  // restart found the request sent and unanswered, the compiled core
-  // says whether it goes out again under the same idempotency key (only
-  // to a provider that drops every repeat of it) or ends interrupted
-  // (`resend`). An interrupted request leaves the run going on with a
-  // new request, the next attempt, while `retry.maxRetries` allows.
   if sends == 0 {
     kill_point("request", "intended");
   }
@@ -797,9 +771,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let history = RequestHistory::new(&runtime, cutoff);
   let mut monitors = Monitors::open(&history, task.input, &cx).await?;
   let provider_session = ensure_provider_session_id(&runtime, &cx).await?;
-  // Every send of this request carries one idempotency key (spec O7): the
-  // provider's session, then the generation and its attempt. The first
-  // send commits it with its start; a resend reads it back from there.
   let key =
     key.unwrap_or_else(|| resend::key(&provider_session, runtime.task_id().erase(), attempt));
   if let GenerationCheckpoint::Request { key: recorded, .. } = &mut started {
@@ -824,9 +795,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     return fail_no_model(&runtime, Some(&reference), &cx).await;
   };
   let view = history.view(&cx).await?;
-  // The hooks see and may replace the messages and the forced tool; the
-  // settings' forced tool is the first value. They share the view's
-  // messages: a hook copies only a message it changes.
   let shaped = Mutex::new(RequestMessages {
     messages: view.messages.clone(),
     force_tool: stream_options.force_tool.clone(),
@@ -870,9 +838,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     .headers
     .get_or_insert_with(ProviderHeaders::new)
     .insert(resend::IDEMPOTENCY_KEY_HEADER.to_owned(), Some(key));
-  // One transmission per launch (sr165): the transport sends the request
-  // again on its own only to a provider that drops every repeat of its
-  // key; to any other, a failed send is the request's outcome.
   if !dedups {
     options.stream.request.max_retries = Some(0);
   }
@@ -884,10 +849,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   // of its own, the same in every session.
   options.stream.system_cache_breakpoint =
     system_cache_breakpoint(&runtime.agent(&cx).await?.sections, &messages);
-  // The note of a retry after a noted reply (H4.7), the rounds left once
-  // few remain (the round cap, `stop::rounds_note`), then a forced
-  // call's soft prompt, end the request; the native flag follows the
-  // escalation. None of them is committed to the transcript.
   let force = force_tool.map(|option| Forcing::of(option, &model, options.reasoning));
   let rounds = stop::rounds_note(
     runtime.settings().max_tool_rounds.get(),
@@ -922,9 +883,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   {
     options.stream.request.stream_idle_timeout_ms = Some(ms_f64(idle_after_stall(*idle_ms)));
   }
-  // The time a deferred job of the request may run (H4.4), until its
-  // handle gives the provider's expiry: the requested window, else the
-  // longest window of the API.
   let window = match stream_options.deferred {
     Some(DeferredRequest::Window(Some(window))) => window,
     Some(DeferredRequest::Window(None) | DeferredRequest::Flag(_)) | None => {
@@ -937,9 +895,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     DeferredWindow::Hours24 => 24.0 * 60.0 * 60_000.0,
   };
   let sent_at = runtime.now()?;
-  // A remote provider sees tokens, not the memory's text, and its answer
-  // comes back restored: the provider runtime scrubs every stream request
-  // and restores its terminal message (`privacy.anonymizeRemote`).
   let (message, interruption) = stream_response(
     &runtime,
     &model,
@@ -1247,9 +1202,6 @@ async fn provider_tokens(
     .chain(planned_messages(planned))
     .cloned()
     .collect();
-  // The count request reaches the provider: it reads pseudonyms too.
-  // Nothing of its answer is restored, so its scrub numbers the values
-  // in a map of its own, which goes with the count.
   let messages = if runtime.settings().privacy_anonymize_remote
     && !eukhe_ai::privacy::is_local(&model.base_url)
   {

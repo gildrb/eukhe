@@ -1,6 +1,3 @@
-//! Nested calls: tasks, call IDs, hooks, keys, usage, and the results callers
-//! get.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 

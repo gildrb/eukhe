@@ -1,6 +1,3 @@
-//! Port of `testing/env-conformance.ts` and of `registerEnvConformance` of
-//! `testing/runner.ts`.
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

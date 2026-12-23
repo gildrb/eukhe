@@ -1,5 +1,3 @@
-//! `describe("completing")`.
-
 use eukhe_chord::json::JsonValue;
 
 use super::{

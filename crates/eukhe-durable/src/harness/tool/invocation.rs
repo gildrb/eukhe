@@ -1,7 +1,3 @@
-//! One execution of a tool: its [`ToolExecutionApi`], the throttled progress
-//! publications of what it reports to the live observers (never to
-//! storage), its nested calls, and the settled result.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 

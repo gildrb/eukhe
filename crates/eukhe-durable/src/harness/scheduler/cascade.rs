@@ -1,8 +1,3 @@
-//! Aborts and cascades: direct and conversation aborts, the reconcile commit
-//! that derives abort marks (spec §5.4), `failFast` marks and withdrawn
-//! inputs (spec §5.5), finalization of held outcomes, and scheduler-written
-//! outcomes.
-
 use std::collections::HashSet;
 use std::future::Future;
 
@@ -134,9 +129,6 @@ impl TaskScheduler {
     let cx = cx.clone();
     async move {
       let (result, run) = committed.await?;
-      // The commit listener signalled the run; join it. A run that
-      // ignores its signal can outlive a failed Session, which ends the
-      // wait instead.
       if let Some(run) = run {
         // `Promise.race([run.done, session.failed])`: the first listed
         // wins when both have settled.
@@ -269,20 +261,8 @@ impl Inner {
           let queued = inner
             .load_scopes(if cascade { Queued::Load } else { Queued::Skip })
             .await?;
-          // The task-life rules decide every mark (`life::cascade`,
-          // `life::join`): a cascade from an abandoned owner passes
-          // its `restart` mark on; any other intent marks, or
-          // upgrades a `restart` mark, as a request. Collected
-          // first, so a request wins over a `restart` mark of the
-          // same pass.
           let mut marks = Marks::default();
           {
-            // Every task below a live owner with cancellation
-            // intent, which is its nearest one: a walk down from
-            // each owner with intent does not enter another, whose
-            // own walk covers what is below it. Derived again on
-            // every pass, as loading edges can reveal a cancelled
-            // owner.
             let state = inner.lock();
             let enter = |below: TaskId| !state.intent.contains(&below);
             let walk = Walk {
@@ -339,9 +319,6 @@ impl Inner {
       )
       .await;
     if let Err(error) = result {
-      // No extension code runs in this commit: a failure is a storage
-      // failure, a host callback, or a bug. None is fixed by running the
-      // pass again, so it fails the Session, which reports it.
       self.fail_session(error);
     }
     self.settle_idle();
@@ -371,12 +348,6 @@ impl Inner {
   /// repeats over the commit's candidates until nothing changes. A held
   /// scheduler outcome gets its Harness cleanup here.
   async fn finalize(&self, tx: &Tx) -> SessionResult<()> {
-    // A worklist: the tasks that started holding, and the holders of work
-    // that ended. Finalizing one can free the nearest live task above it,
-    // which goes on the list. Tasks finalized here have no live work below
-    // them, so walks down skip them. In rounds: the holders the tasks of
-    // one round free are checked once, in the next, so a holder of many
-    // tasks that end together is walked once, not once per task.
     let mut round: Vec<TaskId> = self.lock().finalize_checks.drain(..).collect();
     let mut done: HashSet<TaskId> = HashSet::new();
     let mut overlay = Overlay::of(tx);

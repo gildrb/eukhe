@@ -1,5 +1,3 @@
-//! Port of `test/harness-generation.test.ts`.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -618,9 +616,6 @@ async fn fails_with_model_error_once_retries_are_exhausted() {
   ]);
   setup.settings.update(|settings| {
     settings.retry = Some(retry(true, Some(1)));
-    // The faux 503 carries no recorded status, so it classifies as
-    // a stream cut; pin the stream budget off to test the
-    // retry.maxRetries path this test is about.
     settings.stream_retries = Some(0);
   });
   let OpenChat { harness, root } = open_chat(storage(), &setup, None).await.unwrap();
@@ -1609,9 +1604,6 @@ async fn commits_no_partial_for_a_response_that_turns_deferred_after_an_empty_st
 #[tokio::test(start_paused = true)]
 async fn faults_a_run_task_settling_its_inputs_and_converting_the_committed_partial() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // TS gives the final message a function property, which is not strict
-  // JSON; Rust messages are typed, so the closest equivalent is a count
-  // beyond `Number.MAX_SAFE_INTEGER`, which is not exact JSON.
   let mut last = text_message("final");
   last.usage.input = u64::MAX;
   with_stream(

@@ -1,25 +1,3 @@
-//! File watching for `NativeExecutionEnv`. Port of `env/node-watch.ts`.
-//!
-//! Watches by snapshots: native events only trigger a debounced rescan, and
-//! changes are the difference between snapshots plus the event paths. A
-//! replaced file, a renamed or recreated ancestor, or a directory created with
-//! its contents therefore never depends on which events an operating system
-//! sends. New directories get their watchers before they are scanned again, so
-//! nothing written into them before the watcher existed is missed.
-//!
-//! Native events come from inotify on Linux (`native_watch/inotify.rs`, with
-//! libuv's event names) and kqueue on macOS (`native_watch/kqueue.rs`). Both
-//! watch one directory per watch, so the TS `perDirectory` layout applies on
-//! both platforms and no watch is recursive. Where this differs from Node:
-//!
-//! - inotify's queue overflow (`IN_Q_OVERFLOW`) schedules a rescan; libuv
-//!   drops it.
-//! - A failed read of the inotify or kqueue descriptor (libuv aborts the
-//!   process) switches the watcher to polling, delivering `Overflow`.
-//! - Node's watcher `'error'` event is never emitted for inotify or kqueue
-//!   handles (libuv reports no error status for them), so its handler has no
-//!   counterpart.
-
 #[cfg(target_os = "linux")]
 mod inotify;
 #[cfg(target_os = "macos")]

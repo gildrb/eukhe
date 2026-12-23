@@ -1,5 +1,3 @@
-//! Serde adapters for the shared JSON shapes of durable records.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{JsonObject, JsonValue};

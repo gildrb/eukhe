@@ -1,5 +1,3 @@
-//! `describe("definitions and waits")`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::json::{from_json, to_json};

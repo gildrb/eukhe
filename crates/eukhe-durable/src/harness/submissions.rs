@@ -1,6 +1,3 @@
-//! Durable submissions of one Harness (`harness/submissions.ts`, spec §6):
-//! admission, awaitable handles, waits, and withdrawal.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};

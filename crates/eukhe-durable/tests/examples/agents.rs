@@ -1,7 +1,3 @@
-//! Examples 16 and 20–23: real models, the inbox, late joins, and
-//! subagents. 16 needs `OPENAI_API_KEY` and is only compiled here; every
-//! other example runs against the faux provider.
-
 #[expect(dead_code, reason = "`main` only serves `cargo run --example`")]
 #[path = "../../examples/16-real-model.rs"]
 mod ex16_real_model;

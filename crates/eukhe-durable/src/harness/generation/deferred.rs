@@ -1,23 +1,3 @@
-//! The deferred job of a request and the stall of a stream (LAWS.bend
-//! H4.4, H4.5): what a failed poll of the job does ([`PollFailure::next`])
-//! and the idle deadline of the retry after a stall ([`idle_after_stall`]).
-//! The time check of a job (its deadline) is [`after_reply`]'s.
-//!
-//! The Bend model is `bend/retry.bend` (§4 the deferred job, §5 the
-//! stall). `laws/retry/deferred.bend` states the job's laws
-//! (`deferred_pays_once`, `deferred_bounded_in_time`,
-//! `deferred_failed_poll_repolls`, `deferred_failed_poll_cancels`, ...),
-//! `laws/retry.bend` the stall's (`stall_retry_extends`,
-//! `stall_retry_doubles`), and `PROOF.bend` proves them. A failed poll runs
-//! as `decide.poll` of `bend/run/decision.bend` in the compiled core; with the time
-//! check of [`after_reply`] it is the job of §4 (laws
-//! `run_failed_poll_is_the_job_model`, `run_deferred_reply_is_the_job_model`,
-//! `run_first_deferred_reply_is_the_job_model`). The stall runs as
-//! `stall.next` of `bend/retry.bend` in the compiled core
-//! (`bend/ffi_retry.bend`).
-//!
-//! [`after_reply`]: super::decide::after_reply
-
 use super::entry::{self, Ask};
 
 /// What a failed poll of a deferred job does.

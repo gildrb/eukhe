@@ -1,7 +1,3 @@
-//! Conversation view mounts (`harness/view.ts`, spec §9.3): one
-//! conversation's active transcript and built-in documents, built lazily on
-//! the Session line and advanced from the Session's commit publications.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

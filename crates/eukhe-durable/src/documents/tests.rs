@@ -1,9 +1,3 @@
-//! Port of the definition cases of `test/session-definitions.test.ts`, plus
-//! the address and materialization helpers of `documents.ts`. The TS
-//! `@ts-expect-error` overload cases are `compile_fail` doctests in
-//! `types::compile_checks`; the Session-level overloads (`tx.doc`,
-//! `snapshot`, `documentState`, `watchDoc`) are tested with the Session.
-
 use std::sync::Arc;
 
 use eukhe_chord::delta::Op;

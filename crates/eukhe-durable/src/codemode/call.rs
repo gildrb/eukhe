@@ -1,19 +1,3 @@
-//! One execution of the code mode tool (pi-durable `codemode.ts`
-//! `CodemodeCall`): a first run, or a rerun after a restart that replays the
-//! journal.
-//!
-//! The call is one loop over the run's events and the call's own work
-//! (commits, nested calls, globals), so its state needs no locks. Each
-//! result's acknowledged call count is recorded with the next journal
-//! commit, or at once when the VM has processed everything delivered: a
-//! script waiting on a long call is where a restart usually finds it.
-//!
-//! A call is launched only once the count of calls issued in the drain that
-//! made it is committed. So every key an earlier attempt admitted is at most
-//! its last recorded count; a replay checks every recorded count, so when it
-//! releases its calls it has made every call an earlier attempt could have
-//! admitted, and later calls are new.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -639,9 +623,6 @@ impl CodemodeCall {
     self.run = Some(run.handle());
     let result = self.drive(&mut run).await;
     self.stopped_flag.store(true, Ordering::SeqCst);
-    // Commits in flight finish before the outcome is decided; nested
-    // calls left running are aborted by the Harness when this call
-    // settles.
     self.calls = FuturesUnordered::new();
     while let Some(work) = self.commits.next().await {
       if let Work::Decided {
@@ -665,10 +646,6 @@ impl CodemodeCall {
     if let Some(reason) = abort_reason(&self.cx) {
       return Err(SessionError::Aborted(reason));
     }
-    // Aborted, but not by this call: the host closed the sandbox, for
-    // example while shutting down before closing the Harness. That
-    // decides nothing about the script: store nothing and end with this
-    // invocation, so a later attempt replays it.
     if let CodemodeEnding::Failed(error) = &result.ending {
       if error.kind == CodemodeErrorKind::Aborted && !self.aborted_run {
         if let Some(signal) = self.cx.abort_signal() {
@@ -931,9 +908,6 @@ impl CodemodeCall {
 
   fn open_gate(&mut self) {
     self.gate_open = true;
-    // Nothing was delivered before the gate: start now. A rerun without
-    // a journal releases its calls at the script's first acknowledgment
-    // instead.
     if self.replaying {
       self.deliver_replayed();
     } else if !self.rerun {

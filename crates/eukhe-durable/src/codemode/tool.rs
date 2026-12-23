@@ -1,6 +1,3 @@
-//! The code mode tool and extension (pi-durable `codemode.ts`
-//! `createCodemodeTool`, `createCodemodeExtension`).
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

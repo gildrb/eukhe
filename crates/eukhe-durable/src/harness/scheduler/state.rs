@@ -1,6 +1,3 @@
-//! In-memory scheduler state, guarded by one mutex that is never held across
-//! an await.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

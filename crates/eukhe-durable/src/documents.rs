@@ -1,34 +1,3 @@
-//! Document definitions, typed tokens, address resolution, and typed
-//! materialization (`documents.ts`, spec §3.1, §3.6).
-//!
-//! TS `defineDoc`/`defineDocFamily` overloads pick a token type from the
-//! definition's `scope`, `history`, and `fork` literals. Rust has one token
-//! type per overload, each built by a `const fn define`, so tokens can be
-//! statics:
-//!
-//! ```
-//! use eukhe_durable::documents::{ConversationDoc, DocDefinition};
-//! use eukhe_durable::types::LatestFork;
-//! use serde::{Deserialize, Serialize};
-//!
-//! #[derive(Default, Serialize, Deserialize)]
-//! struct Counter { value: u64 }
-//!
-//! static COUNTER: ConversationDoc<Counter> = match ConversationDoc::define(
-//!     DocDefinition { kind: "app.counter", version: 1, initial: Counter::default, migrate: None, checkpoint_when: None },
-//!     LatestFork::Current,
-//! ) {
-//!     Ok(token) => token,
-//!     Err(_) => panic!("invalid document definition"),
-//! };
-//! assert_eq!(COUNTER.definition().kind, "app.counter");
-//! ```
-//!
-//! The [`DocToken`] trait carries each token's owner/key argument
-//! ([`DocToken::Locator`]) and creation seed ([`DocToken::Seed`]), so the TS
-//! overloads of `tx.doc(token, owner..., key, seed)` resolve at compile time.
-//! The Session works with the erased [`AnyDocDefinition`] after resolution.
-
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;

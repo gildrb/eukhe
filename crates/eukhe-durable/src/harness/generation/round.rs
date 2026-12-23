@@ -1,7 +1,3 @@
-//! Final answers and tool rounds of `pi.generation` (TS `answer`,
-//! `startToolRound`, `finishToolRound`, the sequential `tools` phase,
-//! `readCalls`, `createToolTask`).
-
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -603,9 +599,6 @@ pub(super) async fn finish_tool_round(
     .values()
     .rev()
     .find_map(|control| control.as_ref().and_then(|control| control.handoff.clone()));
-  // A round that no control ends counts toward the cap. A round has no
-  // deferred job: no time to wait. The end decides the boundary; a queued
-  // reset that the boundary applies asks again.
   let limits = limits(&runtime.settings(), 0);
   let control = terminate || handoff.is_some();
   let end = round_end(

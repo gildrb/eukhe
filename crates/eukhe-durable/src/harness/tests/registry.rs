@@ -1,9 +1,3 @@
-//! Port of `test/harness-registry.test.ts`.
-//!
-//! The TS app tool type (`ToolRegistration & { snippet? }`) is a tool with
-//! [`Snippet`] application data. `GenerationTask`, `ToolTask`, and
-//! `CompactionTask` are the support module's built-ins.
-
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 

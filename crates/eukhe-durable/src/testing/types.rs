@@ -1,5 +1,3 @@
-//! Port of `testing/types.ts`.
-
 use std::fmt;
 use std::sync::Arc;
 

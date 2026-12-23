@@ -1,14 +1,3 @@
-//! Runner-independent conformance suites for implementations of the crate's
-//! interfaces. Port of `testing/index.ts` (the `Storage` and `ExecutionEnv`
-//! suites).
-//!
-//! The TS runner adapters (`createExpectAssertions`, `registerStorageConformance`,
-//! `registerEnvConformance`) bind the cases to Vitest/Jest. Rust has one test
-//! harness, so the cases assert with the std macros and
-//! [`run_storage_conformance`] / [`run_env_conformance`] run them all.
-//!
-//! [`rng`] is the deterministic generator of the crate's randomized tests.
-
 mod env_conformance;
 pub mod rng;
 mod storage_conformance;

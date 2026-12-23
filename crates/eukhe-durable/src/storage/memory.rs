@@ -1,5 +1,3 @@
-//! Detached in-memory reference implementation of [`Storage`] (`storage/memory.ts`).
-
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};

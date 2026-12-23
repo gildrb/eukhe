@@ -1,5 +1,3 @@
-//! Root, commit atomicity, detachment, entry, and conversation cases.
-
 use eukhe_chord::json::JsonValue;
 use serde_json::json;
 

@@ -1,22 +1,3 @@
-//! Stored tool calls replayed in the current dialect (omp² "version
-//! everything the model sees"). Each tool result's details carry its
-//! call's stamp, `version: "family@rev"`. When the context orders a
-//! transcript's tool results ([`super::context::order_tool_results`]), every
-//! stamped call goes through the lift table of the compiled core
-//! (`eukhe_bend::rules::call_lift`, laws `laws/call_lift.bend`), so a model
-//! request, and every resume, fork or model switch that builds one, sends
-//! each call in its family's current dialect.
-//!
-//! A lifted call takes the arguments the core places (each stored value
-//! moved to its name, added ones parsed from the table's JSON); its
-//! result's `version` becomes the current stamp, and the result's details
-//! record `lift`: the stamp it was lifted from, `outcome: "lifted"` and the
-//! receipts. A call no step lifts (`stranded`), or one whose placed
-//! arguments cannot be built (`refused`, with the reason), is replayed as
-//! stored with that `lift` receipt. Unstamped calls, unknown families and
-//! current calls are untouched. Only the derived view changes: the stored
-//! entries keep what was stored.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::call_lift::{self, Arg, Lift, Receipt, StoredCall};

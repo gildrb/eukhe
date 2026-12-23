@@ -1,12 +1,3 @@
-//! LAWS.bend H4.1, H4.7 and H4.8: the recoveries that help a weaker
-//! model get unstuck. A length stop while the model still reasons is
-//! retried with a length note; the same calls with the same results are
-//! redirected with a note before they run a fifth time; tool calls leaked
-//! as text are rebuilt, or noted and then fail the run. A reply with tool
-//! calls runs them whatever its stop reason, but no call of a reply cut at
-//! the output limit runs. A noted retry is a new request: it goes out at
-//! once and does not spend `retry.maxRetries`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 

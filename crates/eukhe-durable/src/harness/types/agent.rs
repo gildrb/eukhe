@@ -1,6 +1,3 @@
-//! A conversation's stored agent choices and their resolution (TS
-//! `ModelRef`, `AgentState`, `AgentChange`, `Agent`, `EnvTarget`).
-
 use std::fmt;
 use std::sync::Arc;
 

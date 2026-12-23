@@ -1,15 +1,3 @@
-//! Port of pi-codemode `source.ts`: the code mode source format, JavaScript
-//! optionally preceded by one options line.
-//!
-//! ```js
-//! // @options: {"max_output_tokens": 2000, "timeout_ms": 30000}
-//! const text = await tools.read({ path: "package.json" });
-//! text(JSON.parse(text).name);
-//! ```
-//!
-//! JS `trim()`/`trimStart()` become Rust `trim`/`trim_start`: both strip
-//! Unicode `White_Space` (JS also strips U+FEFF, which is not `White_Space`).
-
 use serde_json::Value;
 
 /// The first-line prefix of the options line.

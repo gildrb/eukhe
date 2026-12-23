@@ -1,5 +1,3 @@
-//! Leaf-by-leaf JSON assignment into a draft (`harness/json.ts`).
-
 use eukhe_chord::delta::{Draft, DraftItem, Seg, TrackerError};
 use eukhe_chord::json::JsonValue;
 

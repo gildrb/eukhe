@@ -1,8 +1,3 @@
-//! The storage conformance suite against the JSONL backend (TS:
-//! `registerStorageConformance` in the jsonl-storage tests), on a fresh store
-//! and through [`ReopeningStorage`], which closes and reopens the backend
-//! from its files after every commit.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 

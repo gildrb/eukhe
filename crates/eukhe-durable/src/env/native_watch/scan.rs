@@ -1,6 +1,3 @@
-//! Snapshots of watched paths: the `#scan` of `NodeFileWatcher`, its `Entry`
-//! records, and `anyUnreliable`.
-
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
 use std::io;
@@ -149,9 +146,6 @@ pub(super) fn scan(
         scanner.snapshot.insert(ancestor, entry);
       }
     }
-    // The target itself may be a symbolic link to what is watched; follow it. A missing
-    // target is watched for its creation; one that cannot be reached for lack of
-    // permission fails.
     let metadata = match fs::metadata(&target.path) {
       Ok(metadata) => metadata,
       Err(error) if is_denied(&error) => return Err(fs_error(error, "stat", &target.path)),

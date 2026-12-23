@@ -1,5 +1,3 @@
-//! Port of `test/memory-storage.test.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

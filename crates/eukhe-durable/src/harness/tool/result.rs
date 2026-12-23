@@ -1,6 +1,3 @@
-//! Result building of the tool task: Harness error results, truncation
-//! diagnostics, bounded content, and the `pi.tool-result` entry.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::fmt::Write as _;
 

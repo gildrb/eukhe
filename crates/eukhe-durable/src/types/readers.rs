@@ -1,12 +1,3 @@
-//! Committed document reads and watches as object-safe values (TS
-//! `DocumentReader` and `DocumentObserver` of `types.ts`).
-//!
-//! TS passes a Session, a task runtime, or a tool API wherever a
-//! `DocumentReader` is expected. Rust needs object-safe traits for that, so
-//! the core methods take an erased definition and a resolved address; the
-//! blanket `*Ext` traits add the typed token methods every implementation
-//! shares.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

@@ -1,7 +1,3 @@
-//! Port of the `models.*` globals of code mode scripts
-//! (`codemode/models.ts`): the catalog functions and the internal tools
-//! behind `models.classify()` and `models.generateImages()`.
-
 use std::future::Future;
 use std::sync::Arc;
 

@@ -1,6 +1,3 @@
-//! The `pi.agent` document, settings resolution, and agent resolution
-//! (`harness/agent.ts`).
-
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::sync::Arc;

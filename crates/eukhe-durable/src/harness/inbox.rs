@@ -1,6 +1,3 @@
-//! The built-in `pi.inbox` document and boundaries (`harness/inbox.ts`, spec
-//! §6): queued submissions of one conversation and their placement.
-
 use eukhe_chord::delta::{Draft, DraftItem, Op, TrackerError};
 use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
 use eukhe_types::input_origin::InputOrigin;

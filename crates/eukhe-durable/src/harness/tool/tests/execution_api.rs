@@ -1,5 +1,3 @@
-//! Port of `test/harness-tools.test.ts` `describe("tool execution api")`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::RegisterFauxProviderOptions;

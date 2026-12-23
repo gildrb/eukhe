@@ -1,6 +1,3 @@
-//! Port of `test/harness-cancellation-barrier.test.ts`: work below a
-//! cancelled owner.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

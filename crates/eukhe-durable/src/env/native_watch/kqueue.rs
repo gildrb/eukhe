@@ -1,17 +1,3 @@
-//! macOS native watches: `EVFILT_VNODE` registrations on one kqueue per
-//! watcher, read on the tokio reactor.
-//!
-//! Node watches directories on macOS with `FSEvents`, recursively and with entry
-//! names. kqueue watches one vnode per descriptor, cannot watch a tree, and a
-//! directory's registration does not report changes to its files' contents,
-//! so the watcher installs per-directory watches here too and also watches
-//! the files inside watched directories (see `Listener::File`). kqueue
-//! reports no entry names: a directory event is Node's `filename ===
-//! undefined` case (a rescan). Registration is synchronous, so the `FSEvents`
-//! settle rescan of TS (`FSEVENTS_SETTLE_MS`) has nothing to catch and is not
-//! ported. A registration that fails (out of descriptors, for example) fails
-//! `add`, which switches the watcher to polling like a failed `fs.watch`.
-
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -105,10 +91,6 @@ impl Backend {
     if let Some(instance) = &self.instance {
       return Ok(Arc::clone(instance));
     }
-    // Sound in tokio >= 1.53.3 (delegates to `register`); the unsafe
-    // replacement is forbidden by the workspace `unsafe_code` lint.
-    // Readable only: a kqueue descriptor has no write filter, and the
-    // reactor refuses to register one (`EINVAL`), which failed every watch.
     #[allow(deprecated)]
     let fd = AsyncFd::with_interest(KqueueFd(Kqueue::new()?), Interest::READABLE)?;
     let instance = Arc::new(Instance {

@@ -1,22 +1,3 @@
-//! Drives one `QuickJS` VM through one script on its own thread (pi-codemode
-//! `runtime/vm.ts` in deterministic mode, with the worker thread of
-//! `CodemodeSandbox`).
-//!
-//! The thread owns the VM: it evaluates `host.js` (clock, timezone, and
-//! randomness) and `prelude.js` (built-ins frozen, `tools`, output helpers,
-//! `store`/`load`, globals), compiles the script, runs it until it waits,
-//! then applies results the host sends, strictly in `seq` order, buffering
-//! early ones. Everything it reports goes to the host as [`VmMessage`]s:
-//! `Started` with the fingerprint before the script runs, `Call` for each
-//! call, `Output`, `Idle` after each drain with the calls issued so far, and
-//! one `Done` or `Crash`. The VM never decides on its own when it is
-//! finished: after `Done` or `Crash` it stays alive until the host sends
-//! `Stop` (or drops its command sender).
-//!
-//! `stop` is polled by `QuickJS` while the script runs and here between
-//! batches of promise jobs; set, it throws an uncatchable error in the
-//! script, which surfaces as `Crash`.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;

@@ -1,7 +1,3 @@
-//! Each conversation's last context read, kept in memory while it is busy
-//! and for `settings.context_retention_ms` once idle (`harness/scheduler.ts`
-//! `#contexts`).
-
 use std::sync::Arc;
 use std::time::Duration;
 

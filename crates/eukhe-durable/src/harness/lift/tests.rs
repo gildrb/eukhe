@@ -1,7 +1,3 @@
-//! Stored calls replayed in the current dialect: the context of an old
-//! transcript through the compiled core's lift table, and the placement of
-//! a lift's arguments.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{

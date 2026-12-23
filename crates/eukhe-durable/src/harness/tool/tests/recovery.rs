@@ -1,11 +1,3 @@
-//! Port of `test/harness-tools-recovery.test.ts`.
-//!
-//! "lets context derivation answer a faulted tool": TS makes the result
-//! commit throw with details holding a function, which is not strict JSON.
-//! `JsonValue` cannot hold one, so the result here carries a usage counter
-//! beyond `Number.MAX_SAFE_INTEGER`, which strict JSON conversion rejects in
-//! the same result commit.
-
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

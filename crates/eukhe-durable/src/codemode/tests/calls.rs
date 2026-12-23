@@ -1,7 +1,3 @@
-//! Scripts calling the conversation's tools: the result layout, how nested
-//! results reach the script, discovery globals, the store, `models.*`, source
-//! options, and the deadline.
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_ai::providers::faux::FauxResponseStep;

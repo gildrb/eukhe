@@ -1,6 +1,3 @@
-//! Typed and erased task definitions (TS `TaskDefinition`, `Task`,
-//! `PhaseHandler`, `defineTask()`, and the harness `AnyTask`).
-
 use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;

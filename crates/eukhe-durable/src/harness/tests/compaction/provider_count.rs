@@ -1,9 +1,3 @@
-//! "provider token count": with [`ThresholdTokens::Provider`] the window
-//! check uses the provider's own count of the request; without it, or when
-//! the provider has no counter, the local count (the reading model's
-//! tokenizer). (The thresholds read the provider's count of the last turn
-//! either way.)
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 

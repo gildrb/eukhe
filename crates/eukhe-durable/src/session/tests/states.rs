@@ -1,5 +1,3 @@
-//! Port of `test/session-states.test.ts`.
-
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 

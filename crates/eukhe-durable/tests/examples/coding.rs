@@ -1,7 +1,3 @@
-//! Examples 24, 25, and 31: child tasks, compaction, and reload. Each test
-//! runs the example into a buffer and asserts what the TS example prints
-//! (`test/examples/NN-*.ts`), with arrays and objects printed as JSON.
-
 #[expect(dead_code, reason = "`main` only serves `cargo run --example`")]
 #[path = "../../examples/24-child-tasks.rs"]
 mod ex24_child_tasks;
@@ -149,9 +145,6 @@ async fn compaction() {
       details("What should we eat?"),
     ],
   ));
-  // A compaction keeps the most of the newest entries that stay within
-  // keepRecentTokens (400) and leave the context within half the size
-  // where compaction starts: here the newest turn alone.
   expected.push_str(&block(
     "after \"Which day trips?\" (answered): 3 messages in context, 7 entries stored",
     Some("threshold"),
@@ -206,9 +199,6 @@ async fn compaction() {
       details("What should we pack?"),
     ],
   ));
-  // The compactions leave the context under the blocking threshold, so the
-  // request the provider rejects as too long compacts (the overflow
-  // summary) and is answered on its retry.
   expected.push_str(&block(
         "after \"Summarize the plan for my partner\" (answered): 4 messages in context, 25 entries stored",
         Some("overflow"),

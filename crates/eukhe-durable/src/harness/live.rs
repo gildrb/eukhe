@@ -1,9 +1,3 @@
-//! The built-in `pi.live` document (`harness/live.ts`, spec §8.2): run control
-//! and presentation of the current generation, tool round, and compactions.
-//!
-//! Run helpers that create generations live in [`run`]; TS keeps them in
-//! `generation.ts`, which imports this module back.
-
 pub(crate) mod progress;
 pub(crate) mod run;
 
@@ -215,13 +209,6 @@ pub struct LiveState {
   pub compactions: Option<Vec<CompactionStatus>>,
 }
 
-// REMINDER: a complete base whenever nothing runs (spec §8.2): no generation
-// and no running tool slot. That holds while idle, in the commit handing a
-// generation over to its tool round, and between tools, so the delta chain
-// spans at most one generation or the overlapping execution of one round's
-// tools. A slot holds output only while running, so every base is small; a
-// nested call's result lives in its caller's task documents, never here. Do
-// not add a delta-count bound; the tool output benchmark checks this rule.
 fn live_checkpoint_when(value: &JsonObject, _ops: &[Op], _info: CheckpointInfo) -> bool {
   let running = |key: &str| {
     value
@@ -396,12 +383,6 @@ pub fn tool_slot(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> 
   if let Some(slot) = listed_task(live, "tools", task_id)? {
     return Ok(Some(slot));
   }
-  // Nested slots are found by binary search: a tool may make thousands of
-  // nested calls, each of which looks up its slot in several commits, and
-  // every element a search reads costs a node in the draft's change
-  // tracker. Their task IDs ascend: each slot is appended in the commit
-  // that creates its task, task IDs ascend in commit order, and removal
-  // keeps the order.
   let Some(nested) = child_draft(live, "nestedTools")? else {
     return Ok(None);
   };

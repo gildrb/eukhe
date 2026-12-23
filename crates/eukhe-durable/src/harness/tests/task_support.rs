@@ -1,7 +1,3 @@
-//! Port of `test/task-support.ts`: deferred values, cancellation helpers,
-//! flush-driven polling, a Harness over a registry holding test tasks, and a
-//! registry reader that counts its subscriptions.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

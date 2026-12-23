@@ -1,7 +1,3 @@
-//! The sandbox's deterministic runs (pi-codemode `CodemodeSandboxBase.start()`
-//! behaviour): calls, deliveries in `seq` order, the clock, timezone,
-//! randomness, store, output, failures, the deadline, and aborts.
-
 use eukhe_chord::json::JsonValue;
 use indexmap::IndexMap;
 

@@ -1,6 +1,3 @@
-//! The read side of a registry (TS `RegistryReader`, the entries of
-//! `RegistrySnapshot`) and the built-in task set.
-
 use std::sync::Arc;
 
 use super::extension::{Extension, PromptSection};

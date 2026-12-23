@@ -1,6 +1,3 @@
-//! System prompt sections and positional `pi.system` entries. Port of
-//! `harness/prompt.ts`.
-
 use std::collections::HashSet;
 
 use eukhe_ai::utils::text::MessageContent;

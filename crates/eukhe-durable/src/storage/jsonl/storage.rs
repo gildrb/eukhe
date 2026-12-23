@@ -1,11 +1,3 @@
-//! Portable JSONL implementation of the storage contract. Port of
-//! `storage/jsonl/storage.ts`.
-//!
-//! `main.jsonl` holds one commit marker per line; non-terminal task records and
-//! document contents live in `task-<id>.jsonl` / `doc-<id>.jsonl` sidecars that
-//! a marker confirms by `(seq, ordinal)`. Writes are classified on their JSON
-//! form, exactly as the TS backend sees its JS objects.
-
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::Path;
@@ -709,10 +701,6 @@ impl JsonlStorage {
       plan: Mutex::new(plan),
       commit_lock: AsyncMutex::new(()),
     };
-    // An fsync storage makes its own directory entry durable too: a
-    // power loss must not drop a new storage with acknowledged commits
-    // (laws/log.bend, `log_plan_ack_durable`). An open acknowledges no
-    // commit.
     storage
       .run_plan(&opening, None, cx)
       .await
@@ -1351,10 +1339,6 @@ impl JsonlStorage {
         reclamations.insert((*file).to_owned(), content);
       }
     }
-    // The recovered markers may never have been flushed (a crash between
-    // the append and its flush): flush them before reclaiming what they
-    // authorize. Best-effort like the reclamation itself: a failed flush
-    // defers it to the next open.
     let authorized =
       reclamations.is_empty() || !self.fsync || fs.flush_file(&self.main_path, cx).await.is_ok();
     if authorized {

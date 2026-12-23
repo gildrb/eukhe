@@ -1,8 +1,3 @@
-//! Port of `test/harness-live-deltas.test.ts`. A running tool's progress
-//! reaches the live observers and never storage, so
-//! the tool steps below check the change each publication delivers and
-//! that no commit carried it.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -253,10 +248,6 @@ async fn drive(truncation: Truncation) -> Drive {
   );
   let submission = root.submit(input("go"), context()).await.unwrap();
   let conversation = root.id();
-  // The call runs once its intent commit was RECORDED: the commit
-  // listener runs after the commit is readable, so a wait on the
-  // snapshot's status could return before the listener counted that
-  // commit, and a step's "progress commits nothing" would count it.
   let running = json(r#"["s",["tools",0,"status"],"running"]"#);
   wait_for(
     || {
@@ -829,9 +820,6 @@ async fn stores_a_complete_base_exactly_in_the_commits_where_nothing_runs() {
 async fn starts_calls_the_request_did_not_offer_as_done_and_marks_a_faulted_tools_slot_done_without_an_entry(
 ) {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // TS returns details holding a function, which is not strict JSON. Rust
-  // `JsonValue` cannot hold one; usage beyond `Number.MAX_SAFE_INTEGER` is
-  // the closest value whose result commit throws the same way.
   let bad = ToolRegistration::new("bad", "bad", empty_object_schema(), |_, _, _| async {
     Ok(ToolExecutionResult {
       output: Some(Vec::new()),

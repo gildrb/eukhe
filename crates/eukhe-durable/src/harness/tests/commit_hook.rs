@@ -1,7 +1,3 @@
-//! Storage whose commits pass through an async hook first (the TS tests'
-//! `MemoryStorage` subclasses that override `commit`, and their patched
-//! `storage.commit`). Every other call goes straight to the inner storage.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

@@ -1,15 +1,3 @@
-//! The lifecycle rules of a task (spec §5.1-§5.5) over scheduler records.
-//! Every transition the scheduler writes, the resume of a stored state, the
-//! failFast join of a wait and every abort mark run as the compiled core
-//! (`eukhe_bend::rules::task_life`; `bend/task_life.bend`,
-//! `laws/task_life.bend`; spec/README.md D3).
-//!
-//! The core never reads a payload: a state goes out with handle
-//! [`CURRENT`] for the record's own checkpoint or outcome, a transition
-//! with [`GIVEN`] for the one it brings, and the reply's handles pick the
-//! payloads back. A waiting state's awaited tasks travel with its
-//! checkpoint.
-
 use eukhe_bend::rules::task_life::{
   self as life, Event, Mark, Member, Next, Outcome, Refusal, Row,
 };

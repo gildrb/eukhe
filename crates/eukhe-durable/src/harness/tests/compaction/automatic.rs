@@ -1,6 +1,3 @@
-//! "background threshold compaction", "blocking threshold compaction", and
-//! "overflow compaction".
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::faux_tool_call;

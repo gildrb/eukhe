@@ -1,5 +1,3 @@
-//! `describe("tool rounds")`: the built-in generation and tool tasks.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::RegisterFauxProviderOptions;

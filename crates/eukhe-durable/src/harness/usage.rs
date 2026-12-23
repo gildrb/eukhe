@@ -1,6 +1,3 @@
-//! The `pi.usage` document: one conversation's own spend
-//! (`harness/usage.ts`).
-
 use eukhe_chord::delta::{Draft, DraftItem};
 use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_types::pi_ai::{IndexMap, Usage};

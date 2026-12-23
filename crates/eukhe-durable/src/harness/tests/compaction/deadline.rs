@@ -1,8 +1,3 @@
-//! The summarize request's wall-clock deadline (`maxRequestMs`): a provider
-//! stream that keeps sending events never trips the stream-idle deadline,
-//! so the request needs its own bound, and the generation waiting on a
-//! blocking compaction must stop waiting within it.
-
 use super::{answer, gated, history, kinds, live, open, submit, text, OpenOptions, BLOCKING};
 use crate::harness::live::LiveState;
 use crate::harness::tests::support::context;
@@ -23,9 +18,6 @@ async fn a_summarize_request_past_its_deadline_fails_the_compaction_and_unblocks
   })
   .await;
   history(&chat).await;
-  // Blocking threshold: the next input blocks to compact. The summarize
-  // request holds past a 50 ms deadline; before the deadline the request
-  // ran until the hold released.
   chat.set_policy(CompactionPolicy {
     max_request_ms: 50.0,
     ..BLOCKING

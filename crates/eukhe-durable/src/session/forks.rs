@@ -1,5 +1,3 @@
-//! Document copies selected by one conversation fork.
-
 use std::collections::HashSet;
 
 use eukhe_chord::context::Context;

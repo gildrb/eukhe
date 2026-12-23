@@ -1,18 +1,3 @@
-//! The run's decisions (LAWS.bend H4), one per phase transition:
-//! what preparation does before its request ([`before_request`]), whether
-//! it goes on after the compaction it waited for ([`after_compaction`]),
-//! what a recovery does with a stuck reply ([`recover`], H4.8), what
-//! follows a model reply ([`after_reply`]) and which note a retry's
-//! request carries ([`retry_note`]), and how a finished tool round ends the
-//! run or hands it to a new generation ([`round_end`]). Each is one pure
-//! call over plain data (the counters that bound a run); the phases in
-//! `generation.rs` and `round.rs` do the IO around it and act on what it
-//! returns.
-//! The Bend model `bend/run/` makes the same decisions; `laws/run/model.bend`
-//! (H4) proves that every run of the model ends under them and what each
-//! decision does with Rust's counters, and `laws/run/recover.bend` (H4.8)
-//! that every recovery stops at its cap.
-
 use std::num::NonZeroU32;
 
 use eukhe_bend::rules::infer_threshold::Over;

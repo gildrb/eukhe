@@ -1,18 +1,3 @@
-//! The note at the end of a retry's request (LAWS.bend H4.7, H4.8,
-//! laws `run_retry_sends_a_new_request`, `run_note_is_never_logged` and
-//! the `rec_*` laws).
-//!
-//! A model decodes the same request the same way, and a greedy one always
-//! does. After a noted reply (the repetition guard cut the stream, the
-//! stream stalled, the reply had no text and no tool call, or a recovery
-//! of H4.8 stopped it), the retry must not send the request again: its
-//! request ends with a note that names the retry's attempt and what went
-//! wrong ([`retry_note`](super::decide::retry_note)). The note goes out with the
-//! request only, as the soft prompt of a forced call does: the run never
-//! commits it, so the transcript never logs it as the user's words. The
-//! compiled Bend core writes the note's text (`bend/retry_note.bend`,
-//! `laws/retry_note.bend`).
-
 use eukhe_bend::rules::retry_note::{self, Call, Cause};
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_bend::{expect_core, Entry};

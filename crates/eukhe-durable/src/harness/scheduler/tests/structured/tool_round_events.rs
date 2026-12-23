@@ -1,5 +1,3 @@
-//! `describe("tool rounds and events")`.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::RegisterFauxProviderOptions;

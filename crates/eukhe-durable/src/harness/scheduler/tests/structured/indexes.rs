@@ -1,5 +1,3 @@
-//! The scheduler's ownership indexes are bounded by live work.
-
 use eukhe_chord::json::JsonValue;
 
 use super::{

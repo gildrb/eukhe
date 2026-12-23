@@ -1,5 +1,3 @@
-//! Terminal reply classification and the transaction that advances the run.
-
 use eukhe_ai::models::get_supported_thinking_levels;
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::overflow::is_context_overflow;
@@ -225,11 +223,6 @@ pub(super) async fn classify(
   let settings = runtime.settings();
   let can_compact = !has_compacted && settings.compaction.enabled;
   let polled = request.poll.take();
-  // A failed fetch of a deferred job (H10): the job can still run, so a
-  // new request would pay for the work two times. A retryable failure
-  // below `retry.maxRetries` failures in a row polls the same job again,
-  // after the retry policy's wait (never before the server's wait); any
-  // other failure cancels the job, then fails the run.
   let mut repoll_wait = None;
   let mut cancelled = false;
   let deferred = match polled
@@ -356,10 +349,6 @@ pub(super) async fn classify(
       calls: !calls.is_empty(),
     }
     .reply();
-    // A reply with no tool call that hit the output limit: the window
-    // the stop walk and the length ladder read (`Cut`): whether it ran
-    // out, whether a compaction can run, and the level one below the
-    // agent's in the model's ladder.
     let mut lower_level = None;
     let cut = if message.stop_reason == StopReason::Length && calls.is_empty() {
       let model = resolve_model(runtime, &request.model);
@@ -391,13 +380,6 @@ pub(super) async fn classify(
     } else {
       None
     };
-    // A stuck reply gets its recovery (H4.8): the note of the request
-    // counts the notes of each recovery in a row. A reply with no tool
-    // call is a candidate stop: the stop Directors pick the recovery
-    // that continues the run, or let the stop stand (`stop::walk`). A
-    // cut reply with text and room left in the window stands: the
-    // truncated reply is kept as the answer; with the window run out and
-    // no compaction to make, it is dropped (laws/stop/cut.bend).
     let stuck = match reply {
       Reply::Calls => Some(Stuck::Calls {
         rounds: rounds_in_a_row(&request.history.view(cx).await?.messages, &calls),
@@ -418,19 +400,7 @@ pub(super) async fn classify(
       Reply::Deferred(_) | Reply::Overflow { .. } => None,
     };
 
-    // A failed reply fails before it is appended: the user sees why,
-    // and a retry leaves it out of the next request's context and ends
-    // that request with a note (H4.7).
     let (reply, cause, error) = match stuck {
-      // The walk never lets a reply with no text stand (laws
-      // `stop_empty_continues`, `stop_cut_empty_never_stands`). A
-      // stop that stands with text is the answer, a kept cut reply
-      // too: no note, no cause, no error, no further request (laws
-      // `stop_stand_answers_once`, `stop_stand_sends_no_request`,
-      // `stop_cut_kept_answers_once`; `stop_reply` in laws/stop.bend
-      // models this match). A dropped cut reply ends the run the same
-      // way (law `stop_cut_dropped_ends_the_run`); `answer` takes it
-      // out of the model's context.
       None => match reply {
         Reply::Error { .. } => (
           reply,
@@ -476,13 +446,6 @@ pub(super) async fn classify(
             );
             (quit, None, Some(error))
           }
-          // The ladder of a length stop the walk continued. A
-          // reply with text is one whose window ran out (law
-          // `stop_cut_full_compacts`): it fails, so the request
-          // after the compaction leaves its cut text out. Every
-          // rung of a reply with no text is quiet (no error on
-          // the reply, which the next request leaves out); only
-          // the last rung's end fails.
           (Stuck::Thought { .. }, Act::Compact) => {
             let (ended, error) = if text {
               (
@@ -588,10 +551,6 @@ pub(super) async fn classify(
     };
     (Reply::Overflow { cut }, None)
   } else {
-    // A stream the repetition guard cut is noted (H4.7): its retry
-    // names the repeated line in its note. So is a stream that stalled
-    // (M3): its retry, sent at once, has a note and twice the idle
-    // deadline.
     let cause = repeated_lines(&message)
       .map(|RepeatedLines { period, line }| NoteCause::Repeated { period, line })
       .or_else(|| stalled_idle_ms(&message).map(|idle_ms| NoteCause::Stalled { idle_ms }));
@@ -610,10 +569,6 @@ pub(super) async fn classify(
     .and_then(|handle| handle.expires_at)
     .map_or(request.deadline, ms_f64);
   let sent_at = request.sent_at;
-  // A transient cut of the provider stream ("terminated", a reset): its
-  // own same-model budget (`model.streamRetries`) retries it with the
-  // retry policy's backoff before the turn-failure path of
-  // `retry.maxRetries` takes it.
   let stream_cut = is_stream_cut(&message);
   let at = Counts {
     attempt,
@@ -622,11 +577,6 @@ pub(super) async fn classify(
     waited: ms_u64(runtime.now()? - sent_at),
     compacted: has_compacted,
   };
-  // A forced call judges each answer: one without the call is kept in the
-  // transcript, any other calls it made get `not_run` results, and it is
-  // asked again while retries remain, else it fails the run. Deferred,
-  // failed, and overflowing replies go on as usual, and so does a reply
-  // with no text and no tool call (H4.7): it is a failed reply.
   let forced = request.forced;
   if let Some(force) = request
     .force
@@ -835,13 +785,6 @@ pub(super) async fn classify(
         )
         .await;
     }
-    // A noted retry is a new request, due at once (R2): nothing is
-    // overloaded. A transient retry's wait is drawn once and
-    // committed with the retry checkpoint, so a replay resumes at
-    // the same instant: full jitter under the policy's step, never
-    // before the server's Retry-After. A server wait above the cap
-    // (H5) sends no retry: a retry before the server's time cannot
-    // succeed, so the run fails at once with the server's time.
     Step::Retry => {
       let retries = attempt.saturating_sub(u64::from(at.notes));
       let retries = u32::try_from(retries).unwrap_or(u32::MAX);
@@ -859,11 +802,6 @@ pub(super) async fn classify(
     }
     Step::Note => Some((runtime.now()?, streams)),
     Step::Fail(Failure::Model) => {
-      // A turn that dies on a stream cut past its budgets fails with
-      // the cuts and their cause, not the bare transport word: the
-      // model, how often its stream was cut this turn, the last
-      // failure, and the setting that lets another model take the
-      // turn.
       if stream_cut {
         let cuts = streams.saturating_add(1);
         let cause = message

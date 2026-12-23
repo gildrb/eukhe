@@ -1,10 +1,3 @@
-//! The built-in tool task (`harness/tool.ts`, spec §7.3): resolves the called
-//! tool among its phase agent's tools, validates, runs `before_tool`, records
-//! intent, executes, runs `after_tool`, and settles the result. A
-//! model-issued call settles by appending its result entry; a nested call, one
-//! a running tool made through `execute_tool()`, by writing its result to its
-//! caller's [`NESTED_RESULT_DOC`].
-
 mod arguments;
 mod invocation;
 mod nested;
@@ -227,10 +220,6 @@ pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
 /// runs only when a committed entry holds it and its tool is offered.
 async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let input = task.input;
-  // A remote model's call arrives restored (the provider runtime maps
-  // its tokens back before the entry commits, `privacy.anonymizeRemote`):
-  // the arguments are the real strings already, and a second restore
-  // would rewrite a literal that reads as a token.
   let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
   let (call, tool) = match effect::enter(call, offered(tool)) {
     Enter::Run { call, tool } => (call, tool),
@@ -275,9 +264,6 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
     replay: tool.replay_of(),
     probe: None,
   };
-  // A nested slot shows the arguments the call runs with, which repair,
-  // hooks, and coercion may have changed. Compared with the input, which
-  // the slot got at admission: reading the draft would track every leaf.
   let changed = match &input {
     ToolTaskInput::Nested { call, .. } => (!json_equal(
       &PiJsonValue::Object(call.arguments.clone()),

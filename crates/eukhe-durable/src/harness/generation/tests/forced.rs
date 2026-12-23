@@ -1,8 +1,3 @@
-//! A forced tool call (`bend/infer.bend` §2) through a whole run: every
-//! request ends with the soft prompt, a retry sets the native forced choice
-//! where the API has one, and a call missed by every request fails the run
-//! with [`ForcedToolError::NotCalled`].
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::{

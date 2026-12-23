@@ -1,5 +1,3 @@
-//! Port of `test/session-watches.test.ts`.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -876,9 +874,6 @@ async fn continues_after_the_tracker_cache_unloads() {
   session.unload_documents().await.unwrap();
   let reloaded = session.snapshot(&STATE_DOC, (), context()).await.unwrap();
   assert_eq!(as_json(&reloaded), as_json(&baseline));
-  // TS `not.toBe(baseline)`: Rust MemoryStorage hands back the stored
-  // `Arc`, so a reload may share the object; the read count below proves
-  // the value came from Storage.
   assert!(storage.document_read_count() > reads);
   watch.start(noop()).unwrap();
   set_value(&session, 7).await;

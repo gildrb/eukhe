@@ -1,5 +1,3 @@
-//! Trusted ID and sequence branding (`ids.ts`).
-
 use crate::errors::StorageError;
 use crate::types::{DurableId, Seq, Storage};
 

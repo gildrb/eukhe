@@ -1,6 +1,3 @@
-//! Storage backends implementing [`Storage`](crate::types::Storage): the
-//! in-memory reference store and JSONL files.
-
 mod common;
 #[cfg(test)]
 pub(crate) mod intercept;

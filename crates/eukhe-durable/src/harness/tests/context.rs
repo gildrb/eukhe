@@ -1,5 +1,3 @@
-//! Port of `test/harness-context.test.ts`.
-
 use std::borrow::Borrow;
 use std::sync::Arc;
 

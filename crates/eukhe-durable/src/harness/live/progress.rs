@@ -1,13 +1,3 @@
-//! The ephemeral progress of running tool calls.
-//!
-//! What a running call reports (its output window and dropped counts, its
-//! details, diagnostics, and usage) reaches the live observers of its
-//! conversation through this board and never reaches storage: the durable
-//! records of one call are its start (the `running` slot with the
-//! `execute` checkpoint) and its settle commit, which carries the whole
-//! result. A crash loses what the board held, so a call that a crash
-//! interrupted settles from what is durable.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
