@@ -133,10 +133,16 @@ impl Activity {
   }
 }
 
+/// How long a settled child worker stays resident once idle: long
+/// enough for an immediate answer read or follow-up to hit the warm
+/// process without keeping finished workflow subagents in RAM for the
+/// full root `idleEvictionMinutes` window.
+const SETTLED_CHILD_GRACE: Duration = Duration::from_secs(30);
+
 /// The idle-eviction window of one park: `Some(remaining)` when the
 /// session is parked and the setting is a live threshold, `None` for an
-/// attached session, `"off"`, or a held pause. A child the parent left
-/// waits the same window as a root. A left session waits at most
+/// attached session, `"off"`, or a held pause. A settled child waits at
+/// most [`SETTLED_CHILD_GRACE`]; a left session waits at most
 /// [`LEFT_SESSION_GRACE`], counted from the leave or its last run end.
 pub(crate) fn idle_window(
   gates: ParkGates,
@@ -150,19 +156,22 @@ pub(crate) fn idle_window(
   let IdleEviction::Minutes(minutes) = eviction else {
     return None;
   };
-  Some(remaining_idle_time(activity, now_ms, minutes))
+  Some(remaining_idle_time(gates.child, activity, now_ms, minutes))
 }
 
 fn remaining_idle_time(activity: Activity, now_ms: u64, minutes: u64) -> Duration {
   let idle_ms = now_ms.saturating_sub(activity.last_ms);
   let threshold_ms = minutes.saturating_mul(60_000);
-  let threshold = Duration::from_millis(threshold_ms.saturating_sub(idle_ms));
+  let mut remaining = Duration::from_millis(threshold_ms.saturating_sub(idle_ms));
+  if child {
+    remaining = remaining.min(SETTLED_CHILD_GRACE.saturating_sub(Duration::from_millis(idle_ms)));
+  }
   match activity.left_ms {
     Some(left_ms) => {
       let since = now_ms.saturating_sub(left_ms.max(activity.last_ms));
-      threshold.min(LEFT_SESSION_GRACE.saturating_sub(Duration::from_millis(since)))
+      remaining.min(LEFT_SESSION_GRACE.saturating_sub(Duration::from_millis(since)))
     }
-    None => threshold,
+    None => remaining,
   }
 }
 
@@ -309,7 +318,7 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
   // The window ran out on the fresh clock (the threshold, or the grace).
   // A fire that finds a remainder (the wall clock behind the timer)
   // re-arms the park: nothing else wakes an idle session's loop.
-  if !remaining_idle_time(activity, crate::util::now_ms(), minutes).is_zero() {
+  if !remaining_idle_time(gates.child, activity, crate::util::now_ms(), minutes).is_zero() {
     context.park_notify.notify_one();
     return;
   }
@@ -443,16 +452,25 @@ mod tests {
       Some(Duration::from_mins(5)),
       "a fresh park arms the whole window"
     );
-    // A child waits the same window as a root; a pause or an attached
-    // client stays parked without a timer.
+    // A settled child waits at most SETTLED_CHILD_GRACE; a pause or an
+    // attached client stays parked without a timer.
     assert_eq!(
       idle_window(
         gates(0, 1, false, false),
-        active(0),
-        0,
+        active(10_000),
+        10_000,
         IdleEviction::Minutes(5)
       ),
-      Some(Duration::from_mins(5))
+      Some(SETTLED_CHILD_GRACE)
+    );
+    assert_eq!(
+      idle_window(
+        gates(0, 1, false, false),
+        active(10_000),
+        10_000 + 30_000,
+        IdleEviction::Minutes(5)
+      ),
+      Some(Duration::ZERO)
     );
     assert_eq!(
       idle_window(
