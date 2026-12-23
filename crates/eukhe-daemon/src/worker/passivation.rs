@@ -159,7 +159,7 @@ pub(crate) fn idle_window(
   Some(remaining_idle_time(gates.child, activity, now_ms, minutes))
 }
 
-fn remaining_idle_time(activity: Activity, now_ms: u64, minutes: u64) -> Duration {
+fn remaining_idle_time(child: bool, activity: Activity, now_ms: u64, minutes: u64) -> Duration {
   let idle_ms = now_ms.saturating_sub(activity.last_ms);
   let threshold_ms = minutes.saturating_mul(60_000);
   let mut remaining = Duration::from_millis(threshold_ms.saturating_sub(idle_ms));
