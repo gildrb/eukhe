@@ -128,14 +128,19 @@ fn unknown(
   key: Option<&str>,
   cut: Cut,
 ) -> SessionResult<UnknownEffect> {
-  let why = match cut {
-    Cut::Undeclared => {
-      format!("Model request to {model} cut by a crash, not resent (no deduplication declared)")
-    }
-    Cut::Capped => {
-      format!("Model request to {model} cut by a crash, not resent (resend limit reached)")
-    }
-    Cut::Stopped => format!("Model request to {model} cut by a stop"),
+  let (why, cause) = match cut {
+    Cut::Undeclared => (
+      format!("Model request to {model} cut by a crash, not resent (no deduplication declared)"),
+      UnknownCause::NoDedup,
+    ),
+    Cut::Capped => (
+      format!("Model request to {model} cut by a crash, not resent (resend limit reached)"),
+      UnknownCause::ResendsSpent,
+    ),
+    Cut::Stopped => (
+      format!("Model request to {model} cut by a stop"),
+      UnknownCause::RunStopped,
+    ),
   };
   let what = match key.and_then(|key| runtime.lost_request_cost(key)) {
     Some(held) => format!(
@@ -149,11 +154,7 @@ fn unknown(
     kind: EffectKind::Request,
     what,
     at: runtime.now()?,
-    cause: Some(match cut {
-      Cut::Undeclared => UnknownCause::NoDedup,
-      Cut::Capped => UnknownCause::ResendsSpent,
-      Cut::Stopped => UnknownCause::RunStopped,
-    }),
+    cause: Some(cause),
     settled_run: None,
     resolution: None,
   })
