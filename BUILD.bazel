@@ -1,0 +1,24 @@
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "rlm/kernel-toolchain.json",
+    "laws/dash_policy.bend",
+])
+
+filegroup(
+    name = "build_inputs",
+    srcs = glob(
+        [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "crates/**",
+        ],
+        exclude = [
+            "crates/eukhe-sdk/ts/**",
+            "**/target/**",
+            "**/node_modules/**",
+        ],
+        allow_empty = True,
+    ),
+)

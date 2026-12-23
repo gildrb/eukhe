@@ -1,0 +1,54 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "eukhe_daemon",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_daemon",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-types:eukhe_types",
+        "//crates/eukhe-bend:eukhe_bend",
+        "//crates/eukhe-theme:eukhe_theme",
+        "//crates/eukhe-build-info:eukhe_build_info",
+        "//crates/eukhe-core:eukhe_core",
+        "//crates/eukhe-docs:eukhe_docs",
+        "//crates/eukhe-durable:eukhe_durable",
+        "//crates/eukhe-chord:eukhe_chord",
+        "//crates/eukhe-ai:eukhe_ai",
+        "//crates/eukhe-tokens:eukhe_tokens",
+        "//crates/eukhe-tiny:eukhe_tiny",
+        "//crates/eukhe-tiny-onnx:eukhe_tiny_onnx",
+    ] + crate_deps(["anyhow", "futures", "mimalloc", "serde", "serde_json", "sha2", "thiserror", "tokio", "tokio-util", "tracing", "uuid"], package_name = "crates/eukhe-daemon"),
+    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True) + ["//crates/eukhe-core:test_support"],
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)
+
+rust_binary(
+    name = "eukhe-daemon",
+    srcs = ["src/main.rs"],
+    crate_name = "eukhe_daemon",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-daemon:eukhe_daemon",
+        "//crates/eukhe-types:eukhe_types",
+        "//crates/eukhe-bend:eukhe_bend",
+        "//crates/eukhe-theme:eukhe_theme",
+        "//crates/eukhe-build-info:eukhe_build_info",
+        "//crates/eukhe-core:eukhe_core",
+        "//crates/eukhe-docs:eukhe_docs",
+        "//crates/eukhe-durable:eukhe_durable",
+        "//crates/eukhe-chord:eukhe_chord",
+        "//crates/eukhe-ai:eukhe_ai",
+        "//crates/eukhe-tokens:eukhe_tokens",
+        "//crates/eukhe-tiny:eukhe_tiny",
+        "//crates/eukhe-tiny-onnx:eukhe_tiny_onnx",
+    ] + crate_deps(["anyhow", "futures", "mimalloc", "serde", "serde_json", "sha2", "thiserror", "tokio", "tokio-util", "tracing", "uuid"], package_name = "crates/eukhe-daemon"),
+)

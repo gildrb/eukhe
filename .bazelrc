@@ -1,0 +1,2 @@
+build --symlink_prefix=bazel-
+test --test_env=PATH

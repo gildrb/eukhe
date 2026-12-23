@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "eukhe_gateway",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_gateway",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-types:eukhe_types",
+        "//crates/eukhe-bend:eukhe_bend",
+        "//crates/eukhe-client:eukhe_client",
+        "//crates/eukhe-tui:eukhe_tui",
+    ] + crate_deps(["anyhow", "serde", "serde_json", "tokio", "tracing", "uuid"], package_name = "crates/eukhe-gateway"),
+    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True),
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)

@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    edition = "2021",
+    version = "0.10.0",
+    rustc_env = {"CARGO_PKG_VERSION": "0.10.0"},
+    deps = [
+        "//crates/eukhe-bend:eukhe_bend",
+    ] + crate_deps(["thiserror"], package_name = "crates/eukhe-build-info"),
+    data = ["//:build_inputs", "src/identity.rs"],
+    compile_data = ["src/identity.rs"],
+)
+
+rust_library(
+    name = "eukhe_build_info",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_build_info",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-bend:eukhe_bend",
+        ":build_script",
+    ] + crate_deps(["thiserror", "toml"], package_name = "crates/eukhe-build-info"),
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)

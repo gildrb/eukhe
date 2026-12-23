@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@crates//:defs.bzl", "crate_deps")
+
+package(default_visibility = ["//visibility:public"])
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    edition = "2021",
+    version = "0.10.0",
+    rustc_env = {"CARGO_PKG_VERSION": "0.10.0"},
+    data = glob(["web/**"]),
+)
+
+rust_library(
+    name = "eukhe_dashboard",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+    crate_name = "eukhe_dashboard",
+    edition = "2021",
+    deps = [
+        "//crates/eukhe-types:eukhe_types",
+        "//crates/eukhe-build-info:eukhe_build_info",
+        "//crates/eukhe-client:eukhe_client",
+        "//crates/eukhe-bend:eukhe_bend",
+        ":build_script",
+    ] + crate_deps(["anyhow", "base64", "futures", "getrandom", "http-body-util", "hyper", "hyper-util", "serde", "serde_json", "subtle", "tokio", "tokio-tungstenite", "tracing", "uuid"], package_name = "crates/eukhe-dashboard"),
+    compile_data = glob(["web/**"]) + ["//:laws/dash_policy.bend"],
+)
+
+
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**"], allow_empty = True),
+)
