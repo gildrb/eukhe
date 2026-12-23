@@ -21,7 +21,7 @@ type AgentOptions = {
   schema?: object;
   model?: string;
   effort?: string;
-  /** The files and directories a writing agent writes; none: a read-only agent. */
+  /** The files and directories a writing agent writes, relative to the workspace (or absolute under it); none: a read-only agent. */
   scope?: string[];
 };
 

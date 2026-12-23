@@ -694,6 +694,7 @@ async fn open_at(
   let children = Children::new(ChildrenConfig {
     host: Some(host),
     parent_session_id: PARENT_SESSION_ID.to_owned(),
+    cwd: std::path::PathBuf::new(),
     rlm_depth: 0,
     rlm_max_depth: 2,
     harness: cell.clone(),
@@ -1442,6 +1443,7 @@ async fn a_spawn_checks_its_kwargs_then_the_child_runtime() {
   Children::new(ChildrenConfig {
     host: None,
     parent_session_id: PARENT_SESSION_ID.to_owned(),
+    cwd: std::path::PathBuf::new(),
     rlm_depth: 0,
     rlm_max_depth: 2,
     harness: HarnessCell::default(),

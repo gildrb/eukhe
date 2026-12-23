@@ -41,7 +41,7 @@ pub(crate) use worker_queue::dispatch_queued;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use eukhe_ai::models::Models;
 use eukhe_durable::harness::define::define_extension;
@@ -107,6 +107,7 @@ pub(crate) struct Children {
 pub(crate) struct ChildrenConfig {
   pub(crate) host: Option<Arc<dyn RlmSubagentHost>>,
   pub(crate) parent_session_id: String,
+  pub(crate) cwd: PathBuf,
   pub(crate) rlm_depth: u32,
   pub(crate) rlm_max_depth: u32,
   pub(crate) harness: HarnessCell,
@@ -135,6 +136,7 @@ impl Children {
     let services = Arc::new(ChildrenServices {
       host: config.host.unwrap_or_else(|| Arc::new(NoRlmChildren)),
       parent_session_id: config.parent_session_id,
+      cwd: config.cwd,
       rlm_depth: config.rlm_depth,
       rlm_max_depth: config.rlm_max_depth,
       semantic_edges: config.semantic_edges,
@@ -184,6 +186,7 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   Children::new(ChildrenConfig {
     host: deps.children.clone(),
     parent_session_id: deps.session_id.clone(),
+    cwd: deps.cwd.clone(),
     rlm_depth: deps.role.rlm_depth,
     rlm_max_depth: deps.role.rlm_max_depth,
     harness: deps.harness.clone(),

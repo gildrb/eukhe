@@ -183,6 +183,7 @@ async fn open_with_host(
   let children = Children::new(ChildrenConfig {
     host,
     parent_session_id: "batch-parent".to_owned(),
+    cwd: std::path::PathBuf::new(),
     rlm_depth: 0,
     rlm_max_depth: 2,
     harness: harness_cell.clone(),

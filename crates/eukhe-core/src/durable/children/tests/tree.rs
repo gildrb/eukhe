@@ -172,7 +172,7 @@ async fn a_workflow_agent_of_the_root_is_a_node_below_it() {
   let facts =
     workflow_tree::facts(&serde_json::from_str(&reply).expect("facts JSON")).expect("facts");
   let writers = [(1, vec!["src/a".to_owned()])];
-  let planned = batch::plan(facts.room, &facts.write_scope, &[], &writers).expect("plan");
+  let planned = batch::plan(facts.room, &facts.write_scope, &[], &writers, None).expect("plan");
   let crowned = batch::crown(&planned).expect("crown");
   let leaf = batch::place(&planned, &crowned, 1).expect("the agent's place");
   let kwargs = Value::Object(workflow_tree::leaf_kwargs(&planned, &leaf));
@@ -376,7 +376,8 @@ async fn completed_research_preserves_later_workflow_stages() {
   let writers = (1..=4)
     .map(|ordinal| (ordinal, vec![format!("docs/{ordinal}.md")]))
     .collect::<Vec<_>>();
-  let planned = batch::plan(facts.room, &facts.write_scope, &[], &writers).expect("writing batch");
+  let planned =
+    batch::plan(facts.room, &facts.write_scope, &[], &writers, None).expect("writing batch");
   assert_eq!(planned.leaves.len(), 4);
   let synthesis = spawn_turn(
     &opened,
@@ -457,6 +458,7 @@ async fn a_help_agent_delegates_readonly_work_but_cannot_admit_writers() {
     &facts.write_scope,
     &[],
     &[(1, vec!["src/a".to_owned()])],
+    None,
   )
   .is_err());
   let split = request_turn(

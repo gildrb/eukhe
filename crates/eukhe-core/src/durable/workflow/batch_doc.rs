@@ -88,6 +88,7 @@ impl Batches {
       &facts.write_scope,
       &self.running(),
       agents,
+      facts.cwd.as_deref(),
     )
   }
 
@@ -109,6 +110,7 @@ impl Batches {
       &self.running(),
       agents,
       slots,
+      facts.cwd.as_deref(),
     )
   }
 }

@@ -1,5 +1,7 @@
 //! Workflow tree facts, scope ownership, budget allocation and handback.
 
+use std::path::PathBuf;
+
 use eukhe_bend::rules::agent_tree::{Lim, Patch};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -24,6 +26,8 @@ pub(super) fn scope(value: &Value, spelling: impl Fn(&str) -> &str) -> Option<Ve
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
   pub(crate) write_scope: Vec<String>,
+  /// The session's workspace root, for resolving absolute scope paths.
+  pub(crate) cwd: Option<PathBuf>,
   pub(crate) room: Room,
 }
 
@@ -74,6 +78,7 @@ pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
   })?;
   Ok(Facts {
     write_scope,
+    cwd: reply.get("cwd").and_then(Value::as_str).map(PathBuf::from),
     room: Room {
       path,
       limit,

@@ -210,8 +210,20 @@ fn levels(n: usize) -> u64 {
 }
 
 /// `path` normalized: relative, inside the workspace, `""` for all of it.
-fn normalized(path: &str) -> Result<String, BatchRefusal> {
-  Path::new(path.trim())
+/// An absolute path under `workspace` is taken relative to it.
+fn normalized(path: &str, workspace: Option<&Path>) -> Result<String, BatchRefusal> {
+  let bad = || BatchRefusal::BadPath {
+    path: path.to_owned(),
+  };
+  let target = Path::new(path.trim());
+  let relative = if target.is_absolute() {
+    workspace
+      .and_then(|root| target.strip_prefix(root).ok())
+      .ok_or_else(bad)?
+  } else {
+    target
+  };
+  relative
     .components()
     .try_fold(Vec::new(), |mut parts, component| match component {
       Component::Normal(part) => {
@@ -219,11 +231,7 @@ fn normalized(path: &str) -> Result<String, BatchRefusal> {
         Ok(parts)
       }
       Component::CurDir => Ok(parts),
-      Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-        Err(BatchRefusal::BadPath {
-          path: path.to_owned(),
-        })
-      }
+      Component::ParentDir | Component::RootDir | Component::Prefix(_) => Err(bad()),
     })
     .map(|parts| parts.join("/"))
 }
@@ -316,6 +324,7 @@ fn checked(
   session: &[String],
   running: &[&Batch],
   agents: &[(u32, Vec<String>)],
+  workspace: Option<&Path>,
 ) -> Result<Vec<Vec<String>>, BatchRefusal> {
   let mut scopes = Vec::with_capacity(agents.len());
   for (_, scope) in agents {
@@ -324,7 +333,7 @@ fn checked(
     }
     let paths = scope
       .iter()
-      .map(|path| normalized(path))
+      .map(|path| normalized(path, workspace))
       .collect::<Result<Vec<_>, _>>()?;
     if let Some(path) = paths
       .iter()
@@ -401,8 +410,9 @@ pub(crate) fn plan(
   session: &[String],
   running: &[&Batch],
   agents: &[(u32, Vec<String>)],
+  workspace: Option<&Path>,
 ) -> Result<Batch, BatchRefusal> {
-  let scopes = checked(session, running, agents)?;
+  let scopes = checked(session, running, agents, workspace)?;
   let batch = laid_out(room, agents, &scopes);
   admitted(&batch)?;
   Ok(batch)
@@ -433,8 +443,9 @@ pub(crate) fn wave(
   running: &[&Batch],
   agents: &[(u32, Vec<String>)],
   slots: usize,
+  workspace: Option<&Path>,
 ) -> Result<Wave, BatchRefusal> {
-  let scopes = checked(session, running, agents)?;
+  let scopes = checked(session, running, agents, workspace)?;
   let most = slots.min(agents.len());
   for count in (1..=most).rev() {
     let batch = laid_out(room.clone(), &agents[..count], &scopes[..count]);

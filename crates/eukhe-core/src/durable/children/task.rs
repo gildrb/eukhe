@@ -90,6 +90,7 @@ const FIRST_REPORT_ORDINAL: u32 = 1;
 pub(crate) struct ChildrenServices {
   pub(crate) host: Arc<dyn RlmSubagentHost>,
   pub(crate) parent_session_id: String,
+  pub(crate) cwd: std::path::PathBuf,
   /// This (the parent) session's depth; children run one deeper.
   pub(crate) rlm_depth: u32,
   pub(crate) rlm_max_depth: u32,

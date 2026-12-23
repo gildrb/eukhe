@@ -166,6 +166,7 @@ fn a_batch_of_four_builds_a_balanced_tree_and_integrates_every_scope() {
     &[String::new()],
     &[],
     &writers(&["a", "b", "c", "d"]),
+    None,
   )
   .expect("plan");
   assert_eq!(
@@ -231,6 +232,7 @@ fn a_write_outside_the_scope_returns_as_a_conflict() {
     &[String::new()],
     &[],
     &writers(&["a", "b", "c", "d"]),
+    None,
   )
   .expect("plan")
   .ended(1, Outcome::Finished, written.patch_over(4))
@@ -301,6 +303,7 @@ fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
     &facts.write_scope,
     &[],
     &writers(&["crates/a", "crates/b"]),
+    None,
   )
   .expect("plan");
   let crowned = crown(&batch).expect("crown");
@@ -356,7 +359,14 @@ fn a_writing_leaf_spawns_with_its_place_in_the_batch() {
 /// workspace.
 #[test]
 fn a_batch_is_refused_with_the_rules_text() {
-  let running = plan(room(), &[String::new()], &[], &writers(&["src/lib.rs"])).expect("plan");
+  let running = plan(
+    room(),
+    &[String::new()],
+    &[],
+    &writers(&["src/lib.rs"]),
+    None,
+  )
+  .expect("plan");
   let refused = [
     wave(
       &room(),
@@ -364,16 +374,32 @@ fn a_batch_is_refused_with_the_rules_text() {
       &[],
       &writers(&["src", "src/lib.rs"]),
       4,
+      None,
     ),
-    wave(&room(), &["crates".to_owned()], &[], &writers(&["docs"]), 4),
+    wave(
+      &room(),
+      &["crates".to_owned()],
+      &[],
+      &writers(&["docs"]),
+      4,
+      None,
+    ),
     wave(
       &room(),
       &[String::new()],
       &[&running],
       &writers(&["src"]),
       4,
+      None,
     ),
-    wave(&room(), &[String::new()], &[], &writers(&["../etc"]), 4),
+    wave(
+      &room(),
+      &[String::new()],
+      &[],
+      &writers(&["../etc"]),
+      4,
+      None,
+    ),
   ]
   .map(|refused| refused.map_err(|refusal| refusal.to_string()));
   assert_eq!(
@@ -394,6 +420,36 @@ fn a_batch_is_refused_with_the_rules_text() {
   );
 }
 
+/// A scope path may name a file by its absolute path under the workspace
+/// root; a path outside it is still refused.
+#[test]
+fn an_absolute_scope_path_inside_the_workspace_is_taken_relative() {
+  let root = std::path::Path::new("/work/project");
+  let batch = plan(
+    room(),
+    &["src".to_owned()],
+    &[],
+    &writers(&["/work/project/src/a.rs"]),
+    Some(root),
+  )
+  .expect("an absolute scope path inside the workspace");
+  assert_eq!(batch.units, vec!["src/a.rs".to_owned()]);
+  assert_eq!(
+    plan(
+      room(),
+      &["src".to_owned()],
+      &[],
+      &writers(&["/work/other/a.rs"]),
+      Some(root),
+    )
+    .map_err(|refusal| refusal.to_string()),
+    Err(
+      "agent(prompt, opts): scope paths are relative paths inside the workspace, not /work/other/a.rs"
+        .to_owned()
+    )
+  );
+}
+
 /// Tree shape follows requested leaves even beneath a deep session.
 #[test]
 fn a_deep_session_batches_by_concurrency_not_tree_depth() {
@@ -402,7 +458,7 @@ fn a_deep_session_batches_by_concurrency_not_tree_depth() {
     ..room()
   };
   let agents = writers(&["a", "b", "c"]);
-  let first = match wave(&deep, &[String::new()], &[], &agents, 2) {
+  let first = match wave(&deep, &[String::new()], &[], &agents, 2, None) {
     Ok(Wave::Batch(batch)) => batch
       .leaves
       .iter()
@@ -411,13 +467,14 @@ fn a_deep_session_batches_by_concurrency_not_tree_depth() {
     other => panic!("no first wave: {other:?}"),
   };
   assert_eq!(first, vec![1, 2]);
-  let batch = plan(deep, &[String::new()], &[], &agents).expect("whole kernel batch");
+  let batch = plan(deep, &[String::new()], &[], &agents, None).expect("whole kernel batch");
   assert_eq!(batch.leaves.len(), 3);
 }
 
 fn root_facts() -> Facts {
   Facts {
     write_scope: vec![String::new()],
+    cwd: None,
     room: room(),
   }
 }
@@ -639,7 +696,7 @@ fn the_report_lists_the_problems_and_the_resume() {
 /// One writing agent alone is the batch's root: no integrator.
 #[test]
 fn a_single_writing_agent_is_the_batch_root() {
-  let batch = plan(room(), &[String::new()], &[], &writers(&["a"])).expect("plan");
+  let batch = plan(room(), &[String::new()], &[], &writers(&["a"]), None).expect("plan");
   let crowned = crown(&batch).expect("crown");
   assert_eq!(
     (
@@ -799,8 +856,14 @@ fn fractional_budgets_use_ledger_precision_and_spawn_in_original_units() {
     }))
     .expect("fractional facts");
     assert_eq!(facts.room.limit.as_ref().expect("limit").amount, ledger);
-    let batch =
-      plan(facts.room, &facts.write_scope, &[], &writers(&["src"])).expect("budgeted leaf");
+    let batch = plan(
+      facts.room,
+      &facts.write_scope,
+      &[],
+      &writers(&["src"]),
+      None,
+    )
+    .expect("budgeted leaf");
     let leaf = place(&batch, &crown(&batch).expect("crown"), 1).expect("leaf");
     assert_eq!(
       tree::leaf_kwargs(&batch, &leaf)["budget"],
@@ -836,7 +899,7 @@ fn legacy_room_quotas_do_not_limit_a_large_deep_batch() {
   let agents: Vec<_> = (1..=64)
     .map(|ordinal| (ordinal, vec![format!("d{ordinal}")]))
     .collect();
-  let batch = plan(room, &[String::new()], &[], &agents).expect("actual shape fits");
+  let batch = plan(room, &[String::new()], &[], &agents, None).expect("actual shape fits");
   let crowned = crown(&batch).expect("actual shape");
   assert!(batch
     .leaves

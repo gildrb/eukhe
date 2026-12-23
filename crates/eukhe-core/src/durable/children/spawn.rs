@@ -868,6 +868,7 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
   Ok(json!({
       "writeScope": facts.write_scope,
       "path": children.services.place.as_ref().map(|place| place.path.as_str()),
+      "cwd": children.services.cwd,
       "free": free,
       "deadlineMs": Local::deadline_of(facts.deadline),
   }))
