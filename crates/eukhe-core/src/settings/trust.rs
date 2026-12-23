@@ -122,18 +122,21 @@ pub(super) fn apply_project_trust(
     .and_then(|dir| dir.join(CONFIG_DIR_NAME).canonicalize().ok())
     .is_some_and(|config_dir| Some(config_dir) == global_dir);
   let canonical_dir = storage.project_dir().map(Path::canonicalize);
-  let level = match &canonical_dir {
-    Some(Ok(dir))
-      if shares_global_document || trusted_roots.iter().any(|root| dir.starts_with(root)) =>
-    {
-      TrustLevel::Trusted
+  let (level, project_dir) = match canonical_dir {
+    Some(Ok(dir)) => {
+      let level =
+        if shares_global_document || trusted_roots.iter().any(|root| dir.starts_with(root)) {
+          TrustLevel::Trusted
+        } else {
+          TrustLevel::Untrusted
+        };
+      (level, Some(dir))
     }
-    Some(_) | None => TrustLevel::Untrusted,
-  };
-  let project_dir = match canonical_dir {
-    Some(Ok(dir)) => Some(dir),
-    Some(Err(_)) => storage.project_dir().map(Path::to_path_buf),
-    None => None,
+    Some(Err(_)) => (
+      TrustLevel::Untrusted,
+      storage.project_dir().map(Path::to_path_buf),
+    ),
+    None => (TrustLevel::Untrusted, None),
   };
   let (project, mut ignored_keys) = effective_project(project_document, level);
   if shares_global_document {
