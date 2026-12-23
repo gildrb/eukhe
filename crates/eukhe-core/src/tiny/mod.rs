@@ -33,6 +33,7 @@ pub use eukhe_tiny::{Candidate, Pick, Role, RoleSettings, TinyClient, TinyError,
 pub mod judge;
 #[cfg(test)]
 mod smoke_tests;
+pub mod spotlight;
 #[cfg(test)]
 mod tests;
 pub mod title;
