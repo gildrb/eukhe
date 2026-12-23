@@ -21,7 +21,7 @@ RUSTUP_INIT_SHA256 = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c
 # Rootless Docker can silently ignore limits without cgroup delegation.
 SETUP = r"""
 set -euo pipefail
-if [[ $(</sys/fs/cgroup/cpu.max) != [0-9]* || $(</sys/fs/cgroup/memory.max) != [0-9]* ]]; then
+if [[ ${EUKHE_CGROUP_DRIVER:-} != none ]] && [[ $(</sys/fs/cgroup/cpu.max) != [0-9]* || $(</sys/fs/cgroup/memory.max) != [0-9]* ]]; then
     echo 'Rootless Docker needs cgroup v2 with CPU and memory delegation' >&2
     exit 1
 fi
@@ -119,6 +119,9 @@ def build(sha: str, scratch: Path) -> Path:
   )
   if "name=rootless" not in json.loads(options):
     raise SystemExit("the release requires rootless Docker")
+  cgroup_driver = subprocess.check_output(
+    [*docker, "info", "--format", "{{.CgroupDriver}}"], text=True
+  ).strip()
   run = [
     *docker,
     "run",
@@ -134,6 +137,8 @@ def build(sha: str, scratch: Path) -> Path:
     "TARGET=x86_64-unknown-linux-gnu",
     "-e",
     "CARGO_INCREMENTAL=0",
+    "-e",
+    f"EUKHE_CGROUP_DRIVER={cgroup_driver}",
   ]
   fetch = f"{scratch.name}-fetch"
   dist = f"{scratch.name}-dist"
