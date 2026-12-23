@@ -34,7 +34,7 @@ _TEST_SUPPORT = "tests/support/**"
 def _package():
     return native.package_name()
 
-def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], build_script = False, unit_tests = False, **kwargs):
+def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], extra_data = [], build_script = False, unit_tests = False, **kwargs):
     """Build a workspace Rust library from its production sources."""
     package = _package()
     all_deps = deps + ([":build_script"] if build_script else []) + all_crate_deps(
@@ -77,7 +77,7 @@ def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data 
                 ["**/*"],
                 exclude = ["BUILD.bazel"],
                 allow_empty = True,
-            ) + ["//:workspace_data"],
+            ) + extra_data,
             size = "large",
             tags = ["manual"],
             visibility = ["//visibility:public"],

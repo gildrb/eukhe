@@ -22,5 +22,6 @@ eukhe_rust_library(
         "//:rlm/kernel-toolchain.json",
         "//crates/eukhe-theme:test_support",
     ],
+    extra_data = ["//:workspace_data"],
     unit_tests = True,
 )
