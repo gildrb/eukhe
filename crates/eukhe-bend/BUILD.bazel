@@ -12,4 +12,6 @@ eukhe_rust_library(
         "//crates/eukhe-theme:eukhe_theme",
     ],
     build_script = True,
+    extra_data = ["//crates/eukhe-dashboard:ui_tokens"],
+    unit_tests = True,
 )

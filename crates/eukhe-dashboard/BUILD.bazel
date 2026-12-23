@@ -13,5 +13,12 @@ eukhe_rust_library(
         "//crates/eukhe-bend:eukhe_bend",
     ],
     build_script = True,
-    compile_data = glob(["web/**"]) + ["//:laws/dash_policy.bend"],
+    compile_data = glob(["web/**"]),
+    extra_compile_data = ["//:laws/dash_policy.bend"],
+)
+
+filegroup(
+    name = "ui_tokens",
+    srcs = ["ui/src/tokens.stylex.ts"],
+    visibility = ["//visibility:public"],
 )

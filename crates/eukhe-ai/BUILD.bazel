@@ -8,4 +8,5 @@ eukhe_rust_library(
         "//crates/eukhe-bend:eukhe_bend",
         "//crates/eukhe-chord:eukhe_chord",
     ],
+    unit_tests = True,
 )

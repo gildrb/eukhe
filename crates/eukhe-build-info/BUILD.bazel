@@ -10,4 +10,5 @@ eukhe_rust_library(
     name = "eukhe_build_info",
     deps = ["//crates/eukhe-bend:eukhe_bend"],
     build_script = True,
+    unit_tests = True,
 )
