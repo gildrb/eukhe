@@ -224,13 +224,23 @@ fn a_replaced_executable_still_spawns_its_tiny_worker() {
   const CHILD: &str = "EUKHE_TINY_REPLACED_EXE_CHILD";
   const NAME: &str = "tiny::tests::a_replaced_executable_still_spawns_its_tiny_worker";
   if std::env::var_os(CHILD).is_some() {
+    // A FUSE filesystem can refuse reopening a deleted, still-mapped
+    // executable with ESTALE; the spawn behavior cannot be observed there.
+    const ESTALE: i32 = 116;
     std::fs::remove_file(std::env::current_exe().unwrap()).unwrap();
     let worker = worker_exe().unwrap();
-    let status = std::process::Command::new(&worker)
+    let status = match std::process::Command::new(&worker)
       .arg("--list")
       .stdout(std::process::Stdio::null())
       .status()
-      .unwrap_or_else(|error| panic!("spawn the tiny worker {worker:?}: {error}"));
+    {
+      Ok(status) => status,
+      Err(error) if error.raw_os_error() == Some(ESTALE) => {
+        eprintln!("skipped: {worker:?} is stale on this filesystem");
+        return;
+      }
+      Err(error) => panic!("spawn the tiny worker {worker:?}: {error}"),
+    };
     assert!(status.success(), "{worker:?} --list: {status}");
     return;
   }
