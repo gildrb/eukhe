@@ -6,4 +6,6 @@ eukhe_rust_library(
         "//crates/eukhe-build-info:eukhe_build_info",
         "//crates/eukhe-bend:eukhe_bend",
     ],
+    dev_deps = ["//crates/eukhe-types:eukhe_types"],
+    unit_tests = True,
 )

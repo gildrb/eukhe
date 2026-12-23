@@ -7,4 +7,5 @@ eukhe_rust_library(
         "//crates/eukhe-bend:eukhe_bend",
         "//crates/eukhe-build-info:eukhe_build_info",
     ],
+    unit_tests = True,
 )

@@ -9,4 +9,5 @@ eukhe_rust_library(
         "//crates/eukhe-chord:eukhe_chord",
         "//crates/eukhe-types:eukhe_types",
     ],
+    unit_tests = True,
 )

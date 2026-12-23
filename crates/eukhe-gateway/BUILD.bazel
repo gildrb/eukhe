@@ -8,4 +8,5 @@ eukhe_rust_library(
         "//crates/eukhe-client:eukhe_client",
         "//crates/eukhe-tui:eukhe_tui",
     ],
+    unit_tests = True,
 )

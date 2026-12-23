@@ -34,7 +34,7 @@ _TEST_SUPPORT = "tests/support/**"
 def _package():
     return native.package_name()
 
-def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], extra_data = [], build_script = False, unit_tests = False, **kwargs):
+def eukhe_rust_library(name, deps = [], dev_deps = [], compile_data = None, extra_compile_data = [], extra_data = [], build_script = False, unit_tests = False, **kwargs):
     """Build a workspace Rust library from its production sources."""
     package = _package()
     all_deps = deps + ([":build_script"] if build_script else []) + all_crate_deps(
@@ -72,7 +72,7 @@ def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data 
             crate_name = name,
             edition = crate_edition(package_name = package),
             rustc_env = {"CARGO_MANIFEST_DIR": package},
-            deps = all_deps + all_crate_deps(normal_dev = True, package_name = package),
+            deps = all_deps + dev_deps + all_crate_deps(normal_dev = True, package_name = package),
             compile_data = native.glob(
                 ["**/*"],
                 exclude = ["src/**/*.rs", "build.rs", "BUILD.bazel"],
