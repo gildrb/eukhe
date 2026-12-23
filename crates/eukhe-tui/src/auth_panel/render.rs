@@ -141,10 +141,6 @@ impl AuthPanel {
           PastePromptTone::Text => ThemeColor::Text,
         };
         lines.extend(wrapped_content_rows(theme, width, prompt_tone, prompt));
-        let placeholder = match style {
-          PasteStyle::Visible => PASTE_PLACEHOLDER,
-          PasteStyle::Masked => TOKEN_PLACEHOLDER,
-        };
         match style {
           // The login dialog's field is the plain prompt-bearing
           // field (TS `MenuSearchInput` inline + plain, no
@@ -155,7 +151,7 @@ impl AuthPanel {
             field.value(),
             field.cursor(),
             true,
-            placeholder,
+            PASTE_PLACEHOLDER,
           )),
           // A masked render never contains the secret: only the
           // bullet projection rides the prompt-less plain field
@@ -166,7 +162,7 @@ impl AuthPanel {
             &crate::glyphs::MASK.repeat(field.value().chars().count()),
             field.value().chars().count(),
             true,
-            placeholder,
+            TOKEN_PLACEHOLDER,
           )),
         }
         if let Some(notice) = &self.notice {
