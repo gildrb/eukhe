@@ -6,6 +6,57 @@ exports_files([
 ])
 
 filegroup(
+    name = "all_crate_sources",
+    srcs = [
+        "//crates/eukhe-ai:source_files",
+        "//crates/eukhe-bend:source_files",
+        "//crates/eukhe-budget:source_files",
+        "//crates/eukhe-build-info:source_files",
+        "//crates/eukhe-chord:source_files",
+        "//crates/eukhe-cli:source_files",
+        "//crates/eukhe-client:source_files",
+        "//crates/eukhe-core:source_files",
+        "//crates/eukhe-daemon:source_files",
+        "//crates/eukhe-dashboard:source_files",
+        "//crates/eukhe-desktop:source_files",
+        "//crates/eukhe-docs:source_files",
+        "//crates/eukhe-durable:source_files",
+        "//crates/eukhe-gateway:source_files",
+        "//crates/eukhe-models:source_files",
+        "//crates/eukhe-sdk:source_files",
+        "//crates/eukhe-shell:source_files",
+        "//crates/eukhe-theme:source_files",
+        "//crates/eukhe-tiny:source_files",
+        "//crates/eukhe-tiny-onnx:source_files",
+        "//crates/eukhe-tokens:source_files",
+        "//crates/eukhe-tui:source_files",
+        "//crates/eukhe-types:source_files",
+    ],
+)
+
+filegroup(
+    name = "workspace_data",
+    srcs = glob(
+        [
+            "rlm/**",
+            "skills/**",
+            "bend/**",
+            "spec/**",
+            "proof/**",
+            "laws/**",
+            "*.md",
+            "*.toml",
+            "*.lock",
+            "Cargo.toml",
+            "Cargo.lock",
+            ".github/scripts/**",
+        ],
+        exclude = ["**/target/**", "**/node_modules/**"],
+        allow_empty = True,
+    ),
+)
+
+filegroup(
     name = "build_inputs",
     srcs = glob(
         [

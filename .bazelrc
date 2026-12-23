@@ -3,4 +3,7 @@ build --repo_env=CC=cc
 build --host_compilation_mode=fastbuild
 test --test_env=PATH
 
+build:remote --remote_cache=http://127.0.0.1:8080
+build:remote --remote_timeout=30
+
 try-import %workspace%/.bazelrc.user

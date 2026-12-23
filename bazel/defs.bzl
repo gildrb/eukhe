@@ -9,7 +9,7 @@ a test edit does not invalidate and rebuild a production crate.
 
 load("@crates//:defs.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 VERSION = "0.10.0"
 
@@ -34,7 +34,7 @@ _TEST_SUPPORT = "tests/support/**"
 def _package():
     return native.package_name()
 
-def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], build_script = False, **kwargs):
+def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data = [], extra_data = [], build_script = False, unit_tests = False, **kwargs):
     """Build a workspace Rust library from its production sources."""
     package = _package()
     all_deps = deps + ([":build_script"] if build_script else []) + all_crate_deps(
@@ -43,21 +43,50 @@ def eukhe_rust_library(name, deps = [], compile_data = None, extra_compile_data 
     )
     if compile_data == None:
         compile_data = native.glob(["**/*"], exclude = _COMPILE_DATA_EXCLUDE, allow_empty = True)
+    compile_data = compile_data + extra_compile_data
     rust_library(
         name = name,
         srcs = native.glob(["src/**/*.rs"], exclude = _SRC_EXCLUDE),
         crate_name = name,
         edition = crate_edition(package_name = package),
         deps = all_deps,
-        compile_data = compile_data + extra_compile_data,
+        compile_data = compile_data,
         visibility = ["//visibility:public"],
         **kwargs
     )
     native.filegroup(
         name = "test_support",
-        srcs = native.glob([_TEST_SUPPORT], allow_empty = True),
+        srcs = native.glob(["tests/**"], allow_empty = True),
         visibility = ["//visibility:public"],
     )
+    native.filegroup(
+        name = "source_files",
+        srcs = native.glob(["src/**"], allow_empty = True),
+        visibility = ["//visibility:public"],
+    )
+    if unit_tests:
+        rust_test(
+            name = "unit_tests",
+            srcs = native.glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
+            crate_root = "src/lib.rs",
+            crate_name = name,
+            edition = crate_edition(package_name = package),
+            rustc_env = {"CARGO_MANIFEST_DIR": package},
+            deps = all_deps + all_crate_deps(normal_dev = True, package_name = package),
+            compile_data = native.glob(
+                ["**/*"],
+                exclude = ["src/**/*.rs", "build.rs", "BUILD.bazel"],
+                allow_empty = True,
+            ) + extra_compile_data,
+            data = native.glob(
+                ["**/*"],
+                exclude = ["BUILD.bazel"],
+                allow_empty = True,
+            ) + extra_data,
+            size = "large",
+            tags = ["manual"],
+            visibility = ["//visibility:public"],
+        )
 
 def eukhe_rust_binary(name, srcs, deps = [], crate_name = None, **kwargs):
     """Build a Rust binary from a package's manifest dependencies."""
