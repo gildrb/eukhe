@@ -1,20 +1,3 @@
-//! The scrubber against real code and data. Three sets:
-//!
-//! - [`UNTOUCHED`]: code and data no detector may change (CSS
-//!   pseudo-elements, `::` paths, versions, hashes, UUIDs, colors,
-//!   timestamps, long literals, base64, ids, ports, imports, dotted
-//!   names, `@` that is no email). A detector that changes one of them
-//!   corrupts what the model reads and, through an edit, the file.
-//! - [`PERSONAL`]: personal values, each scrubbed to a reversible token
-//!   and restored byte for byte.
-//! - [`secrets`]: credentials, scrubbed one way.
-//!
-//! The secrets are fakes made for this file (random characters in each
-//! vendor's shape; IBANs and card numbers of the published examples or
-//! checksum-valid made-up ones). Each one is written split at its vendor
-//! prefix and joined at run time, so no secret scanner reads this source
-//! as a leaked credential.
-
 use super::*;
 
 /// Code and data that pass the scrubber unchanged, one snippet each.

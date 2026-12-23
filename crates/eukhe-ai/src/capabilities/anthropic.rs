@@ -1,7 +1,3 @@
-//! The Anthropic dialect: token counting (`POST /v1/messages/count_tokens`),
-//! the model catalog (`GET /v1/models`), and server-side web search
-//! (`POST /v1/messages` with the `web_search_20250305` tool).
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue, ProviderHeaders, TranscriptContext};
 use serde_json::json;
 

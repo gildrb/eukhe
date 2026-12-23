@@ -1,8 +1,3 @@
-//! Differential checks: requests the TS reference (`@earendil-works/pi-ai`
-//! 1.0.4 with `@anthropic-ai/sdk` 0.129.0) sends for fixed inputs, captured
-//! with a `fetch` spy (the SDK's `x-stainless-*` telemetry headers excluded:
-//! the port does not send them).
-
 mod anthropic_support;
 
 use anthropic_support::{collect, mock_fetch, model, requests, MockResponse};
@@ -113,9 +108,6 @@ async fn oauth_thinking_disabled() {
     json!({"thinkingEnabled": false}),
   )
   .await;
-  // String comparison: key order is part of the wire format. eukhe: the
-  // identity block carries no cache mark (so the attestation differs), and
-  // the client version is eukhe's pin.
   assert_eq!(actual.to_string(), expected(r#"{"url":"https://api.anthropic.com/v1/messages?beta=true","headers":{"accept":"application/json","anthropic-beta":"claude-code-20250219,oauth-2025-04-20","anthropic-dangerous-direct-browser-access":"true","anthropic-version":"2023-06-01","authorization":"Bearer sk-ant-oat-x","content-type":"application/json","user-agent":"claude-cli/2.1.325 (external, cli)","x-app":"cli","x-claude-code-session-id":"s1"},"body":{"model":"claude-x","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig"},{"type":"text","text":"ok"},{"type":"tool_use","id":"call|1","name":"Read","input":{"path":"a"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call|1","content":"data","is_error":false}]},{"role":"user","content":[{"type":"text","text":"next"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAA"},"cache_control":{"type":"ephemeral"}}]}],"max_tokens":1000,"stream":true,"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.325.ff3; cc_entrypoint=cli; cch=2862d;"},{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."},{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"Read","description":"Read","eager_input_streaming":true,"input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"disabled"}}}"#).to_string());
   assert_eq!(error, r#"400 {"error":{"message":"stop"}}"#);
 }
@@ -129,9 +121,6 @@ async fn mid_convo_effort_with_fallbacks() {
         json!({"thinkingEnabled": true, "effort": "low", "temperature": 0.2}),
     )
     .await;
-  // String comparison: key order is part of the wire format. Here eukhe
-  // departs from the captured request: the first request's effort goes top
-  // level and only a later change rides in a per-message control.
   assert_eq!(actual.to_string(), expected(r#"{"url":"https://api.anthropic.com/v1/messages?beta=true","headers":{"accept":"application/json","anthropic-beta":"interleaved-thinking-2025-05-14,server-side-fallback-2026-07-01,mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01","anthropic-dangerous-direct-browser-access":"true","anthropic-version":"2023-06-01","content-type":"application/json","user-agent":"pi (linux 6.18.50; x64)","x-api-key":"sk-test"},"body":{"model":"claude-x","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig"},{"type":"text","text":"ok"},{"type":"tool_use","id":"call|1","name":"read","input":{"path":"a"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call|1","content":"data","is_error":false}]},{"role":"user","content":[{"type":"text","text":"next"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAA"},"cache_control":{"type":"ephemeral"}}]}],"max_tokens":1000,"stream":true,"system":[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"read","description":"Read","eager_input_streaming":true,"input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"cache_control":{"type":"ephemeral"}}],"thinking":{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"output_config":{"effort":"low"},"fallbacks":[{"model":"claude-y"}]}}"#).to_string());
   assert_eq!(error, r#"400 {"error":{"message":"stop"}}"#);
 }

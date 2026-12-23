@@ -1,6 +1,3 @@
-//! Generated catalog of the `zai-coding-cn` provider. Port of
-//! `providers/zai-coding-cn.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

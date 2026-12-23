@@ -1,5 +1,3 @@
-//! The `openai` provider. Port of `providers/openai.ts`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{IndexMap, ModelType};

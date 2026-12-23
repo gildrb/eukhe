@@ -1,9 +1,3 @@
-//! Shared helpers of the `openai-completions` tests. The TS tests replace
-//! the `openai` SDK class (`vi.mock("openai")`) with a fake whose
-//! `chat.completions.create` captures `params` and yields fixed chunks; here
-//! the `fetch` option plays that role: it records the HTTP request the SDK
-//! layer sends and answers with the chunks as a server-sent-event body.
-
 use std::sync::Arc;
 
 use futures::StreamExt;

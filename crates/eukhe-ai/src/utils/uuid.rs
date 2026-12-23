@@ -1,5 +1,3 @@
-//! Time-ordered `UUIDv7` generation.
-
 use std::sync::{Mutex, PoisonError};
 
 const MAX_UUID_V7_TIMESTAMP: f64 = 281_474_976_710_655.0; // 0xffffffffffff

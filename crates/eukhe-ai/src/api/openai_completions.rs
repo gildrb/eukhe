@@ -1,15 +1,3 @@
-//! `OpenAI` Chat Completions wire API (`openai-completions`). Port of
-//! `api/openai-completions.ts`.
-//!
-//! API-specific stream options arrive in [`ProviderStreamOptions::extra`]
-//! under their TS names: `toolChoice`, `reasoningEffort`, `thinkingBudgets`
-//! (see [`OpenAICompletionsOptions`]).
-//!
-//! eukhe additions on top of v1.0.4: explicit prompt-cache breakpoints on
-//! marked user text blocks under the Anthropic cache-control format with the
-//! four-mark budget, the `service_tier` request field and response-tier
-//! pricing, and the `provider_stream_failure` diagnostic on failed streams.
-
 pub(crate) mod compat;
 pub(crate) mod convert;
 mod params;
@@ -318,9 +306,6 @@ async fn run_stream(
     state.handle_chunk(&chunk)?;
   }
 
-  // eukhe addition: the rulebook's `service_tier_prices` table prices the
-  // service tier that the response names (gateways price tiers per
-  // endpoint, so only the providers that the table names change the cost).
   if let Some(service_tier) = &state.response_service_tier {
     apply_service_tier_pricing(model, &mut state.output.usage, service_tier);
   }

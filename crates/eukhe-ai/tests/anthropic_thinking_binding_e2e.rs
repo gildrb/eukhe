@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-thinking-binding-e2e.test.ts` (real API; `#[ignore]`d).
-
 mod anthropic_support;
 
 use std::sync::Arc;

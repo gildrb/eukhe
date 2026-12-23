@@ -1,5 +1,3 @@
-//! xAI OAuth device-code flow. Port of `auth/oauth/xai.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

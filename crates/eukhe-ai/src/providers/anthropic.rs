@@ -1,5 +1,3 @@
-//! The `anthropic` provider. Port of `providers/anthropic.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
@@ -102,11 +100,6 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
         }));
       }
 
-      // Workload identity federation: the Anthropic SDK exchanges the
-      // identity token for a short-lived access token and refreshes it
-      // itself. Last in line so keys and ANTHROPIC_AUTH_TOKEN keep
-      // winning, as in the SDK. The ids are provider config rather than
-      // auth, so they travel in `env`.
       let mut federation = ProviderEnv::new();
       for env_var in [
         ANTHROPIC_FEDERATION_RULE_ID_ENV,

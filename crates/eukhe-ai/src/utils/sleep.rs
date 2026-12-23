@@ -1,5 +1,3 @@
-//! Abortable sleep.
-
 use std::time::Duration;
 
 use eukhe_chord::context::{AbortError, AbortSignal};

@@ -1,6 +1,3 @@
-//! Differential checks of stream folding: final messages the TS reference
-//! (`@earendil-works/pi-ai` 1.0.4) produces for fixed SSE bodies.
-
 mod anthropic_support;
 
 use anthropic_support::{collect, mock_fetch, model, sse_of, MockResponse};

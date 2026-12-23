@@ -1,7 +1,3 @@
-//! Radius gateway configuration: gateway URL normalization, the model list
-//! carried on Radius OAuth credentials, and the `/v1/config` loader. Port of
-//! `providers/radius-config.ts`.
-
 use eukhe_chord::context::AbortSignal;
 use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Model};

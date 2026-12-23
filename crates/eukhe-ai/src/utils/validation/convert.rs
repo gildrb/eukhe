@@ -1,17 +1,3 @@
-//! `TypeBox` `Value.Convert(type, value)` (`value/convert`): kind-directed
-//! conversion of a value toward a `TypeBox`-built schema, in place.
-//!
-//! Dispatch reads each node's `~kind` marker from the schema's `TypeBox` view,
-//! so plain JSON schemas (no markers) pass values through untouched, as in
-//! the TS. `validate_tool_arguments` discards the returned value and keeps
-//! the in-place mutations, so [`Converter::convert_type`] reports a replacement
-//! value separately from mutating `value`.
-//!
-//! The kinds handled are those `crate::typebox::Type` builds. Kinds it
-//! cannot build (`BigInt`, `Undefined`, `Void`, `Cyclic`, `TemplateLiteral`)
-//! produce values JSON cannot hold and pass through; `Ref` passes through as
-//! in the TS (the conversion context is empty).
-
 use eukhe_types::pi_ai::JsonValue;
 
 use super::context::CheckContext;
@@ -252,9 +238,6 @@ fn number_from_string(text: &str) -> Option<f64> {
   if let Some(flag) = text_boolean(text) {
     return Some(f64::from(flag));
   }
-  // `+value` already parsed every finite decimal or integer string, so only
-  // the `<digits>n` form can land in the safe range. Bound the magnitude
-  // before inspecting it, so malformed huge inputs cost constant work here.
   let digits = text.strip_suffix('n')?;
   let (negative, magnitude) = digits
     .strip_prefix('-')

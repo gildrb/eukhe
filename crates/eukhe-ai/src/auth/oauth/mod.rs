@@ -1,6 +1,3 @@
-//! Built-in OAuth flows and their shared pieces (PKCE, loopback callback
-//! server, device-code polling). Port of `auth/oauth/*`.
-
 mod anthropic;
 mod callback_server;
 mod device_code;

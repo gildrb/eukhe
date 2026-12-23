@@ -1,6 +1,3 @@
-//! Port of `openrouter-cache-write-repro.test.ts` (live E2E, needs
-//! `OPENROUTER_API_KEY`).
-
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 

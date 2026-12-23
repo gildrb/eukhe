@@ -1,9 +1,3 @@
-//! Kimi Code (subscription) OAuth flow. Port of `auth/oauth/kimi-coding.ts`.
-//!
-//! RFC 8628 device authorization grant against <https://auth.kimi.com> with
-//! JSON responses. The access token authenticates requests to
-//! <https://api.kimi.com/coding> as an `Authorization: Bearer` header.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

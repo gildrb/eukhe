@@ -1,5 +1,3 @@
-//! Port of `test/zai-coding-plan-models.test.ts`.
-
 mod common;
 
 use common::{assert_json_eq, assert_match_object};

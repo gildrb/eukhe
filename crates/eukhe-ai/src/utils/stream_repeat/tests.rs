@@ -1,8 +1,3 @@
-//! The repetition guard: its chunking of deltas into lines (the decision
-//! on the chunks is the compiled core's, pinned by `laws/infer_guard.bend`),
-//! and `Models` cutting a looping stream with a retryable
-//! `stream_repeating` failure.
-
 use eukhe_types::pi_ai::{AssistantContentBlock, Context, StopReason, TextContent};
 use serde_json::json;
 

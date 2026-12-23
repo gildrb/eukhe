@@ -1,6 +1,3 @@
-//! Port of `test/openrouter-images.test.ts` (the mocked `openai` client
-//! becomes a mock `fetch`) and `test/images.test.ts` (live, ignored).
-
 use base64::Engine as _;
 use eukhe_chord::context::AbortController;
 use eukhe_types::pi_ai::{

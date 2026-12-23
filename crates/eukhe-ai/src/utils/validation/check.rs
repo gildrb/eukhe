@@ -1,11 +1,3 @@
-//! `TypeBox` `Check` (`schema/engine/*` `Check*` functions): a boolean
-//! validation of a value against a schema.
-//!
-//! Node runs the JIT-compiled checker; it agrees with the interpreter except
-//! where [`Mode::Compiled`] says otherwise: the `additionalProperties` own-key
-//! count fast path, `not` discarding the inner context, and keywordless `$ref`
-//! targets (arrays, functions) passing.
-
 use super::context::CheckContext;
 use super::engine::{
   can_additional_properties_fast, const_matches, hash, instance_entries, is_max_length,

@@ -1,8 +1,3 @@
-//! The reasoning fields of the shipped `openai-completions` models match
-//! the expected wire fields for each provider, model and thinking level.
-//! Each table row is one catalog model at one level; only the effort
-//! fields are compared.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

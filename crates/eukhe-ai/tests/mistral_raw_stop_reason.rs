@@ -1,5 +1,3 @@
-//! Port of `test/mistral-raw-stop-reason.test.ts`.
-
 mod mistral_support;
 
 use eukhe_ai::api::mistral_conversations::stream as stream_mistral;

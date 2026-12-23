@@ -1,6 +1,3 @@
-//! Persistent dynamic model catalogs keyed by provider id. Port of
-//! `models-store.ts`.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 

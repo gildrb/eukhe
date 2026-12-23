@@ -1,7 +1,3 @@
-//! AWS Signature Version 4 request signing: the `@smithy/signature-v4`
-//! `SignatureV4.sign()` the AWS SDK applies to every Bedrock request (and the
-//! STS calls of the credential chain).
-
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

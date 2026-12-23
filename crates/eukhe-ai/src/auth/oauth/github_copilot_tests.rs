@@ -1,9 +1,3 @@
-//! Port of `test/github-copilot-oauth.test.ts` (plus the Copilot cases of
-//! `test/oauth-auth.test.ts`). `githubCopilotProvider().getModels()` ids come
-//! from the same catalog, `GITHUB_COPILOT_MODELS`; the `Models`
-//! (`getAvailable`, `models.login`) halves of those cases live with the
-//! models port. Fake timers become tokio paused time.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};

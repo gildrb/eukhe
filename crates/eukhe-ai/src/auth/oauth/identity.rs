@@ -1,7 +1,3 @@
-//! The identity of a subscription login: the account it signs in as, by
-//! email and the organization or workspace it acts for. Two logins of one
-//! provider with the same identity are the same account.
-
 use super::decode_jwt_payload;
 use crate::auth::OAuthCredential;
 

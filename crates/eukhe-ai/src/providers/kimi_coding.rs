@@ -1,5 +1,3 @@
-//! The `kimi-coding` provider. Port of `providers/kimi-coding.ts`.
-
 use std::sync::Arc;
 
 use super::kimi_coding_models::KIMI_CODING_MODELS;

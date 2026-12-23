@@ -1,6 +1,3 @@
-//! HTTP(S) proxy resolution from `*_proxy` / `no_proxy` environment values
-//! (the `proxy-from-env` rules), and the matching `reqwest` proxy config.
-
 use url::Url;
 
 use eukhe_types::pi_ai::ProviderEnv;

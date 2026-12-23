@@ -1,9 +1,3 @@
-//! Port of `assistant-message-frame.test.ts`.
-//!
-//! TS events share one live `partial` that providers keep mutating; Rust
-//! events own their partial, so the "live partial" cases hand each event the
-//! advanced partial TS would observe when the queued event is encoded.
-
 use serde_json::json;
 
 use eukhe_types::pi_ai::{
@@ -644,9 +638,6 @@ fn stores_authoritative_final_arguments_in_toolcall_end_frames() {
 
 #[test]
 fn whitelists_public_block_fields_from_provider_shaped_partials() {
-  // Rust blocks cannot carry provider scratch fields (`index`, `partialJson`);
-  // the observable whitelist is the serialized frame: no foreign keys, an
-  // empty start content, and no eukhe cache mark on streamed text.
   let partial = AssistantMessage {
     thinking_level: Some(eukhe_types::pi_ai::ModelThinkingLevel::High),
     ..with_content(vec![

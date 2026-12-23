@@ -1,11 +1,3 @@
-//! Push-based async event streams.
-//!
-//! [`EventStream`] is a cloneable handle: producers `push` events and `end`
-//! the stream, consumers iterate with [`EventStream::events`] (TS
-//! `for await`) and await the final result with [`EventStream::result`].
-//! As in TS, an event pushed while a consumer is waiting goes straight to the
-//! longest-waiting consumer; otherwise it is queued.
-
 use std::collections::VecDeque;
 use std::fmt;
 use std::pin::Pin;

@@ -1,5 +1,3 @@
-//! The `nvidia` provider. Port of `providers/nvidia.ts`.
-
 use super::nvidia_models::NVIDIA_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

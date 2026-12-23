@@ -1,5 +1,3 @@
-//! Port of `test/bedrock-endpoint-resolution.test.ts`.
-
 use eukhe_ai::api::bedrock_converse_stream::{client_config, BedrockClientConfig};
 use eukhe_types::pi_ai::{CacheRetention, Model};
 use serde_json::json;

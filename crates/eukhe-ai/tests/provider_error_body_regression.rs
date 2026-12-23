@@ -1,31 +1,3 @@
-//! Port of `test/provider-error-body-regression.test.ts`: per-tier provider
-//! regression for provider-error-body passthrough. A 403-with-body error runs
-//! through the real provider catch path of a body-blind text provider
-//! (`openai-completions`), a status-only provider (`openai-responses`), and
-//! a body-blind Bedrock provider.
-//!
-//! TS mocks the SDK clients with `vi.mock`; here the failures are produced
-//! at the HTTP layer, where the SDKs build those errors:
-//!
-//! - `openai` (`FakeAPIError(403, parsedBody)`): the `fetch` option answers
-//!   HTTP 403 with the JSON body `{ "error": parsedBody }`, which the SDK
-//!   port parses into the same status and parsed body (`error.error`).
-//! - `@aws-sdk/client-bedrock-runtime` (`send()` rejects with a service
-//!   exception carrying `$metadata.httpStatusCode` and `$response`): a local
-//!   HTTP server answers the `ConverseStream` request with that status and
-//!   body, and the Bedrock client port builds the service exception from
-//!   it. The request is signed with static credentials from the scoped `env`
-//!   option (the TS mock client needs none). The 400 case answers with
-//!   `x-amzn-errortype: ValidationException`, the error name of the TS mock;
-//!   its unread stream body (`_readableState`) is the SDK's consumed response
-//!   body, which the port never exposes.
-//!
-//! The Bedrock 403 mock (`name`/`message` `UnknownError` with a string
-//! `$response.body`) is not a shape the real SDK produces from any HTTP
-//! response, so that case asserts what a real 403 JSON body yields (checked
-//! against TS v1.0.4 with the real SDK); the normalization of the mock error
-//! itself is covered in `src/utils/error_body.rs`.
-
 use std::sync::Arc;
 
 use eukhe_ai::api::{bedrock_converse_stream, openai_completions, openai_responses};
@@ -148,9 +120,6 @@ async fn openai_completions_body_blind_text_surfaces_status_and_body() {
 
 #[tokio::test]
 async fn openai_completions_does_not_double_print_the_openrouter_metadata_raw_extra() {
-  // OpenRouter returns the extra reason under error.error.metadata.raw,
-  // which is part of the parsed body the normalizer already surfaces. The
-  // manual append must not duplicate it.
   let parsed_body = json!({
       "message": "Provider returned error",
       "code": 403,
@@ -292,13 +261,6 @@ async fn bedrock_body_blind_surfaces_the_gateway_body_instead_of_unknown_unknown
 
   assert_eq!(output.stop_reason, StopReason::Error);
   let message = error_message(&output);
-  // TS also expects "403": its mock error keeps the body as a string on
-  // `$response.body`, so `formatBedrockError` prints `${status}: ${body}`.
-  // A real response never produces that error: the SDK parses the JSON
-  // body into the message and leaves `$response.body` a consumed stream.
-  // TS v1.0.4 with the real SDK (HTTP/1, this server and body) yields
-  // exactly the message below, which still surfaces the gateway reason
-  // instead of `Unknown: UnknownError`.
   assert_eq!(message, "Unknown: blocked by gateway WAF");
   assert!(message.contains("blocked by gateway WAF"), "{message}");
   assert!(!message.contains("Unknown: UnknownError"), "{message}");

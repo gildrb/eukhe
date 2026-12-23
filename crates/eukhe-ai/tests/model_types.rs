@@ -1,5 +1,3 @@
-//! Port of `test/model-types.test.ts`.
-
 mod common;
 
 use std::sync::Arc;

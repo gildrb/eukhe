@@ -1,5 +1,3 @@
-//! The `ant-ling` provider. Port of `providers/ant-ling.ts`.
-
 use super::ant_ling_models::ANT_LING_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

@@ -1,6 +1,3 @@
-//! JSON-over-`fetch` request and response helpers the classifier APIs share
-//! (port of `src/api/classifier-shared.ts`).
-
 use std::future::pending;
 use std::sync::{Arc, LazyLock};
 

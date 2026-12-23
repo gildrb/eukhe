@@ -1,9 +1,3 @@
-//! Port of `test/max-thinking.test.ts`.
-//!
-//! "sends max to the Codex Responses API for %s" asserts the request payload
-//! built by the `openai-codex-responses` module and is deferred to that
-//! module's port.
-
 use eukhe_ai::models::{clamp_thinking_level, get_supported_thinking_levels};
 use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};

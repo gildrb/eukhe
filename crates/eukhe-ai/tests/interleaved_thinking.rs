@@ -1,6 +1,3 @@
-//! Port of `test/interleaved-thinking.test.ts`. Every case talks to a real
-//! provider, so each is `#[ignore]`d with the credentials it needs.
-
 mod anthropic_support;
 mod common;
 

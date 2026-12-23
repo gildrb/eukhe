@@ -1,5 +1,3 @@
-//! Port of `test/faux-provider.test.ts`.
-
 mod common;
 
 use std::sync::Arc;
@@ -544,9 +542,6 @@ async fn counts_cached_tokens_up_to_the_first_difference_in_the_joined_prompt() 
     messages: messages.iter().map(|text| user(text)).collect(),
     tools: None,
   };
-  // `(input, cache_read, cache_write)` of a prompt whose first `cached`
-  // text the previous prompt shared: the prompt less the cached prefix,
-  // the prefix, the rest.
   let usage = |prompt: &str, cached: &str| {
     let read = tokenizer.count_text(cached);
     (

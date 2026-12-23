@@ -1,5 +1,3 @@
-//! The `moonshotai-cn` provider. Port of `providers/moonshotai-cn.ts`.
-
 use super::moonshotai_cn_models::MOONSHOTAI_CN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

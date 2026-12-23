@@ -1,5 +1,3 @@
-//! Combining optional abort signals.
-
 use eukhe_chord::context::{AbortController, AbortSignal};
 use futures::future::{select, select_all, Either};
 use tokio_util::sync::CancellationToken;

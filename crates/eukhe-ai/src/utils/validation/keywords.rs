@@ -1,8 +1,3 @@
-//! `TypeBox`'s schema keyword guards (`schema/types/*`): each returns the
-//! keyword's value only when it has the shape `TypeBox` accepts. Keywords live
-//! on schema objects; arrays and functions (reachable as `$ref` targets) carry
-//! none.
-
 use std::borrow::Cow;
 
 use super::js_value::{JsObject, JsValue};

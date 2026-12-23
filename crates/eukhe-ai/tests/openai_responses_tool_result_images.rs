@@ -1,10 +1,3 @@
-//! Port of `test/openai-responses-tool-result-images.test.ts`: tool result
-//! images stay inside `function_call_output` on Responses APIs.
-//!
-//! Every case talks to a live provider. TS resolves the Copilot and Codex
-//! keys with `test/oauth.ts` (stored OAuth credentials or env); here keys come
-//! from the provider's env API key variables (`getEnvApiKey`).
-
 mod common;
 
 use std::sync::{Arc, Mutex, PoisonError};

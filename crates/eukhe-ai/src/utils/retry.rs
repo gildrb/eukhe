@@ -1,15 +1,3 @@
-//! Transient-error classification and the wait before a retry.
-//!
-//! A failed message is classified by what its stream failure recorded
-//! first: the HTTP status, then the typed failure kind. Its text decides
-//! only when the failure recorded neither, and then a status code or a
-//! transport word matches only as a whole word. The wait before a retry
-//! is never shorter than the server's requested wait; when the server asks
-//! for more than the cap, no retry goes out early: the failure surfaces at
-//! once with the server's time, as the HTTP layer
-//! ([`super::provider_retry`]) reports it. The Bend model `bend/retry.bend`
-//! makes the same decisions; `laws/retry.bend` states their laws.
-
 use eukhe_bend::rules::err_text::{self, Rule};
 use eukhe_bend::rules::retry::{self as rules, Facts, Wait, WaitInput};
 use eukhe_bend::wire::NAT_MAX;

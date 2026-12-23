@@ -1,14 +1,3 @@
-//! The slice of `BedrockRuntimeClient.send(new ConverseStreamCommand(...))`
-//! the TS module relies on, over raw HTTP: endpoint resolution, the request
-//! headers and SigV4/bearer signing, the caller-header and response-header
-//! middlewares, the standard retry strategy (3 attempts), clock-skew
-//! correction, `awsRestJson1` error deserialization, and the event-stream
-//! unmarshalling of the response (whose first event is read eagerly inside
-//! `send`, like the SDK's `deserializeEventStream`).
-//!
-//! Transport: HTTP/1.1 (the SDK's `NodeHttpHandler`, which TS selects with
-//! `AWS_BEDROCK_FORCE_HTTP1=1` or a proxy) for every request.
-
 // Failures carry the SDK error shape the TS catch inspects; they are cold,
 // so the `Result` size is not worth boxing.
 #![allow(clippy::result_large_err)]

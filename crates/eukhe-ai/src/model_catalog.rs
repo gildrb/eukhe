@@ -1,10 +1,3 @@
-//! Generated catalog flattening. Port of `model-catalog.ts`.
-//!
-//! A provider's generated data file groups models by API, keyed
-//! `"<type>:<id>"` (`{ "anthropic-messages": { "chat:claude-…": {…} } }`).
-//! The flatten functions select one model type and key the result by model
-//! id, in data order.
-
 use std::borrow::Cow;
 
 use eukhe_types::pi_ai::IndexMap;

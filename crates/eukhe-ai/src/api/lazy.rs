@@ -1,6 +1,3 @@
-//! Streams whose setup runs asynchronously behind them, and lazily resolved
-//! API modules. Port of `api/lazy.ts`.
-
 use std::future::Future;
 use std::sync::Arc;
 

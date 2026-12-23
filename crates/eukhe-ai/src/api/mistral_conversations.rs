@@ -1,12 +1,3 @@
-//! The `mistral-conversations` wire API: streaming responses from the native
-//! Mistral Chat Completions endpoint. Port of `api/mistral-conversations.ts`.
-//!
-//! API-specific options (TS `MistralOptions`) arrive in
-//! [`ProviderStreamOptions::extra`]: `toolChoice` (`"auto" | "none" | "any" |
-//! "required" | { type: "function", function: { name } }`), `promptMode`
-//! (`"reasoning"`), and `reasoningEffort` (`"none" | "low" | "medium" |
-//! "high" | "max"`).
-
 mod consume;
 mod payload;
 mod transport;

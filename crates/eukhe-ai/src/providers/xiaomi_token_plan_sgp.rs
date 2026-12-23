@@ -1,5 +1,3 @@
-//! The `xiaomi-token-plan-sgp` provider. Port of `providers/xiaomi-token-plan-sgp.ts`.
-
 use super::xiaomi_token_plan_sgp_models::XIAOMI_TOKEN_PLAN_SGP_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

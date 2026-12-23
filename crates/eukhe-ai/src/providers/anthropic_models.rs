@@ -1,6 +1,3 @@
-//! Generated catalog of the `anthropic` provider. Port of
-//! `providers/anthropic.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

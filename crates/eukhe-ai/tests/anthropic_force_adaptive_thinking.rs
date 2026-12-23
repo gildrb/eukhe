@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-force-adaptive-thinking.test.ts`.
-
 mod anthropic_support;
 
 use anthropic_support::{builtin_model, capture_simple_payload, model};

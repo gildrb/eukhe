@@ -1,6 +1,3 @@
-//! eukhe addition: the `service_tier` request field and response-tier
-//! pricing of the `openai-completions` module (no TS counterpart).
-
 use serde_json::json;
 
 use super::support::{capture_payload, run_with_chunks, test_model, user_context};

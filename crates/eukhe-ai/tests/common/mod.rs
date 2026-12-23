@@ -1,6 +1,3 @@
-//! Shared helpers of the `eukhe-ai` integration tests (ports of the TS
-//! test fixtures).
-
 #![allow(dead_code)] // Each test binary uses a different subset of the helpers.
 
 use std::sync::{Arc, Mutex, PoisonError};

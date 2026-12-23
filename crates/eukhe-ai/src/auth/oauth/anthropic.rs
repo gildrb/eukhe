@@ -1,5 +1,3 @@
-//! Anthropic OAuth flow (Claude Pro/Max). Port of `auth/oauth/anthropic.ts`.
-
 use std::sync::{Arc, LazyLock};
 
 use base64::Engine as _;
@@ -240,11 +238,6 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
             instructions: Some("Complete login in your browser. If the browser is on another machine, paste the final redirect URL here.".to_owned()),
         });
 
-        // eukhe addition: a failed token exchange keeps this login (same
-        // PKCE verifier and state) and asks for the address again with the
-        // reason, instead of ending the login. The callback server settles
-        // on its first use (a callback or a paste cancels it), so retries
-        // take pasted input only.
         let mut waiting_callback = callback.as_ref();
         loop {
             let result = wait_for_callback_or_manual_input(

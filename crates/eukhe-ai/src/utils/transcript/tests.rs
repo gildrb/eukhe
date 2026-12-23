@@ -1,5 +1,3 @@
-//! Port of `system-message-replay.test.ts`.
-
 use serde_json::json;
 
 use eukhe_types::pi_ai::{

@@ -1,5 +1,3 @@
-//! Port of `openai-completions-tool-result-images.test.ts`.
-
 use serde_json::{json, Value as JsonValue};
 
 use super::super::compat::{get_compat, ResolvedCompat};

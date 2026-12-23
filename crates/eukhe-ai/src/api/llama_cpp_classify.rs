@@ -1,22 +1,3 @@
-//! Classification with a chat model served by llama.cpp's `llama-server`
-//! (port of `src/api/llama-cpp-classify.ts`).
-//!
-//! The model never generates an answer. Each question becomes one chat
-//! prompt that lists the possible answers under single-token labels
-//! (letters for a choice, `Yes`/`No` for a bool, digits for a score). The
-//! server evaluates the prompt and returns the log-probabilities of its most
-//! likely next tokens; the answer is the softmax over the label tokens among
-//! them.
-//!
-//! Server endpoints used: `/tokenize` (label token IDs), `/apply-template`
-//! (the model's own chat template, thinking disabled) and `/completion` with
-//! `n_predict: 1` and pre-sampling `n_probs`. The server returns only the top
-//! `n_probs` tokens, so a label missing from the list is retried with a
-//! deeper list and then reported as an error.
-//!
-//! In router mode every request carries the model ID in its `model` field;
-//! single-model servers ignore it.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -529,9 +510,6 @@ async fn render_prompt(request: &RequestContext, content: &str) -> Result<String
   else {
     return Err(error(format!("{LABEL} did not return a prompt")));
   };
-  // Some templates always open a reasoning block for the reply. Closing it at once
-  // leaves an empty block, as templates with thinking disabled produce, so the next
-  // token is the answer.
   Ok(if prompt.ends_with("<think>") {
     format!("{prompt}</think>")
   } else {

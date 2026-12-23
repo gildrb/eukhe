@@ -1,6 +1,3 @@
-//! Generated catalog of the `mistral` provider. Port of
-//! `providers/mistral.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

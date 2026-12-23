@@ -1,11 +1,3 @@
-//! Shared utilities for Google Generative AI and Google Vertex providers.
-//! Port of `api/google-shared.ts`.
-//!
-//! Gemini wire objects (`Content`, `Part`, `ThinkingConfig`, tool
-//! declarations) are built as JSON values in the key order the TS object
-//! literals produce; [`genai`] then sends them the way the `@google/genai`
-//! SDK does.
-
 #[cfg(test)]
 mod facts_tests;
 pub(crate) mod genai;

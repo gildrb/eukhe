@@ -1,12 +1,3 @@
-//! Test helper for resolving API keys from an explicit credential file. Port
-//! of `test/oauth.ts`, shared by the real-endpoint tests.
-//!
-//! The env var [`AUTH_FILE_ENV`] names the file. The helper never reads or
-//! writes a file at a fixed path, so it never touches the credentials of
-//! another product. It supports API key and OAuth credentials. It refreshes
-//! an expired OAuth token and writes it back under a lock, through a 0600
-//! temp file and an atomic rename.
-
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;

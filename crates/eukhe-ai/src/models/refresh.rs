@@ -1,6 +1,3 @@
-//! Dynamic catalog refresh: [`Models::refresh`] and the generation-checked
-//! publication its providers use.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 

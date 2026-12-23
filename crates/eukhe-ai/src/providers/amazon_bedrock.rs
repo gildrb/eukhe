@@ -1,5 +1,3 @@
-//! The `amazon-bedrock` provider. Port of `providers/amazon-bedrock.ts`.
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

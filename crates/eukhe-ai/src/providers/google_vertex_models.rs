@@ -1,6 +1,3 @@
-//! Generated catalog of the `google-vertex` provider. Port of
-//! `providers/google-vertex.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

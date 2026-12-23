@@ -1,8 +1,3 @@
-//! eukhe addition (not part of pi-ai v1.0.4): shared classification and
-//! reporting for provider stream failures, so no provider collapses a
-//! specific cause (refusal, safety filter, overload, ...) into a generic
-//! string before it is persisted.
-
 use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{
   AssistantMessage, AssistantMessageDiagnostic, DiagnosticCode, DiagnosticErrorInfo,
@@ -245,11 +240,6 @@ impl ProviderConnectionError {
   /// The user-facing text the TS binary surfaces for this failure.
   #[must_use]
   pub fn message(&self) -> String {
-    // A peer reset before the response carries the same fixed text as the
-    // connect failure for the raw-fetch/SDK families (the TS binary
-    // surfaces one per-family connection error; reset-vs-refused is only
-    // distinguishable on the AWS handler surfaces, which have dedicated
-    // texts below).
     match (&self.profile, &self.kind) {
       (
         ConnectionErrorProfile::Sdk,
@@ -268,9 +258,6 @@ impl ProviderConnectionError {
         // timeout (NodeHttp2Handler without requestTimeout).
         "Request timed out.".to_string()
       }
-      // Raw `fetch` (bun) and the mistral `RequestTimeoutError` append
-      // the raw cause to a fixed timeout prefix; the refused-connect
-      // text is the runtime's own fixed message.
       (
         ConnectionErrorProfile::RawFetch,
         ConnectionErrorKind::Connect
@@ -331,9 +318,6 @@ impl ProviderConnectionError {
     if matches!(self.profile, ConnectionErrorProfile::MistralSdk) {
       return "UnexpectedClientError";
     }
-    // bun records the http1 pre-response reset as a TimeoutError
-    // (TS-binary verified); every other AWS handler failure is a plain
-    // Error.
     if matches!(self.profile, ConnectionErrorProfile::AwsHttp1 { .. })
       && matches!(self.kind, ConnectionErrorKind::Reset)
     {
@@ -461,9 +445,6 @@ impl ProviderError {
     body: &str,
     headers: std::collections::HashMap<String, String>,
   ) -> Self {
-    // The OpenAI SDK surfaces `400 <body>` as the error message; the
-    // classification pipeline reads the structured `body` field, and the
-    // user-facing message is rebuilt from the classified parts.
     let message = if body.trim().is_empty() {
       format!("{status}")
     } else {
@@ -634,11 +615,6 @@ pub fn truncate_raw_payload(raw: &str) -> String {
   }
 }
 
-// The HTTP `retry-after` parsing family lives in the child module
-// (stream_failure::http_retry); `parse_retry_after_ms` keeps its `pub` level
-// (the pub(crate) re-export serves its external importer) and `header_value`
-// gets ONE pub(super) bump (the facade's extract_parts calls);
-// `ExtractedParts` re-homes facade-side (its consumer is facade-resident).
 mod http_retry;
 use http_retry::header_value;
 pub(crate) use http_retry::parse_retry_after_ms;
@@ -714,17 +690,10 @@ pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
   match error {
     ProviderError::StreamFailure(failure) => failure.info.clone(),
     ProviderError::Http(http) => extract_parts_from_http(http).info,
-    // The TS connection errors never classify (their names/codes —
-    // "Error", "TypeError", "UnexpectedClientError", "ConnectionRefused",
-    // "ECONNREFUSED" — match no kind pattern); the provider error type
-    // is the recorded err.code (if any).
     ProviderError::Connection(connection) => StreamFailureInfo {
       provider_error_type: connection.error_code().map(str::to_string),
       ..StreamFailureInfo::unknown()
     },
-    // The TS WS transport errors never classify ("WebSocketCloseError"
-    // matches no kind pattern); the provider error type is the error's
-    // class name, like `err.name !== "Error"` in the TS extraction.
     ProviderError::Transport(transport) => StreamFailureInfo {
       provider_error_type: match transport.error_name() {
         "Error" => None,
@@ -761,14 +730,6 @@ pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInf
   let message = error.to_string();
   let (name, code) = match error {
     ProviderError::StreamFailure(_) => (Some("StreamFailureError".to_string()), None),
-    // The TS diagnostic records the provider SDK's error class name
-    // ("BadRequestError", "APIError", "SDKError", ...); the provider sets
-    // it where it builds the HTTP error, falling back to the internal
-    // name for raw plumbing errors.
-    // The TS Stainless-generated SDK errors (openai, anthropic, azure)
-    // do not set `error.name`, so JS records the inherited plain "Error";
-    // providers whose SDK names the class record it (mistral "SDKError",
-    // codex "CodexApiError", google "ApiError", AWS exception names).
     ProviderError::Http(http) => (
       Some(http.sdk_name.clone().unwrap_or_else(|| "Error".to_string())),
       None,

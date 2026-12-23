@@ -1,5 +1,3 @@
-//! The `qwen-token-plan-cn` provider. Port of `providers/qwen-token-plan-cn.ts`.
-
 use super::qwen_token_plan_cn_models::QWEN_TOKEN_PLAN_CN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

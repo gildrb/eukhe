@@ -1,8 +1,3 @@
-//! Port of `test/bedrock-custom-headers.test.ts`. TS inspects the registered
-//! Smithy build middleware; here the local server records the headers the
-//! request actually carried. The middleware's "request without a headers
-//! object" guard has no Rust counterpart (every request has headers).
-
 use eukhe_ai::api::bedrock_converse_stream::{stream, stream_simple};
 use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_types::pi_ai::{CacheRetention, ProviderHeaders};

@@ -1,5 +1,3 @@
-//! Port of `test/azure-openai-responses-reasoning-replay.test.ts`.
-
 use std::sync::Arc;
 
 use eukhe_ai::api::openai_responses_shared::{

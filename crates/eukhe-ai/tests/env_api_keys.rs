@@ -1,8 +1,3 @@
-//! Port of `test/env-api-keys.test.ts`.
-//!
-//! The cases mutate the process environment: [`EnvGuard`] serializes them
-//! within this binary and restores the variables afterwards (TS `afterEach`).
-
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use eukhe_ai::env_api_keys::{find_env_keys, get_env_api_key};

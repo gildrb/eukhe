@@ -1,6 +1,3 @@
-//! Shared pieces of the providers' quota readers: number and time fields,
-//! window names, and the usage endpoint request.
-
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 

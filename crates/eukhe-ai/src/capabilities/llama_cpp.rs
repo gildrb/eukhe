@@ -1,6 +1,3 @@
-//! The llama.cpp dialect: `llama-server`'s native `/tokenize` and
-//! `/apply-template` endpoints at the server root (no `/v1`).
-
 use eukhe_types::pi_ai::{JsonValue, TranscriptContext};
 use serde_json::json;
 

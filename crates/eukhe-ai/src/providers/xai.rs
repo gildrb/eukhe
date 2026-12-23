@@ -1,5 +1,3 @@
-//! The `xai` provider. Port of `providers/xai.ts`.
-
 use std::sync::Arc;
 
 use super::xai_models::XAI_MODELS;

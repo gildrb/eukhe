@@ -1,11 +1,3 @@
-//! The Smithy shapes of `ConverseStream` (request body and response events),
-//! generated from the schemas of `@aws-sdk/client-bedrock-runtime` 3.1127.0
-//! (`ConverseStreamRequest$`, `ConverseStreamResponse$`). Member order is the
-//! schema order, which is the order the SDK serializes and deserializes in.
-//! HTTP-bound members (`modelId`, the label in the path) are omitted.
-//!
-//! Generated; do not edit by hand.
-
 use super::shape_codec::{Shape, StructShape};
 
 /// `ConverseStreamRequest` (body members).

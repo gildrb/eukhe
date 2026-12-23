@@ -1,12 +1,3 @@
-//! Port of `test/image-tool-result.test.ts`: tool results with images across
-//! all providers.
-//!
-//! Every case talks to a live provider and is `#[ignore]`d with the
-//! credentials it needs. TS `describe.skipIf(!process.env.X)` becomes a check
-//! that fails with a clear message when `X` is missing. OAuth tokens that TS
-//! resolves with `test/oauth.ts` are read from `PI_TEST_<PROVIDER>_TOKEN`.
-//! TS `{ retry: N }` runs the case up to N times.
-
 mod common;
 
 use std::any::Any;
@@ -564,13 +555,6 @@ async fn xiaomi_should_handle_tool_result_with_only_image() {
   .await;
 }
 
-// FIXME(xiaomi): when a tool_result contains both a descriptive text block
-// and an image block, MiMo locks onto the text and ignores the image (it
-// reports the text-derived diameter but never mentions the image's color).
-// The image-only case above proves the image reaches the model, and the
-// text-only path obviously works, so this is a multimodal-fusion quality
-// issue in the model, not a transport bug. Re-enable when upstream model
-// quality improves.
 #[tokio::test]
 #[ignore = "it.skip upstream (FIXME xiaomi: multimodal fusion); needs XIAOMI_API_KEY; run with --ignored"]
 async fn xiaomi_should_handle_tool_result_with_text_and_image() {

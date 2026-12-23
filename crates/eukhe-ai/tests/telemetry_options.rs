@@ -1,9 +1,3 @@
-//! Port of `test/telemetry-options.test.ts`.
-//!
-//! "is inherited by every request option surface and simple-stream
-//! conversion" asserts `buildBaseOptions` of `api/simple-options.ts`; it is
-//! ported at `src/api/openai_completions/tests/telemetry_options.rs`.
-
 mod common;
 
 use std::sync::{Arc, Mutex, PoisonError};

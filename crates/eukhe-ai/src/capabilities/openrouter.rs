@@ -1,5 +1,3 @@
-//! images of the `openrouter-images` API as generated images.
-
 use super::http::{required_auth, send, unexpected, v1_root, Body, Call};
 use super::{AccountUsage, GeneratedImage};
 use crate::types::{Model, ProviderRequestOptions};

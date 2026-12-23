@@ -1,7 +1,3 @@
-//! `OpenCode` Go's `DeepSeek` V4 Flash rides the gateway's Responses endpoint
-//! (the provider's API route sends exactly `deepseek-v4-flash` to
-//! `openai-responses`).
-
 mod openai_responses_support;
 
 use eukhe_ai::providers::opencode_go::opencode_go_provider;

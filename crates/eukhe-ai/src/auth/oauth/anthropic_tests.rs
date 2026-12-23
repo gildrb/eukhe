@@ -1,6 +1,3 @@
-//! Port of `test/anthropic-oauth.test.ts` (plus the Anthropic cases of
-//! `test/oauth-auth.test.ts`).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::AbortSignal;

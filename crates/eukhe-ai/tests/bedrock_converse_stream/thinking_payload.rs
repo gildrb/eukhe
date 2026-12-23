@@ -1,5 +1,3 @@
-//! Port of `test/bedrock-thinking-payload.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::api::bedrock_converse_stream::stream;

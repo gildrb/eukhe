@@ -1,9 +1,3 @@
-//! Reasoning a model leaked into its visible text: a server that does not
-//! split reasoning into its own field streams the chat template's reasoning
-//! section (`<think>...</think>`, ...) as `delta.content`. The scanner
-//! splits that content into visible text and reasoning, live (the Gemini
-//! ` ```thinking ` fence is not recognized).
-
 /// One piece of scanned content, in stream order.
 pub(crate) enum Scanned {
   /// Visible text.
@@ -106,9 +100,6 @@ impl LeakedThinkingScanner {
       return out;
     }
     self.buffer.push_str(text);
-    // Only a newline can complete a fence line. In other modes the
-    // only unbounded hold is a run of backticks. Inspect just the
-    // new bytes while either is still growing.
     if matches!(self.mode, Mode::Fence(_)) && !text.contains('\n') {
       return Vec::new();
     }

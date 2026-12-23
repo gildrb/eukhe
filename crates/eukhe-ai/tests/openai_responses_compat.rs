@@ -1,5 +1,3 @@
-//! Port of `test/openai-responses-compat.test.ts`.
-
 mod openai_responses_support;
 
 use eukhe_ai::api::openai_responses::{

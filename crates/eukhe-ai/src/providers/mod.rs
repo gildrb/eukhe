@@ -1,6 +1,3 @@
-//! Built-in provider factories, their generated model catalogs, and the
-//! provider helpers they share (port of `src/providers/`).
-
 pub mod all;
 pub mod amazon_bedrock;
 pub mod amazon_bedrock_models;

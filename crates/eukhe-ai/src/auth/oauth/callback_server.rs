@@ -1,7 +1,3 @@
-//! Loopback OAuth redirect handler shared by the browser sign-in flows. Port
-//! of `auth/oauth/callback-server.ts`; a minimal HTTP/1.1 server on tokio
-//! replaces `node:http`.
-
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

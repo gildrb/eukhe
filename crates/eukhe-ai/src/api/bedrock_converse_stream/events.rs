@@ -1,7 +1,3 @@
-//! Converse stream event handling: content-block start/delta/stop, usage
-//! metadata, and the streaming scratch state of each block. Section of the
-//! port of `api/bedrock-converse-stream.ts`.
-
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use eukhe_types::pi_ai::{

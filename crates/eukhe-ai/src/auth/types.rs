@@ -1,7 +1,3 @@
-//! Auth vocabulary: credentials, credential storage, auth context, login
-//! interaction, and the per-provider api-key / OAuth auth contracts. Port of
-//! `auth/types.ts`.
-
 use std::fmt;
 use std::sync::Arc;
 

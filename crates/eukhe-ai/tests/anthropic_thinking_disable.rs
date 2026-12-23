@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-thinking-disable.test.ts`.
-
 mod anthropic_support;
 mod common;
 

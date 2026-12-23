@@ -1,14 +1,3 @@
-//! The client version of subscription (OAuth) requests: the
-//! `claude-cli/<version> (external, cli)` User-Agent and the billing
-//! header's `cc_version`. Anthropic refuses a model the version is too old
-//! for: `400 invalid_request_error`, error code
-//! `claude_code_version_too_old`, its message naming the version the model
-//! requires ("version 2.1.300 or newer is required"). A refusal naming a
-//! newer version than the request sent sends the request again with it, and
-//! the provider's [`ClientVersion`] keeps that version for its later
-//! requests; a refusal past that is reported with its cause
-//! ([`refusal_message`]).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The version sent first: the client's newest npm release, `2.1.325`.

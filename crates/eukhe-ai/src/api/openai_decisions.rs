@@ -1,16 +1,3 @@
-//! `OpenAI`'s Decisions API (port of `src/api/openai-decisions.ts`):
-//! `POST /v1/decisions` with `{ model, input, questions }`.
-//! <https://developers.openai.com/api/docs/guides/decisions>
-//!
-//! The state is sent as JSON text. With images, the input becomes one user
-//! message with the state as `input_text` followed by `input_image` data
-//! URLs. Questions map to Decisions types: `choice` to `choice`, `score` to
-//! `score`, and `bool` to `predicate`. Predicates have no criteria field, so
-//! the meanings of true and false are appended to the instructions.
-//!
-//! Only `OpenAI` API keys work: Sign in with `ChatGPT` tokens are rejected on
-//! this route.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

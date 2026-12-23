@@ -1,13 +1,3 @@
-//! Port of `openai-completions-tool-choice.test.ts`, first half (through
-//! "accepts streams without `finish_reason` when compat disables it"); the
-//! rest is in `tool_choice_2.rs`, which reuses the helpers below.
-//!
-//! TS `getModel(provider, id)` reads the generated catalogs
-//! ([`catalog_model`]); `{ compat: _, ...getModel(...), api:
-//! "openai-completions" }` is [`completions_model`]. TS `onPayload` captures
-//! become [`simple_payload`]; the fake SDK's default chunk list is
-//! [`default_chunks`].
-
 use std::sync::PoisonError;
 
 use serde_json::json;
@@ -246,9 +236,6 @@ pub(super) async fn provider_payload(
   payload.unwrap_or_else(|| panic!("no payload was built: {:?}", message.error_message))
 }
 
-// TS passes `"required"` through an `as unknown` cast; this test keeps the
-// raw `extra.toolChoice` path, and the next one maps the provider-neutral
-// forced choices.
 #[tokio::test]
 async fn forwards_tool_choice_from_simple_options_to_payload() {
   let model = completions_model("openai", "gpt-4o-mini", &json!({}));

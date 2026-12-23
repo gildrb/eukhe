@@ -1,6 +1,3 @@
-//! Generated catalog of the `huggingface` provider. Port of
-//! `providers/huggingface.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

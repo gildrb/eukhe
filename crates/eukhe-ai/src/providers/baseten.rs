@@ -1,5 +1,3 @@
-//! The `baseten` provider. Port of `providers/baseten.ts`.
-
 use super::baseten_models::BASETEN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

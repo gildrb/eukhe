@@ -1,6 +1,3 @@
-//! The `OpenAI` Chat Completions wire tags eukhe reads, parsed with
-//! [`wire_type`](crate::utils::wire_type::wire_type).
-
 use serde::Deserialize;
 
 /// A `reasoning_details` entry's `type`.

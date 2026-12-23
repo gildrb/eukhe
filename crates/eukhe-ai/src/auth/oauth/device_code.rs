@@ -1,7 +1,3 @@
-//! RFC 8628 device-code polling shared by the device flows. Port of
-//! `auth/oauth/device-code.ts`. Time is tokio's clock, so tests drive it
-//! with paused time (the TS tests use fake timers).
-
 use std::future::Future;
 use std::time::Duration;
 
@@ -120,9 +116,6 @@ where
       OAuthDeviceCodePollResult::Failed { message } => return Err(js_error(message)),
       OAuthDeviceCodePollResult::SlowDown { interval_seconds } => {
         slow_down_responses += 1;
-        // Use the server-provided interval when given (GitHub reports the new required
-        // minimum in `interval`); trusting only a client-tracked value risks polling early
-        // forever under WSL/VM clock drift. Otherwise apply RFC 8628 section 3.5.
         interval_ms = match interval_seconds {
           Some(seconds) if seconds.is_finite() && seconds > 0.0 => {
             MINIMUM_INTERVAL_MS.max((seconds * 1000.0).floor())

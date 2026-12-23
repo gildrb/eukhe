@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-opus-4-8-smoke.test.ts` (real API; `#[ignore]`d).
-
 mod anthropic_support;
 mod common;
 

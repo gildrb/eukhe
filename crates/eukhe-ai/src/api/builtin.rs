@@ -1,9 +1,3 @@
-//! Built-in API registry and the lazy API constructors providers bind to.
-//! Port of the `src/api/*.lazy.ts` files; the registry tables replace the TS
-//! dynamic `import()` of each API module.
-//!
-//! See the [module-level contract](super) for how an API module registers.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{ClassifierModel, ImageModel};

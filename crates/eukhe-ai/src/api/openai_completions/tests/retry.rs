@@ -1,12 +1,3 @@
-//! Port of `openai-completions-retry.test.ts`.
-//!
-//! The TS fake SDK records the per-request options (`maxRetries: 0`) and
-//! throws queued errors from `withResponse()`. Here the mock `fetch` answers
-//! queued error responses before the success stream, and the SDK layer has
-//! no retry loop of its own: "SDK retries disabled" is observed as the number
-//! of HTTP requests. Fake timers become tokio paused time; the request
-//! instants replace the `advanceTimersByTimeAsync` checkpoints.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

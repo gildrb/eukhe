@@ -1,8 +1,3 @@
-//! Request payload of the Mistral chat API: the SDK-style (camelCase)
-//! payload `onPayload` sees, built from the transcript, and its conversion to
-//! the `snake_case` wire format. Section of the port of
-//! `api/mistral-conversations.ts`.
-
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model,
   ToolResultMessage, UserContent, UserContentBlock,

@@ -1,5 +1,3 @@
-//! The `minimax` provider. Port of `providers/minimax.ts`.
-
 use super::minimax_models::MINIMAX_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::anthropic_messages_api;

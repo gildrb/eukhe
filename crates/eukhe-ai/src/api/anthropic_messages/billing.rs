@@ -1,19 +1,3 @@
-//! Claude Code's billing attribution for OAuth (subscription) requests.
-//!
-//! Claude Code opens every subscription request's `system` with an
-//! `x-anthropic-billing-header:` text block: the CLI version with a
-//! fingerprint of the first user turn, the entrypoint, and `cch`, an
-//! attestation hash of the serialized request body. Anthropic bills a
-//! subscription request without it as third-party usage, which answers
-//! `429 rate_limit_error` ("This request would exceed your account's rate
-//! limit") with a multi-day `retry-after` while Claude Code and omp, which
-//! send the block, keep working on the same account.
-//!
-//! [`billing_header`] builds the block text with the `cch=00000`
-//! placeholder; [`patch_cch`] replaces the placeholder in the serialized
-//! body with the attestation (omp `createClaudeBillingHeader` and
-//! `patchCch`).
-
 use eukhe_types::pi_ai::JsonValue;
 use sha2::{Digest, Sha256};
 

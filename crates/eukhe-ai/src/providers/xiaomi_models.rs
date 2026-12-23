@@ -1,6 +1,3 @@
-//! Generated catalog of the `xiaomi` provider. Port of
-//! `providers/xiaomi.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

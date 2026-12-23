@@ -1,5 +1,3 @@
-//! Port of pi-ai `src/providers/compat-schema.ts`: per-API and provider-level compat `TypeBox` schemas.
-
 use eukhe_types::pi_ai::{IndexMap, JsonValue};
 
 use crate::providers::model_schema::model_cost_schema;

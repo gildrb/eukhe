@@ -1,5 +1,3 @@
-//! The `radius` gateway provider. Port of `providers/radius.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{AnyModel, Model, ProviderId};

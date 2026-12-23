@@ -1,8 +1,3 @@
-//! Differential table: outputs of pi-ai 1.0.4's `validateToolArguments`
-//! (`dist/utils/validation.js`) and `TypeBox` 1.3.27's `Format.Test`, captured
-//! under Node 26 for each schema/arguments pair below and asserted verbatim
-//! (result JSON and key order, or the thrown error class and message).
-
 use eukhe_types::pi_ai::{JsonValue, Tool, ToolCall};
 
 use super::format;
@@ -767,9 +762,6 @@ fn validate_tool_arguments_matches_node() {
       }),
     };
     assert_eq!(actual, expected, "case {}", case.name);
-    // Key order is observable (`JSON.stringify` of the result). The
-    // equality assert above leaves both results in the same variant, so
-    // each side serializes to `None` (Err) or `Some` (Ok) alike.
     let serialized = |result: &Result<JsonValue, ValidationError>| {
       result
         .as_ref()

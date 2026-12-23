@@ -1,5 +1,3 @@
-//! The `DeepSeek` dialect: the account balance (`GET /user/balance`).
-
 use eukhe_types::pi_ai::JsonValue;
 
 use super::http::{items, required_auth, send, unexpected, unversioned_root, Body, Call};

@@ -1,6 +1,3 @@
-//! Generated catalog of the `openrouter` provider. Port of
-//! `providers/openrouter.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,5 +1,3 @@
-//! The `xiaomi-token-plan-cn` provider. Port of `providers/xiaomi-token-plan-cn.ts`.
-
 use super::xiaomi_token_plan_cn_models::XIAOMI_TOKEN_PLAN_CN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

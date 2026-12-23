@@ -1,7 +1,3 @@
-//! Test helpers: models, contexts, tokens, a `fetch` mock, a WebSocket mock
-//! (TS `vi.stubGlobal("WebSocket", MockWebSocket)`), and per-test isolation
-//! of the module's process-wide caches (TS `afterEach`).
-
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
@@ -341,10 +337,6 @@ impl Drop for DropFlag {
     self.0.store(true, Ordering::SeqCst);
   }
 }
-
-// ---------------------------------------------------------------------------
-// WebSocket mock
-// ---------------------------------------------------------------------------
 
 /// What one mock connection does when the transport sends a frame.
 pub(crate) enum SendReply {

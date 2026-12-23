@@ -1,6 +1,3 @@
-//! Generated catalog of the `xiaomi-token-plan-sgp` provider. Port of
-//! `providers/xiaomi-token-plan-sgp.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

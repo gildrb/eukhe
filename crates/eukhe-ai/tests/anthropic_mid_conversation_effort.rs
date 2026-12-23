@@ -1,7 +1,3 @@
-//! Port of `test/anthropic-mid-conversation-effort.test.ts`, on Eukhe's
-//! effort plan: the top-level effort is the first request's and
-//! per-message controls carry only the changes.
-
 mod anthropic_support;
 
 use std::fmt::Write;

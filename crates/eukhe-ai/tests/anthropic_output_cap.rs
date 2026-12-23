@@ -1,9 +1,3 @@
-//! eukhe addition: the output cap of an `anthropic-messages` request (the
-//! compiled `Fx.cap` and `Fx.adjust`, `laws/facts.bend` `facts_cap_*`,
-//! `facts_fit_*`): budget-mode thinking on top of the answer cap with
-//! 4000 tokens left for the answer, and no window shrink for a model the
-//! Claude API stops at the window.
-
 mod anthropic_support;
 
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1,5 +1,3 @@
-//! Port of `test/openai-responses-namespace.test.ts`.
-
 use eukhe_ai::api::openai_responses_shared::{
   convert_responses_messages, process_responses_stream, ConvertResponsesMessagesOptions,
   GrammarToolInputProperties, OpenAIResponsesStreamOptions,

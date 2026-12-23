@@ -1,11 +1,3 @@
-//! `OpenRouter` OAuth PKCE flow. Port of `auth/oauth/openrouter.ts`.
-//!
-//! `OpenRouter` exchanges an authorization code for a permanent, user-controlled
-//! API key rather than an expiring access/refresh token pair. The callback is
-//! handled by a one-shot loopback server on an ephemeral port, raced against a
-//! manual prompt so remote/headless sessions can paste the redirect URL when
-//! the browser cannot reach the loopback server.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

@@ -1,6 +1,3 @@
-//! Generated catalog of the `azure` provider. Port of
-//! `providers/azure.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,6 +1,3 @@
-//! Port of `test/radius-oauth.test.ts`. The wall-clock `expires` is checked
-//! against a window because `Date.now()` is not faked in Rust.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;

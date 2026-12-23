@@ -1,8 +1,3 @@
-//! Port of `test/openai-codex-oauth.test.ts` (plus the Codex case of
-//! `test/oauth-auth.test.ts`). Fake timers become tokio paused time; the
-//! wall-clock `expires` is checked against a window because `Date.now()` is
-//! not faked in Rust.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;

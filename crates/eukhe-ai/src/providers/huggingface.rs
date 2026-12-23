@@ -1,5 +1,3 @@
-//! The `huggingface` provider. Port of `providers/huggingface.ts`.
-
 use super::huggingface_models::HUGGINGFACE_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

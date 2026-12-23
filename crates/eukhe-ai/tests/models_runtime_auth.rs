@@ -1,6 +1,3 @@
-//! Port of `test/models-runtime.test.ts`: auth, login, and request-option
-//! cases.
-
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

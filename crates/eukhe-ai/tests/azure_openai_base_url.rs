@@ -1,12 +1,3 @@
-//! Port of `test/azure-openai-base-url.test.ts`.
-//!
-//! TS mocks the `openai` SDK's `AzureOpenAI` class and reads the client's
-//! constructor `baseURL` / `defaultHeaders` and the `responses.create`
-//! params. The Rust client has no constructor hook; the port observes the same
-//! values on the request the client sends through a `fetch` mock: the URL is
-//! `{baseURL}/responses?api-version=v1`, the headers carry `defaultHeaders`,
-//! and the body is the params.
-
 mod openai_responses_support;
 
 use std::sync::{Arc, Mutex, PoisonError};

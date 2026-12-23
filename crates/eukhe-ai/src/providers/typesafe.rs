@@ -1,5 +1,3 @@
-//! The `typesafe` provider. Port of `providers/typesafe.ts`.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::typesafe_models::TYPESAFE_CLASSIFIER_MODELS;

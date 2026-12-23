@@ -1,15 +1,3 @@
-//! Context overflow detection.
-//!
-//! The rule runs as the compiled core (`eukhe_bend::rules::overflow`,
-//! `laws/overflow.bend`): the patterns of the errors providers return when
-//! the input exceeds the model's context window (Anthropic, Bedrock,
-//! `OpenAI` (and `LiteLLM` / OpenAI-compatible proxies), Google, xAI, Groq,
-//! `OpenRouter`, Together AI, GitHub Copilot, llama.cpp, LM Studio,
-//! `MiniMax`, Kimi For Coding, Mistral, DS4, z.ai, Ollama, and
-//! `DashScope`/Qwen), Cerebras' bodyless 400/413, z.ai's silent overflow
-//! (usage above the window) and Xiaomi `MiMo`'s length stop with zero
-//! output. This module hands the core the reply's facts.
-
 use eukhe_bend::rules::overflow::{self as rule, Reply, Stop};
 use eukhe_types::pi_ai::{AssistantMessage, StopReason};
 

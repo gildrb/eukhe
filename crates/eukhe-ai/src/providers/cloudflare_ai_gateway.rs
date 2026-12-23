@@ -1,6 +1,3 @@
-//! The `cloudflare-ai-gateway` provider. Port of
-//! `providers/cloudflare-ai-gateway.ts`.
-
 use eukhe_types::pi_ai::{Api, IndexMap};
 
 use super::api_route::moved_streams;

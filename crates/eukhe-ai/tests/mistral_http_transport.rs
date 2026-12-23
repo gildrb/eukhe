@@ -1,5 +1,3 @@
-//! Port of `test/mistral-http-transport.test.ts`.
-
 mod mistral_support;
 
 use std::sync::{Arc, Mutex, PoisonError};

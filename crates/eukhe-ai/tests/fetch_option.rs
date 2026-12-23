@@ -1,22 +1,3 @@
-//! Port of `test/fetch-option.test.ts`.
-//!
-//! TS stubs `globalThis.fetch` with a `fallback` that must never run and
-//! passes a `custom` fetch through the stream options. Rust has no ambient
-//! `fetch` to stub: an adapter that bypasses the `fetch` option sends the
-//! request with its built-in HTTP client to `model.baseUrl`. The `fallback`
-//! is therefore a local HTTP server the test models point at, counting the
-//! requests that reach it ("`fallback` not called" = zero requests), and the
-//! `custom` fetch is a [`FetchFunction`] that counts its calls and answers
-//! the TS 401 response. TS `expect(globalThis.fetch).toBe(fallback)` (the
-//! adapters do not replace the global) has no Rust counterpart: there is no
-//! global to replace.
-//!
-//! "allows Google adapters to receive globalThis.fetch explicitly": passing
-//! the ambient fetch explicitly is, in Rust, passing no `fetch` (the
-//! built-in client is the ambient transport). The ambient stub is the local
-//! server answering the TS 401, and the case asserts it received exactly one
-//! request and that the adapter did not reject the call as a custom fetch.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 

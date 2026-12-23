@@ -1,5 +1,3 @@
-//! The `meta` provider. Port of `providers/meta.ts`.
-
 use std::sync::Arc;
 
 use super::meta_models::META_MODELS;

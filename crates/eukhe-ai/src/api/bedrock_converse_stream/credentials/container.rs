@@ -1,8 +1,3 @@
-//! Container credentials: `fromHttp` of `@aws-sdk/credential-provider-http`
-//! (ECS / EKS pod identity endpoints, authorization token, 3 retries) and
-//! `fromContainerMetadata` of `@smithy/credential-provider-imds`, chained as
-//! `remoteProvider` and `credential_source = EcsContainer` chain them.
-
 use std::time::Duration;
 
 use eukhe_types::pi_ai::JsonValue;

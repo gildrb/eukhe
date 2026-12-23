@@ -1,7 +1,3 @@
-//! Test helpers of the Mistral API tests: a scripted local HTTP server
-//! behind a capturing `fetch` (the TS tests' mocked `fetch` returning a
-//! `Response`).
-
 #![allow(dead_code)] // Each test binary uses a different subset of the helpers.
 
 use std::sync::{Arc, Mutex, PoisonError};

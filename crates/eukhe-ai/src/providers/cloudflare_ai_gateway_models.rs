@@ -1,6 +1,3 @@
-//! Generated catalog of the `cloudflare-ai-gateway` provider. Port of
-//! `providers/cloudflare-ai-gateway.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

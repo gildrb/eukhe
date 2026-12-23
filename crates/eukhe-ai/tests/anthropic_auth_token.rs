@@ -1,10 +1,3 @@
-//! Port of `test/anthropic-auth-token.test.ts`: the provider auth cases.
-//!
-//! The cases that stream through the mocked Anthropic SDK (request headers,
-//! `authToken`, betas, system blocks, User-Agent) assert on what the
-//! `anthropic-messages` module builds and are deferred to that module's
-//! port.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

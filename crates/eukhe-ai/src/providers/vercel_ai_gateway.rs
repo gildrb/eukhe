@@ -1,5 +1,3 @@
-//! The `vercel-ai-gateway` provider. Port of `providers/vercel-ai-gateway.ts`.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::vercel_ai_gateway_models::{

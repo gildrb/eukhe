@@ -1,6 +1,3 @@
-//! Port of `test/kimi-coding-oauth.test.ts`. Fake timers become tokio paused
-//! time; the wall-clock `expires` is checked against a window.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::ProviderHeaders;

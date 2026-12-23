@@ -1,6 +1,3 @@
-//! Port of `api/transform-messages.ts`: cross-model transcript replay
-//! normalization shared by the wire APIs.
-
 use std::collections::{HashMap, HashSet};
 
 use eukhe_types::pi_ai::{
@@ -176,9 +173,6 @@ pub fn transform_messages(
     })
     .collect();
 
-  // Second pass: synthetic results for orphaned tool calls. System messages
-  // between a tool call and its results are held back until after the
-  // results so they never cause a duplicate result.
   let mut pass = SecondPass {
     result: Vec::with_capacity(transformed.len()),
     ..SecondPass::default()

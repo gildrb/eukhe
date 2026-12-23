@@ -1,11 +1,3 @@
-//! `TypeBox` `Errors` (`schema/engine/*` `Error*` functions, `schema/errors.mjs`)
-//! with the `en_US` locale messages (`system/locale/en_US.mjs`).
-//!
-//! Every keyword is evaluated (`TypeBox` combines them with `&`, not `&&`), so
-//! all failures are reported in keyword order, up to `maxErrors` (8) per
-//! context; `allOf`/`anyOf`/`oneOf`/`$ref` operands collect into their own
-//! contexts first.
-
 use super::context::{CheckContext, ErrorContext, Reports, SchemaError};
 use super::engine::{
   const_matches, hash, instance_entries, is_max_length, is_min_length, properties_pattern,

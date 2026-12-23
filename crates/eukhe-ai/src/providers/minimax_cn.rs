@@ -1,5 +1,3 @@
-//! The `minimax-cn` provider. Port of `providers/minimax-cn.ts`.
-
 use super::minimax_cn_models::MINIMAX_CN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::anthropic_messages_api;

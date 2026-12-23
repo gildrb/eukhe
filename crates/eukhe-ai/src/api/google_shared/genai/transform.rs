@@ -1,16 +1,3 @@
-//! The `@google/genai` request transforms for `generateContent` parameters:
-//! `generateContentParametersToMldev` (Gemini API) and
-//! `generateContentParametersToVertex` (Vertex AI), with the `tModel`,
-//! `tContents`, `tContent`, `tTools`, and `tTool` normalizers.
-//!
-//! The transforms rebuild each object field by field, so the request body
-//! has the SDK's key order (not the order of the parameters) and drops
-//! fields the SDK does not know. Values the SDK passes through further
-//! converters pi-ai never produces (`responseSchema`/`tSchema`,
-//! `speechConfig`, `imageConfig`, safety settings, Google Search/Maps tool
-//! configs, `parameters` without `$schema`/`processJsonSchema`) are copied
-//! unchanged.
-
 use crate::utils::js::js_truthy;
 use std::borrow::Cow;
 

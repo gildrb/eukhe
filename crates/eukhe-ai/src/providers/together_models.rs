@@ -1,6 +1,3 @@
-//! Generated catalog of the `together` provider. Port of
-//! `providers/together.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

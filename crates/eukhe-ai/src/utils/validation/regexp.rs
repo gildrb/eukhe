@@ -1,5 +1,3 @@
-//! ECMAScript regular expressions (`new RegExp(pattern, flags)` + `test`).
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

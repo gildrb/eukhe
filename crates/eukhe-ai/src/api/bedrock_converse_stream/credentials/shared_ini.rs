@@ -1,8 +1,3 @@
-//! The shared config/credentials file loader of `@smithy/core/config`
-//! (formerly `@smithy/shared-ini-file-loader`): `parseIni`, `getConfigData`,
-//! `loadSharedConfigFiles`, `parseKnownFiles`, `loadSsoSessionData`,
-//! `getProfileName`, and the `loadConfig` env → shared-file → default lookup.
-
 use std::sync::PoisonError;
 
 use super::js_compat::node_path_join;

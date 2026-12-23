@@ -1,5 +1,3 @@
-//! The runtime [`Provider`] value and its model-refresh context.
-
 use std::fmt;
 use std::sync::Arc;
 

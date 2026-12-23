@@ -1,9 +1,3 @@
-//! `OpenRouter` chat models ride `OpenRouter`'s Responses API (the
-//! provider routes them to `openai-responses`), the Anthropic
-//! models included: the reasoning summary, `reasoning: {enabled: false}`
-//! for thinking off, and the top-level `cache_control` of the Anthropic
-//! models.
-
 mod openai_responses_support;
 
 use eukhe_ai::providers::openrouter::openrouter_provider;

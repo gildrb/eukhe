@@ -1,11 +1,3 @@
-//! Session-scoped WebSocket connection cache, continuation state, debug
-//! stats, and the WebSocket request path. Section of the port of
-//! `api/openai-codex-responses.ts`.
-//!
-//! The old eukhe port's connection cache keyed by session id is the TS
-//! `websocketSessionCache` here (keyed by session id, then account id), so
-//! the eukhe addition and v1.0.4 coincide.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, PoisonError};
 

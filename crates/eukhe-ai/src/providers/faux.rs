@@ -1,14 +1,3 @@
-//! Scripted in-process provider for tests. Port of `providers/faux.ts`.
-//!
-//! Responses are queued with [`FauxProviderHandle::set_responses`] and
-//! streamed in chunks. Usage counts the serialized transcript and the
-//! answer with the model's tokenizer (`eukhe-tokens`), with per-session
-//! prompt-cache simulation. Deferred requests return a handle that
-//! [`fetch_deferred`](crate::models::Models::fetch_deferred) resolves.
-//!
-//! Event `partial` values are snapshots at emission time; TS shares one live
-//! object across events (a JS aliasing artifact with no Rust equivalent).
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;

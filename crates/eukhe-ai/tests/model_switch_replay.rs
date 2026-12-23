@@ -1,12 +1,3 @@
-//! A conversation that changes model mid-session replays one transcript to
-//! each provider: Anthropic Messages turns (signed thinking, `toolu_` tool
-//! ids) and Codex Responses turns (encrypted reasoning items, compound
-//! `call_…|fc_…` tool ids), each with a tool call and its result. Every
-//! request body is checked against the target API's rules: tool-call ids
-//! in the target's charset and length, every result paired with a call of
-//! the same id, the target's own thinking replayed and no foreign
-//! signature or reasoning item, the thinking settings of the target model.
-
 mod anthropic_support;
 
 use anthropic_support::{capturing_on_payload, context, take_payload, CapturedPayload};

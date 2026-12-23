@@ -1,10 +1,3 @@
-//!
-//! "rejects chat models at the image entry point at runtime" and "rejects
-//! image models at the stream entry points at runtime" cast between model
-//! types; Rust's `Models::generate_images` takes `&ImageModel` and
-//! `Models::stream_simple` takes `&Model`, so the closest Rust-observable
-//! equivalents check the runtime narrowing those entry points perform.
-
 mod common;
 
 use std::collections::HashMap;

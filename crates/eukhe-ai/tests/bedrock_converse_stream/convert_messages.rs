@@ -1,12 +1,3 @@
-//! Port of `test/bedrock-convert-messages.test.ts`.
-//!
-//! The TS cases with `{ type: "unknown" }` content blocks cannot be built in
-//! Rust: the content unions are closed and reject unknown blocks when a
-//! transcript is deserialized. They are replaced by that boundary check plus
-//! the matching all-filtered cases. Lone UTF-16 surrogates cannot live in a
-//! Rust `String`; those cases sanitize the UTF-16 input first
-//! (`sanitize_surrogates_utf16`, what the TS `sanitizeSurrogates` yields).
-
 use std::sync::Arc;
 
 use eukhe_ai::api::bedrock_converse_stream::stream;

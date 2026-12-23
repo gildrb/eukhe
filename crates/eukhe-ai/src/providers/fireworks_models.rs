@@ -1,6 +1,3 @@
-//! Generated catalog of the `fireworks` provider. Port of
-//! `providers/fireworks.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

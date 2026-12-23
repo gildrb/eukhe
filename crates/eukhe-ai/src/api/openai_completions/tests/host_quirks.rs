@@ -1,6 +1,3 @@
-//! A model names one host: the provider's host
-//! wins over a host its base URL names, and the two do not combine.
-
 use crate::types::ProviderId;
 use serde_json::json;
 

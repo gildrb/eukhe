@@ -1,13 +1,3 @@
-//! Port of `test/pre-generation-error.test.ts`: every direct API
-//! `streamSimple` rejects a request without auth before generation starts.
-//!
-//! TS asserts the call throws synchronously with
-//! "No API key for provider: test-provider". The Rust `stream_simple`
-//! functions return an [`AssistantMessageEventStream`] instead of throwing;
-//! the same pre-generation failure terminates that stream with a single error
-//! event and an error result carrying the TS message verbatim, without any
-//! request being sent.
-
 use eukhe_ai::api::{
   anthropic_messages, azure_openai_responses, google_generative_ai, mistral_conversations,
   openai_codex_responses, openai_completions, openai_responses,

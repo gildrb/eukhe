@@ -1,13 +1,3 @@
-//! Plan quota readings of subscription logins: the windows a plan meters
-//! (5 hours, 7 days, a month), how much of each the account used, and when
-//! each resets.
-//!
-//! Readings come from what model requests already return (rate-limit
-//! response headers, rate-limit stream frames) and from the plan usage
-//! endpoint of the same provider, read on demand ([`fetch_plan_quota`]).
-//! [`QuotaBoard`] keeps the newest reading per provider and credential for
-//! the whole process. A provider with no readable quota has no reading.
-
 mod anthropic;
 mod codex;
 mod copilot;

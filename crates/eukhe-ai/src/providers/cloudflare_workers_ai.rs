@@ -1,6 +1,3 @@
-//! The `cloudflare-workers-ai` provider. Port of
-//! `providers/cloudflare-workers-ai.ts`.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::cloudflare_auth::cloudflare_workers_ai_auth;

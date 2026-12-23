@@ -1,12 +1,3 @@
-//! Port of the `partial-json` 0.1.7 parser (`parse(text)` with the default
-//! `Allow.ALL`): parses incomplete JSON produced by a streaming LLM. Every
-//! `allow` check of the original is true under `Allow.ALL` and is folded in.
-//!
-//! JS-only results map to JSON like `JSON.stringify` writes them: `NaN` and
-//! `±Infinity` become `null`. Property assignment semantics are kept: a
-//! `__proto__` key never becomes an own property, and array-index keys
-//! enumerate first.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use super::js_json;

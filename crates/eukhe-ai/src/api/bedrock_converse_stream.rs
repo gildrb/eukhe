@@ -1,25 +1,3 @@
-//! The `bedrock-converse-stream` wire API: Amazon Bedrock's `ConverseStream`
-//! operation. Port of `api/bedrock-converse-stream.ts` (and
-//! `bedrock-provider.ts`, the statically importable module object).
-//!
-//! The TS module drives `@aws-sdk/client-bedrock-runtime`; this port speaks
-//! the same wire protocol directly (see [`client`] for the slice of the SDK
-//! it reproduces: endpoint rules, `SigV4` or bearer auth, retries, error and
-//! event-stream deserialization).
-//!
-//! API-specific options (TS `BedrockOptions`) arrive in
-//! [`ProviderStreamOptions::extra`]: `region`, `profile`, `toolChoice`
-//! (`"auto" | "any" | "none" | { type: "tool", name }`), `reasoning`,
-//! `thinkingBudgets`, `interleavedThinking`, `thinkingDisplay`
-//! (`"summarized" | "omitted"`), `requestMetadata`, and `bearerToken`.
-//!
-//! eukhe additions on top of v1.0.4: prompt-cache marks for
-//! `TextContent::cache_breakpoint` (see [`convert`]) and the
-//! `provider_stream_failure` diagnostic.
-
-// Failures carry the SDK error shape (name, message, `$metadata`, raw
-// response headers) the TS catch inspects; they are rare and cold, so the
-// `Result` size is not worth boxing.
 #![allow(clippy::result_large_err)]
 
 mod client;
@@ -426,11 +404,6 @@ fn build_command_input(
   )
   .map_err(|error| BedrockFailure::Thrown(error.into()))?;
   let mut fields = convert::build_additional_model_request_fields(model, options);
-  // Bedrock rejects thinking beside a forced tool choice (`any`, `tool`).
-  // A prefix-bound model thinks adaptively even with no thinking field,
-  // so its forced choice becomes `auto`; any other model keeps the
-  // forced choice and sends no additional model fields. Thinking that is
-  // explicitly disabled leaves both as they are.
   if let Some(config) = tool_config.as_mut().and_then(JsonValue::as_object_mut) {
     let forced = options.tool_choice.as_ref().is_some_and(|choice| {
       matches!(

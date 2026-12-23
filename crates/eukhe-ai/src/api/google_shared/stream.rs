@@ -1,8 +1,3 @@
-//! `google-vertex.ts`. The two TS modules carry identical copies of
-//! `buildParams` and of the `stream` body (differing only in the API id and
-//! two error texts); the Rust port keeps one implementation, parameterized
-//! by [`GoogleApiKind`].
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -1,5 +1,3 @@
-//! Header record helpers.
-
 use reqwest::header::HeaderMap;
 
 use eukhe_types::pi_ai::{IndexMap, ProviderHeaders};

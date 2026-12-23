@@ -1,8 +1,3 @@
-//! Ports of `google-vertex-api-key-resolution`, the `google-vertex` cases of
-//! `google-raw-stop-reason`, `google-thinking-level-map`, and
-//! `google-thinking-disable`, plus a wire check of express mode against a
-//! local HTTP server.
-
 use std::sync::PoisonError;
 
 use eukhe_types::pi_ai::{
@@ -74,10 +69,6 @@ async fn constructor_call(model: &Model, options: ProviderStreamOptions) -> Json
   assert_eq!(calls.len(), 1);
   calls[0].clone()
 }
-
-// ---------------------------------------------------------------------------
-// google-vertex-api-key-resolution.test.ts
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn falls_back_to_adc_when_options_api_key_is_a_placeholder_marker() {
@@ -221,10 +212,6 @@ async fn does_not_append_api_version_when_custom_base_url_already_includes_one()
   );
 }
 
-// ---------------------------------------------------------------------------
-// google-raw-stop-reason.test.ts (Google Vertex)
-// ---------------------------------------------------------------------------
-
 fn finish_chunk(finish_reason: &str, include_function_call: bool) -> JsonValue {
   let mut candidate = json!({ "finishReason": finish_reason });
   if include_function_call {
@@ -307,10 +294,6 @@ async fn forwards_each_sdk_chunk_in_order_before_normalizing_it() {
     json!([{ "type": "text", "text": "hello" }])
   );
 }
-
-// ---------------------------------------------------------------------------
-// google-thinking-level-map.test.ts (Google Vertex)
-// ---------------------------------------------------------------------------
 
 fn level_map_model(id: &str, map: &JsonValue) -> Model {
   model(&json!({
@@ -402,10 +385,6 @@ async fn uses_mapped_google_vertex_levels_for_token_budgets() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// google-thinking-disable.test.ts (Google Vertex, live)
-// ---------------------------------------------------------------------------
-
 async fn expect_vertex_thinking_disabled(model: &Model) {
   let context = crate::api::google_shared::test_support::context(&json!({
       "systemPrompt": "You are a precise assistant. Follow the requested output format exactly.",
@@ -455,10 +434,6 @@ async fn vertex_disables_thinking_for_gemini_2_5() {
 async fn vertex_disables_thinking_for_gemini_3_x() {
   expect_vertex_thinking_disabled(&vertex_model()).await;
 }
-
-// ---------------------------------------------------------------------------
-// SDK wire format (express mode) against a local server
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn express_mode_posts_to_the_collection_base_url() {

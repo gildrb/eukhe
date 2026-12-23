@@ -1,9 +1,3 @@
-//! Port of `test/github-copilot-anthropic.test.ts`. The mocked SDK
-//! constructor and `beta.messages.create` become assertions on the request
-//! captured by the `fetch` option: `apiKey: null` + `authToken` is the
-//! `Authorization: Bearer` header without `X-Api-Key`, `defaultHeaders` are
-//! the request headers, and `params.betas` is the `anthropic-beta` header.
-
 mod anthropic_support;
 
 use anthropic_support::{assert_match_object, collect, minimal_sse, mock_fetch, requests};

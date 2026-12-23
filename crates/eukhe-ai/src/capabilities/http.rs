@@ -1,7 +1,3 @@
-//! The JSON exchange every capability dialect shares: headers merged from
-//! the dialect's defaults, the model, and the request; a fresh timeout per
-//! attempt; provider retries; the `onPayload`/`onResponse` hooks.
-
 use eukhe_types::pi_ai::{IndexMap, JsonValue, ProviderHeaders};
 
 use super::TokenCount;

@@ -1,12 +1,3 @@
-//! System One models on the Workers AI REST endpoint (port of
-//! `src/api/cloudflare-workers-ai-system-one.ts`):
-//! `POST /accounts/{account}/ai/run` with `{ model, input }`. The REST API
-//! wraps the model output in Cloudflare's API envelope. Third-party models
-//! such as `typesafe/jev` add a run record:
-//! `{ success, result: { state: "Completed", result: { answers, usage } } }`.
-//! Cloudflare-hosted models such as `@cf/cloudflare/clef` return the output
-//! directly: `{ success, result: { model, answers, usage } }`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{ClassifierModel, JsonObject, JsonValue};

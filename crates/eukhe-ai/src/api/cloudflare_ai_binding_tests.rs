@@ -1,5 +1,3 @@
-//! Port of `test/cloudflare-ai-binding.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{Context, Model, StopReason};

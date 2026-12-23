@@ -1,6 +1,3 @@
-//! A local HTTP server for the capability tests: it answers scripted
-//! replies in order, one connection each, and records every request.
-
 use std::collections::BTreeMap;
 
 use eukhe_types::pi_ai::JsonValue;

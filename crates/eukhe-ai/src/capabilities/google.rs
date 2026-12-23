@@ -1,9 +1,3 @@
-//! The Gemini API dialect (`google-generative-ai`): token counting
-//! (`POST /models/{id}:countTokens`), model listing (`GET /models`),
-//! embeddings (`POST /models/{id}:batchEmbedContents`), and grounded web
-//! search (`POST /models/{id}:generateContent` with the `google_search`
-//! tool). The base URL already names the API version.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue, TranscriptContext};
 use serde_json::json;
 

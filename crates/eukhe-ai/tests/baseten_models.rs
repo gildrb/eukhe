@@ -1,6 +1,3 @@
-//! Port of `test/baseten-models.test.ts`. Assertions on the request payload
-//! built by the `openai-completions` module are deferred to that module.
-
 mod common;
 
 use std::sync::{Mutex, PoisonError};

@@ -1,6 +1,3 @@
-//! Generated catalog of the `vercel-ai-gateway` provider. Port of
-//! `providers/vercel-ai-gateway.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

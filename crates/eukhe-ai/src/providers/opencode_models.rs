@@ -1,6 +1,3 @@
-//! Generated catalog of the `opencode` provider. Port of
-//! `providers/opencode.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,7 +1,3 @@
-//! Ports of the `google-generative-ai` cases of `google-raw-stop-reason`,
-//! `google-thinking-level-map`, and `google-thinking-disable`, plus wire
-//! checks of the SDK port against a local HTTP server.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{
@@ -183,10 +179,6 @@ async fn lets_explicit_headers_override_the_default_user_agent() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// google-thinking-level-map.test.ts (Google Generative AI)
-// ---------------------------------------------------------------------------
-
 fn level_map_model(id: &str, map: &JsonValue) -> Model {
   model(&json!({
       "id": id,
@@ -314,10 +306,6 @@ async fn budget_models_without_a_gemini_2_5_table_take_omps_ladder() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// google-thinking-disable.test.ts (Google Generative AI, live)
-// ---------------------------------------------------------------------------
-
 async fn expect_thinking_disabled(model: &Model, max_tokens: u64, min_pongs: usize) {
   let context = crate::api::google_shared::test_support::context(&json!({
       "systemPrompt": "You are a precise assistant. Follow the requested output format exactly.",
@@ -383,10 +371,6 @@ async fn disables_thinking_for_gemini_3_x() {
 async fn does_not_error_when_thinking_is_off_for_gemini_3_1_pro() {
   expect_thinking_disabled(&builtin_model("google", "gemini-3.1-pro-preview"), 512, 20).await;
 }
-
-// ---------------------------------------------------------------------------
-// SDK wire format against a local server
-// ---------------------------------------------------------------------------
 
 fn local_model(base_url: &str) -> Model {
   model(&json!({

@@ -1,8 +1,3 @@
-//! "is inherited by every request option surface and simple-stream
-//! conversion" of `telemetry-options.test.ts` (`buildBaseOptions`, the
-//! simple-options step `openai-completions` `streamSimple` goes through); the
-//! dispatch cases live in `tests/telemetry_options.rs`.
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

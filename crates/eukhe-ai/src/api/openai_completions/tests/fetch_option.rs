@@ -1,9 +1,3 @@
-//! The `openai-completions` adapter of `fetch-option.test.ts` ("passes fetch
-//! through `streamSimple` to `OpenAI` SDK adapters"); the other adapters belong
-//! to their APIs' ports. Rust has no ambient `globalThis.fetch` to stub, so
-//! "only the custom fetch was called" is the custom fetch recording the one
-//! request.
-
 use serde_json::json;
 
 use super::support::{error_fetch, model, user_context};

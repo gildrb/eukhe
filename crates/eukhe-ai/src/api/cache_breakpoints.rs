@@ -1,27 +1,3 @@
-//! eukhe addition: explicit prompt-cache breakpoints on user and assistant
-//! text blocks ([`TextContent::cache_breakpoint`](eukhe_types::pi_ai::TextContent)) and
-//! the mark budget of the APIs that cap one request at four cache marks:
-//! Anthropic Messages (`cache_control`), the Anthropic-format marks of
-//! OpenAI-compatible proxies, and Bedrock Converse (`cachePoint`).
-//!
-//! The budget rule runs as the compiled core
-//! (`eukhe_bend::rules::cache_marks`, `laws/cache_marks.bend`). A request
-//! with marked blocks keeps the end-of-request mark (on the last block of
-//! the last conversation message) and one mark per marked block; a marked
-//! block that also ends the request counts once. The provider's optional
-//! marks then take the slots left, in the provider's priority order: the
-//! system prompt's shared prefix (the whole prompt when it is not split,
-//! `StreamOptions::system_cache_breakpoint`), the last tool, then the end
-//! of the prompt's per-session tail. The OAuth identity block, too short to
-//! cache, takes none. Too many marked blocks is a caller bug: the request
-//! fails before it is sent, never with a silently dropped mark. This module
-//! gathers the counts the core decides on.
-//!
-//! The text blocks of user and assistant messages carry marks (a marked
-//! assistant text block lets a request end a cache entry at a replayed
-//! answer); tool-result content never does. `OpenAI` Responses sends marks
-//! only on user `input_text` items.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::cache_marks;

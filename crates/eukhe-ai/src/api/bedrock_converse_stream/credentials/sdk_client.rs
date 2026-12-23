@@ -1,9 +1,3 @@
-//! The parts of the SDK's nested STS / SSO / SSO-OIDC / Signin clients the
-//! credential providers depend on: region checks (`resolveRegionConfig`),
-//! FIPS / dual-stack flags, configured endpoint URLs (`AWS_ENDPOINT_URL_*`,
-//! `endpoint_url`, `[services]`), the endpoint rule sets, the standard retry
-//! strategy around each HTTP call, and the `restJson1` error shape.
-
 use std::time::SystemTime;
 
 use eukhe_bend::rules::aws_text;

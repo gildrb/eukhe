@@ -1,25 +1,3 @@
-//! Port of `src/utils/validation.ts`: tool-call argument validation against
-//! the tool's JSON Schema, on a port of `TypeBox` 1.3.27's validator.
-//!
-//! The pipeline is the TS one: clone the arguments, drop `null`s that stand
-//! for omitted optional properties, `Value.Convert`, coerce primitives along
-//! the JSON Schema (AJV-compatible rules), then `Check`; on failure, `TypeBox`'s
-//! `Errors` become the message.
-//!
-//! Tool parameters carry `TypeBox`'s non-enumerable markers when they were
-//! built with [`crate::typebox::Type`] (`ToolSchema::typebox`). Validation
-//! runs on that view: `Value.Convert` dispatches on its `~kind` markers, so
-//! `TypeBox`-built schemas convert (`Type.Integer()` turns `"42"` into `42`)
-//! while plain JSON schemas pass through it untouched, as in the TS. The
-//! markers are inert for every other step. The `TYPEBOX_KIND`
-//! (`Symbol.for("TypeBox.Kind")`) symbol of the TS check belongs to older
-//! `TypeBox` versions and is never present, so the `coerceWithJsonSchema`
-//! branch always runs.
-//!
-//! The TS caches compiled validators in a `WeakMap` keyed by schema identity;
-//! here each call compiles the validators it needs once, keyed by the
-//! sub-schema's address within the call's schema document.
-
 mod check;
 mod compile;
 mod context;

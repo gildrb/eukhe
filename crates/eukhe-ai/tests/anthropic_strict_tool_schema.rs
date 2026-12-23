@@ -1,6 +1,3 @@
-//! Port of `test/anthropic-strict-tool-schema.test.ts`. `TypeBox` schemas are
-//! written as the JSON `TypeBox` serializes.
-
 mod anthropic_support;
 
 use anthropic_support::{assert_match_object, capturing_on_payload, context, model, take_payload};

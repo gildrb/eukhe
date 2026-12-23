@@ -1,9 +1,3 @@
-//! Request conversion and stream processing shared by the `OpenAI` Responses
-//! APIs (`openai-responses`, `azure-openai-responses`,
-//! `openai-codex-responses`). Port of `api/openai-responses-shared.ts`.
-//!
-//! Input items and tools are the exact wire objects as [`JsonValue`]s.
-
 pub(super) mod stream;
 pub(crate) mod tags;
 
@@ -453,11 +447,6 @@ fn convert_assistant_message(
         let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
         let custom_input_property = grammar.and_then(|grammar| grammar.get(&tool_call.name));
 
-        // For different-model messages, omit the id to avoid pairing
-        // validation (OpenAI tracks which item ids were paired with
-        // rs_xxx reasoning items). Also drop ids that do not match the
-        // replayed item type: function_call ids must be fc_* and
-        // custom_tool_call ids must be ctc_*.
         let (kind, item_id_prefix) = if custom_input_property.is_none() {
           ("function_call", "fc_")
         } else {

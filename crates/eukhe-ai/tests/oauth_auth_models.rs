@@ -1,9 +1,3 @@
-//! Port of the provider/`Models` cases of `test/oauth-auth.test.ts` (the
-//! `OpenAI` `ChatGPT` OAuth exposure case and the "OAuth through
-//! `Models.getAuth`" cases) and of `test/openrouter-oauth.test.ts` ("is
-//! exposed alongside API-key auth", "resolves the same stored OAuth key for
-//! chat and image models").
-
 mod common;
 
 use std::sync::Arc;

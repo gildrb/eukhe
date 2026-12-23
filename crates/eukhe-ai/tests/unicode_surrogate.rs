@@ -1,15 +1,3 @@
-//! Port of `test/unicode-surrogate.test.ts`: tool results with emoji and
-//! other non-BMP characters (and an unpaired high surrogate) must reach every
-//! provider as valid JSON. All cases hit real endpoints; the TS suites are
-//! skipped without credentials, here they are `#[ignore]`d. TS
-//! `resolveApiKey()` OAuth tokens (read from `~/.pi/agent/oauth.json`) come
-//! from the env vars named in the ignore reasons. TS `{ retry: 3 }` is a loop
-//! of 3 attempts.
-//!
-//! A Rust `String` cannot hold the unpaired surrogate `0xD83D`; the text is
-//! built from UTF-16 code units through `sanitize_surrogates_utf16`, which is
-//! what the TS `sanitizeSurrogates` turns it into before the request.
-
 mod common;
 
 use std::future::Future;

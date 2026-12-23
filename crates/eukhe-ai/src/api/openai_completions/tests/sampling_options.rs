@@ -1,10 +1,3 @@
-//! Port of the `openai-completions` cases of `sampling-options.test.ts`.
-//!
-//! The TS file dispatches through `compat.stream`/`streamSimple`; these
-//! cases call this module's `stream`/`stream_simple` directly. The
-//! `openai-responses`, `azure-openai-responses`, and `anthropic-messages`
-//! cases belong to those modules' test suites.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;

@@ -1,20 +1,3 @@
-//! A port of JavaScript `JSON.parse` (without a reviver) producing
-//! `serde_json` values with JS object semantics:
-//!
-//! - numbers are doubles: integral values below 2^53 become integers,
-//!   out-of-range values (`1e400`) become `null` (JS `Infinity`, which
-//!   `JSON.stringify` writes as `null`);
-//! - duplicate keys keep the first position and the last value;
-//! - array-index keys (`"0"`, `"1"`, ...) enumerate first in ascending order,
-//!   like every JS object;
-//! - lone surrogate escapes (`"\ud800"`), unrepresentable in a Rust string,
-//!   become U+FFFD.
-//!
-//! Error messages are V8's (node v26) verbatim; positions and columns count
-//! UTF-16 code units. Where V8 would put a lone surrogate into the message (an
-//! unexpected astral character, or a context snippet cut inside a surrogate
-//! pair), the message holds U+FFFD instead.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::js::{js_number_value, js_ordered_object, utf16_len};

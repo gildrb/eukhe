@@ -1,5 +1,3 @@
-//! Port of `api/openai-prompt-cache.ts`.
-
 /// Maximum `prompt_cache_key` length in code points.
 pub const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH: usize = 64;
 

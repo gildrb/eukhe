@@ -1,5 +1,3 @@
-//! Port of `openrouter-cache-control-models.test.ts`.
-
 use crate::providers::all::get_builtin_model;
 
 fn keeps_completions_cache_control_for(model_id: &str) {

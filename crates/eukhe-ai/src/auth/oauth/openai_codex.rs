@@ -1,5 +1,3 @@
-//! `OpenAI` Codex (`ChatGPT` OAuth) flow. Port of `auth/oauth/openai-codex.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

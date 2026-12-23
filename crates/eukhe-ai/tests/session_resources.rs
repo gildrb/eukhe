@@ -1,6 +1,3 @@
-//! `session-resources.ts` has no TS test; this pins the port's registry
-//! semantics (one test: the registry is process-global).
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

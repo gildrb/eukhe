@@ -1,7 +1,3 @@
-//! Builder outputs against `TypeBox` 1.3.27 under Node 26: the serialized
-//! schema (`JSON.stringify`) and every own property, hidden markers included,
-//! in own-key order.
-
 use serde_json::json;
 
 use super::{EnumValue, Options, TSchema, Type};

@@ -1,10 +1,3 @@
-//! TS `processResponsesStream`: folds `OpenAI` Responses stream events into
-//! the assistant message and emits the normalized events.
-//!
-//! The TS streaming scratch fields of a tool-call block (`partialJson`,
-//! `customInput`) are kept beside the message, keyed by content index, so
-//! the blocks never carry them; a block is unfinished while it has scratch.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -417,9 +410,6 @@ impl<'a> Processor<'a> {
     if let Some(service_tier) = service_tier {
       apply_service_tier_pricing(self.model, &mut self.output.usage, &service_tier);
     }
-    // Map status to stop reason. For incomplete responses, retain the
-    // provider's specific reason so max-output truncation and content
-    // filtering stay distinct.
     let status = response.get("status").and_then(JsonValue::as_str);
     let incomplete_reason = response
       .get("incomplete_details")
@@ -702,9 +692,6 @@ impl<'a> Processor<'a> {
         "OpenAI Responses stream ended before a terminal response event",
       ));
     }
-    // The agent runs every tool call. An overwritten output index can
-    // leave its old call unfinished. Scratch tracks those calls by
-    // content index; report the first one in message order.
     if self.output.stop_reason != StopReason::ToolUse {
       return Ok(());
     }

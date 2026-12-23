@@ -1,23 +1,3 @@
-//! The `openai-codex-responses` wire API (the `ChatGPT` Codex backend). Port of
-//! `api/openai-codex-responses.ts`.
-//!
-//! Transports: WebSocket first (`transport` `auto`, `websocket`,
-//! `websocket-cached`) with a session-scoped connection cache and
-//! `previous_response_id` continuations, falling back to SSE before any
-//! event was emitted; SSE directly for `transport: "sse"`.
-//!
-//! API-specific options arrive in [`ProviderStreamOptions::extra`] under
-//! the TS `OpenAICodexResponsesOptions` names: `reasoningEffort`,
-//! `reasoningSummary`, `serviceTier`, `textVerbosity`, `toolChoice`.
-//!
-//! eukhe additions kept on top of v1.0.4:
-//! - `StreamOptions::service_tier` (eukhe addition) is the request service
-//!   tier when `extra.serviceTier` is absent;
-//! - terminal errors also record the `provider_stream_failure` diagnostic
-//!   (eukhe addition, `utils::stream_failure`);
-//! - the session-keyed WebSocket connection cache of the old eukhe port is
-//!   the v1.0.4 `websocketSessionCache` (see `session_cache`).
-
 mod errors;
 mod events;
 mod request;

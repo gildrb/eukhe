@@ -1,7 +1,3 @@
-//! Port of `test/openrouter-oauth.test.ts` (plus the `OpenRouter` case of
-//! `test/oauth-auth.test.ts`). The provider/`Models` cases live with the
-//! provider port.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{AbortController, AbortSignal};

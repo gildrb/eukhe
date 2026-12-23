@@ -1,7 +1,3 @@
-//! GitHub Copilot plan quota: the quota snapshots of
-//! `api.<domain>/copilot_internal/user`, read with the login's GitHub token
-//! on the host its Copilot token exchange already uses.
-
 use serde_json::Value;
 
 use super::parse::{iso_ms, number, permille, reading};

@@ -1,6 +1,3 @@
-//! System One classification shared by the services that serve `TypeSafe`'s
-//! System One models (port of `src/api/system-one-shared.ts`).
-
 use eukhe_types::pi_ai::{
   ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierQuestion, ClassifierResult,
   IndexMap, JsonObject, JsonValue,

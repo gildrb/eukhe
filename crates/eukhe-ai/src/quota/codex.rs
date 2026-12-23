@@ -1,7 +1,3 @@
-//! `ChatGPT` plan (Codex login) quota: the `x-codex-{primary,secondary}-*`
-//! headers of an SSE response, the `codex.rate_limits` frame of a response
-//! stream, and the usage endpoint `chatgpt.com/backend-api/wham/usage`.
-
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 

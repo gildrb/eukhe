@@ -1,5 +1,3 @@
-//! WebSocket transport cases of `openai-codex-stream.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{

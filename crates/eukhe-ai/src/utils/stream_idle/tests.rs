@@ -1,8 +1,3 @@
-//! The stream-idle deadline of `Models` against a local Anthropic-messages
-//! endpoint: silence after the response headers fails the stream as a
-//! retryable stall and drops the connection; provider events that carry no
-//! content still hold it open.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -270,9 +265,6 @@ async fn provider_events_without_content_hold_a_stream_open_past_the_deadline() 
     delay: Duration::from_millis(IDLE_MS / 5),
     event: json!({"type": "message_delta", "delta": {}, "usage": {"output_tokens": 0}}),
   };
-  // Six of them a fifth of the deadline apart: 1.2 deadlines without a
-  // stream event, but never more than a fifth of one without a provider
-  // event.
   let mut events = vec![now(message_start())];
   events.extend((0..6).map(|_| usage()));
   events.extend([

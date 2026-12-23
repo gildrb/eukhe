@@ -1,12 +1,3 @@
-//! Port of `azure-openai-completions.test.ts`: the `azure` provider routes
-//! its `openai-completions` catalog models through this module (wrapped by
-//! `providers::azure` for endpoint and deployment resolution).
-//!
-//! TS sets `process.env` in `beforeEach`; here the same values go through
-//! the scoped `env` request option (which takes precedence over the process
-//! environment). The fake SDK's captured `params` / constructor `baseURL`
-//! become the recorded HTTP request body / URL.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;

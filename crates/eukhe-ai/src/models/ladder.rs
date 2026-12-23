@@ -1,25 +1,3 @@
-//! The thinking ladder of a model (S10; model
-//! `bend/infer.bend` section 6 and `bend/effort.bend`): the levels a model
-//! offers and their wire values. Every ladder is data:
-//!
-//! 1. The chosen ladder is the model's explicit `thinkingLevelMap`; else,
-//!    for a reasoning model of a custom provider (not a built-in one), the
-//!    ladder that the quirks rulebook gives it (`thinking_ladder`, S6.1);
-//!    else none. Built-in providers keep the ladders of their catalog.
-//! 2. A reasoning model offers each level whose entry in the chosen ladder
-//!    is a wire string, and each level that the chosen ladder does not name
-//!    and the rulebook's default ladder (`thinking_defaults.reasoning`)
-//!    lists. A `null` entry removes the level. A model without reasoning
-//!    offers the levels of `thinking_defaults.plain`. A registry model also
-//!    reasons when its explicit map gives a level a wire string (#2858).
-//! 3. A request sends a level's wire string from the chosen ladder; a level
-//!    with no string goes out in the wire API's own form.
-//!
-//! The rule of 2 and the S10 clamp and cycle over the offered levels are
-//! one pure function of [`LadderFacts`] ([`offered`], [`clamp`],
-//! [`cycle`]); this module only projects a model onto those facts. The
-//! code holds no ladder and no wire value of a model.
-
 use eukhe_types::daemon::CycleDirection;
 use eukhe_types::pi_ai::{KnownProvider, Model, ModelThinkingLevel, ThinkingLevelMap};
 

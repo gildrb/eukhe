@@ -1,6 +1,3 @@
-//! Port of `test/bedrock-credentials.test.ts`: the credential priority of the
-//! client configuration.
-
 use eukhe_ai::api::bedrock_converse_stream::{client_config, AwsCredentials};
 use eukhe_types::pi_ai::CacheRetention;
 use serde_json::json;

@@ -1,8 +1,3 @@
-//! Capability operations of [`Models`]: the rulebook names the dialect that
-//! serves an operation for the model's provider; auth resolves like a chat
-//! request; the dialect module runs the request. A capability the provider
-//! lacks fails with [`CapabilityError::Unsupported`], never a fallback.
-
 use std::collections::HashSet;
 
 use eukhe_types::pi_ai::{

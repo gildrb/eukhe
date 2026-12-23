@@ -1,13 +1,3 @@
-//! Removal of unpaired UTF-16 surrogates.
-//!
-//! Unpaired surrogates (a high surrogate 0xD800-0xDBFF without a following
-//! low surrogate 0xDC00-0xDFFF, or vice versa) cause JSON serialization
-//! errors at many providers. A Rust `str` is valid UTF-8 and cannot hold
-//! one, so [`sanitize_surrogates`] returns its input unchanged; text decoded
-//! from UTF-16 goes through [`sanitize_surrogates_utf16`], which drops them
-//! exactly like the TS regex. Properly paired surrogates (emoji and other
-//! characters outside the Basic Multilingual Plane) are preserved.
-
 use std::borrow::Cow;
 
 /// TS `sanitizeSurrogates(text)` for a Rust string: valid UTF-8 has no

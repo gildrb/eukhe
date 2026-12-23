@@ -1,9 +1,3 @@
-//! The `openai-responses` wire API. Port of `api/openai-responses.ts`.
-//!
-//! API-specific options (TS `OpenAIResponsesOptions`) are read from
-//! [`ProviderStreamOptions::extra`]: `reasoningEffort`, `reasoningSummary`,
-//! `serviceTier`, `toolChoice`.
-
 use eukhe_bend::rules::model_facts;
 use serde_json::json;
 

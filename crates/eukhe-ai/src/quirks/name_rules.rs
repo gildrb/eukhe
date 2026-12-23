@@ -1,21 +1,3 @@
-//! The explicit name rules of the rulebook (`families[].match` and
-//! `except`, `cache_write_1h_prices[].match`): each a JSON object with one
-//! key, run by the compiled core ([`eukhe_bend::rules::model_name`], whose
-//! laws state each rule in plain words). A list of rules holds for a name
-//! when one of them does.
-//!
-//! - `{"contains": [..]}`: the name holds one of these as a part;
-//! - `{"is": [..]}`: the name is one of these;
-//! - `{"starts": [..]}`: the name begins with one of these;
-//! - `{"then": [a, b]}`: the name holds `a`, and after it, on the same line,
-//!   `b`;
-//! - `{"number": {"after": [..], "at_least": n, "whole": w}}`: the name
-//!   begins with one of `after`, then a number of ASCII digits at least `n`
-//!   (a digit 1-9; leading zeros do not count); with `whole` (default
-//!   false), the number ends the name or a `-` follows it;
-//! - `{"segment_starts": [..]}`: the part after the name's last `/` (the
-//!   whole name without one) begins with one of these.
-
 use eukhe_bend::rules::model_name::NameRule;
 use serde::Deserialize;
 

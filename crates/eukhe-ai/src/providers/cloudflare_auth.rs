@@ -1,6 +1,3 @@
-//! Cloudflare api-key auth for Workers AI and AI Gateway. Port of
-//! `providers/cloudflare-auth.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

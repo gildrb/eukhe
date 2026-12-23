@@ -1,18 +1,3 @@
-//! eukhe addition: the stream-idle deadline of provider event streams.
-//!
-//! Response-header timeouts end at the headers; after them a half-open
-//! connection would hold a stream (and the turn reading it) forever. Every
-//! chat and deferred-fetch stream `Models` dispatches is therefore watched
-//! in one place, whatever its codec or transport: a stream with no provider
-//! event for the deadline aborts its request and ends with a
-//! [`StreamFailureKind::StreamStalled`](eukhe_types::pi_ai::StreamFailureKind)
-//! error, which the caller's retry policy re-issues.
-//!
-//! The provider row that runs the request may hold the clock
-//! ([`StreamClock::hold`]) while the request waits for something that is
-//! not the provider, such as an admission slot: a queue is not a stall
-//! (`LAWS.bend` H6.3).
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

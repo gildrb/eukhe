@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-sse-parsing.test.ts`.
-
 mod anthropic_support;
 
 use std::sync::{Arc, Mutex, PoisonError};

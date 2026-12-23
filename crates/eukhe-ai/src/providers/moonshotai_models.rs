@@ -1,6 +1,3 @@
-//! Generated catalog of the `moonshotai` provider. Port of
-//! `providers/moonshotai.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,11 +1,3 @@
-//! Port of `test/tokens.test.ts`: token statistics on aborted streams.
-//!
-//! Every case streams from a live provider and is `#[ignore]`d with the
-//! credentials it needs. TS `describe.skipIf(!process.env.X)` becomes a check
-//! that fails with a clear message when `X` is missing. OAuth tokens that TS
-//! resolves with `test/oauth.ts` are read from `PI_TEST_<PROVIDER>_TOKEN`.
-//! TS `{ retry: 3 }` runs the case up to three times.
-
 mod common;
 
 use std::any::Any;
@@ -169,9 +161,6 @@ async fn test_tokens_on_abort(llm: &Model, options: ProviderStreamOptions) {
 
   assert_eq!(msg.stop_reason, StopReason::Aborted);
 
-  // OpenAI providers, OpenAI Codex, zai, and Amazon Bedrock only send usage in the final chunk,
-  // so when aborted they have no token stats. Anthropic and Google send usage information early in the stream.
-  // MiniMax and Kimi report input tokens but not output tokens differently on aborted requests.
   if matches!(
     llm.api.as_str(),
     "openai-completions"
@@ -377,11 +366,6 @@ async fn vercel_ai_gateway_should_include_token_stats_when_aborted_mid_stream() 
   run(&llm, None, &json!({})).await;
 }
 
-// FIXME(xiaomi): Xiaomi's Anthropic-compatible stream does not populate
-// usage in the message_start event the way Anthropic does — usage only
-// arrives at message_stop. Aborting mid-stream therefore loses input/output
-// token counts. Non-streaming usage works (see total_tokens.rs).
-// Re-enable once upstream sends usage in message_start.
 #[tokio::test]
 #[ignore = "it.skip upstream (FIXME xiaomi: no usage in message_start); needs XIAOMI_API_KEY; run with --ignored"]
 async fn xiaomi_should_include_token_stats_when_aborted_mid_stream() {

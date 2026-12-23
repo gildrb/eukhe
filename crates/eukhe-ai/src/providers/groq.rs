@@ -1,5 +1,3 @@
-//! The `groq` provider. Port of `providers/groq.ts`.
-
 use super::groq_models::GROQ_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

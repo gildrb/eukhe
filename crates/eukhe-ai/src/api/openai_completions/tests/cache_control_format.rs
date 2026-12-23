@@ -1,5 +1,3 @@
-//! Port of `openai-completions-cache-control-format.test.ts`.
-
 use serde_json::json;
 
 use super::support::{capture_payload, context, model};

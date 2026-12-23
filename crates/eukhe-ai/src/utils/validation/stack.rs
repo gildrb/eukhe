@@ -1,7 +1,3 @@
-//! `TypeBox`'s traversal scope tracker (`schema/engine/_stack.mjs`): `$id`
-//! resources, `$recursiveAnchor`/`$dynamicAnchor` scopes, and the base URLs
-//! references resolve against. Schema identity is pointer identity.
-
 use super::js_value::{JsError, JsValue};
 use super::keywords::{self, Reference};
 use super::resolve::{self, Resolved, RetrievedResource, StackFrame, DEFAULT_BASE};

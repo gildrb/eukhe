@@ -1,8 +1,3 @@
-//! The Bedrock runtime client configuration `stream` builds (TS
-//! `BedrockRuntimeClientConfig`): profile, endpoint pinning, region,
-//! credentials, bearer token, and the request handler. Section of the port of
-//! `api/bedrock-converse-stream.ts`.
-
 use std::fmt;
 
 use eukhe_bend::rules::aws_text;
@@ -124,9 +119,6 @@ pub(crate) fn resolve_client_config(
   options: &BedrockOptions,
 ) -> Result<BedrockClientConfig, ProxyError> {
   let env = options.stream.request.env.as_ref();
-  // A profile explicitly configured through pi's auth flow (the `profile`
-  // option or scoped `AWS_PROFILE` on the stored credential's env) must win
-  // over ambient AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY.
   let options_profile = non_empty(options.profile.as_deref()).or_else(|| {
     non_empty(
       env
@@ -156,10 +148,6 @@ pub(crate) fn resolve_client_config(
     .or_else(|| get_provider_env_value(AWS_BEARER_TOKEN_BEDROCK_ENV, env));
   let use_bearer_token = bearer_token.is_some() && !skip_auth;
 
-  // Region resolution: ARN-embedded > explicit option > env vars > SDK
-  // default chain.
-  // `/^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/` (the compiled
-  // core's `aws_text::arn_region`).
   let region = if let Some(region) = aws_text::arn_region(&model.id) {
     Some(region)
   } else if configured_region.is_some() {

@@ -1,6 +1,3 @@
-//! Every built-in provider and typed reads of the generated catalog. Port of
-//! `providers/all.ts`.
-
 use eukhe_types::pi_ai::{AnyModel, ClassifierModel, ImageModel, IndexMap, Model};
 
 use super::amazon_bedrock::amazon_bedrock_provider;

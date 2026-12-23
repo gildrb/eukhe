@@ -1,6 +1,3 @@
-//! Generated catalog of the `deepseek` provider. Port of
-//! `providers/deepseek.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

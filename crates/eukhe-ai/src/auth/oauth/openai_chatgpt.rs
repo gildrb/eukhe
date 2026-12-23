@@ -1,9 +1,3 @@
-//! `OpenAI` Responses API token sharing through Sign in with `ChatGPT`. Port of
-//! `auth/oauth/openai-chatgpt.ts`.
-//!
-//! This public-client flow uses no client secret and sends the resulting user
-//! access token directly to api.openai.com.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::{AbortController, AbortSignal};
@@ -471,10 +465,6 @@ async fn login_openai_chatgpt(
   .await;
 
   manual_abort.abort(None);
-  // Close the listener and every open connection: browsers open spare
-  // connections ahead of time, and a later login's callback could otherwise
-  // arrive on one still attached to this server and be rejected with
-  // "OAuth state mismatch".
   callback.listener.close();
   callback.shutdown.cancel();
   result.map_err(|error| {

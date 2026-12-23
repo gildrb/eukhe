@@ -1,7 +1,3 @@
-//! The `OpenAI` Responses wire tags eukhe reads: stream event, output item and
-//! content part types, parsed with
-//! [`wire_type`](crate::utils::wire_type::wire_type).
-
 use serde::Deserialize;
 
 /// A stream event's `type`.

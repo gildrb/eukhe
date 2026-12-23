@@ -1,11 +1,3 @@
-//! The runtime provider collection. Port of `models.ts`.
-//!
-//! A [`Provider`] is the concrete runtime unit: id, name, auth methods, model
-//! listing, and the operations its models support. [`Models`] holds
-//! providers, resolves auth, and delegates each request to the provider that
-//! owns the model. [`create_provider`] builds a provider from parts; built-in
-//! provider factories and custom providers both go through it.
-
 mod capabilities;
 mod collection;
 mod create_provider;

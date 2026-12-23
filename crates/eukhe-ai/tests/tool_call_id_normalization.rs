@@ -1,11 +1,3 @@
-//! Port of `test/tool-call-id-normalization.test.ts`: tool call IDs from the
-//! `OpenAI` Responses API (`{call_id}|{id}`, `id` 400+ chars with `+/=`) are
-//! normalized when sent to other providers (regression for pi#1022).
-//!
-//! Every case talks to live providers. TS resolves keys with
-//! `test/oauth.ts` (stored OAuth credentials or env); here keys come from the
-//! provider's env API key variables (`getEnvApiKey`).
-
 mod common;
 
 use eukhe_ai::env_api_keys::get_env_api_key;

@@ -1,6 +1,3 @@
-//! `TypeBox`'s IDNA hostname checks (`format/idna`): the `hostname` and
-//! `idn-hostname` formats, with its own Punycode codec and Bidi rule.
-
 use unicode_normalization::UnicodeNormalization;
 
 use super::regexp::{static_regexp, JsRegExp};
@@ -168,9 +165,6 @@ fn unicode_label(value: &str) -> Option<Label> {
     }
     previous = Some(current);
   }
-  // A right-to-left code point requires an RTL initial, no left-to-right
-  // letters, and only one numeral system. Other labels need a letter
-  // initial only if some label in the domain is RTL.
   let mut classes = value.chars().map(bidi_class);
   let label = match classes.next()? {
     Bidi::ArabicNumber => return None,
@@ -222,9 +216,6 @@ fn test_char(regexp: &JsRegExp, c: char) -> bool {
   regexp.test(c.encode_utf8(&mut buffer))
 }
 
-// Labels have at most 63 UTF-16 units. A valid delta is bounded by the
-// Unicode range times the label length, so JS arithmetic (including the
-// signed shift in adapt) is exact. Reject overflow in malformed encodings.
 const PUNYCODE_BASE: usize = 36;
 const PUNYCODE_TMIN: usize = 1;
 const PUNYCODE_TMAX: usize = 26;

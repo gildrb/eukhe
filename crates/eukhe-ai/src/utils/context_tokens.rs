@@ -1,6 +1,3 @@
-//! Message and transcript token counts over `pi_ai` messages, with the
-//! reading model's real tokenizer ([`eukhe_tokens::Tokenizer`]).
-
 use std::sync::Arc;
 
 use eukhe_tokens::{MessageParts, ModelRef, Tokenizer};

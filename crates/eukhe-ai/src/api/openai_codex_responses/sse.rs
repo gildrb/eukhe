@@ -1,7 +1,3 @@
-//! The SSE transport: zstd request compression, the fetch retry loop, and
-//! response processing. Section of the port of
-//! `api/openai-codex-responses.ts`.
-
 use std::sync::LazyLock;
 
 use eukhe_chord::context::AbortSignal;
@@ -128,9 +124,6 @@ pub(crate) async fn process_sse(
   } = request;
   let model = stream.model;
   let options = stream.options;
-  // Compress the request body once for the SSE path. The Codex backend
-  // decodes Content-Encoding: zstd; the WebSocket transport sends the
-  // uncompressed JSON frame, matching the official Codex client.
   let compressed_body = compress_request_body_zstd(body_json);
   if compressed_body.is_some() {
     set_header(&mut headers, "content-encoding", "zstd")?;

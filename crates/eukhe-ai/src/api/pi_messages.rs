@@ -1,18 +1,3 @@
-//! The `pi-messages` wire API. Port of `api/pi-messages.ts`.
-//!
-//! Streams pi's own message protocol directly to a backend: the request is a
-//! single POST of `{ model, context, options }` to `<baseUrl>/messages`, the
-//! response is an SSE stream of serialized assistant-message events plus a
-//! terminal `done`/`error` event. This is the wire protocol spoken by the
-//! Radius gateway, but any backend implementing it can be used, e.g. via a
-//! models.json custom provider with `"api": "pi-messages"`.
-//!
-//! API-specific options (TS `PiMessagesOptions`) arrive in
-//! [`ProviderStreamOptions::extra`]: `reasoning` (a thinking level),
-//! `toolChoice` (`"auto" | "none" | "required" | { type: "function",
-//! function: { name } }`), and `debug` (ask the backend for debug metadata,
-//! e.g. routing response headers). They are forwarded as the JSON given.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock};

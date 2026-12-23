@@ -1,8 +1,3 @@
-//! The WebSocket abstraction the Codex transport runs on (TS
-//! `WebSocketLike` plus the runtime `WebSocket` constructor), the connect
-//! handshake, and per-request event parsing. Section of the port of
-//! `api/openai-codex-responses.ts`.
-
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 

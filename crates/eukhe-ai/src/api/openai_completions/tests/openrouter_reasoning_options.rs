@@ -1,10 +1,3 @@
-//! Port of the payload cases of `openrouter-reasoning-options.test.ts`.
-//!
-//! The `getOpenRouterThinkingLevelMap` cases test the TS catalog generator
-//! script (`scripts/openrouter-reasoning-options.ts`), which is not part of
-//! the crate. The mandatory map below is the value that script returns for
-//! `{ mandatory: true, supported_efforts: ["max", "high", "low"] }`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;

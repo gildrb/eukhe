@@ -1,9 +1,3 @@
-//! Port of `test/openai-responses-partial-json-cleanup.test.ts`.
-//!
-//! Rust tool-call blocks never carry the `partialJson` scratch field (it lives
-//! in the stream processor), so its absence is checked on the serialized
-//! wire form.
-
 use eukhe_ai::api::openai_responses_shared::{
   process_responses_stream, OpenAIResponsesStreamOptions,
 };

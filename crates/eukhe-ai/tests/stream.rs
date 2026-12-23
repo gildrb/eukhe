@@ -1,8 +1,3 @@
-//! Every case hits a real endpoint (TS `describe.skipIf(!process.env.X)` /
-//! `it.skipIf(!token)`), so each is `#[ignore]`d with the variables it needs
-//! and fails with a clear message when they are missing. OAuth tokens (TS
-//! `resolveApiKey`) come from `PI_TEST_<PROVIDER>_TOKEN`. TS `{ retry: N }`
-//! runs the case up to N times.
 use eukhe_types::pi_ai::Api;
 
 mod common;
@@ -21,10 +16,6 @@ use eukhe_types::pi_ai::{
 };
 use futures::StreamExt;
 use serde_json::json;
-
-// ---------------------------------------------------------------------------
-// Environment and setup
-// ---------------------------------------------------------------------------
 
 fn env(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -150,10 +141,6 @@ where
   }
 }
 
-// ---------------------------------------------------------------------------
-// Shared fixtures
-// ---------------------------------------------------------------------------
-
 fn now_ms() -> u64 {
   u64::try_from(
     std::time::SystemTime::now()
@@ -239,10 +226,6 @@ fn complete_ok(response: &AssistantMessage) {
 fn number_arg(arguments: &serde_json::Map<String, JsonValue>, name: &str) -> Option<f64> {
   arguments.get(name).and_then(JsonValue::as_f64)
 }
-
-// ---------------------------------------------------------------------------
-// Scenarios (TS helpers)
-// ---------------------------------------------------------------------------
 
 async fn basic_text_generation(model: Model, options: ProviderStreamOptions) {
   let mut context = context(
@@ -547,10 +530,6 @@ async fn multi_turn(model: Model, options: ProviderStreamOptions) {
   assert!(all_text_content.contains("714"), "{all_text_content}");
   assert!(all_text_content.contains("887"), "{all_text_content}");
 }
-
-// ---------------------------------------------------------------------------
-// Provider matrix
-// ---------------------------------------------------------------------------
 
 /// One ignored live case: `attempts` is the TS `{ retry: N }`.
 macro_rules! live {
@@ -1381,10 +1360,6 @@ mod ant_ling {
   );
 }
 
-// ---------------------------------------------------------------------------
-// OAuth-based providers (TS `resolveApiKey`; here `PI_TEST_<PROVIDER>_TOKEN`)
-// ---------------------------------------------------------------------------
-
 /// A case authenticated with the OAuth token in `$var`.
 macro_rules! oauth {
   ($name:ident, $reason:literal, $var:literal, $attempts:literal, $provider:literal, $model:literal, $scenario:ident, $extra:expr) => {
@@ -1652,10 +1627,6 @@ mod openai_codex_websocket {
   case!(should_handle_image_input, handle_image, NO_OPTIONS);
 }
 
-// ---------------------------------------------------------------------------
-// Amazon Bedrock
-// ---------------------------------------------------------------------------
-
 const BEDROCK_SONNET: &str = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
 
 // Amazon Bedrock Provider (claude-sonnet-4-5)
@@ -1793,10 +1764,6 @@ mod bedrock_claude_opus_4_6 {
         }
     );
 }
-
-// ---------------------------------------------------------------------------
-// Ollama Provider (gpt-oss-20b via OpenAI Completions)
-// ---------------------------------------------------------------------------
 
 mod ollama {
   use super::*;

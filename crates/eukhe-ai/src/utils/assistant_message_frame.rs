@@ -1,10 +1,3 @@
-//! Compact, replayable assistant-message progress frames.
-//!
-//! [`AssistantMessageFrameEncoder`] turns one assistant event stream into
-//! frames; [`reduce_assistant_message_frames`] replays frames into the message
-//! so far. Terminal settlement (`done`/`error`) is excluded and persisted
-//! separately.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -1,5 +1,3 @@
-//! The `fireworks` provider. Port of `providers/fireworks.ts`.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::fireworks_models::FIREWORKS_MODELS;

@@ -1,5 +1,3 @@
-//! The `azure` provider. Port of `providers/azure.ts`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{IndexMap, JsonValue, Model};

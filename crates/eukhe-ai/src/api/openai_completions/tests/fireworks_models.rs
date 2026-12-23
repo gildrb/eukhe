@@ -1,8 +1,3 @@
-//! `openai-completions` payload cases of `fireworks-models.test.ts` (the
-//! catalog and Anthropic-Messages cases live in their own ports). TS throws
-//! from `onPayload` to stop before the network; here the `fetch` option
-//! answers with a plain stop instead.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

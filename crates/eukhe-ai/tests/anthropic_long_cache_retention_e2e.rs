@@ -1,11 +1,3 @@
-//! Port of `test/anthropic-long-cache-retention-e2e.test.ts`.
-//!
-//! TS generates one `it.skipIf(!apiKey)` per provider; here each probe group
-//! is one `#[ignore]`d test that runs every provider case with a key
-//! (`get_env_api_key`, or `PI_TEST_GITHUB_COPILOT_TOKEN` for
-//! `github-copilot`) and reports all failures. TS `{ retry: 2 }` is kept as
-//! up to three attempts per case.
-
 mod anthropic_support;
 mod common;
 

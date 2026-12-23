@@ -1,25 +1,3 @@
-//! A forgiving JSON dialect for the final parse of tool-call arguments: the
-//! strict (final-parse) mode of omp's `RelaxedJson` over its `JsonLexer`
-//! (`packages/utils/src/json-parse.ts:143-287`, `json-lexer.ts:187-467`).
-//! It reads the malformations models commonly produce:
-//!
-//! - single-quoted strings and unquoted object keys;
-//! - leading, doubled, and trailing commas, and `//` and `/* */` comments;
-//! - Python literals `True`, `False`, `None`, and `0x` / `0b` numbers, a sign
-//!   or a leading or trailing dot (JS `Number(token)`);
-//! - raw control characters and invalid escapes (`\q` stays `\q`) in strings;
-//! - an apostrophe inside a single-quoted string: a `'` closes the string
-//!   only before a value terminator (`'it's'` is `it's`);
-//! - an unquoted value (`{"path": src/main.rs}`), up to the next `,`, `}`,
-//!   `]`, or line end.
-//!
-//! A truncated document, trailing characters, a non-finite number, and a
-//! bareword that may swallow a sibling field (it holds `"`, `{`, `[`, or a
-//! key-like `:`) are rejected: a final parse never accepts a half-formed
-//! call. Objects keep `JSON.parse` semantics: a duplicate key keeps its first
-//! position and its last value, array-index keys come first, and lone
-//! surrogate escapes become U+FFFD.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::js::{js_number_value, js_ordered_object};

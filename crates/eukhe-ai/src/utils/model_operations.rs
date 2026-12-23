@@ -1,5 +1,3 @@
-//! Model-type narrowing and error results for image/classifier models.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{

@@ -1,13 +1,3 @@
-//! Port of `test/empty.test.ts`.
-//!
-//! Every case talks to a real provider, so each is `#[ignore]`d with the
-//! credentials it needs. TS `describe.skipIf(!process.env.X)` becomes a
-//! check that fails with a clear message when the variable is missing; the
-//! OAuth suites read the resolved token from `PI_TEST_<PROVIDER>_TOKEN`
-//! (TS `resolveApiKey` from `test/oauth.ts`). TS `{ retry: 3 }` is kept as up
-//! to three attempts. TS `expect(response.role).toBe("assistant")` holds by
-//! construction: `complete` returns an `AssistantMessage`.
-
 mod anthropic_support;
 mod common;
 mod openai_responses_support;

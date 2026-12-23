@@ -1,5 +1,3 @@
-//! Port of `test/together-models.test.ts`.
-
 mod common;
 
 use std::sync::{Mutex, PoisonError};

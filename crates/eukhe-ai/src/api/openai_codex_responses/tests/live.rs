@@ -1,8 +1,3 @@
-//! Live cases needing a `ChatGPT` Codex OAuth access token in
-//! `OPENAI_CODEX_API_KEY`: `openai-codex-cache-affinity-e2e.test.ts` and
-//! the `codex-websocket-cached-probe.ts` script (an ignored test here; its
-//! CLI flags become `CODEX_PROBE_*` environment variables).
-
 use std::time::Instant;
 
 use eukhe_types::pi_ai::{

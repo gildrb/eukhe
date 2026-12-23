@@ -1,15 +1,3 @@
-//! Port of `test/anthropic-tool-name-normalization.test.ts`.
-//!
-//! Tests for Anthropic OAuth tool name normalization. When using Claude Code
-//! OAuth, tool names must match CC's canonical casing: names matching a CC
-//! tool (case-insensitively) are sent in CC casing and mapped back to the
-//! original casing on inbound. This is a case-insensitive lookup, NOT a
-//! mapping of different names (the old `find -> Glob` mapping broke the
-//! round-trip because no tool named "glob" exists in `context.tools`).
-//!
-//! The TS suite is skipped without an Anthropic OAuth credential; here every
-//! case is `#[ignore]`d and reads it from `PI_TEST_ANTHROPIC_TOKEN`.
-
 mod anthropic_support;
 mod common;
 

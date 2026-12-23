@@ -1,13 +1,3 @@
-//! or before it starts ends the request with `stopReason: "aborted"`, and the
-//! conversation continues afterwards.
-//!
-//! Every TS case talks to a live provider and is skipped without its
-//! credentials; here each case is `#[ignore]`d and fails with a clear message
-//! when its credential is missing. Keys reach the request through the compat
-//! `stream`/`complete` env API key injection, as in TS. The `OpenAI` Codex
-//! token, which TS resolves from `~/.pi/agent/auth.json` (`test/oauth.ts`),
-//! comes from `PI_TEST_OPENAI_CODEX_TOKEN`.
-
 use eukhe_types::pi_ai::Api;
 
 mod common;

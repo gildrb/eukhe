@@ -1,6 +1,3 @@
-//! Generated catalog of the `xiaomi-token-plan-ams` provider. Port of
-//! `providers/xiaomi-token-plan-ams.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{
