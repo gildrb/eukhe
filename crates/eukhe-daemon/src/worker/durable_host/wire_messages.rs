@@ -12,12 +12,15 @@
 //! showed (`pi.system`, `pi.reset`, custom state) map to nothing.
 
 use eukhe_core::durable::compaction::compaction_summary_text;
+use eukhe_core::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
 use eukhe_core::durable::{
   custom_entry_content, hidden_input, BashEntryData, BranchSummaryData, CustomEntryData,
   HiddenInput, BASH_ENTRY, BRANCH_SUMMARY_ENTRY, COMPACTION_SUMMARY_ENTRY, CUSTOM_ENTRY,
 };
+use eukhe_durable::entries::UserData;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};
-use eukhe_durable::types::EntryRecord;
+use eukhe_durable::types::{EntryData as _, EntryRecord};
+use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::pi_ai::{AssistantMessage, Message};
 use eukhe_types::session::AgentMessage;
 use serde::de::DeserializeOwned;
@@ -149,6 +152,9 @@ pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -
   if let Some(hidden) = hidden_input(entry) {
     return Some(hidden_message(&hidden));
   }
+  if let Some(report) = job_settled_report(entry) {
+    return Some(report);
+  }
   if kind == USER_ENTRY.kind() || kind == TOOL_RESULT_ENTRY.kind() {
     return first.and_then(|message| serde_json::to_value(message).ok());
   }
@@ -222,6 +228,33 @@ fn custom_message(entry: &EntryRecord) -> Option<Value> {
   }
   message.insert("timestamp".to_owned(), Value::from(entry_timestamp(entry)));
   Some(Value::Object(message))
+}
+
+/// The wire form of a settled background job's report: a shown custom
+/// message whose content is the full text the model reads and whose
+/// first line is the compact status row clients display.
+fn job_settled_report(entry: &EntryRecord) -> Option<Value> {
+  if entry.kind != USER_ENTRY.kind() {
+    return None;
+  }
+  let origin = UserData::decode(entry.data.as_ref()).ok()?.origin;
+  let InputOrigin::Report {
+    report: Report::JobSettled { job, status },
+  } = &origin
+  else {
+    return None;
+  };
+  let Some(Message::User(message)) = entry.model.as_deref().and_then(<[Message]>::first) else {
+    return None;
+  };
+  Some(json!({
+      "role": "custom",
+      "customType": JOB_SETTLED_CUSTOM_TYPE,
+      "content": message.content,
+      "display": true,
+      "details": { "job": job.as_str(), "status": status.label(), "origin": origin },
+      "timestamp": message.timestamp,
+  }))
 }
 
 /// The wire form of an engine's own input ([`HiddenInput`]): a custom

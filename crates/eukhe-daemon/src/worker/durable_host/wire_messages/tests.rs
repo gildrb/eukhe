@@ -333,6 +333,41 @@ fn engine_inputs_show_as_hidden_custom_messages() {
   assert_eq!(messages[2]["display"], false);
 }
 
+/// A workflow's settled-job report stays full for the model, but reaches
+/// clients as a shown `job_settled` custom row (the TUI shows its first
+/// line, not the raw result body).
+#[test]
+fn job_settled_report_is_a_compact_custom_row() {
+  let text = "[job-settled job:workflow-70 status:ok]\n\nResume your work using the result below.\n\n{\"title\":\"long result\"}";
+  let origin = serde_json::to_value(eukhe_types::input_origin::InputOrigin::Report {
+    report: eukhe_types::input_origin::Report::JobSettled {
+      job: eukhe_types::job::JobId::new("workflow-70").expect("job id"),
+      status: eukhe_types::job::CellStatus::Ok,
+    },
+  })
+  .expect("origin serializes");
+  let entry = record(
+    "pi.user",
+    Some(json!({ "role": "user", "content": text, "timestamp": 7 })),
+    Some(json!({ "origin": origin })),
+  );
+  assert_eq!(
+    entry_wire_message(&entry),
+    Some(json!({
+        "role": "custom",
+        "customType": "job_settled",
+        "content": text,
+        "display": true,
+        "details": {
+            "job": "workflow-70",
+            "status": "ok",
+            "origin": origin,
+        },
+        "timestamp": 7,
+    }))
+  );
+}
+
 #[test]
 fn presence_matches_wire_projection_for_valid_and_malformed_entry_data() {
   let payload = "payload".repeat(8192);
