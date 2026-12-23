@@ -180,8 +180,8 @@ pub struct RunOptions {
   pub initial_images: Vec<eukhe_types::pi_ai::ImageContent>,
   pub verbose: bool,
   pub offline: bool,
-  /// `--rex`: the chat mounts in the studio layout.
-  pub rex: bool,
+  /// `--studio`: the chat mounts in the studio layout.
+  pub studio: bool,
   pub agents_view_requested: bool,
   pub attach_agent: Option<String>,
 }

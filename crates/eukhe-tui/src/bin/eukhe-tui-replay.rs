@@ -61,7 +61,7 @@ struct Args {
   /// panic-path driver: a real unwind on the live surface).
   #[arg(long, default_value_t = false)]
   panic_exit: bool,
-  /// Dump the fullscreen frame in the studio layout (`eukhe --rex`;
+  /// Dump the fullscreen frame in the studio layout (`eukhe --studio`;
   /// only with --frame).
   #[arg(long, default_value_t = false)]
   studio: bool,

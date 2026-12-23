@@ -168,8 +168,8 @@ pub struct Args {
   #[allow(clippy::option_option)] // the CLI flag's tri-state is genuinely a double Option
   pub list_models: Option<Option<String>>,
   pub offline: bool,
-  /// `--rex`: the studio layout, reporting its state to Rex.
-  pub rex: bool,
+  /// `--studio`: the fullscreen studio layout.
+  pub studio: bool,
   pub verbose: bool,
   pub messages: Vec<String>,
   #[allow(clippy::struct_field_names)]
@@ -303,7 +303,7 @@ pub(crate) const KNOWN_LONG_OPTIONS: &[&str] = &[
   "verbose",
   "wait-limit-ms",
   "offline",
-  "rex",
+  "studio",
 ];
 
 /// The unknown-option diagnostic: names the option, offers at most one
@@ -625,7 +625,7 @@ pub fn parse_args(args: &[String]) -> Args {
       "--offline" => result.offline = true,
       "--accept-intent" => result.accept_intent = true,
       "--accept-no-intent" => result.accept_no_intent = true,
-      "--rex" => result.rex = true,
+      "--studio" => result.studio = true,
       _ if arg.starts_with("--resume=") => {
         result.set_resume(&arg["--resume=".len()..]);
       }

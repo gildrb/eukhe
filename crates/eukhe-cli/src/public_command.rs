@@ -439,7 +439,6 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
     "transcribe" => crate::tiny_command::run_transcribe_command(rest),
     "acp" => return run_acp(rest),
     "completion" => crate::shell_completion::run_completion_command(rest),
-    "rex" => crate::rex_command::run_rex_command(rest),
     "config" if !rest.is_empty() => return fail_usage(format!("Usage: {APP_NAME} config"), None),
     _ => return continue_with(args),
   };

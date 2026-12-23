@@ -32,9 +32,6 @@ fn main() {
   if let Some(code) = eukhe_tui::tty_pane::run_helper_if_requested(&args) {
     std::process::exit(code);
   }
-  if let Some(code) = eukhe_tui::rex_native::run_helper_if_requested(&args) {
-    std::process::exit(code);
-  }
   // A launcher that asked for a detached session (the daemon spawn)
   // gets it before anything else runs, while the process is still
   // single-threaded; the same holds for its startup stderr pipe.

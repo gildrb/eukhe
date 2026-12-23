@@ -1,11 +1,11 @@
-//! The studio layout (`eukhe --rex`): the chat as an app's main screen.
+//! The studio layout (`eukhe --studio`): the chat as an app's main screen.
 //! A title bar on top, the transcript in a centered column, the user's
 //! messages as right-aligned bubbles, tool rows as an indented work log,
 //! and the composer as a filled panel with the status line in it. The
 //! session state, the entries' own renderers and every picker are the
 //! terminal layout's; this module only places their rows.
 //!
-//! Rex reads the run's state from OSC 7501 reports (`ProgramStatus`): a
+//! The run's state is reported through OSC 7501 (`ProgramStatus`): a
 //! working turn, a step waiting on approval, an unseen finished answer.
 
 use crate::chrome::ChromeState;

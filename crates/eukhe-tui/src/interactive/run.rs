@@ -382,7 +382,6 @@ async fn run_interactive_surface(
   // to see the attached session.
   let resolved_theme =
     crate::theme_catalog::load_client_theme(options.client_settings.as_deref(), &options.theme);
-  let terminal_ui = matches!(ui, UiMode::Terminal);
   let mut view = AgentView::new(resolved_theme.theme);
   view.editor.enable_predictions();
   view.code_block_indent = options.code_block_indent.clone();
@@ -403,8 +402,6 @@ async fn run_interactive_surface(
   // `getShowImages`), resolved by the composition root.
   view.show_images = options.show_images;
   view.layout = options.layout;
-  view.rex_native =
-    terminal_ui && options.layout == crate::studio::Layout::Studio && crate::rex_native::in_rex();
   view.screen_mode = match options.layout {
     crate::studio::Layout::Terminal => options.screen_mode,
     crate::studio::Layout::Studio => crate::screen_mode::ScreenMode::Fullscreen,
@@ -439,7 +436,6 @@ async fn run_interactive_surface(
   // change folded in by the loop below.
   let mut git_rx = crate::git_placement::watch(options.cwd.clone());
   let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiInput>();
-  let rex_ui_tx = ui_tx.clone();
   // A panic anywhere between the mount below and the deliberate
   // teardown must still hand the terminal back whole: the unwind guard
   // fires the one exit restore while the frame is dying (a set_hook
@@ -447,13 +443,6 @@ async fn run_interactive_surface(
   // would live on with a half-restored surface).
   let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
   let mut renderer = Renderer::setup(ui, ui_tx, exit_guard.clone(), &surface_mounted)?;
-  if view.rex_native {
-    if let Some(rex) = crate::rex_native::RexNative::start(rex_ui_tx) {
-      renderer.attach_rex(rex);
-    } else {
-      view.rex_native = false;
-    }
-  }
   // Headless verification runs capture the OSC 52 clipboard channel
   // instead of writing it to the plain pipes.
   let headless = !renderer.is_terminal();
@@ -1032,7 +1021,6 @@ async fn run_interactive_surface(
           }
         }
         UiInput::HeadlessDone => headless_done = true,
-        UiInput::RexPoke => {}
         UiInput::Scroll(request) => scroll_view(&mut view, request),
         UiInput::Mouse(mouse) => {
           if let Some(text) = view.selection_mouse(mouse.kind, mouse.column, mouse.row) {

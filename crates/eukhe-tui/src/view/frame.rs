@@ -252,12 +252,8 @@ impl AgentView {
   /// The dock rows and whether the editor holds the focus: the docked
   /// pickers and panels replace the composer and the status line (TS
   /// `showConfigurationMenu`/`showSelector` replace the editor
-  /// container). In Rex-native mode the overlay renders in a Rex
-  /// floating pane instead, so the chat keeps its normal dock.
+  /// container).
   pub(super) fn compose_dock(&mut self, width: usize) -> (Vec<Line>, bool) {
-    if self.rex_native {
-      return (self.render_dock(width), true);
-    }
     let kb = self.editor.keybindings().clone();
     match self.compose_overlay(width, self.terminal_rows(), &kb) {
       // The replacement surfaces swap only the editor part of the
@@ -340,10 +336,10 @@ impl AgentView {
     selector_dock
   }
 
-  /// The active overlay's rows at `width` x `viewport_rows` for a Rex
-  /// floating pane; mutates the panel's viewport the same way the
-  /// docked frame does.
-  pub fn render_rex_overlay(&mut self, width: usize, viewport_rows: usize) -> Option<Vec<Line>> {
+  /// The active overlay's rows at `width` x `viewport_rows` for a
+  /// fixed-geometry surface; mutates the panel's viewport the same way
+  /// the docked frame does.
+  pub fn render_overlay_rows(&mut self, width: usize, viewport_rows: usize) -> Option<Vec<Line>> {
     let kb = self.editor.keybindings().clone();
     self.compose_overlay(width, viewport_rows.min(usize::from(u16::MAX)) as u16, &kb)
   }

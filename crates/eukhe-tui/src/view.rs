@@ -211,9 +211,6 @@ pub struct AgentView {
   pub screen_mode: crate::screen_mode::ScreenMode,
   /// Where the fullscreen frame puts the transcript and the dock.
   pub layout: crate::studio::Layout,
-  /// Rex-native surfaces (`eukhe --rex` in a Rex pane): dock overlays
-  /// render in a Rex floating layer instead of inside the chat pane.
-  pub rex_native: bool,
   /// The fullscreen transcript window.
   viewport: viewport::Viewport,
 }
@@ -415,7 +412,6 @@ impl AgentView {
       toasts: crate::toast::Toasts::default(),
       screen_mode: crate::screen_mode::ScreenMode::Inline,
       layout: crate::studio::Layout::Terminal,
-      rex_native: false,
       viewport: viewport::Viewport::default(),
     }
   }

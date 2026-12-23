@@ -107,7 +107,6 @@ pub mod prompt_stash;
 pub mod provider_auth;
 pub mod queued;
 mod restore_notices;
-pub mod rex_native;
 pub mod rows;
 pub mod scoped_models;
 pub mod screen_mode;

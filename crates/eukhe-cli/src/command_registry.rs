@@ -767,25 +767,6 @@ lists, from the same table this help prints.",
     CommandSpec::new(&["completion", "zsh"], "completion zsh", "The zsh script"),
     CommandSpec::new(&["completion", "fish"], "completion fish", "The fish script"),
     CommandSpec::new(&["completion", "nu"], "completion nu", "The nushell script"),
-    CommandSpec::new(
-        &["rex"],
-        "rex <lua|install> [--dir <DIR>]",
-        "Print or install the Rex custom UI integration",
-    )
-    .description(
-        "Prints the Rex custom UI Lua (`lua`) or writes it to the Rex configuration \
-directory (`install`, defaulting to the directory of $REX_CONFIG, else $XDG_CONFIG_HOME/rex, \
-else ~/.config/rex) as eukhe.lua for require(\"eukhe\") in init.lua. The Lua adds Rex \
-command-palette actions and keybindings for the eukhe studio layout (eukhe --rex), sessions, \
-the context window, the model hub, slash commands, clipboard images and prompts.",
-    )
-    .examples(&["rex install", "rex lua > ~/.config/rex/eukhe.lua"]),
-    CommandSpec::new(&["rex", "lua"], "rex lua", "Print the Rex Lua integration"),
-    CommandSpec::new(
-        &["rex", "install"],
-        "rex install [--dir <DIR>]",
-        "Write the Rex Lua integration to the Rex config directory",
-    ),
 ];
 
 /// Command names that once existed and now print removal guidance.
@@ -836,7 +817,7 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
             ),
             ("--cwd <DIR>", "Use a specific working directory"),
             ("--offline", "Disable startup network operations"),
-            ("--rex", "Use the app layout for a Rex pane"),
+            ("--studio", "Use the fullscreen studio layout"),
             ("--verbose", "Force verbose startup"),
             ("--daemon-socket <PATH>", "Use a specific daemon socket"),
         ],

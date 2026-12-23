@@ -553,7 +553,7 @@ fn build_tui_options(
     initial_message: options.initial_message.clone(),
     show_images,
     screen_mode,
-    layout: if options.rex {
+    layout: if options.studio {
       eukhe_tui::studio::Layout::Studio
     } else {
       eukhe_tui::studio::Layout::Terminal
