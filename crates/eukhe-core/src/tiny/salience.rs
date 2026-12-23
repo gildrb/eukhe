@@ -36,8 +36,8 @@ pub fn fold_tool_output(
   if lines.len() <= budget.max_lines {
     return text.to_owned();
   }
-  let scores = scorer.score(query, &lines);
-  let segments = fold_lines(lines.len(), &scores, budget);
+  let weights = scorer.score(query, &lines);
+  let segments = fold_lines(lines.len(), &weights, budget);
   render_folded(&lines, &segments)
 }
 

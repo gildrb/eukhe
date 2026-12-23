@@ -36,6 +36,10 @@ pub fn aggregate_line_scores(
   }
 
   let mut token_totals = vec![0.0_f32; doc_len];
+  #[expect(
+    clippy::cast_precision_loss,
+    reason = "attention head and query counts fit comfortably in f32"
+  )]
   let denom = (heads * query_len) as f32;
   for head in 0..heads {
     let head_offset = head * query_len * doc_len;
