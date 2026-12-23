@@ -122,11 +122,8 @@ pub fn load_local_service_catalog(
   path: &Path,
   reserved: &HashMap<String, String>,
 ) -> Result<LocalCatalogLoadResult, LocalCatalogError> {
-  if !path.exists() {
-    return Ok(LocalCatalogLoadResult::default());
-  }
-  // Vanished between the existence check and stat: treat as absent —
-  // the caller re-resolves on the next refresh.
+  // A vanished or unreadable file is absent; the caller re-resolves on the
+  // next refresh.
   let Ok(metadata) = std::fs::metadata(path) else {
     return Ok(LocalCatalogLoadResult::default());
   };
