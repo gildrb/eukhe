@@ -1,13 +1,7 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
-load("@crates//:defs.bzl", "crate_deps")
+load("//bazel:defs.bzl", "eukhe_rust_library")
 
-package(default_visibility = ["//visibility:public"])
-
-rust_library(
+eukhe_rust_library(
     name = "eukhe_core",
-    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
-    crate_name = "eukhe_core",
-    edition = "2021",
     deps = [
         "//crates/eukhe-types:eukhe_types",
         "//crates/eukhe-bend:eukhe_bend",
@@ -22,16 +16,6 @@ rust_library(
         "//crates/eukhe-desktop:eukhe_desktop",
         "//crates/eukhe-budget:eukhe_budget",
         "//crates/eukhe-tiny:eukhe_tiny",
-    ] + crate_deps(["anyhow", "base64", "fancy-regex", "flate2", "futures", "getrandom", "ignore", "jiff", "libc", "nix", "reqwest", "serde", "serde-saphyr", "serde_json", "sha1", "sha2", "tar", "thiserror", "tokio", "tokio-util", "toml", "tracing", "unicode-normalization", "url", "uuid"], package_name = "crates/eukhe-core") + select({
-        "@platforms//os:linux": crate_deps(["rustix"], package_name = "crates/eukhe-core"),
-        "@platforms//os:macos": crate_deps(["rustix", "sysctl"], package_name = "crates/eukhe-core"),
-        "//conditions:default": [],
-    }),
-    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True) + [":test_support", "//:rlm/kernel-toolchain.json"],
-)
-
-
-filegroup(
-    name = "test_support",
-    srcs = glob(["tests/support/**"], allow_empty = True),
+    ],
+    extra_compile_data = [":test_support", "//:rlm/kernel-toolchain.json"],
 )

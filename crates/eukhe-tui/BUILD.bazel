@@ -1,13 +1,7 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
-load("@crates//:defs.bzl", "crate_deps")
+load("//bazel:defs.bzl", "eukhe_rust_binary", "eukhe_rust_library")
 
-package(default_visibility = ["//visibility:public"])
-
-rust_library(
+eukhe_rust_library(
     name = "eukhe_tui",
-    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs", "src/bin/**"]),
-    crate_name = "eukhe_tui",
-    edition = "2021",
     deps = [
         "//crates/eukhe-types:eukhe_types",
         "//crates/eukhe-bend:eukhe_bend",
@@ -15,28 +9,16 @@ rust_library(
         "//crates/eukhe-theme:eukhe_theme",
         "//crates/eukhe-build-info:eukhe_build_info",
         "//crates/eukhe-tokens:eukhe_tokens",
-    ] + crate_deps(["anyhow", "base64", "clap", "crossterm", "fancy-regex", "ignore", "nix", "regex", "rustix", "serde", "serde_json", "tempfile", "thiserror", "tokio", "tracing", "unicode-properties", "unicode-segmentation", "unicode-width", "url"], package_name = "crates/eukhe-tui"),
-    compile_data = glob(["**/*"], exclude = ["src/**/*.rs", "tests/**", "build.rs", "Cargo.toml", "BUILD.bazel"], allow_empty = True),
+    ],
 )
 
-
-filegroup(
-    name = "test_support",
-    srcs = glob(["tests/support/**"], allow_empty = True),
-)
-
-rust_binary(
+eukhe_rust_binary(
     name = "eukhe-tui-replay",
     srcs = ["src/bin/eukhe-tui-replay.rs"],
     crate_name = "eukhe_tui_replay",
-    edition = "2021",
     deps = [
-        "//crates/eukhe-tui:eukhe_tui",
+        ":eukhe_tui",
         "//crates/eukhe-types:eukhe_types",
-        "//crates/eukhe-bend:eukhe_bend",
-        "//crates/eukhe-client:eukhe_client",
         "//crates/eukhe-theme:eukhe_theme",
-        "//crates/eukhe-build-info:eukhe_build_info",
-        "//crates/eukhe-tokens:eukhe_tokens",
-    ] + crate_deps(["anyhow", "base64", "clap", "crossterm", "fancy-regex", "ignore", "nix", "regex", "rustix", "serde", "serde_json", "tempfile", "thiserror", "tokio", "tracing", "unicode-properties", "unicode-segmentation", "unicode-width", "url"], package_name = "crates/eukhe-tui"),
+    ],
 )
