@@ -1,10 +1,3 @@
-//! Pure normalization/search helpers of the RLM surface — the host side of
-//! `rlm.spawn` / `rlm.find_models` kwargs validation.
-//!
-//! Ported from `core/rlm-runtime.ts`. The handler adapters that bind these to
-//! the agent session (`createRlmRunHostHandler` and friends) live with the
-//! session wiring; this module holds the behavior they share.
-
 use std::collections::BinaryHeap;
 
 use serde_json::Value;
@@ -155,9 +148,6 @@ fn slugify(prompt: &str) -> String {
   let mut slug = String::with_capacity(prompt.len());
   let mut last_dash = false;
   for ch in prompt.chars() {
-    // ASCII passes through (alphanumerics kept, rest collapse to `-`);
-    // accented Latin decomposes to its base letter (NFKD strip of marks);
-    // everything else is non-[a-z0-9] for the slug, so it collapses too.
     let mapped = if ch.is_ascii() {
       Some(ch)
     } else {

@@ -1,6 +1,3 @@
-//! Keyed instance lifetime and the cancellable tasks observing those
-//! instances (port of `services/instances.ts`).
-
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;

@@ -1,5 +1,3 @@
-//! The provider routing family: the `OpenRouter` routing preferences with
-//! their sort/max-price/threshold types, and the Vercel gateway routing.
 use super::{Deserialize, JsNumber, Serialize};
 
 /// `OpenRouter` provider routing preferences (`provider` request field).

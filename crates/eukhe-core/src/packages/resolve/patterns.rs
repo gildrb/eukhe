@@ -1,14 +1,3 @@
-//! Resource-filter patterns: plain and glob includes, `!` excludes, and the
-//! `+`/`-` force-include/force-exclude override forms, applied against paths
-//! relative to a base directory.
-//!
-//! Matching is globset's (as the compiled core runs it,
-//! `eukhe_bend::rules::glob`) with literal separators: `*` and `?` never
-//! cross `/`, `**` spans segments, character classes and brace alternates
-//! work. A pattern globset refuses matches nothing (the TS product treats
-//! invalid patterns as non-matches). Each query sends every path of a
-//! batch to the core in one call.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::glob::{self, GlobOptions};

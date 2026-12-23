@@ -1,26 +1,3 @@
-//! The process groups a session worker's commands run in, journaled while
-//! they run so they die with the worker.
-//!
-//! Every external command of the `bash` tool and of a user `!` command
-//! leads its own process group, so a cancel reaches its whole tree. A
-//! worker that dies without its teardown (SIGKILL, a crash, a kill by its
-//! supervisor) leaves those groups running: nothing waits for them any
-//! more, and the run that resumes in the next worker reads the call as
-//! interrupted while the command still runs. The worker records each group
-//! here while it runs ([`RunningGroup`]); once the worker is gone its
-//! supervisor kills the groups still recorded ([`reap`]), on Linux and
-//! macOS alike (the record needs no `/proc` ancestry, which the death
-//! loses).
-//!
-//! One JSON line per change; the latest line of a group wins. A group is
-//! recorded with its leader's start identity ([`process_start_id`]) and
-//! signaled only while the leader still has it: a pid the system gave to
-//! another process since is never signaled (the kernel orphan journal's
-//! identity rule). A record without an identity (the platform answered
-//! none) is reaped best-effort, as that journal's are. While nothing runs
-//! the file is empty, so it never holds more lines than the groups that
-//! ran since the last moment nothing did.
-
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;

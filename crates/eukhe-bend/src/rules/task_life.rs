@@ -1,14 +1,3 @@
-//! The lifecycle rules of a durable task (`bend/task_life.bend`, entry
-//! `bend/ffi_task_life.bend`; `laws/task_life.bend`): the transitions the
-//! scheduler writes ([`step`]), what a new Harness does to a stored state
-//! ([`resume`]), how a waiting task treats the tasks it waits on
-//! ([`join`]), and abort marks ([`merge`], [`cascade`]). Each function
-//! encodes its request, calls [`Entry::TaskLife`] and decodes the reply.
-//!
-//! The rules never read a payload (a checkpoint, the result or error of an
-//! outcome): the caller names each one by a handle, a number the rules
-//! carry from the request into the reply.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 

@@ -1,8 +1,3 @@
-//! The `/heartbeat` command language (TS `parseHeartbeatCommand` and
-//! `normalizeHeartbeatSchedule` in core/cron-jobs.ts): the client parses the
-//! command it sends, the daemon normalizes the schedule a `heartbeat_set`
-//! carries, and the cron core shares the duration-unit vocabulary.
-
 /// The schedule a heartbeat set without one runs on.
 pub const DEFAULT_HEARTBEAT_SCHEDULE: &str = "every 5m";
 

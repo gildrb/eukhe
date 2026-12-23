@@ -1,27 +1,3 @@
-//! State save/load for the cron job store: cross-process file locking
-//! (an owned lockfile: a live holder is never taken over, and a release
-//! removes only the releasing holder's own lock), state read/write helpers,
-//! and the passes over a whole file (a claim pass, a recovery; the finish
-//! step is in [`super::jobs`]). The compiled core decides each pass record
-//! by record (`eukhe_bend::rules::cron`, `bend/cron_file.bend`): which jobs
-//! a claim pass claims, which claim records stay, what each job becomes.
-//! This file gathers the facts (a key per job id, whose each claim is) and
-//! applies the answers. Section of the port of the `AgentCronJobStore`
-//! half of core/cron-jobs.ts.
-//!
-//! Every change of a jobs file, a pass or a user's action alike, goes
-//! through [`AgentCronJobStore::update_files`]: it reads the file under its
-//! lock, decides on what it read, and writes under the same lock, so no
-//! change is decided on a copy another process has since changed.
-//!
-//! A file that exists but cannot be read or parsed: the compiled core
-//! decides (`rules::cron::moves_aside`) that an update moves it aside
-//! (`<name>.corrupt-<ms>-<id>`) and starts from an empty state, and a read
-//! leaves it and reads no jobs. Only a missing file reads as empty. A
-//! record that does not parse is kept as its bytes: the passes answer
-//! for the claim records too, and no pass changes a job record it cannot
-//! read.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -531,10 +507,6 @@ pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Re
   }
   let mut serialized = serde_json::to_string_pretty(state)?;
   serialized.push('\n');
-  // The cron state opts into the shared durable write: TS
-  // `writeJobsState` passes `{ mode: 0o600, fsync: true }`. Losing the
-  // atomic rename after a power failure rolls back to the previous valid
-  // file, which cron recovery already tolerates.
   crate::settings::storage::atomic_write_with(
     path,
     &serialized,

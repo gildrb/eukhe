@@ -1,12 +1,3 @@
-//! `eukhe tiny-models download`: fetch, verify, install.
-//!
-//! The files of a model stream into `<models>/.staging-<id>-<pid>/`, each
-//! hashed while it is written and checked against its pinned size and
-//! sha256, then fsynced. Only a complete, verified set is installed: the
-//! staging dir is renamed to `<models>/<id>` (an earlier incomplete install
-//! is moved aside first and removed after). A failure removes the staging
-//! dir and leaves any earlier install as it was.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

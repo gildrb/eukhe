@@ -1,18 +1,3 @@
-//! Local user-authored MCP service sources (`mcp-services.json`, ENG-6108):
-//! a bounded read of one local JSON file of service entries validated
-//! against the same contract as the catalog. Port of
-//! `packages/ai/src/mcp/local-catalog.ts`.
-//!
-//! The loader is deliberately narrow: a bounded read of a regular file +
-//! JSON parse + structural validation — no execution, no network, no
-//! credential access. A local file can never masquerade as trusted:
-//! provenance may only claim the `user` source, `legacyBuiltin`,
-//! `metadata-reviewed` review status and `setup.readiness` cannot be
-//! self-asserted, and ids colliding with the compiled built-ins are refused
-//! (no silent override/rebind of reserved ids). Errors are visible and
-//! bounded: they name the file and entry index
-//! and never echo raw input values.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

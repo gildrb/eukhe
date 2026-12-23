@@ -1,18 +1,3 @@
-//! The marker of the kernel-unavailable notification.
-//!
-//! A session whose Python kernel cannot start offers no `python` tool
-//! (eukhe-core `durable::rlm::kernel_unavailable_notice`) and reports why
-//! in its connection state
-//! ([`crate::daemon::AgentConnectionState::kernel_unavailable`]). The
-//! interactive client shows that as a notification once per install
-//! state: the first attach that finds the kernel unavailable shows it,
-//! later ones do not, until a top-level session opens with a usable
-//! kernel and a later one finds it gone again. The marker file lives in
-//! the agent state directory
-//! (`~/.eukhe`): the client that shows the notification writes it
-//! ([`first_showing`]), the session open that finds the kernel usable
-//! removes it ([`forget`]).
-
 use std::io::ErrorKind;
 use std::path::Path;
 

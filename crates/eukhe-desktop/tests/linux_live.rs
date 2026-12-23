@@ -1,6 +1,3 @@
-//! Live test of the Linux backend against the GTK 3 fixture on a private
-//! Xvfb display and AT-SPI bus; `tests/fixtures/run-linux-live.sh` sets
-//! them up and runs it.
 #![cfg(target_os = "linux")]
 
 use std::thread;

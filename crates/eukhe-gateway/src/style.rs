@@ -1,7 +1,3 @@
-//! Agent Markdown to Signal text: the markers become `signal-cli` text styles
-//! (`start:length:STYLE`, UTF-16 code units), and long replies split into
-//! chunks Signal accepts.
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{call, expect_core, Entry, Error};
 use eukhe_tui::width::str_width;

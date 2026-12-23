@@ -1,11 +1,3 @@
-//! Claude ctok golden tests over the public [`crate::utok::Encoding`] surface.
-//!
-//! The fixture corpora record reference *message* counts (Python ctok 1.0.0
-//! `token_count`, plus raw live `count_tokens` rows for sonnet-5). Public
-//! `count()` returns *content* tokens, so each expectation subtracts the
-//! fixed per-family frame overhead (v3: 7, v4.7: 11, 5-series: 6); the
-//! content/message split itself is asserted by the module's internal tests.
-
 use serde::Deserialize;
 
 use crate::utok::Encoding;
@@ -103,9 +95,6 @@ fn count_routes_per_family() {
     "v4.7 and opus-5 must diverge on the frame bow"
   );
 
-  // Trailing newlines: opus-5 absorbs the run for free, sonnet-5 pays the
-  // ladder (tile(run) - 1), v4.7 pays full price — strict ordering at a
-  // long run where the tiling needs several pieces.
   let tail = format!("hello{}", "\n".repeat(64));
   let v5 = Encoding::ClaudeV5.count(&tail);
   let s5 = Encoding::ClaudeV5Sonnet.count(&tail);
@@ -137,19 +126,11 @@ fn counts_across_stream_flushes() {
       "Über café straße 日本 It's x ÉCOLE 😀 ".repeat(12_000),
       [216_000, 276_000, 275_999, 276_000],
     ),
-    // 4-byte HARD letters against 3-byte word letters: a flush splits a
-    // 4-byte character, and the seam right after it reads only the kept
-    // tail.
     (
       "mid-character",
       "𐐀ḁaa 𐐨ḁaa ḁ𐐨 Ḁ𐐨 ".repeat(14_000),
       [504_001, 532_001, 531_999, 532_000],
     ),
-    // The widest context a flush has to keep: no character wider than
-    // three bytes takes an ⟨eow⟩ (astral letters are HARD runs). The
-    // stream `⟨bow⟩b…b⟨eow⟩⟨bow⟩xḁ⟨eow⟩` is exactly 128 KiB, so the space
-    // after it is the run that flushes, and the seam into `y` reads
-    // `ḁ ⟨eow⟩ ' '`: five bytes.
     (
       "seam at flush",
       format!("{} xḁ y", "b".repeat(128 * 1024 - 8)),

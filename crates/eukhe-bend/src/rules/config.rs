@@ -1,11 +1,3 @@
-//! The config rules (`bend/config.bend`, entry `bend/ffi_config.bend`;
-//! `laws/config.bend`): what a writer of a config document writes, which
-//! leaves of a settings document apply and which are named, the in-flight
-//! limit of each provider, which keys of a project document apply under
-//! its trust, and the merged `mcpServers` entries. The caller turns its
-//! documents into these facts, calls these functions and acts on the
-//! answer; keys and values cross the wire as their places.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 

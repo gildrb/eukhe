@@ -1,9 +1,3 @@
-//! Agent messaging in a tree (`bend/kin.bend`, entry `bend/ffi_kin.bend`;
-//! `laws/kin.bend`, spec `spec/agents/kin.bend`): an agent messages only
-//! its parent and its own children, never itself. An admitted message
-//! always lands in the target's inbox: queued while the target is busy,
-//! delivered when it is idle, delivered after a wake when it is parked.
-
 use crate::wire::Writer;
 use crate::Entry;
 

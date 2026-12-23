@@ -1,11 +1,3 @@
-//! The cache-mark budget of one provider request (`bend/cache_marks.bend`,
-//! entry `bend/ffi_cache_marks.bend`; `laws/cache_marks.bend`): a request
-//! carries at most four cache marks; the marks on its messages (the marked
-//! user text blocks and the end-of-request mark) come first, and the
-//! provider's optional marks take the slots left, in its priority order,
-//! each only when the request wants it. More than three marked blocks is a
-//! caller bug the request fails with ([`excess`]).
-
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 

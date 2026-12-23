@@ -1,17 +1,3 @@
-//! The limits of a run (`bend/limits.bend`, entry `bend/ffi_limits.bend`;
-//! `laws/limits.bend`, spec `spec/budget/limits.bend`). A run is what one
-//! request of the principal starts; each of its dimensions (money, tokens,
-//! time, tool calls, model requests) holds a number or `unlimited`, and
-//! the source it came from. [`fill`] gives a run its limits; [`profile`]
-//! and [`preset`] are the limits profile and the shipped presets of a kind;
-//! [`plan_wraps`] and [`plan_notice`] read a plan's quota windows;
-//! [`floor`] says whether a run's limits hold its first request; [`renew`]
-//! sets an account to a run's limits; [`prefix`] reads the `/b` words at
-//! the start of a message. Rust gathers the facts; it decides nothing.
-//!
-//! Every number crosses the wire, so each stays within
-//! [`NAT_MAX`](crate::wire::NAT_MAX); a number past it is an [`Error`].
-
 use crate::rules::budget::{
   get_acct, get_dimension, put_acct, put_amt, put_ask, Acct, Amt, Ask, Dim,
 };

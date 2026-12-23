@@ -1,22 +1,3 @@
-//! Package source parsing: `npm:` specs, git URLs, and local paths, plus the
-//! path-resolution helpers the package manager uses to bind sources to
-//! install locations and settings entries.
-//!
-//! Behavior contract (user-visible strings included):
-//! - `npm:<spec>` is always an npm source; the spec may pin a version
-//!   (`npm:@scope/pkg@1.2.3`), which disables auto-updates.
-//! - Local sources are anything that is not an `npm:`/`git:`/URL protocol
-//!   prefix, including bare relative paths.
-//! - Git sources are explicit protocol URLs (`https://`, `http://`, `ssh://`,
-//!   `git://`) or - with the `git:` prefix - host/path shorthand and
-//!   scp-like forms. `git://` URLs are *not* git sources: the `git:` prefix
-//!   is stripped first, so `git://host/path` parses as a local path. This
-//!   quirk is product behavior, not a bug to fix here.
-//!
-//! Every source decision and text is the compiled core's
-//! (`eukhe_bend::rules::package_source`, `laws/package_source/`); the
-//! path helpers over `std::path` stay here.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::package_source as rules;

@@ -1,7 +1,3 @@
-//! eukhe `models.json` composed over the built-in pi-ai providers: the TS
-//! `composeModelProvider` shape over `crate::models::custom` — the parse,
-//! the model composition, and the configured auth the registry runs too.
-
 use std::path::Path;
 use std::sync::Arc;
 

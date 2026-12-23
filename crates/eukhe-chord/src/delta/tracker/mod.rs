@@ -1,6 +1,3 @@
-//! Immutable revision tracking with overlay drafts (`delta/tracker.ts`):
-//! [`Tracker`], [`Change`], [`Prepared`].
-
 mod emit;
 mod mutators;
 mod ordered;

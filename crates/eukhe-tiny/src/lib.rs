@@ -1,12 +1,3 @@
-//! Local tiny models (the model is bend/tiny.bend):
-//! the pinned catalog, the explicit user-run download, one shared worker
-//! process per model and backend with its election (start, join, replace),
-//! the client, and role-based model selection.
-//!
-//! Nothing here downloads on its own: [`download`] runs only from
-//! `eukhe tiny-models download`. The inference itself is an [`Engine`]
-//! (eukhe-tiny-onnx); this crate does not link a runtime.
-
 mod catalog;
 mod client;
 mod download;

@@ -13,8 +13,6 @@ use crate::settings::types::{
   UndoSettings, UpdateSettings, WarningSettings,
 };
 
-/// Every field set; no `..`, so a new settings field does not compile
-/// until it is filled here (and then declared in the table).
 fn populated() -> Settings {
   Settings {
     onboarding_shown: Some(true),
@@ -235,8 +233,6 @@ fn populated() -> Settings {
   }
 }
 
-/// The dotted paths of the leaves of `value`: a scalar, an array, or an
-/// empty object (a map setting) ends a path.
 fn leaves(prefix: &str, value: &Value, out: &mut Vec<String>) {
   match value {
     Value::Object(fields) if !fields.is_empty() => {
@@ -269,9 +265,6 @@ fn every_settings_leaf_is_declared_once() {
   assert_eq!(declared, found);
 }
 
-/// Every option of `decl` (a Choice, or each item of a `ChoiceList`) reads
-/// as a value of `T` (the getters parse the cvar's text into the settings
-/// enum).
 fn options_parse<T: DeserializeOwned>(decl: &Decl) -> Vec<(&'static str, bool)> {
   let (CvarType::Choice(options) | CvarType::ChoiceList(options)) = decl.ty else {
     return Vec::new();

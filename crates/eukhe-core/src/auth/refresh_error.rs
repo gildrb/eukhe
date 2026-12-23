@@ -1,9 +1,3 @@
-//! Why an OAuth refresh gave no fresh credential: the integration's
-//! failure ([`OAuthRefreshError`]), the refresh flight's failure around it
-//! ([`RefreshError`]: the auth document's read, parse or save), and the
-//! reason a lookup reports ([`RefreshFailed`]). Rendered once, where the
-//! model registry turns a failed lookup into the user's message.
-
 use std::sync::Arc;
 
 use eukhe_ai::utils::diagnostics::Thrown;

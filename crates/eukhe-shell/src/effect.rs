@@ -1,8 +1,3 @@
-//! The classification table: the effects of one step from its
-//! assignments and expanded words. A command the table does not know is
-//! `Exec`; the caller adds the effects of the step's redirections and of
-//! the paths it names.
-
 mod git;
 mod sed;
 mod targets;
@@ -494,9 +489,6 @@ pub(crate) fn classify(
   let write = ShellEffects::of(&[ShellEffect::Write]);
   let exec = ShellEffects::of(&[ShellEffect::Exec]);
   let net = ShellEffects::of(&[ShellEffect::Net]);
-  // An assignment changes the environment of the command, or alone of
-  // every later command: `PATH`, `LD_PRELOAD`, `LESSOPEN` or `GIT_*`
-  // make a reading command run another program.
   if !assigns.is_empty() {
     return exec;
   }
@@ -523,10 +515,6 @@ pub(crate) fn classify(
         )
       }) =>
     {
-      // Every such action takes the following word: `-exec`,
-      // `-execdir`, `-ok` and `-okdir` run a program (`Exec`);
-      // `-delete`, `-fls`, `-fprint`, `-fprint0` and `-fprintf`
-      // write the file they find (`Write`).
       let runs = args
         .iter()
         .any(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));

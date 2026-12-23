@@ -1,15 +1,3 @@
-//! The package locks a kernel installs from, and `eukhe kernel lock`.
-//!
-//! Eukhe's lock (`rlm/requirements-kernel.txt`: exact versions
-//! with hashes) ships with Eukhe; the kernel installs a package of it the
-//! first time a cell imports it (`rlm/src/rlm/pip.py`). A package
-//! outside it is refused until the project locks it: [`lock_project_packages`]
-//! resolves the requirement once, with Eukhe's lock and the project's
-//! existing lock as constraints (their pins never move), and records the
-//! new exact versions and hashes in `<project>/.eukhe/requirements-kernel.txt`.
-//! That file is the project's to commit: every machine then installs the
-//! same files.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

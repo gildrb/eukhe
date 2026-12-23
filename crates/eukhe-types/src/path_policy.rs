@@ -1,33 +1,3 @@
-//! The path policy (`laws/path_policy/` (G1)): the data that
-//! judges a path an agent tool reads or writes. The document tools and
-//! the shell use this one policy, so the two cannot judge a path
-//! differently; the judgment itself is `eukhe_shell::paths::judge`
-//! (`judge` in `bend/path_policy.bend`).
-//!
-//! A path is judged on its real path: [`resolve`] follows every symlink
-//! on the part of the path that exists (a dangling link too: a write
-//! through it creates its target), and `..` after a resolved part goes up
-//! from the real directory. A symlink is thus judged by its target. A
-//! tool that resolved a path itself judges the [`RealPath`] it acts on; a
-//! second resolution of the real path would lose a loop.
-//!
-//! The classes, strongest first:
-//!
-//! - [`PathClass::Secret`]: under a secret entry (an ssh key dir, a
-//!   credential store). An access to it is irreversible.
-//! - [`PathClass::Protected`]: a place whose change outlives the
-//!   workspace (a [`PathRule`] covers it), or an ancestor of a protected or
-//!   secret entry (a write there can move or remove the entry). A write to
-//!   it is irreversible.
-//! - [`PathClass::Inside`]: under a workspace root. A write is reversible.
-//! - [`PathClass::Outside`]: anything else. A write is irreversible.
-//!
-//! A path whose links loop (more than [`MAX_LINKS`] links) is never
-//! [`PathClass::Inside`]: the part not resolved cannot be judged.
-//!
-//! Apart from the classes, the policy holds the own paths ([`OwnRule`],
-//! spec I3): what no agent writes, whatever its class.
-
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 

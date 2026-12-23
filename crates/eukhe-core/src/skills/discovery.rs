@@ -1,5 +1,3 @@
-//! Skill directory discovery. Port of loadSkillsFromDir in core/skills.ts.
-
 use std::path::{Path, PathBuf};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};

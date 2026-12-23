@@ -1,7 +1,3 @@
-//! The append concern (moved with its concern): the in-memory append
-//! family - messages, changes, compactions, customs, attributions, session
-//! info/state - and the leaf/label mutators. Appends never touch the disk.
-
 use super::{
   format_iso_now, generate_id, AgentMessage, ChildUsageOrigin, EntryBase, FileEntry,
   SessionManager, SessionState, SessionStateStatus,

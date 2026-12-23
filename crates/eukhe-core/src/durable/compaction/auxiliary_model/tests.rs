@@ -10,8 +10,6 @@ fn model(id: &str, provider: &str, context_window: u64) -> Model {
   .unwrap()
 }
 
-/// The custom provider the auxiliary model lives under (an `apiKey` on
-/// the provider config is configured auth for the registry).
 const MODELS_JSON: &str = r#"{
   "providers": {
     "testaux": {
@@ -23,9 +21,6 @@ const MODELS_JSON: &str = r#"{
   }
 }"#;
 
-/// One resolver setup: the tempdir must outlive the resolve call (the
-/// registry reads models.json on demand), the session's model collection
-/// built from the same agent dir, and the session's notices.
 struct Setup {
   _dir: tempfile::TempDir,
   context: AuxiliaryModelContext,
@@ -67,7 +62,6 @@ impl Setup {
   }
 }
 
-/// The model id, key and notice of a resolution.
 fn summary(resolution: &AuxiliaryResolution) -> (&str, Option<&str>, Option<&str>) {
   (
     resolution.model.id.as_ref(),
@@ -76,9 +70,6 @@ fn summary(resolution: &AuxiliaryResolution) -> (&str, Option<&str>, Option<&str
   )
 }
 
-/// The session fallback resolves its MERGED headers through the same
-/// registry the session's own requests use: the models.json provider
-/// headers ship on the fallback summarizer call.
 #[test]
 fn the_session_fallback_keeps_the_merged_headers() {
   let setup = Setup::new(&serde_json::json!({}));
@@ -143,9 +134,6 @@ fn configured_selector_routes_to_the_auxiliary_model() {
   assert_eq!(routed.headers, None);
 }
 
-/// A selector that cannot be used falls back to the session model and
-/// tells why, once per session for each cause (before, a stderr line of
-/// the worker was all).
 #[test]
 fn a_fallback_tells_its_cause_once_per_session() {
   let setup = Setup::new(&serde_json::json!({ "auxiliaryModel": "testaux/missing" }));
@@ -161,9 +149,6 @@ fn a_fallback_tells_its_cause_once_per_session() {
   );
 }
 
-/// The auxiliary role's selector from `modelRoles.all` routes like its
-/// own setting, and a fallback names `modelRoles.all`, not
-/// `auxiliaryModel`.
 #[test]
 fn the_all_roles_model_routes_and_its_fallback_names_it() {
   let routed = Setup::new(&serde_json::json!({ "modelRoles": { "all": "testaux/aux-model" } }));
@@ -200,11 +185,6 @@ fn too_small_window_falls_back_and_a_fitting_one_routes() {
   );
 }
 
-/// The request is counted with the tokenizer of the auxiliary model the
-/// window check asks about. A history of 200,000 CJK characters, which
-/// 3.5 characters per token put at 57,143 tokens and so within the
-/// auxiliary window (128000), is counted past it: the routing falls back
-/// instead of failing over-limit on the wire.
 #[test]
 fn a_cjk_history_counted_past_the_auxiliary_window_falls_back() {
   let setup = Setup::new(&serde_json::json!({ "auxiliaryModel": "testaux/aux-model" }));

@@ -1,6 +1,3 @@
-//! Parser, tokenizer, and section-splitting cases ported from omp
-//! `tests/hashline_parse.rs`.
-
 use std::path::Path;
 
 use super::super::{
@@ -435,9 +432,6 @@ fn input_recovers_apply_patch_header_noise_and_spaces() {
 
 #[test]
 fn input_recovers_headers_nested_in_apply_patch_envelope_markers() {
-  // Observed in an edit-benchmark trace: the model wrapped the section
-  // header in apply_patch framing. The bracketed sentinel must be consumed
-  // like a bare `*** Begin Patch` row, not salvaged as the file name.
   let patch = split_sections("[*** Begin Patch] [migrations.ts#5275]\nCUT 33.=38", cwd()).unwrap();
   assert_eq!(patch.len(), 1);
   assert_eq!(patch[0].path, "migrations.ts");
@@ -457,9 +451,6 @@ fn input_recovers_headers_nested_in_apply_patch_envelope_markers() {
 
 #[test]
 fn input_rejects_multi_group_headers_instead_of_inventing_a_path() {
-  // Recovery must decline any bracket residue it cannot explain, so the
-  // caller sees the malformed header rather than an edit aimed at a file
-  // named after the noise.
   for header in ["[Foo] [bar.ts#1A2B]", "[a.ts] [b.ts#1A2B]", "[x] [y]"] {
     let error = split_sections(&format!("{header}\nCUT 1"), cwd())
       .unwrap_err()

@@ -1,6 +1,3 @@
-//! The owner's state, on its own thread: every read and write of the chat
-//! files happens here, in order.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};

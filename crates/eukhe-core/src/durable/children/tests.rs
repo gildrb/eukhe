@@ -1,6 +1,3 @@
-//! `eukhe.children` over a fake [`RlmSubagentHost`]: spawn to report,
-//! exactly one report across a reopen, delete, collect, and the depth limit.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -81,10 +78,6 @@ fn cx() -> &'static Context {
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-// ---------------------------------------------------------------------------
-// Fake host
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct FakeState {
@@ -350,10 +343,6 @@ impl RlmSubagentHost for FakeHost {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Storage that can refuse the child task's terminal commit
-// ---------------------------------------------------------------------------
-
 /// Delegates to `inner`; while `refuse_terminal` is set, rejects any commit
 /// that ends an `eukhe.rlm.child` task (a crash between the report
 /// submission and the terminal commit). `close` keeps `inner` open so a
@@ -532,10 +521,6 @@ impl Storage for GatedStorage {
     futures::future::ready(Ok(())).boxed()
   }
 }
-
-// ---------------------------------------------------------------------------
-// Session fixture
-// ---------------------------------------------------------------------------
 
 /// Models and faux provider that outlive a reopen (the host process's).
 struct Setup {
@@ -850,10 +835,6 @@ async fn handle(opened: &Opened, request_type: &str, data: Value) -> anyhow::Res
   .await
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
   let setup = setup();
@@ -902,9 +883,6 @@ async fn spawn_reports_once_across_a_reopen_between_submit_and_terminal() {
     .await
     .unwrap()
     .is_some());
-  // The refused commit fails the Session once its error comes back, a
-  // moment after the storage counted the refusal: a wait that finds the
-  // scope idle before that ends at once, so wait for the failure itself.
   let failed = {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -1273,9 +1251,6 @@ async fn child_usage_attribution_rows_target_the_spawning_assistant_row() {
     .find(|entry| entry.id == target_id)
     .and_then(entry_assistant_usage)
     .expect("the target is an assistant row");
-  // Each row carries its delta (the scan is newest-first, so the
-  // second observation's row reads first); the aggregate keeps the
-  // row's own context size.
   let mut deltas: Vec<_> = attributions
     .iter()
     .map(|attribution| attribution.child_usage)
@@ -1912,10 +1887,6 @@ fn a_run_outcome_without_progress_decodes() {
     }
   );
 }
-
-// ---------------------------------------------------------------------------
-// A parent's acceptance checks on its child
-// ---------------------------------------------------------------------------
 
 /// A check runner that answers every check with exit 0.
 #[derive(Default)]

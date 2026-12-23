@@ -1,5 +1,3 @@
-//! Waits on processes the test does not own (a kernel behind its manager).
-
 use std::time::{Duration, Instant};
 
 /// True while a live (non-zombie) process with this pid exists: the

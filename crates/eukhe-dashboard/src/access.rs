@@ -1,22 +1,3 @@
-//! Who may reach the dashboard: the compiled Bend core decides
-//! (`bend/dash_access.bend`, entry `bend/ffi_dash_access.bend`, laws
-//! `laws/dash_access.bend`). Every request must name a loopback host
-//! (`127.0.0.1`, `localhost`, `[::1]`, any port) or a host the user
-//! allowed (`eukhe dashboard --allow-host <name>`) in its `Host`; that
-//! defeats DNS rebinding, where a foreign name resolves to 127.0.0.1 but
-//! the browser still sends that name. A WebSocket upgrade must also carry
-//! the page's own `Origin`: the origin of the `Host` it was served under,
-//! or of the public authority that a forwarder in front of the dashboard
-//! names in `X-Forwarded-Host` (porthmeus rewrites `Host` to the local address
-//! and keeps the browser's `Origin`). That defeats cross-site WebSocket
-//! hijacking, where another site's page opens the socket with its own
-//! origin: a page cannot add `X-Forwarded-Host` to a WebSocket handshake,
-//! so the header comes only from a forwarder or a local program, and a
-//! local program can send any `Origin` anyway.
-//!
-//! Every text here is an HTTP header value or a host name from the command
-//! line: hyper bounds a request's headers far below the wire's `STR_MAX`.
-
 use eukhe_bend::wire::{Reader, WireError};
 use eukhe_bend::{decide, Entry};
 

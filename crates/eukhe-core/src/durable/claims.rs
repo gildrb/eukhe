@@ -1,7 +1,3 @@
-//! One immutable file per active writer. Its open lock is the lease; close or
-//! process death releases every path together. The directory lock serializes
-//! only the scan and publication, never the work a lease protects.
-
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io::{Read, Write};

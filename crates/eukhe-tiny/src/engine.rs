@@ -1,5 +1,3 @@
-//! The inference engine a worker serves its model with.
-
 use std::path::PathBuf;
 
 use crate::catalog::CatalogModel;

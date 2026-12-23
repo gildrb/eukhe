@@ -1,33 +1,3 @@
-//! Static system-prompt layers: human-editable markdown files assembled into
-//! the cache-stable prefix of the prompt. The layers are, in order:
-//!
-//! 1. `core.md` — the harness description, the core tools (`bash`, `jobs`,
-//!    the file functions, `rlm.harness`), the one-loop subagent policy, and
-//!    how skills load; every other programmatic tool's API lives in the
-//!    skill that owns it (`skills/*/`), never here.
-//! 2. `usage.md` — mandatory usage rules.
-//! 3. `opinionated.md` — style and engineering guidelines users may override.
-//!
-//! Per-model additions follow them as one more cached segment, resolved from
-//! the TOML rule map in [`super::model_prompts`].
-//!
-//! `critical.md` is no prefix layer: its `<critical>` block closes the
-//! install-stable tail, after every extension's section; only the project's
-//! instructions and the environment follow (`durable::prompt::extensions`).
-//!
-//! Layer files must never contain session-specific values: the cached
-//! prefix ends where the dynamic tail (`system_prompt.rs`) begins, and the
-//! cache-safety guard test pins that boundary.
-//!
-//! A layer may hold memory-specific blocks, each delimited by whole marker
-//! lines: `<!-- eukhe:harness-memory -->` ... `<!-- /eukhe:harness-memory -->`
-//! for sessions whose memory is the continual harness (memories, prompt
-//! notes, proactive delegation), and `<!-- eukhe:chat-memory -->` ...
-//! `<!-- /eukhe:chat-memory -->` for chat-memory sessions, whose only memory
-//! is the chat. [`render_layer`] keeps the session's blocks and drops the
-//! marker lines, so a harness-memory render is the file minus its
-//! chat-memory blocks.
-
 use crate::refinement::HarnessMemory;
 
 /// The core harness layer (file `layers/core.md`).

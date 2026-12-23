@@ -1,6 +1,3 @@
-//! omp's snapshot-store contract (`parity_snapshots.json`): tags, version
-//! history, retention limits, relocation, and 16-bit tag collisions.
-
 use std::path::PathBuf;
 
 use eukhe_docs::{file_hash, EditStore};

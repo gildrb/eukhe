@@ -1,26 +1,3 @@
-//! The chat's single owner and its clients (spec §1 "One process owns a
-//! chat", §4 the compactor, §6 the turn's wait).
-//!
-//! The first process that binds `chat/lock` owns the chat for its whole
-//! life: it loads the files and the saved view, runs the compactor, and is
-//! the only writer. Every other process connects to the same socket and
-//! sends JSON-line requests. When the owner dies, its socket refuses
-//! connections: the next request deletes the stale socket and takes
-//! ownership over.
-//!
-//! A turn's view comes from one owner step: the owner answers
-//! [`Memory::settled_history`] in the same step that sees every line it
-//! keeps built, so no append can slip a placeholder in between (§6). The
-//! compactor builds a line only once such a request asks for it (the due
-//! mark, `laws/optchat.bend` H4). Many windows are one chat, and its root
-//! turns run one at a time: the owner hands out the root-turn lease
-//! ([`turn`]).
-//!
-//! The owner handles one connection's requests in the order they arrive.
-//! A client that stops waiting for a reply says so, and the owner drops
-//! the wait. A subscriber gets the compactor's progress
-//! ([`MemoryUpdate`]) on a connection of its own.
-
 mod actor;
 mod client;
 mod owner;

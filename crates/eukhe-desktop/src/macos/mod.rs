@@ -1,8 +1,3 @@
-//! The macOS backend: `ScreenCaptureKit` capture, AX inspection, background
-//! input routed to one process through `SkyLight`, takeover by policy (port
-//! of omp `crates/natives/src/desktop/macos/mod.rs`). See `crate::backend`
-//! for the contract.
-
 mod applications;
 mod ax;
 mod capture;

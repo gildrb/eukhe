@@ -1,6 +1,3 @@
-//! AX element calls (port of the AX plumbing of omp
-//! `crates/natives/src/desktop/macos/ax.rs`).
-
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 

@@ -1,5 +1,3 @@
-//! Generated JSON and saved Markdown share the same compiled triggers and scope gates.
-
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};

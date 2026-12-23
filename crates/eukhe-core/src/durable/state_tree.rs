@@ -1,9 +1,3 @@
-//! The live state tree of a session ([`StateTree`]): a background task
-//! builds it from the committed history of the storage, then records each
-//! commit of the Harness. The commit listener only queues the commit, so
-//! no commit waits for the tree; open and attach never wait for the build;
-//! a read waits until it ends.
-
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 

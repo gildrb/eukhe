@@ -1,5 +1,3 @@
-//! Model resolution, scoping, and CLI selection. Port of model-resolver.ts.
-
 use std::borrow::{Borrow, Cow};
 use std::collections::HashSet;
 use std::sync::Arc;

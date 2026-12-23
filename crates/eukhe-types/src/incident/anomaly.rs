@@ -1,6 +1,3 @@
-//! Anomaly computation from classified events (TS
-//! `computeIncidentAnomalies` / `latestIncidentStallTimeoutBySubject`).
-
 use super::{
   burst_classes, EventClass, IncidentCategory, IncidentEvent, IncidentSeverity,
   ERROR_BURST_THRESHOLD, ERROR_BURST_WINDOW_MS, STALL_GAP_MS, TIMEOUT_STALL_WINDOW_MS,
@@ -88,9 +85,6 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
       .filter(|incident| incident.event_class == EventClass::Timeout)
       .collect();
     if timeouts.len() >= 2 {
-      // Only timeouts within `TIMEOUT_STALL_WINDOW_MS` of each other
-      // form a stall; two isolated timeouts hours apart in a long
-      // window are not one.
       let (start, count) = densest_window_run(&timeouts, TIMEOUT_STALL_WINDOW_MS);
       if count >= 2 {
         let cluster = &timeouts[start..start + count];
@@ -113,9 +107,6 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
       .filter(|incident| burst_classes().contains(&incident.event_class))
       .collect();
     if burst.len() >= ERROR_BURST_THRESHOLD {
-      // Only events within `ERROR_BURST_WINDOW_MS` of each other
-      // form a burst; three isolated warnings days apart in a long
-      // window are not one.
       let (start, count) = densest_window_run(&burst, ERROR_BURST_WINDOW_MS);
       if count >= ERROR_BURST_THRESHOLD {
         let cluster = &burst[start..start + count];
@@ -206,9 +197,6 @@ pub fn latest_incident_stall_timeout_by_subject(events: &[IncidentEvent]) -> Has
   );
   let mut latest_by_subject = HashMap::new();
   for (subject, mut timeouts) in timeouts_by_subject {
-    // Callers pass time-sorted events; sort defensively so the run
-    // scan (which assumes ascending times) never sees them out of
-    // order.
     timeouts.sort_by_key(|incident| incident.time_ms);
     let (start, count) = densest_window_run(&timeouts, TIMEOUT_STALL_WINDOW_MS);
     if count >= 2 {
@@ -345,10 +333,6 @@ mod tests {
 
   #[test]
   fn latest_stall_timeout_follows_the_densest_cluster() {
-    // The TS notice fixture: timeouts 200/190/180 minutes ago form one
-    // dense cluster (three events within 20m of each other), 30/29
-    // minutes ago a separate pair; the stall describes the first
-    // cluster and anchors at its LATEST timeout (180 minutes ago).
     let base = 1_789_070_400_000; // 2026-09-10T20:00:00Z
     let minute = 60_000;
     let spaced = "spaced";

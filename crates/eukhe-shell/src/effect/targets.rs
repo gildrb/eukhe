@@ -1,7 +1,3 @@
-//! Paths a command mutates, not every word of a step classified `Write`.
-//! In particular a redirection does not turn a command's inputs into outputs.
-//! An opaque program's internal writes cannot be inferred from its arguments.
-
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -211,9 +207,6 @@ pub(super) fn collect<'a>(
       let out = output_operand(args, &valued).filter(|out| *out != "-");
       outputs.extend(out.and_then(path));
     }
-    // The value of one of the command's writing options is the file
-    // it writes (the tables in `crate::effect` hold the options for
-    // the effect classification and here alike).
     "find" | "sort" | "less" | "curl" | "wget" => {
       let valued = collected(name).expect("the match lists the table's commands");
       outputs.extend(

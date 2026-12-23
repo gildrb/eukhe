@@ -1,13 +1,6 @@
-//! Worker protocol: the supervisor <-> worker command/event unions and worker
-//! descriptors.
-
 #[cfg(test)]
 use super::rt;
 use super::{DaemonClientCapability, Deserialize, JsonMap, Serialize, SnapshotPurpose, Value};
-
-// ---------------------------------------------------------------------------
-// Worker protocol (supervisor <-> worker)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

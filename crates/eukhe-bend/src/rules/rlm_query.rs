@@ -1,21 +1,3 @@
-//! rlm.query admission and result cut (`bend/rlm_query.bend`, entry
-//! `bend/ffi_rlm_query.bend`; `laws/rlm_query.bend`, spec
-//! `spec/rlm/query.bend`). A batch of `rlm.query` calls is admitted whole or
-//! refused: first over the session's query budget, then for a full
-//! concurrency cap; an admitted batch runs in waves, one after another,
-//! each at most the room under the cap and the caller's width. A result
-//! past its limit is cut after its longest prefix of whole chars within the
-//! limit in UTF-8 bytes.
-//!
-//! Numbers the wire cannot carry (above [`NAT_MAX`]) are saturated to
-//! [`NAT_MAX`], below the runtime's bound on a Nat ([`CORE_NAT_MAX`]). The
-//! core tests the budget by taking each size from what is left of it, so
-//! no sum is formed there; only a refusal for the budget sums the sizes, to
-//! name them. A batch whose saturated sizes add up past [`CORE_NAT_MAX`]
-//! under a set budget would stop the process there, so [`plan`] refuses it
-//! with [`PlanError::TooLarge`] before the call. This is a trusted boundary:
-//! the laws reason about unbounded numbers and cannot see the runtime's.
-
 use crate::wire::{Writer, NAT_MAX, STR_MAX};
 use crate::{Entry, Error};
 

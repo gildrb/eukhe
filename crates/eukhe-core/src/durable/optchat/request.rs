@@ -1,17 +1,3 @@
-//! The request of a call (§3.3, §6). Each session is its own thread: a
-//! root conversation's request is its own transcript, verbatim (the
-//! assistant's text, tool calls, tool results, images), compacted by the
-//! session's compaction only when its context fills. When the transcript
-//! has no pinned view yet, or a new head (a compaction or a reset ran),
-//! the call waits until everything the log may hold is in the session's
-//! chat log, renders the settled view, keeps only its lines of the history
-//! that scrolled out of the transcript, and pins them in
-//! `eukhe.optchat.call` under that head. Every request then sends the
-//! pinned lines ahead of the transcript, across tool rounds, runs and a
-//! crash, until the next head: between two compactions the request only
-//! grows at its end, so its prompt-cache prefix holds. A subagent pins one
-//! view for its whole conversation and logs nothing.
-
 use std::sync::Arc;
 
 use eukhe_ai::utils::transcript::get_current_system_message;
@@ -146,9 +132,6 @@ async fn shape(
   };
   let head = view.head.as_ref().map(|head| head.id);
   let call = match pinned {
-    // The transcript has the head the view was rendered under: nothing
-    // more scrolled out of it, so the view stays byte-identical and
-    // the request only grows at its end. A new run takes it over.
     Some(call) if call.run_key.is_some() && call.head == head => {
       if call.run_key.as_deref() == Some(key.as_str()) {
         call
@@ -163,9 +146,6 @@ async fn shape(
       }
     }
     Some(_) | None => {
-      // Everything the log may hold is in it before the view
-      // renders; the view keeps only what the transcript no longer
-      // holds verbatim.
       chat.flush().await?;
       let logged = read_doc(&harness, &LOGGED_DOC, conversation, cx)
         .await?

@@ -1,14 +1,3 @@
-//! The cfg files of the settings: command scripts in
-//! the cvar language (`eukhe_types::cvar`) beside `settings.json`.
-//!
-//! - `config.cfg` (global `<agentDir>/config.cfg`, then the project's
-//!   `<cwd>/.eukhe/config.cfg`): the config layer over `settings.json`.
-//!   The project file follows the project's trust like its
-//!   `settings.json` (an untrusted project's withheld keys do not apply)
-//!   and never sets a Global cvar.
-//! - `subagent.cfg`, `agents/<agent>.cfg`: profiles
-//!   ([`SettingsManager::read_profile`](super::SettingsManager::read_profile)).
-
 use std::fmt::Write as _;
 
 use eukhe_types::cvar::{parse_script, render_list, Aliases, Binds, Command};

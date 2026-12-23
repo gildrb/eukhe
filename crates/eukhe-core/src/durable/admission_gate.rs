@@ -1,22 +1,3 @@
-//! The session's side of provider admission ([`crate::admission`]): every
-//! model request first takes an interactive slot of its provider from the
-//! session's [`AdmissionHandle`] and keeps it until its stream ends (done,
-//! error, abort, or a dropped consumer). A limited provider
-//! (`providerMaxInFlight`) runs at most its limit; an unlimited one admits
-//! at once, and its slot only tells the chat-memory compactor's background
-//! requests to stand aside. When the authority cannot be asked (the
-//! daemon supervisor is unreachable), a request to an unlimited provider
-//! goes out without a slot; one to a limited provider fails.
-//!
-//! The gate wraps each provider row INNERMOST (under the provider runtime's
-//! failover and quota-park wrappers): a failover re-dispatch takes a slot
-//! of the provider it goes to, and no slot is held while a wrapper sleeps
-//! between attempts.
-//!
-//! The session reports where its requests stand through the
-//! [`AdmissionStateSink`]: `queued` while one waits for a slot (and none
-//! holds one), `generating` while one holds a slot, nothing otherwise.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

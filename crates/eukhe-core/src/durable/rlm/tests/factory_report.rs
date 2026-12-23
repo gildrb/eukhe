@@ -1,6 +1,3 @@
-//! `factory.report`: a factory run's end reaches the agent that started
-//! it as a settled-work input that starts its turn, once per milestone.
-
 use eukhe_durable::types::EntryRecord;
 use eukhe_types::pi_ai::{AssistantContentBlock, Message, UserContent, UserContentBlock};
 use serde_json::json;

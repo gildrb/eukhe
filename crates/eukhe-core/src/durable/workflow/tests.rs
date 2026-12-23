@@ -1,7 +1,3 @@
-//! The admission rule of `agent()` calls (the budget, reattachment, the
-//! resume cache) and the agent tree of a workflow: writing batches, their
-//! integration, conflicts, and read-only agents.
-
 use eukhe_bend::rules::agent_tree::{Info, Lim, Node, Status};
 use eukhe_types::workflow::{WorkflowAgentStatus, WorkflowLimits, WorkflowRunState, WorkflowSize};
 use serde_json::json;

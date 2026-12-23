@@ -1,12 +1,3 @@
-//! One benchmark run: `bash autoresearch.sh` in the repository root,
-//! through the in-process [`Shell`] of the `bash` tool (the session's path
-//! policy: a step that writes an own path is refused; the caller's
-//! [`Steps`] around each step, as for a `bash` call: an attached editor
-//! asked before an irreversible step, the step recorded once it ran),
-//! bounded by a timeout. Its stdout and stderr go to the run's
-//! `benchmark.log` as they arrive, and each whole line goes to the
-//! caller, which feeds it to the Lab.
-
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;

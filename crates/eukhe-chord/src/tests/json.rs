@@ -1,15 +1,3 @@
-//! Port of `test/json.test.ts`.
-//!
-//! Not portable (no Rust value has the shape): `isJsonValue` of
-//! `{ omitted: undefined }`, a `Uint8Array`, `Infinity` (a
-//! `serde_json::Value` number is always finite), and a cyclic object; the
-//! `copyJson` strict-JSON throws for `undefined` properties and `[undefined]`;
-//! the null-prototype check; and "rejects cycles and non-strict container
-//! properties" (cycles, sparse arrays, extra array properties, `Array`
-//! subclasses, accessors, non-enumerable and symbol keys). The
-//! `omitUndefinedProperties` copy is `to_json` of a record whose optional
-//! fields use `skip_serializing_if`.
-
 use serde::Serialize;
 use serde_json::json as j;
 

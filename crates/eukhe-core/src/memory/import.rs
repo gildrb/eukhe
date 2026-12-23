@@ -1,10 +1,3 @@
-//! Importing history: older agent sessions as plain text (the user's
-//! messages and the agent's final replies, without repeated pastes and
-//! tool noise), each logged as a `note` message, "memories imported from
-//! before the chat" (spec §1), that names its author as `user: ` or
-//! `eukhe: `. The compactor then builds the tree over them like any other
-//! messages.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

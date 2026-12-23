@@ -1,13 +1,3 @@
-//! The child-session host seam: the supervisor operations an
-//! `eukhe.rlm.child` task drives, narrowed to primitives.
-//!
-//! The host is a set of idempotent primitives rather than an in-memory
-//! owner of the child lifecycle (spawn, settle watching, the terminal
-//! notice, the roster): the lifecycle lives in the parent's durable
-//! task, so it survives a parent restart. Every mutating call carries an
-//! explicit idempotency key; a rerun after a crash repeats the call with the
-//! same key and must observe the first call's effect, never a second one.
-
 use super::work_list::ItemAccount;
 use crate::child_workspace::{CheckRun, ScopedHandback, WorkspaceMode};
 use crate::durable::acceptance::describe;

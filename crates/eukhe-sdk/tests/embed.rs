@@ -1,9 +1,3 @@
-//! A host embeds the engine through the facade alone: it lists the models,
-//! opens a session on the scripted faux provider, prompts it and reads the
-//! answer from the conversation's event stream; it sets, watches, adds to,
-//! reads and audits a session's budget; its `undo_turn` is refused while a
-//! run is going.
-
 use std::sync::Arc;
 use std::time::Duration;
 

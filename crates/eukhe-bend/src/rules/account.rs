@@ -1,10 +1,3 @@
-//! The account of one provider a run goes on with (`bend/account.bend`,
-//! entry `bend/ffi_account.bend`; `laws/account.bend`): the first usable
-//! account in order; with none usable, the earliest limit to reset: a wait
-//! for it within the run's wait limit while the run may still wait, else
-//! a hand-off to the model fallback with that reset; with no account
-//! limited, no login is left.
-
 use crate::wire::{Writer, NAT_MAX};
 use crate::{Entry, Error};
 

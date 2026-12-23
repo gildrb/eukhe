@@ -1,15 +1,8 @@
-//! Protocol repair: fail-frame handling, child repair/rebootstrap, and repair
-//! supersession/awaiting.
-
 use super::{
   anyhow, live_kernels, lock, AbortSignal, Arc, AtomicBool, ExecuteOptions, ExecuteStatus, Inner,
   KernelStartOptions, KernelState, MemoSlot, Ordering, RepairHandle, RepairOwner, Request, Signal,
   REPAIR_STEP_TIMEOUT_MS,
 };
-
-// ---------------------------------------------------------------------------
-// Protocol repair
-// ---------------------------------------------------------------------------
 
 impl Inner {
   /// A JSON object that was not a valid protocol frame: fail the in-flight
@@ -42,11 +35,6 @@ impl Inner {
       // of respawn-looping.
       self.append_diagnostic("replacement kernel corrupted during protocol repair; giving up");
       existing.owner.superseded.store(true, Ordering::SeqCst);
-      // performRestore clears pendingRestore, so it still being set
-      // means the corruption struck at or before the restore phase: the
-      // snapshot stays the prime suspect (ambiguous attribution,
-      // loop-safe). Corruption strictly after a successful restore never
-      // implicates the snapshot.
       let snapshot_suspect = lock(&self.guarded).pending_restore;
       self.kill_child_to_idle();
       if snapshot_suspect {
@@ -111,26 +99,11 @@ impl Inner {
       }
       self.append_diagnostic("protocol repair restore failed; discarding replacement kernel");
       self.kill_child_to_idle();
-      // The snapshot is the declared suspect, never the proven
-      // culprit: the restore may have failed transiently (a
-      // transport hiccup in the replacement kernel, the repair step
-      // timeout) with the on-disk payload perfectly good. Only the
-      // retry guard drops — the lazy path must not spin on it. The
-      // dispose-flush protection is ARMED: the namespace the
-      // replacement kernel carries was never restored from the
-      // payload, so the next shutdown must not overwrite the
-      // fresher on-disk payload with it (Macroscope PR #2744:
-      // a failed repair restore must keep the guard, and ARM it
-      // even after a successful earlier restore — the payload is
-      // still the fresher copy the next boot needs).
       lock(&self.guarded).pending_restore = false;
       lock(&self.guarded).restore_incomplete = true;
       return;
     }
 
-    // Restore revives only the user namespace; live handles (rlm, bash,
-    // skills) come from the runtime bootstrap, so a repaired kernel must
-    // re-run it.
     let Some(code) = &self.options.bootstrap_code else {
       return;
     };

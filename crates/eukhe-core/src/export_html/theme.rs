@@ -1,8 +1,3 @@
-//! The export's colors: a resolved theme ([`eukhe_theme::Palette`], from
-//! the resolver the terminal UI shares) as the CSS custom properties the
-//! export template reads. Every color comes from the theme, and every
-//! value written is `#rrggbb`.
-
 use eukhe_theme::{ExportSurface, Palette, Rgb, Token};
 
 /// The CSS variables plus the three background colors the export template

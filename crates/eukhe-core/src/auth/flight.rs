@@ -1,25 +1,3 @@
-//! The OAuth refresh of an expired stored credential: one token fetch in
-//! flight per provider and document, its outcome given to every caller
-//! that joined it, and the credential stored before the flight ends.
-//!
-//! Every decision is the compiled Bend core's: one stepper per auth
-//! document, the desk (`bend/ffi_auth_flight.bend` over
-//! `bend/auth_flight.bend` section The desk the Rust runs; laws
-//! `laws/auth_flight/`), and what each read of the auth document means
-//! (`bend/ffi_auth_read.bend` over section The reads the Rust judges; laws
-//! `auth_read_*`, `laws/auth_read.bend`): whether a stored credential is
-//! fresh, whether a refresh can start, whether a peer's credential stands
-//! at the store. This module is the event loop around them, with no
-//! policy: each caller's thread sends the desk its caller's events in the
-//! order they come (it arrives; its read, judged by the core, its fetch or
-//! its write found something; it unwinds) under one mutex, delivers every
-//! (caller, act) pair of the reply to that caller's mailbox, and takes its
-//! own next act from its own mailbox. The reads, the fetch and the write
-//! run with no lock held. An act that serves or stores a credential means
-//! the payload of the event it answers, which the reporting thread holds:
-//! the desk never sees a credential, and this module keeps none. No Rust
-//! copy of a rule remains.
-
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 #[cfg(test)]

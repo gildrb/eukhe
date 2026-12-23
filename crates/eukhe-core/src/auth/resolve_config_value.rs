@@ -1,7 +1,3 @@
-//! Resolve config values: `!command` (successful results are cached),
-//! env var, or literal.
-//! Port of resolve-config-value.ts.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -44,10 +40,6 @@ fn execute_command(cache_key: &str, command: &str) -> Option<String> {
     return Some(cached.clone());
   }
   let value = run_command(command).ok().flatten();
-  // A command that produced no value is not a resolution: a locked
-  // keychain, a missing network, or a rotated secret must be retried on
-  // the next lookup instead of pinning the failure for the lifetime of
-  // the process (TS #2497).
   if let Some(value) = &value {
     cache.insert(cache_key.to_string(), value.clone());
   }
@@ -98,10 +90,6 @@ mod tests {
       Some("resolved-value")
     );
 
-    // A failing command resolves to None and is retried on every
-    // lookup (TS #2497: a locked keychain or a transient failure must
-    // not disable the credential for the process lifetime). The
-    // counter proves each lookup re-ran the command.
     let counter = std::env::temp_dir().join(format!("pa-resolve-retry-{}", std::process::id()));
     let _ = std::fs::remove_file(&counter);
     let command = format!("echo x >> {} ; exit 1", counter.display());

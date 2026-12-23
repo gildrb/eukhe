@@ -1,29 +1,3 @@
-//! `eukhe.prompt` and `eukhe.closing`: eukhe's system prompt as durable
-//! sections, one per segment of [`system_prompt_breakdown`], in the same
-//! order, so the provider sees exactly eukhe's system prompt: durable joins
-//! section texts with `"\n\n"` and drops empty ones, as the breakdown joins
-//! its (never empty) segments. The order follows how often a part changes:
-//! `eukhe.prompt` holds the install-stable sections ([`section_keys`]);
-//! the other extensions' sections (such as `codemode`) follow; then
-//! `eukhe.closing`, installed last, holds the closing `<critical>` block,
-//! the project's instructions and the environment ([`CLOSING_KEYS`]), then
-//! `autoresearch`, present only while the autoresearch loop runs
-//! (`autoresearch::prompt_section`), and last `running-jobs`, present only
-//! while a job runs ([`super::jobs::running_jobs_section`]). Nothing else
-//! varies per session, so
-//! a second session in a project reuses the provider's cached prompt. The
-//! leading static sections ([`SHARED_SECTIONS`]) are the same in every
-//! project too: requests send them as a cache-marked block of their own,
-//! which a session in another project, or a child, reads from the cache.
-//!
-//! Inputs fixed for the session (resources, guidelines, role, memory,
-//! daemon availability) are captured at construction; the model selector,
-//! vision capability, offered tools, working directory, and date come from
-//! each request's agent. The breakdown is cached per distinct request
-//! input; a cache miss re-resolves the per-model additions
-//! (`model-prompts.toml`) for the request's model. At open, a broken rule
-//! map is reported once as a display-only `model_prompt_error` row.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -269,9 +243,6 @@ pub fn extensions(deps: &Arc<HostDeps>) -> [Arc<Extension>; 2] {
     ..Extension::default()
   });
   let mut closing = sections(&CLOSING_KEYS, 0);
-  // Last: they come and go with the autoresearch loop and the jobs, after
-  // the stable sections; the loop's section changes less often, so it
-  // comes first and a job's section is appended after it.
   closing.push(crate::autoresearch::prompt_section(deps));
   closing.push(super::jobs::running_jobs_section(deps));
   let closing = define_extension(Extension {

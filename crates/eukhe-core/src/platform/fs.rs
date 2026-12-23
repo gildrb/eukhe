@@ -1,6 +1,3 @@
-//! Sync primitives matched to each file's durability class: plain `fsync`
-//! for append-only rows, and the directory sync a durable rename needs.
-
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;

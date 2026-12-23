@@ -1,17 +1,3 @@
-//! Explicit dispatch for remote service implementations.
-//!
-//! A TS remote service implementation is a plain object: the provider
-//! enumerates its own properties (`Object.keys`), treats functions as remote
-//! methods and replicated states as state members, and invokes methods with
-//! `Reflect.apply(method, implementation, [...args, context])`. Rust has no
-//! dynamic objects, so an implementation describes its members through
-//! [`RemoteServiceObject::members`] and receives calls through
-//! [`RemoteServiceObject::invoke`]: method name, JSON arguments, and the
-//! trailing [`Context`], producing a JSON result (`None` for `undefined`).
-//!
-//! [`ServiceObject`] implements the trait from closures and states; a typed
-//! service can implement it directly by matching on the method name.
-
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;

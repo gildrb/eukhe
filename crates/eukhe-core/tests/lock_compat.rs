@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,14 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Lock-artifact compatibility through the production call sites: the auth
-//! and settings backends must leave exactly the lock artifacts the TS
-//! product's `proper-lockfile` convention defines - an empty DIRECTORY at
-//! `{file}.lock` that a holder removes on release, a crashed holder leaves
-//! stale, and a contender judges for staleness before reclaiming. A regular
-//! FILE at the lock path is a pre-compat Rust artifact; this side heals it
-//! instead of dying on it (`ENOTDIR`, the TS failure mode).
 
 use std::path::Path;
 use std::time::Duration;
@@ -157,9 +146,6 @@ fn auth_write_heals_a_pre_compat_lock_file_artifact() {
 
 #[test]
 fn auth_write_waits_on_a_live_legacy_flock_holder() {
-  // A live pre-compat Rust build still holds the flock on the artifact
-  // FILE: reclaiming it mid-write would corrupt that process's write, so
-  // the heal must treat a held flock as contention, not as garbage.
   let dir = tempfile::tempdir().unwrap();
   let auth = dir.path().join("auth.json");
   let lock = lock_path(&auth);

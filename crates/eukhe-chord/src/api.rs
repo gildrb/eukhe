@@ -1,11 +1,3 @@
-//! The public entry points (port of `api.ts`).
-//!
-//! TS `replicatedState(initialOrSource, options)` dispatches on whether its
-//! argument has an `attach` method; Rust has
-//! [`replicated_state`](crate::replicated_state) and
-//! [`replicated_state_from_source`](crate::replicated_state_from_source).
-//! `defineService(id, { local: true })` is [`define_local_service`].
-
 use std::fmt;
 use std::sync::{Arc, Mutex};
 

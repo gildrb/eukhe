@@ -1,7 +1,3 @@
-//! Branch summarization for tree navigation: the entry collection, the
-//! summarizer request and its counted size, and the final summary text.
-//! Port of core/compaction/branch-summarization.ts.
-
 use std::collections::HashSet;
 
 use eukhe_tokens::{MessageParts, Tokenizer};
@@ -310,9 +306,6 @@ pub fn branch_summary_request_tokens(
   }
   let system_prompt_tokens = tokenizer.count_text(SUMMARIZATION_SYSTEM_PROMPT);
   let prompt_tokens = summarizer_request_tokens(tokenizer, &request);
-  // The completion budget and the input-slice reserve are separate
-  // draws on the same window, so the larger of the two decides whether
-  // the model fits.
   (system_prompt_tokens + prompt_tokens + BRANCH_SUMMARY_MAX_TOKENS)
     .max(prompt_tokens.saturating_add(reserve_tokens))
 }
@@ -377,9 +370,6 @@ mod tests {
         user(&format!("{i}{}", " the".repeat(6))),
       ));
     }
-    // Each message is 7 tokens (the digit and six ` the`): a 7-token
-    // budget keeps only the newest one before the walk breaks, and a
-    // 6-token budget keeps nothing.
     let preparation = prepare_branch_entries(&tokenizer, &entries, 7);
     assert_eq!(preparation.messages.len(), 1);
     let tight = prepare_branch_entries(&tokenizer, &entries, 6);
@@ -449,11 +439,6 @@ mod tests {
   #[test]
   fn branch_window_count_shapes() {
     let tokenizer = Tokenizer::unknown_model();
-    // An entry too large for the window's slice budget (10,000 tokens
-    // past 20,000 - 16,384): no wire request is issued, but the count
-    // still requires a window above the reserve (a window at or below
-    // it would slice with a non-positive budget that
-    // `prepare_branch_entries` treats as unlimited).
     let big = vec![entry("e0", None, user(&" the".repeat(10_000)))];
     assert_eq!(
       branch_summary_request_tokens(
@@ -466,9 +451,6 @@ mod tests {
       ),
       DEFAULT_BRANCH_RESERVE_TOKENS + 1
     );
-    // A fitting branch counts the request body (system prompt +
-    // serialized branch + completion budget) and the reserve draw; the
-    // larger of the two wins, so a bigger reserve grows the count.
     let entries = vec![entry("e0", None, user("explore the widget"))];
     let big_reserve = branch_summary_request_tokens(
       &tokenizer,

@@ -1,15 +1,3 @@
-//! The run-boundary host requests: `compact.status`/`compact.run` and
-//! `refine.status`/`refine.run`. Both `*.run` requests only schedule work for the
-//! requesting conversation:
-//!
-//! - `compact.run` admits a manual durable compaction
-//!   (`Conversation::compact`): it summarizes while the run keeps working
-//!   and places its summary at the next boundary.
-//! - `refine.run` records the request in the conversation's
-//!   [`BOUNDARY_DOC`]; the generation's `after_tools` hook runs it once the
-//!   requesting tool round ends (see `refine.rs`), so a crash before then
-//!   keeps the request.
-
 use std::future::Future;
 use std::sync::{Arc, Weak};
 

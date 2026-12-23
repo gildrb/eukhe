@@ -1,17 +1,3 @@
-//! Direct worker transport: the client half of the direct-attach path (TS
-//! `daemon-routed-client.ts` and the direct half of `daemon-worker-client.ts`).
-//!
-//! One logical daemon connection over two sockets: session-plane commands and
-//! events go straight to the session worker's socket (single-use supervisor
-//! ticket, `peer_auth`), everything else goes to the supervisor. The
-//! supervisor is out of the streaming path entirely, so a supervisor death
-//! mid-stream does not disturb an attached client.
-//!
-//! Every failure to establish or use the direct link degrades silently to
-//! supervisor routing: `connect_direct` returns an error and the caller keeps
-//! the plain supervisor connection (transition-period fallback, TS
-//! `createDaemonSessionTransport`).
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -314,15 +300,7 @@ pub(crate) async fn connect_direct(
           let _ = event_tx.send(event);
         }
       }
-      // The worker socket closed: every request in flight on THIS
-      // link fails now instead of riding out its timeout. A replaced
-      // link's EOF can land after the switched-to link sent its first
-      // request; the namespace keeps that request alive.
       shared.fail_pending(&request_prefix, "the session connection closed");
-      // An intentional close (client `close`, session switch, link
-      // replacement) marks the link dead before its writer's
-      // shutdown reaches this EOF; only an unmarked exit is the
-      // worker's own death, which arms the re-attach loop.
       if alive.swap(false, Ordering::SeqCst) {
         let _ = event_tx.send(DaemonClientEvent::DirectLinkLost { active_session_id });
       }

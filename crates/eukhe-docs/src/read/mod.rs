@@ -1,12 +1,3 @@
-//! The read projection: a file becomes `[path#TAG]` plus `N:TEXT` rows, and
-//! selectors bound what is shown (port of omp `read/format.rs` for text
-//! files, without syntax-aware block context). A read records the file's
-//! snapshot but not its seen lines: the caller records the [`Row`]s that
-//! reach the model. A read without a selector shows the whole file, as in
-//! omp; output is bounded once, by the caller. A PNG or JPEG read without a
-//! selector is an image ([`ReadContent::Image`]), as in omp; `:raw` reads
-//! its bytes.
-
 mod image;
 mod listing;
 pub(crate) mod selector;

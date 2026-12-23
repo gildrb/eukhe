@@ -1,9 +1,3 @@
-//! Grep's choice for the tag of each file it shows (`fates` in
-//! `bend/doc_tags.bend`), run as the compiled Bend core
-//! (`bend/ffi_doc_tags.bend`): a file searched whole whose bytes are UTF-8
-//! is tagged with the text grep searched; any other gets no tag, and the
-//! choice says why.
-
 use eukhe_bend::wire::Writer;
 use eukhe_bend::Entry;
 

@@ -1,7 +1,3 @@
-//! `eukhe.compaction` on a durable Harness: the eukhe summary (wrapper,
-//! update mode, live delta sink) and the manual-compaction flow. The model
-//! is the faux provider, so everything is deterministic.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::{create_models, CreateModelsOptions, Models};
@@ -177,9 +173,6 @@ async fn the_summary_lands_wrapped_and_streams_its_deltas() {
   assert!(text.contains("[compaction-summary]"));
   assert!(text.contains("the story of the turn"));
   assert!(text.contains("<summary>"));
-  // The live sink carried the summarizer text (the delta stream), in
-  // order, and nothing else (no files were touched, so no file block).
-  // The sink sees the summarizer's chunks; a client accumulates them.
   let deltas = fixture
     .deltas
     .lock()
@@ -600,9 +593,6 @@ async fn the_review_continues_the_sessions_request() {
   let (retried_body, retried_messages) = wire(retried).await;
   let (review_body, review_wire) = wire(review).await;
   let (next_body, next_wire) = wire(next).await;
-  // Everything but the messages (system prompt, tools, thinking, ...) is
-  // the session's, and the review's messages start with the retried
-  // turn's; the next turn's start with the review's through the answer.
   assert_eq!(review_body, retried_body);
   assert_eq!(next_body, review_body);
   assert_eq!(review_wire[..retried_messages.len()], retried_messages[..]);
@@ -772,11 +762,6 @@ async fn an_oversized_prompt_leaves_the_session_usable() {
     rows,
     vec![super::observer::OVERFLOW_TURN_TOO_LARGE.to_owned()]
   );
-  // The two prompts overflow; the second's compaction sends the whole
-  // oversized message, which overflows the summarizer too, then the
-  // message clamped to the halved budget, which fits. Every request
-  // after it (the retry, the third prompt, and the bookkeeping the
-  // compaction arms) fits.
   let log = log.lock().unwrap_or_else(PoisonError::into_inner).clone();
   let agent_overflow = Counted {
     summary: false,

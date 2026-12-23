@@ -1,26 +1,3 @@
-//! Autoresearch (port of omp `autoresearch/`; spec/README.md X1, X2): the
-//! agent builds a benchmark harness
-//! (`autoresearch.sh`), measures each experiment with it, and keeps only
-//! the improvements.
-//!
-//! Every decision is the Lab's: the compiled Bend stepper
-//! [`eukhe_bend::rules::autoresearch::Lab`] (entry 430, `bend/autoresearch`
-//! and its laws). This module is the host around it:
-//!
-//! - [`store`]: the event log of each repository branch, written before
-//!   an event's effect runs, replayed on open;
-//! - [`runner`]: one run of `bash autoresearch.sh` through the in-process
-//!   shell of the `bash` tool, each output line fed to the Lab;
-//! - [`git`]: the `autoresearch/*` branch, the commit of a kept run, the
-//!   reset of the others, the paths a run changed;
-//! - [`ops`]: the operations (init, run, log, flag, notes, state, mode);
-//! - [`host`]: the kernel host requests `autoresearch.*` of the
-//!   `autoresearch` skill, and the autonomous run that continues the loop
-//!   while the Lab's mode is on;
-//! - [`prompt`]: the system prompt section that holds the mode's
-//!   instructions while the loop runs;
-//! - [`command`]: `/autoresearch <goal> | off | status | clear`.
-
 mod command;
 mod git;
 mod host;

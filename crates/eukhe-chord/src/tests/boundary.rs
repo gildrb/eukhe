@@ -1,10 +1,3 @@
-//! Port of `test/boundary.test.ts`.
-//!
-//! The Rust package boundary: the manifest declares no `eukhe-*` workspace
-//! crate (the TS check rejects `@earendil-works/pi-*` dependencies), and no
-//! source file reaches outside `src/` through a module path attribute or an
-//! include macro (the TS check rejects relative imports leaving `src/`).
-
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 

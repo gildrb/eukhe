@@ -1,13 +1,3 @@
-//! The worst case of a model request before it is sent, and what it
-//! actually spent after it returned (spec/README.md B1, B3).
-//!
-//! A provider's charge is known only after the response: it is at most the
-//! request's input tokens at the highest input-side price of the pricing
-//! tiers its input can reach plus the output cap at their highest output
-//! price. The ledger reserves that; the settled amount is the cost the
-//! response's usage reports, rounded up to a micro-dollar, so the ledger
-//! never charges less than the price table.
-
 use eukhe_types::budget::{BudgetAmounts, BUDGET_AMOUNT_MAX};
 use eukhe_types::pi_ai::{ModelCost, ModelCostRates, Usage};
 

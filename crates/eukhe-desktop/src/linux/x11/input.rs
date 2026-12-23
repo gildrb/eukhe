@@ -1,14 +1,3 @@
-//! X11 input routes (port of omp `crates/natives/src/desktop/linux/x11/input.rs`
-//! and `x11/mpx.rs`).
-//!
-//! - Background: an XI2 MPX master pair of the session's own. XTEST on a
-//!   connection whose client pointer is that pair moves its pointer and types
-//!   on its keyboard (`XISetFocus`), never the user's; core events are off,
-//!   so window managers never see it. omp drives the pair with uinput slaves;
-//!   XTEST reaches it without `/dev/uinput` or udev hotplug.
-//! - Takeover: activates the target, sends core XTEST, then hands focus and
-//!   the pointer back.
-
 use std::time::Duration;
 
 use x11rb::connection::Connection;
@@ -138,12 +127,16 @@ fn find_pair(
   )
 }
 
-/// The XTEST event type of a button or key edge.
-fn edge_type(press: bool, down: u8, up: u8) -> u8 {
-  if press {
-    down
-  } else {
-    up
+#[derive(Clone, Copy)]
+enum Edge {
+  Press,
+  Release,
+}
+
+fn edge_type(edge: Edge, down: u8, up: u8) -> u8 {
+  match edge {
+    Edge::Press => down,
+    Edge::Release => up,
   }
 }
 
@@ -167,10 +160,10 @@ impl Xtest<'_> {
     self.send(xproto::MOTION_NOTIFY_EVENT, 0, at)
   }
 
-  fn button(&self, press: bool, button: u8) -> Result<(), XError> {
+  fn button(&self, edge: Edge, button: u8) -> Result<(), XError> {
     self.send(
       edge_type(
-        press,
+        edge,
         xproto::BUTTON_PRESS_EVENT,
         xproto::BUTTON_RELEASE_EVENT,
       ),
@@ -179,9 +172,9 @@ impl Xtest<'_> {
     )
   }
 
-  fn key(&self, press: bool, code: Keycode) -> Result<(), XError> {
+  fn key(&self, edge: Edge, code: Keycode) -> Result<(), XError> {
     self.send(
-      edge_type(press, xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT),
+      edge_type(edge, xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT),
       code.0,
       (0, 0),
     )
@@ -258,7 +251,7 @@ impl<'a> Gesture<'a> {
     let mut held = 0;
     let mut result = Ok(());
     for code in modifiers {
-      result = self.press(|xtest| xtest.key(true, *code));
+      result = self.press(|xtest| xtest.key(Edge::Press, *code));
       if result.is_err() {
         break;
       }
@@ -268,7 +261,7 @@ impl<'a> Gesture<'a> {
       result = body(self);
     }
     for code in modifiers[..held].iter().rev() {
-      let released = self.release(|xtest| xtest.key(false, *code));
+      let released = self.release(|xtest| xtest.key(Edge::Release, *code));
       result = result.and(released);
     }
     result
@@ -290,8 +283,8 @@ impl<'a> Gesture<'a> {
   /// Taps `code`: press, hold, release.
   fn tap(&mut self, code: Keycode) -> Result<(), Error> {
     self.press_release(
-      |xtest| xtest.key(true, code),
-      |xtest| xtest.key(false, code),
+      |xtest| xtest.key(Edge::Press, code),
+      |xtest| xtest.key(Edge::Release, code),
     )
   }
 
@@ -301,8 +294,8 @@ impl<'a> Gesture<'a> {
         self.pause(CLICK_GAP)?;
       }
       self.press_release(
-        |xtest| xtest.button(true, button),
-        |xtest| xtest.button(false, button),
+        |xtest| xtest.button(Edge::Press, button),
+        |xtest| xtest.button(Edge::Release, button),
       )?;
     }
     Ok(())

@@ -1,8 +1,3 @@
-//! The overlay draft of one change: nodes over base containers, object write
-//! and delete sets, array piece overlays, and the proxy-trap operations
-//! (`getProperty`, `setProperty`, `deleteProperty`, `hasProperty`,
-//! `ownKeys`, cloning) of `tracker.ts`.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

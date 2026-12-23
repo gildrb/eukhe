@@ -1,6 +1,3 @@
-//! `overlap` of `delta/index.ts`: the longest suffix of one string that is a
-//! prefix of another, in UTF-16 code units.
-
 use crate::json::utf16_units;
 
 /// Default head probe length of [`overlap`].

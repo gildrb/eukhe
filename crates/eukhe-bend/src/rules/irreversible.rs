@@ -1,10 +1,3 @@
-//! The irreversible effects (`bend/irreversible.bend`, entry
-//! `bend/ffi_irreversible.bend`; `laws/irreversible.bend`): which effects
-//! are irreversible, what recording one in the ledger answers, and the
-//! end-of-run list. Each function encodes the facts Rust gathered, calls
-//! [`Entry::Irreversible`] and decodes the decision. A ledger key crosses
-//! as a number: equal keys, equal numbers.
-
 use std::collections::HashMap;
 
 use eukhe_types::effects::EffectClass;

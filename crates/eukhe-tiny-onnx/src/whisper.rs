@@ -1,8 +1,3 @@
-//! Whisper speech to text: the encoder over the log-mel features of each
-//! 30 s window, then greedy decoding with the full-sequence decoder (no KV
-//! cache) under the `<|startoftranscript|><|lang|><|transcribe|>
-//! <|notimestamps|>` prompt.
-
 mod mel;
 #[cfg(test)]
 mod round_trip_tests;
@@ -187,9 +182,6 @@ impl Whisper {
       self.tokens.no_timestamps_token_id,
     ];
     let prompt = ids.len();
-    // Timestamp tokens follow `<|notimestamps|>`; this prompt asks for none.
-    // An id of i64::MAX wraps negative and fails the conversion, with the
-    // conversion's message, as release builds always reported it.
     let timestamps =
       usize::try_from(self.tokens.no_timestamps_token_id.wrapping_add(1)).map_err(inference)?;
     while ids.len() - prompt < MAX_NEW_TOKENS {

@@ -1,21 +1,3 @@
-//! The post-commit chat logger of a root session (§1, §6). It follows the
-//! committed entries of the session's root conversations and appends what
-//! each adds to the chat log, in commit order:
-//!
-//! - Idempotent across crashes: line `n` of a conversation is appended with
-//!   the key `(session/conversation, n)` (the chat owner answers a key it
-//!   holds without writing), and the cursor `eukhe.optchat.logged {through,
-//!   lines}` is committed after each batch. A crash between the append and
-//!   the cursor re-sends the batch with the same keys.
-//! - A run's own entries wait until its call has pinned its view or taken
-//!   the pinned one over: a view rendered for the run covers everything
-//!   before the run and nothing of it (§6). A call waits for the entries
-//!   the log may hold ([`OptChat::flush`]) before rendering.
-//! - Every append happens under the chat's root-turn lease. When every root
-//!   conversation of the session is idle and logged, the chat is persisted
-//!   (git) and the lease goes back to the owner; also when the session
-//!   closes.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

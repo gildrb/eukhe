@@ -1,6 +1,3 @@
-//! What the autonomous extension's hooks and host requests share, and the
-//! `directors.push` kernel host request.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

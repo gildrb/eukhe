@@ -1,7 +1,3 @@
-//! Session summary and connection-state payloads: the `SessionSummary`
-//! of list, create, attach, and roster rows, and the
-//! `AgentConnectionState` block inside attach snapshots.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

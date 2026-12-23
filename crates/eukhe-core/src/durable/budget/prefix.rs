@@ -1,12 +1,3 @@
-//! A principal's message and the run it begins (spec/README.md B15, B20):
-//! its `/b` prefix (`/b quick cost=2 fix the parser`) read in the compiled
-//! core (`eukhe_bend::rules::limits::prefix`) against the shipped presets
-//! and the principal's `budget.presets`, the run it starts or joins filled
-//! with what the prefix asks, and the text after the prefix, which reaches
-//! the model verbatim. Every surface that sends the principal's messages
-//! (the daemon's `prompt` for the TUI, ACP and the other clients, `-p`,
-//! the SDK, the RPC mode) begins them here.
-
 use eukhe_bend::rules::limits::{prefix, Key, Prefix};
 use eukhe_types::budget::{BudgetDimension, RunKind, RunLimits};
 use eukhe_types::budget_input::{key_dimension, parse_limit, BudgetTextError};

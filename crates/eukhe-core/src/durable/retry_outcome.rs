@@ -1,27 +1,3 @@
-//! `eukhe.retry_outcome`: the durable `provider_retry_outcome` disclosure
-//! row of a provider failure episode (the single-line retry
-//! UX, SANCTIONED DIVERGENCE of 2026-09-23), on the durable Harness.
-//!
-//! pi-durable owns the retry loop: a failed attempt's assistant entry lands
-//! in the same commit that schedules the retry (`pi.live` generation
-//! `retry`), and the episode ends on an assistant entry whose commit
-//! schedules none. A post-commit observer watches those entries and, per
-//! episode end (idempotent by the ending entry's id, recorded in the
-//! conversation's `eukhe.provider_retry.outcomes` document in the same
-//! commit as the row), appends ONE row:
-//!
-//! - a recovered episode (a settled answer after retries): `Recovered after
-//!   N retries: <last error>`;
-//! - a failed episode: `Retry failed after N attempts: <final error>`, and a
-//!   provider failure that never retried (a permanent classification, the
-//!   402 wallet drain) still discloses at attempt 0 — no provider failure
-//!   settles silently.
-//!
-//! The attempt count is the run of failed assistant entries right before
-//! the ending entry (each retried attempt appended one). Context overflows
-//! belong to the compaction observer's rows, and aborts are user actions:
-//! neither gets a retry row.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -88,10 +64,6 @@ fn start(
 ) -> futures::future::BoxFuture<'static, SessionResult<Option<ServiceStop>>> {
   async move {
         let (events, event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
-        // Conversations with a retry scheduled since their last episode
-        // end: only those turn a settled answer into a recovered row (a
-        // first-try answer needs no entry scan). In memory: a worker
-        // restart mid-episode loses the recovered row, never a failure's.
         let episodes: Mutex<Episodes> = Mutex::default();
         let commits = opened.harness.subscribe_commits(Arc::new(
             move |publication: &CommitPublication, _cx: &Context| {

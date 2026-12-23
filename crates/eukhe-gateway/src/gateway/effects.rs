@@ -1,9 +1,3 @@
-//! Irreversible effects and per-prompt snapshots from the phone: the
-//! end-of-run message (`run_report`, to the peer holding the floor, after
-//! the run's answer), `/effects`, `/undo` and `/diff [all]`. The texts are
-//! `eukhe_types`' (`run_report_text`, `ledger_text`, `undo_text`,
-//! `diff_text`), the ones every surface shows.
-
 use eukhe_client::saved_sessions::DaemonLauncher;
 use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::effects::{ledger_text, RanEffectsReply, UnknownEffect, UnknownEffectsReply};

@@ -1,9 +1,3 @@
-//! The loopback HTTP/1.1 server: the app's files, and the WebSocket
-//! upgrade (`.../api/ws`) that starts one daemon bridge per tab once the
-//! tab pairs. Every request passes the [`crate::access`] checks first.
-//! The HTTP routes only serve the app's files: only a paired socket runs
-//! anything.
-
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,9 +85,6 @@ fn route<L: DaemonLauncher>(
   if path.ends_with(SOCKET_PATH) {
     let headers = request.headers();
     let origin = header_text(headers, header::ORIGIN).unwrap_or_default();
-    // A forwarder that rewrites `Host` to this address (porthmeus) names the
-    // public authority the page was served under; the nearest
-    // forwarder's value is the last one.
     let forwarded_host = headers
       .get_all("x-forwarded-host")
       .iter()
@@ -115,9 +106,6 @@ fn route<L: DaemonLauncher>(
   let Some(asset) = crate::assets::lookup(&path) else {
     return plain(StatusCode::NOT_FOUND, "not found");
   };
-  // Every load revalidates (`no-cache`): the entity tag answers an
-  // unchanged file with 304, and a new eukhe build serves new files
-  // under the same names.
   let unchanged = header_text(request.headers(), header::IF_NONE_MATCH).is_some_and(|tags| {
     tags
       .split(',')

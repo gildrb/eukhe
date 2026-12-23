@@ -1,7 +1,3 @@
-//! Per-model system-prompt additions: a TOML rule map from model selectors to markdown files.
-//! Shipped rules run before the user's `<agent_dir>/model-prompts.toml` rules; any problem in
-//! either layer disables all additions for the session and is reported, never blocking.
-
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Component, Path};
@@ -174,9 +170,6 @@ fn resolve_model_prompts(
   shipped_files: &[(&str, &str)],
   agent_dir: &Path,
 ) -> ModelPromptResolution {
-  // Both layers are validated regardless; the selector only gates which
-  // rules match, so `eukhe prompt` with no `--model` still reports
-  // a broken map.
   let segments = selector.map(selector_segments);
   let (shipped_rules, mut errors) = parse_layer(shipped_toml, SHIPPED_SOURCE);
   let user_path = agent_dir.join(USER_MODEL_PROMPTS_TOML);

@@ -1,8 +1,3 @@
-//! Carry out `/undo`'s fixes in the workspace: first every removal (and
-//! the directories it leaves empty), then every write of a snapshot's
-//! content (a symlink as a symlink, the executable bit as the snapshot
-//! has it).
-
 use std::path::Path;
 
 use eukhe_bend::rules::undo::Fix;

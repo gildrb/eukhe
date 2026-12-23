@@ -1,8 +1,3 @@
-//! Resource resolution wiring: the package manager resolves configured
-//! packages, settings arrays, auto-discovery, and bundled skills; the loader
-//! consumes the enabled paths (skills and prompts join the session), and the
-//! client registers the theme paths (eukhe-tui loads the files).
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

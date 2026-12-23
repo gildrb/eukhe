@@ -1,17 +1,3 @@
-//! The facet lifecycle and dependency kernel behind
-//! [`create_facet_host`](crate::create_facet_host) (port of
-//! `facets/host.ts`).
-//!
-//! # Rust mapping
-//!
-//! - A facet is a [`Facet`] whose `setup` receives a cloneable
-//!   [`FacetEnvironment`]. Setup is synchronous by signature, so the TS
-//!   "setup must be synchronous" check has no runtime counterpart.
-//! - Implementations are [`ServiceImplementation`]s: a typed value for
-//!   process-local services or a [`RemoteServiceObject`] (required for
-//!   remotely exposable services, allowed for local ones).
-//! - Service handles are [`ServiceHandle`]s re-resolved on every use.
-
 use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;

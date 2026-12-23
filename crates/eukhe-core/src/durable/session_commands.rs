@@ -1,18 +1,3 @@
-//! Session slash commands on the durable session: `/compact`, `/refine`, `/rules`,
-//! `/auto` (typed also as `/autonomous`), `/accept`, `/remind`, `/force`,
-//! `/dynamic-workflow`, `/autoresearch`, and `/loop`, including the
-//! `/refine` and `/force` argument parsing; the removed `/goal` answers
-//! only its pointer to `/auto`.
-//! Shared by print mode, rpc mode, and the daemon worker's prompt path.
-//! On main (`sessionShape` `main-worker`) `/auto` and `/accept` run on its
-//! worker, where the work runs.
-//!
-//! The rows are `eukhe.custom` entries committed on the command's
-//! conversation: the `session_slash_command` echo first (durable whether the
-//! command succeeds or fails), then the command's own rows and its
-//! `session_slash_command_result` row. A failure appends the
-//! `Command failed: <e>` result row and reports the raw error.
-
 use std::future::Future;
 
 use eukhe_chord::context::Context;

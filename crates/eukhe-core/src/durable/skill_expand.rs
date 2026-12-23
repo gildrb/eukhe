@@ -1,21 +1,3 @@
-//! Server-side `/skill:` expansion of the request's user messages: the
-//! `eukhe.skill-expand` extension's `before_request` hook of
-//! `pi.generation`. Every surface (TUI, gateway, dashboard, headless)
-//! submits `/skill:<name>` as typed; the hook expands each token into its
-//! `<skill>` block for this request only, so the session record keeps the
-//! text the user typed and only the model-facing request carries the
-//! expansion. The block is
-//! [`crate::skills::expand_skill_command`]'s, through the shared
-//! [`crate::skills::skill_block`]; the token scan and the request shape
-//! are `eukhe_types::slash_commands::expand_skill_invocations`. Unknown
-//! names and tokens inside quotes or fences stay literal; the expansion
-//! is idempotent, so a recovery attempt expands the same message again
-//! without change.
-//!
-//! The same hook appends the current peer claims after expansion, so
-//! filenames cannot invoke skills. Each attempt starts from committed
-//! messages, never from a previous attempt's notice.
-
 use std::path::Path;
 use std::sync::Arc;
 

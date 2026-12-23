@@ -1,16 +1,3 @@
-//! What one committed entry adds to the chat log (spec §1, §6), and what
-//! each entry is to a call's request. The user's words, the agent's
-//! replies and tool calls, and tool results are logged; reports and
-//! background events that reach the model are logged as `work` messages
-//! starting with one `[id] `; harness nudges (autonomous continuations, and
-//! the removed goal's in old sessions: not the user's words) and harness
-//! state the next turn
-//! re-derives (kernel notices, bookkeeping rows, summaries) are not.
-//! Thinking is never logged. A tool result is clipped to its head and
-//! tail; any other text longer than [`crate::memory::CAP`] characters is
-//! logged as several messages in a row, never cut. Images ride with their
-//! message (its first piece), so `zoom(id, 1)` gives them back (§5).
-
 use eukhe_chord::json::JsonValue;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, TOOL_RESULT_ENTRY};
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -145,9 +132,6 @@ fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
   if entry.kind == BASH_ENTRY.kind() {
     return Ok(bash_line(entry).into_iter().collect());
   }
-  // `pi.system`, `pi.reset`, `pi.compaction`, branch and compaction
-  // summaries, custom state: the harness's own rows and rewrites of
-  // history already in the log.
   Ok(Vec::new())
 }
 

@@ -1,8 +1,3 @@
-//! `@file` path resolution: cwd-relative resolve with `~` expansion and the
-//! macOS filename variants.
-//!
-//! Port of `packages/coding-agent/src/core/tools/path-utils.ts` (POSIX behavior).
-
 use std::path::Path;
 
 use unicode_normalization::UnicodeNormalization;

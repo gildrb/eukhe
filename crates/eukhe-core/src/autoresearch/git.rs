@@ -1,10 +1,3 @@
-//! The git side of autoresearch (port of omp `autoresearch/git.ts`): the
-//! repository of the session, its `autoresearch/*` branch, the commit of
-//! a kept run, the reset of every other run, and the paths a run changed.
-//! It carries out what the Lab decided; it decides nothing about runs.
-//! Every git command runs with [`eukhe_shell::GIT_UNTRUSTED_REPO_ARGS`]:
-//! a repository's own configuration runs no hook, monitor or pager.
-
 use std::path::{Path, PathBuf};
 use std::process::Output;
 

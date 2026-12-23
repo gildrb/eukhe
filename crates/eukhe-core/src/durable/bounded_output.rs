@@ -1,18 +1,3 @@
-//! The model projection of one run's output, bounded once: an `python`
-//! cell (its streamed chunks, then its result value, traceback, and
-//! background output) or a user `!bash` command.
-//!
-//! Every chunk passes through one [`BoundedOutput`], bounded by the run's
-//! [`Truncation`] (the call's, or the default bound for a user command).
-//! While the output fits the bound it is kept whole. Past the bound it is
-//! spilled to an artifact file in the session directory, and memory keeps
-//! only the head (half the bound) and a window over the tail. The
-//! projection is the head and the tail; one `output_bounded` diagnostic
-//! names the omitted middle and the artifact, so the result stays within
-//! the Harness's own bound: the kept bytes and the omitted bytes are every
-//! byte of the output. Under the opt-out ([`Truncation::Off`]) the output
-//! is kept whole.
-
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 

@@ -1,9 +1,3 @@
-//! Every provider row of a model collection behind a budget gate
-//! (spec/README.md B1, B4): its chat streams ([`super::gate`]), the fetch
-//! and cancel of its deferred responses, its classifier and its image
-//! generation. A row registered on the collection later passes the gate
-//! too ([`Models::layer_new_providers`]).
-
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;

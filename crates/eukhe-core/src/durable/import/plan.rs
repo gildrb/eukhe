@@ -1,10 +1,3 @@
-//! Legacy session -> import plan: the active branch of an old `<id>.jsonl`
-//! session as durable entry drafts, plus the agent state it ends with.
-//!
-//! Each entry's `model` is exactly what the legacy session sent the model for
-//! that row (`build_session_context` + `convert_to_llm`), so the imported
-//! conversation's model context equals the old session's active context.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 

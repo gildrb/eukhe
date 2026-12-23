@@ -1,24 +1,3 @@
-//! Text → the marked stream: everything that happens before the tiling.
-//!
-//! Port of ctok's `normalize.py`:
-//!
-//! ```text
-//! NFC + quote fold  ->  class split  ->  case marking  ->  boundary markers written in
-//! ```
-//!
-//! [`stream_norm`] is the output: one byte string of UTF-8 text with word
-//! boundaries, case and absorbed spaces written in as marker bytes, which
-//! `engine.rs` tiles as it arrives. Every rule here is either a designed
-//! rewrite of the text or a measured fact about the `count_tokens` oracle. No
-//! costs live in this module.
-//!
-//! Nothing buffers decoded characters: [`nfc`] hands back its input borrowed
-//! whenever no rule can fire on it (clean ASCII, the common case), runs are
-//! byte ranges into that text produced lazily, a marker costs one byte, and
-//! the stream leaves in small chunks rather than as one input-sized buffer.
-//! Unicode tables are consulted only for characters that are neither ASCII
-//! nor ideographs.
-
 use std::borrow::Cow;
 
 use crate::utok::ucd::{
@@ -76,9 +55,6 @@ pub(crate) struct FrameParams {
   pub(crate) appended_newlines: Option<usize>,
 }
 
-// Python 3.13 ships Unicode 15.1 data; the source models know these Unicode
-// 16.0 case pairs. Kept explicit so the port does not depend on the std
-// Unicode revision.
 const NEW_CASE_PAIRS: [(char, char); 2] = [('\u{1c89}', '\u{1c8a}'), ('\u{a7cb}', '\u{0264}')];
 
 fn new_case_lower(c: char) -> Option<char> {
@@ -248,9 +224,6 @@ static ASCII_CLASS: [Class; 128] = {
       b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' => Class::Space,
       b'0'..=b'9' => Class::Digit,
       b'A'..=b'Z' | b'a'..=b'z' => Class::Wordy,
-      // Every ASCII printable that is neither alphanumeric nor a space
-      // is gc=P* or gc=S*, and both tile over the merged punct
-      // vocabulary, so operators (`==`, `=>`, `});`) form one PUNCT run.
       0x21..=0x2f | 0x3a..=0x40 | 0x5b..=0x60 | 0x7b..=0x7e => Class::Punct,
       // C0 controls and DEL: stripped before classification ever sees
       // them, and HARD by the general path in any case.
@@ -756,10 +729,6 @@ impl<F: FnMut(&[u8])> Stream<F> {
     while case_at >= 1 && matches!(out[case_at - 1], SHIFT | CAPS) {
       case_at -= 1;
     }
-    // `case_at` is where this run's case markers begin: a seam needs ⟨eow⟩
-    // and a space in front of them, plus a character before the ⟨eow⟩
-    // that no earlier seam has consumed. A flush always leaves `KEEP`
-    // bytes, so `case_at >= 3` holds here whenever it does stream-wide.
     let seam = case_at >= 3
       && out[case_at - 1] == b' '
       && out[case_at - 2] == EOW
@@ -793,9 +762,6 @@ impl<F: FnMut(&[u8])> Stream<F> {
   /// `CHUNK` source bytes at a time with a flush between, so a long word
   /// never sits whole in `out` any more than a long literal run does.
   fn case_body(&mut self, span: &str, form: &CaseForm) {
-    // `case_form` never opens a `ShiftKeepDotted` span with İ, so keeping
-    // every İ is keeping all but the first character's: no piece needs to
-    // know whether it holds the span's head.
     let keep_dotted = match form {
       CaseForm::Literal => return self.text(span.as_bytes()),
       CaseForm::Shift | CaseForm::Caps => false,
@@ -850,9 +816,6 @@ pub(crate) fn stream_norm(
   raw_head_space: bool,
   sink: impl FnMut(&[u8]),
 ) {
-  // A single leading space is dropped where the frame ends in ⟨bow⟩: that
-  // ⟨bow⟩ is the space (' a' = 1). Two or more are a whitespace-run token
-  // and stay.
   if p.frame_bow
     && raw_head_space
     && s.as_bytes().first() == Some(&b' ')
@@ -910,9 +873,6 @@ pub(crate) fn stream_norm(
       || (cur.cls == Class::Space && bytes[cur.start] == b' ')
       || takes_border(first_body, cur.cls, Side::Left));
   if !has_own_bow && p.frame_bow {
-    // The frame ends in ⟨bow⟩, always; a run that supplies none leaves it
-    // to be written here, where it tiles as itself. A word-opening `'`
-    // receives the frame's space as the character it is.
     stream.out.push(if head_quote { b' ' } else { BOW });
   }
 
@@ -921,9 +881,6 @@ pub(crate) fn stream_norm(
     let body = &s[r.start..r.end];
     match r.cls {
       Class::Wordy => {
-        // Flanked on both sides, except where a contraction apostrophe
-        // is already its opening boundary or an unattached mark run
-        // already opened this word.
         let fused = prev.is_some_and(|left| left.cls == Class::StrayMark);
         let form = case_form(body, p.allcaps_min, fused);
         match form {
@@ -938,19 +895,12 @@ pub(crate) fn stream_norm(
         stream.out.push(EOW);
       }
       Class::StrayMark => {
-        // A stray-mark pretoken is a word: ⟨bow⟩ on the left always,
-        // ⟨eow⟩ on the right against everything except a letter, which
-        // is the rest of the same word.
         stream.push_bow();
         stream.text(body.as_bytes());
         if !next.is_some_and(|n| n.cls == Class::Wordy) {
           stream.out.push(EOW);
         }
       }
-      // A punct span is marked only on the side that borders
-      // whitespace: `a! b` gets `!⟨eow⟩`, `a!b` a bare `!`. Digit runs
-      // take the same markers, decided per border character;
-      // deliberately no lookback across the space.
       Class::Punct | Class::Digit | Class::Hard => {
         if borders_space(prev.as_ref(), Side::Left)
           && (r.cls != Class::Punct || !opens_word(s, r, next.as_ref()))
@@ -1065,14 +1015,8 @@ mod tests {
     assert!(takes_border("½", Class::Hard, Side::Left));
     assert!(takes_border("½", Class::Hard, Side::Right));
     assert!(takes_border("٣", Class::Digit, Side::Left));
-    // A mixed No/Hard run does not: its edge is `½`, but the run is not
-    // a digit run, and neither its No edge nor the Han character is
-    // punct-like — so no marker.
     assert!(!takes_border("½中", Class::Hard, Side::Left));
     assert!(!takes_border("½中", Class::Hard, Side::Right));
-    // Hard punctuation outside the ideographic block and variation
-    // selectors are marked; ideographic punctuation (。, U+3002) and a
-    // bare Han character (gc=Lo) are not.
     assert!(takes_border("—", Class::Hard, Side::Left));
     assert!(takes_border("\u{fe0f}", Class::Hard, Side::Right));
     assert!(!takes_border("。", Class::Hard, Side::Left));

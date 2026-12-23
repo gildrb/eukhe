@@ -1,21 +1,3 @@
-//! Model identity: classifies a wire model id leniently into `(class,
-//! family, revision)`, with an anchored glob matcher for the rule patterns.
-//!
-//! The rules are `taxonomy.json`, the identity part of the compiled compat
-//! rules (`rules.json`, generated from `rules/classes/*.kdl`) at reference
-//! commit c28b3e3, extracted with
-//!
-//! ```text
-//! jq '{classes: [.taxonomy.classes[] | .overrides |= map(del(.rationale, .provenance, .expiresAtMs))],
-//!      collapse: (.taxonomy.collapse | {effortFamilies, lanes, suffixes})}' rules.json
-//! ```
-//!
-//! Every class is kept: a model only lands in a class when no other class
-//! matches it better. Override expiry is dropped because classification
-//! here has no observation time, which keeps every override active.
-//! Only the lenient path exists: an ambiguous class resolves to `unknown`,
-//! an ambiguous family or pattern override to none.
-
 use std::sync::LazyLock;
 
 use serde::Deserialize;

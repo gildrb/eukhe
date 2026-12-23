@@ -1,8 +1,3 @@
-//! The watch's clock (rule H5): a child that shows no progress is stopped
-//! and reported stalled, polls that keep failing report it unreachable,
-//! a child that keeps progressing outlives the stall budget, and a
-//! reopened parent polls its child at once.
-
 use super::*;
 use crate::durable::children::task::ChildCheckpoint;
 use crate::durable::children::watch::{Vigil, CHILD_POLL_FAILURES};

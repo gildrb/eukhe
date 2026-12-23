@@ -1,7 +1,3 @@
-//! Opening an eukhe session: storage (with the one-time legacy import),
-//! settings, models, resources, the extension registry, and the Harness
-//! with its root conversation.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -237,16 +233,7 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   let manager = settings.manager();
   let parent = config.role.parent.clone();
   let loading = async {
-    // The resources load on a blocking thread while the models are
-    // made here; the settings errors keep their order (models.json's,
-    // then `mcpServers`').
     let (mcp_errors, resources) = load_session_resources(&config, &manager);
-    // A caller-supplied collection (the faux-script seams) may serve
-    // several sessions (the daemon worker's script across
-    // replacements), so the session wraps a session-local collection
-    // over its provider rows: the rows' request state (the script
-    // queue) stays shared, while this session's wrappers never reach
-    // another session's requests.
     let (models, accounts) = if let Some(models) = &config.models {
       (session_local_models(models), None)
     } else {
@@ -261,10 +248,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     // Each `mcpServers` entry that does not parse goes on the session's
     // settings error row.
     settings.report(mcp_errors);
-    // Each `model.backups` entry that names no catalog model, that is
-    // the session model itself, or that repeats an earlier entry, goes
-    // on the settings error row too (the failover walk would drop it
-    // in silence).
     let chat = role_model(manager.cvars(), ModelRole::Chat);
     let primary = chat
       .provider_model()
@@ -282,14 +265,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
         message,
       }));
     }
-    // The session's semantic-edge recorder (the ACP request-id ledger)
-    // at the TS locations (`semanticEdgeLedgerPath`): a spawned child's
-    // in its RLM session dir (the dir its storage
-    // `<child-dir>/<session-id>/` sits in), a top-level session's in its
-    // session artifact dir (`<sessions>/../session-artifacts/<session-id>/`,
-    // the dir a `<sessions>/<session-id>` storage maps to). A memory
-    // storage keeps the recorder in memory-only mode (ids still mint and
-    // ride the wire).
     let ledger_path = storage_dir.as_deref().and_then(|dir| {
       observe::semantic_edges::semantic_edge_ledger_path(
         parent.as_ref().and_then(|_| dir.parent()),
@@ -307,9 +282,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       },
     ));
     let loaded = loaded_resources(resources).await?;
-    // The session's budget: a child's ledger takes what its parent lent
-    // it, and what a crash left reserved is charged before anything
-    // spends.
     let gate = {
       let agent_dir = config.agent_dir.clone();
       let session_id = config.session_id.clone();
@@ -324,9 +296,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     };
     Ok::<_, OpenError>((models, accounts, semantic_edges, loaded, gate))
   };
-  // The kernel probe can wait on the network (the first fetch of the
-  // pinned Python, until its first answer): it starts first and runs
-  // beside the loading above, not after it.
   let (kernel_unavailable, loading) = tokio::join!(
     kernel_unavailable_notice::probe(config.kernel_python.as_deref(), &manager),
     loading,
@@ -349,14 +318,7 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   ));
   super::jobs::install(&deps);
   budget::install(&deps, config.run_kind);
-  // The budget rides INNERMOST, under provider admission: a request
-  // reserves when it is about to reach its provider, holding its slot,
-  // and every failover re-dispatch and retry reserves again. A provider
-  // registered on the collection later is gated as it registers.
   wrap_models_with_budget(&models, &deps.budget);
-  // Provider admission rides under the provider runtime: a
-  // failover re-dispatch takes a slot of the provider it goes to, and no
-  // slot is held while a wrapper waits between attempts.
   let admission = config.admission.clone().unwrap_or_else(|| {
     let settings = Arc::clone(&settings);
     local_admission(move || settings.manager().get_admission_limits())
@@ -369,18 +331,11 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       config.admission_state.clone(),
     ),
   );
-  // The session's own model collection gets the eukhe provider behaviors
-  // (failover, quota park, image routing, request timing); a
-  // caller-supplied collection (the faux scripts) serves its rows as-is.
   if let Some(accounts) = accounts {
     // The runtime registers itself on the deps; the handle it returns
     // is for callers that need it before the deps are reachable.
     let _ = ProviderRuntime::install(&models, &deps, accounts);
   }
-  // The semantic-edge wrapper rides OUTERMOST (over the provider
-  // runtime's timing fn): every model
-  // request mints its id, sends it on the wire headers, and settles on
-  // the ledger.
   wrap_models_with_semantic_edges(&models, &semantic_edges);
   let registry = create_eukhe_registry(&deps)?;
 
@@ -426,9 +381,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     }
   };
   deps.harness.set(harness.clone(), root.clone());
-  // Before anything resumes: the budget of every child no task serves
-  // any more goes back (a crash between a carve and its spawn commit, or
-  // between a child's end and its give-back).
   if let Err(error) = super::children::reconcile(&deps.budget, &harness, cx).await {
     tracing::warn!(%error, "giving back the budgets of ended children");
   }
@@ -466,9 +418,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       }
     }
   }
-  // A run its host already ended is aborted before scheduling resumes:
-  // the marks commit ahead of the first reservation, so none of its
-  // tasks runs again.
   let stopped = match stored_work {
     StoredWork::Resume => None,
     StoredWork::Stop => Some(session.main().abort_unresumed(
@@ -489,9 +438,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     }
     return Err(error.into());
   }
-  // The startup model notice (a saved default that is unavailable, or
-  // no model at all) shows as one row of the main conversation (the
-  // root and the main conversation resolve the same default: one row).
   let mut notices = root_notice
     .into_iter()
     .chain(main_notice)
@@ -506,10 +452,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     )
     .await;
   }
-  // A top-level session that finds the kernel usable forgets the shown
-  // kernel-unavailable notification: a later loss shows it again
-  // ([`kernel_unavailable_notice`]; the client that shows it writes the
-  // marker).
   if config.role.is_root() && deps.kernel_unavailable.is_none() {
     eukhe_types::kernel_notice::forget(&deps.agent_dir);
   }
@@ -628,10 +570,6 @@ fn load_session_resources(
   Vec<SettingsError>,
   tokio::task::JoinHandle<Result<SessionResources, OpenError>>,
 ) {
-  // Each `mcpServers` entry that does not parse goes on the session's
-  // settings error row, with the scope of the document that declares it:
-  // Project when only the project declares it, else Global (the global
-  // document alone, or both merged).
   let (user_servers, mcp_diagnostics) = crate::mcp::parse_user_servers(&manager.get_mcp_servers());
   let declares = |document: &crate::settings::Settings, name: &str| {
     document

@@ -1,10 +1,3 @@
-//! Port of `test/state-diff.test.ts`.
-//!
-//! TS object identity (the same object literal placed in `before` and
-//! `after`) maps to cloning one `JsonValue`, which shares its `Arc`
-//! container. `Object.freeze` in "does not retain a removed-neighbor payload"
-//! has no counterpart: `JsonValue` is immutable by type.
-
 use serde_json::json as j;
 
 use super::{json, ops_json};

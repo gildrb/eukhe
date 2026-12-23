@@ -1,16 +1,3 @@
-//! Tty line-discipline verification (the platform wall for the dying-
-//! surface restore).
-//!
-//! crossterm's `disable_raw_mode` restores the termios its *first*
-//! `enable_raw_mode` saved and swallows every error, so a forced exit can
-//! still leave the tty raw two ways: the saved "original" was itself raw
-//! (the process started on a tty a killed previous run never restored,
-//! so crossterm adopted that state as the baseline), or the restore
-//! write failed silently under load. The live report - a forced exit
-//! left the shell echoing `;`-coded sequences on every keypress until
-//! `stty sane` - is exactly that state. Lives here because eukhe-tui
-//! depends on eukhe-types alone (the process-suspend precedent).
-
 use std::fs::File;
 use std::io;
 

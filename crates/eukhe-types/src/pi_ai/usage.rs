@@ -1,5 +1,3 @@
-//! Token usage, its cost, and stop reasons.
-
 use serde::{Deserialize, Serialize};
 
 use super::string_enum::string_enum;

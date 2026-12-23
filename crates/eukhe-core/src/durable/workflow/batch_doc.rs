@@ -1,8 +1,3 @@
-//! The `eukhe.workflow.batches` conversation document: every writing
-//! batch of the conversation's workflow and factory runs, keyed by its
-//! lend key (`<owner>:<first agent>`). Running batches hold their files:
-//! a new batch takes only paths none of them holds.
-
 use eukhe_bend::rules::agent_tree::Patch;
 use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::documents::ConversationDoc;

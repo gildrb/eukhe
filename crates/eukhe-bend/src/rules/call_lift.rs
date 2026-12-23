@@ -1,14 +1,3 @@
-//! Stored tool calls lifted to the current dialect of their families
-//! (`bend/call_lift.bend`, entry `bend/ffi_call_lift.bend`;
-//! `laws/call_lift.bend`). Every tool result's details carry the call's
-//! stamp `family@rev`; the lift table (Bend `table()`) holds each family's
-//! current rev and the steps from its older revs, with the argument ops of
-//! each step. Rust sends each stamped call's family, rev and argument
-//! names (never the values) and reads, per call, whether it is untouched
-//! (unknown family, current rev), stranded (a rev the table cannot lift),
-//! or lifted: the current rev, where each stored argument goes, the
-//! arguments a step added, and the receipts of what changed.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

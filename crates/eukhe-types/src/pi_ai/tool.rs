@@ -1,5 +1,3 @@
-//! Tool declarations sent to providers.
-
 use indexmap::IndexMap;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

@@ -1,8 +1,3 @@
-//! The factory host bridge battery: the declared-selector extraction, the
-//! `run` preflight (catalog resolution, the allowlist pin, request auth, the
-//! session-model fallback), and the request validation (#3184 battery
-//! style).
-
 use std::path::Path;
 
 use serde_json::{json, Map};
@@ -218,10 +213,6 @@ fn a_null_machine_falls_through_to_the_dag_spec() {
   write_harness_state(
     dir.path(),
     &[
-      // The poisoned shape only the /refine writer can store: the
-      // kernel's Python `create_factory` writes exactly one of the
-      // two keys; the planner's null-is-absent validation accepts
-      // the dag form with an explicit null machine.
       factory_entry(
         "swept",
         &json!({
@@ -262,9 +253,6 @@ fn a_null_machine_falls_through_to_the_dag_spec() {
     vec!["testprov/declared-model".to_string()],
     "the null dag never shadows the machine form"
   );
-  // End to end: the allowlist blocks the dag's declared model, so the
-  // preflight must refuse the run (before the fix the read answered no
-  // declared models and the preflight passed).
   let gated = host(
     dir.path(),
     None,
@@ -323,14 +311,6 @@ fn a_local_title_wins_over_a_global_id_of_the_same_name() {
         }),
       ),
     ],
-    // Local: the TITLE "researcher" under a different id, the model
-    // the kernel's tier order actually spawns — and the SAME spec
-    // entry the run names, because the kernel's unprefixed spec
-    // lookup reads one store (its harness `get` has no
-    // local-then-global fall-through): a spec stored only globally
-    // is an UNKNOWN SPEC to the kernel, so the run the end-to-end
-    // allowlist pins judge would reject before any spawn — the
-    // bypass scenario must run a spec the kernel actually accepts.
     &[
       titled_subagent("titled-researcher", "researcher", "testprov/declared-model"),
       machine_entry(
@@ -347,11 +327,6 @@ fn a_local_title_wins_over_a_global_id_of_the_same_name() {
     vec!["testprov/declared-model".to_string()],
     "the local titled subagent's model is the one the preflight reads"
   );
-  // End to end, the allowlist pins the model the kernel actually
-  // spawns (the local-title model): a gate that allows only the
-  // global-id model must REFUSE the run — the exact bypass the old
-  // id-first sweep produced, letting a blocked model spawn — and a
-  // gate that allows the local-title model passes it.
   let allows_only_global_id = host(
     dir.path(),
     None,

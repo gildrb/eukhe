@@ -1,10 +1,3 @@
-//! The exact publication stream behind every authoritative replicated state.
-//!
-//! TS registers it in a `WeakMap` keyed by the state object so that a
-//! provider can find it on an implementation's members
-//! (`getReplicatedStateInternals`). Rust states expose it explicitly as a
-//! [`ReplicatedStateRef`].
-
 use std::fmt;
 use std::sync::Arc;
 

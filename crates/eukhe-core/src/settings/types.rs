@@ -1,7 +1,3 @@
-//! Settings types (settings-manager.ts). All fields optional; JSON values of
-//! the wrong type load as `None` (the TS access-time typechecks), never a
-//! load error.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

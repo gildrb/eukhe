@@ -1,9 +1,3 @@
-//! The memory tree as a reader browses it (the `/memory` tree and the
-//! dashboard): one level at a time -- the view's lines, the two lines a
-//! line opens into, or the one message under a one-message line -- each
-//! line with its time span, the kinds of its messages and its summary.
-//! Display only: it reads the owner's state and changes nothing.
-
 use std::collections::BTreeMap;
 
 use eukhe_types::daemon::{

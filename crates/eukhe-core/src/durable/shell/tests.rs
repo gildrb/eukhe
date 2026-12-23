@@ -1,10 +1,3 @@
-//! The `bash` tool under the S2 limits: its output bounded by the call's
-//! truncation (whole under the opt-out), and a script past the blocking
-//! budget detached as a job whose end settles it and whose kill stops it.
-//! Every step runs unasked; a step that writes an own path is refused
-//! and stops the script. A crash mid-script never runs it again
-//! (`effect_once`).
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;

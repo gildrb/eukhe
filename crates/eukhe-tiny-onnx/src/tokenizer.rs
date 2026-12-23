@@ -1,12 +1,3 @@
-//! The text models' tokenizer: the byte-level BPE of a Hugging Face
-//! `tokenizer.json`, as LFM2.5 and Whisper ship it. Reads the parts those
-//! files use (added tokens, `Split`/`ByteLevel` pre-tokenizers with the
-//! file's own regex, BPE vocabulary and ranked merges, `ByteLevel`
-//! decoder) and rejects any other setting, so a file this code would
-//! tokenize differently fails at load instead of producing wrong ids.
-//! Encoding never applies the file's post-processor template: the prompts
-//! carry their special tokens as text.
-
 #[cfg(test)]
 mod tests;
 

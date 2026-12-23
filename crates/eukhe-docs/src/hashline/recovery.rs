@@ -1,10 +1,3 @@
-//! Stale-tag anchor recovery (omp `modes/hashline/recovery.rs`).
-//!
-//! A section whose tag names an older snapshot is remapped onto the live
-//! text through a line diff. The remap holds only when every anchor's
-//! neighbours moved by the same offset (duplicated lines need both
-//! neighbours) and all anchors share one offset.
-
 use std::{
   collections::{HashMap, HashSet},
   path::Path,
@@ -154,9 +147,6 @@ pub(super) fn try_recover(
   clipboard: &mut Clipboard,
 ) -> Option<ApplyResult> {
   let snapshot = store.by_hash(path, file_hash)?;
-  // The head snapshot is the last observed disk state, so its tag going
-  // stale means another writer changed the file; an older one means this
-  // session's own edits advanced the tag.
   let chain_warning = if store
     .head(path)
     .is_some_and(|head| Arc::ptr_eq(&head.text, &snapshot.text))

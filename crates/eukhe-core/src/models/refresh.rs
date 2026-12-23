@@ -1,13 +1,3 @@
-//! The explicit model-list refresh (`eukhe model refresh`, the daemon's
-//! `refresh_models`): each selected provider's own listing endpoint is
-//! asked for the models it offers now; the chat models the built-in
-//! catalog lacks and every id the listing named land in the overlay
-//! `<agent_dir>/models-refresh.json` (`eukhe_models::overlay`), which every
-//! catalog build reads beside the built-in catalog (the registry's
-//! `compose`, the session collection) and `eukhe model list` reads to mark
-//! the models the account is not offered.
-//! Only the commands call [`refresh_models`]; nothing refreshes on its own.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

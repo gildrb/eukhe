@@ -1,23 +1,3 @@
-//! One tool call's journal (call 1-3) and its effect gate: the model
-//! `bend/tool_call.bend`, entry `bend/ffi_tool_call.bend` (a stepper and a
-//! call).
-//!
-//! The call lives in the compiled core. The Harness opens it where it
-//! journals the call's start, sends each report the tool makes and the end
-//! of its execute in the order they come, from any thread, and does what
-//! each reply says (`tool_call_reply_by_history` in `laws/tool_call.bend`):
-//! a report is stored only before the end (`stream_settle_carries_all`);
-//! the end settles the call once (`stream_settles_once`), as finished,
-//! failed or cancelled. The Harness keeps what was reported.
-//!
-//! The gate (speculation, then effect): each handler of a tool task asks
-//! it before anything of the call happens ([`enter`], [`recover`],
-//! [`stop`]), with the call a committed entry holds (or none) and the tool
-//! offered now (or none). A call runs only when a committed entry holds it
-//! (`execute_after_committed`, `uncommitted_drop_inert`), and runs again
-//! after a restart only when its policy is safe (`effect_once`); the
-//! answers are the spec's (`tool_call_gate_is_spec`).
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry, Stepper};
 

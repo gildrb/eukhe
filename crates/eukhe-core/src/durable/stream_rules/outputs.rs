@@ -1,5 +1,3 @@
-//! The same rule inputs for assistant history and live tool calls.
-
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, JsonObject, JsonValue};
 
 use crate::durable::documents::{EDIT_ALIASES, EDIT_TOOL_NAME, PATH_ALIASES, WRITE_ALIASES};

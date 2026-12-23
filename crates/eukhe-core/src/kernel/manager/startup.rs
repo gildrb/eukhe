@@ -1,6 +1,3 @@
-//! Startup and child wiring: kernel process spawn, python resolution, stderr
-//! capture, and readiness handshake.
-
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
@@ -20,10 +17,6 @@ use eukhe_bend::{call, expect_core, Entry};
 
 use crate::kernel::shared::{tail_chars, KeptCredentials};
 use crate::kernel::transport::{KernelTransport, KernelWrapper, PathMapError};
-
-// ---------------------------------------------------------------------------
-// Startup and child wiring
-// ---------------------------------------------------------------------------
 
 /// An optional number as text, `null` when absent.
 struct NullOr<T>(Option<T>);
@@ -303,9 +296,6 @@ impl Inner {
     let cwd = self.options.cwd.clone();
     let (command, orphan_reap, program) = match &launch {
       Launch::Local(python, kernel) => {
-        // bash.py journals its process groups under this pid into
-        // the kernel's own journal so the host can reap them if the
-        // runtime dies without running its shutdown hook.
         let orphan_journal = std::env::temp_dir().join(format!(
           "eukhe-kernel-orphans-{}-{}.jsonl",
           std::process::id(),
@@ -328,12 +318,6 @@ impl Inner {
           orphan_journal.to_string_lossy().into_owned(),
         );
         let mut command = tokio::process::Command::new(python);
-        // `-P`: the working directory is not prepended to
-        // `sys.path`, so a project's own `rlm/`, `json.py`, ...
-        // cannot shadow the runtime or the stdlib. `rlm.repl`
-        // appends the cwd at the END of `sys.path` after boot, so
-        // cells still import project-only modules; cells run with
-        // `cwd` as their working dir.
         command.args(["-P", "-m", "rlm.repl"]);
         if let Some(cwd) = &cwd {
           command.current_dir(cwd);
@@ -346,11 +330,6 @@ impl Inner {
         )
       }
       Launch::Wrapped(wrapper) => {
-        // The wrapper is a host process with the host's environment
-        // (docker and ssh need theirs); the kernel in the sandbox
-        // gets only the entries the launch script sets. A remote
-        // kernel's process groups are not host pids: no journal, no
-        // host reap (its own shutdown and stdin-EOF exit reap them).
         let mut kernel_env: Vec<(String, String)> = self
           .options
           .env
@@ -394,21 +373,12 @@ impl Inner {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-      // Its own process group: an abort the cell ignores past the
-      // grace kills the group, so subprocesses the cell started die
-      // with it. A wrapped kernel's group is the wrapper's: killing
-      // it ends the wrapper, and the stub sees its stdin close.
       command.process_group(0);
       command.spawn().map_err(SpawnError::from)
     });
     let child = match spawned {
       Ok(child) => child,
       Err(error) => {
-        // Fail a pending start promptly instead of riding out the
-        // ready timeout. The interpreter itself failed to launch, so
-        // the resolved interpreter is stale: drop it so a startup
-        // retry looks at the toolchain again (and sets up what is
-        // gone).
         lock(&self.resolved_python).take();
         self.append_diagnostic(&format!("spawn error: {error}"));
         {
@@ -470,10 +440,6 @@ impl Inner {
     {
       let mut g = lock(&self.guarded);
       g.state = KernelState::Running;
-      // The freshness memo describes the namespace of the kernel
-      // that committed it: a freshly started kernel has no committed
-      // description yet (its restore/bootstrap settles clear it too,
-      // see resolve_execution — this is the boundary itself).
       g.invalidate_capture();
     }
     Ok(())
@@ -505,12 +471,6 @@ impl Inner {
     });
 
     if let Some(stdout) = stdout {
-      // Weak, upgraded per event: the readers stay blocked on the
-      // child's pipes for the kernel's whole life, so a strong handle
-      // here would outlive every manager clone and the process would
-      // survive the drop that should have torn it down (#232 hygiene:
-      // a dropped session leaked its live kernel until the runtime's
-      // owner watchdog reaped it, if ever).
       let inner = Arc::downgrade(self);
       let stdin_for_error = stdin;
       tokio::spawn(async move {
@@ -519,10 +479,6 @@ impl Inner {
         let mut reader = BufReader::new(stdout);
         let mut splitter = FrameSplitter::new(MAX_PROTOCOL_LINE_BYTES);
         let mut gate = Gate::new(MAX_PROTOCOL_LINE_BYTES);
-        // An unrecoverable stream's residue must not reach a handler
-        // before the protocol repair kills the child: keep draining
-        // the pipe (so a wedged child cannot block on backpressure)
-        // and discard.
         let mut poisoned = false;
         let mut refused: Vec<(String, Refusal)> = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
@@ -549,9 +505,6 @@ impl Inner {
               }
               Admission::Fail(fault) => {
                 inner.fail_protocol_frame(generation, &fault.to_string());
-                // A malformed line ends at its newline: the
-                // frames after it still frame (the shutdown
-                // reply of a corrupt child among them).
                 match fault {
                   ProtocolFault::Malformed(_) => {}
                   ProtocolFault::Oversize { .. } | ProtocolFault::NotUtf8 => {
@@ -629,11 +582,6 @@ impl Inner {
       });
     }
 
-    // Weak like the readers: the watcher stays blocked on the child's
-    // exit for the kernel's whole life, and owning the manager strongly
-    // would keep the kernel alive past the last manager's drop (the very
-    // retention the readers no longer hold). The child handle stays here
-    // so the exit is still reaped after a teardown kill.
     let inner = Arc::downgrade(self);
     tokio::spawn(async move {
       let exit = match child.wait().await {
@@ -669,10 +617,6 @@ impl Inner {
         ));
       }
       live_kernels::remove(&inner);
-      // This exit is part of an in-flight graceful shutdown(): that call
-      // owns the teardown and runs cleanup itself.
-      // Scoped reads: locking the same std Mutex twice in one
-      // expression self-deadlocks (non-reentrant).
       let graceful_in_flight = {
         let g = lock(&inner.guarded);
         g.graceful_shutdown_generation == Some(g.start_generation)

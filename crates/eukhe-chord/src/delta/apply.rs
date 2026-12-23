@@ -1,12 +1,3 @@
-//! Appliers: `apply`, `applyImmutable`, `applyImmutableBatches` (from
-//! `delta/index.ts`) and the tracker's trusted materialization
-//! (`apply-immutable-trusted.ts`).
-//!
-//! [`JsonValue`] containers are `Arc`-shared and copied on write, so every
-//! applier leaves its inputs untouched and shares unchanged subtrees and op
-//! payloads with its result, exactly what the immutable TS appliers do with
-//! their owned-container sets.
-
 use std::convert::Infallible;
 use std::sync::Arc;
 

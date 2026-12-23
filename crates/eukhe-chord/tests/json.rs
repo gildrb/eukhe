@@ -1,10 +1,3 @@
-//! Port of `test/json.test.ts`, plus the JS-semantics checks of
-//! [`JsonValue`] that the TS runtime provides for free.
-//!
-//! Not representable in Rust (and so not testable): `undefined`, typed
-//! arrays, cycles, sparse or subclassed arrays, accessors, hidden and symbol
-//! properties. The non-finite number case maps to construction failures.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{

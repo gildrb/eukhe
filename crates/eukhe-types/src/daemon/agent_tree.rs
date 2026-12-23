@@ -1,8 +1,3 @@
-//! A node's place in the agent tree: the runtime metadata a tree node's
-//! session carries from its spawn (`treeRole`, `treeScope`, `treePath`,
-//! `treeAllowance`, `treeDeadline`), and the node's status its roster row
-//! shows.
-
 use serde::{Deserialize, Serialize};
 
 /// A node's role in its tree.

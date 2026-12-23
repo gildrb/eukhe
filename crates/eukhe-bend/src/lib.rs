@@ -1,19 +1,3 @@
-//! The compiled Bend core: every eukhe rule with a Bend model runs as that
-//! model, compiled by Bend into `c/core.c` and called through `c/shim.c`.
-//!
-//! An entry is one `bend/ffi_<area>.bend` ([`Entry`]). It answers text with
-//! text: a [`call`] maps one input to one reply; a [`Stepper`] keeps a state
-//! in the Bend heap between inputs, so a hot path ships each event, not its
-//! whole state. Every entry runs on the caller's thread under one process-wide
-//! lock (one evaluation at a time); the first entry maps the runtime's heap
-//! and stack (address space reserved with `MAP_NORESERVE`, touched on use:
-//! a 512 MiB heap that doubles in place on demand and a 256 MiB stack, about
-//! 790 MB of address space in all: a first call succeeds under a 1 GiB
-//! `ulimit -v`; the runtime's own setup would reserve 10 GiB).
-//!
-//! A Bend run-time fail-stop (a `Nat` past 2^48-1) ends the process: entries
-//! bound their inputs so a pure evaluation cannot reach one.
-
 mod entries;
 mod ffi;
 pub mod rules;

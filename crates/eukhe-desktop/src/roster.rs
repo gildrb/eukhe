@@ -1,7 +1,3 @@
-//! The on-screen window roster: everything the OS shows now, popup menus,
-//! pickers and system panels included (port of omp
-//! `crates/natives/src/desktop/roster.rs`).
-
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::GlobalRect;

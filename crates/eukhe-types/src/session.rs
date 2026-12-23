@@ -1,11 +1,3 @@
-//! Session JSONL entry format, ported from
-//! `packages/coding-agent/src/core/session-manager.ts` (entries) and
-//! `packages/coding-agent/src/core/messages.ts` (coding-agent message roles).
-//!
-//! Session files are append-only JSONL: the first line is a [`FileEntry::Header`]
-//! (session header), every following line is one [`FileEntry`] entry. Entry
-//! timestamps are ISO-8601 strings; message timestamps are Unix milliseconds.
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -16,10 +8,6 @@ use crate::ai::{
   AssistantMessage, ServiceTier, ToolResultMessage, Usage, UserContent, UserMessage,
 };
 use crate::JsonMap;
-
-// ---------------------------------------------------------------------------
-// Git context
-// ---------------------------------------------------------------------------
 
 /// Git repository identity captured alongside session headers and `git_state` entries.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -32,10 +20,6 @@ pub struct GitContext {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub branch: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// Session header
-// ---------------------------------------------------------------------------
 
 /// First line of a session file (`type: "session"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,10 +72,6 @@ fn deserialize_session_id<'de, D: serde::Deserializer<'de>>(
   }
   Ok(Arc::from(id))
 }
-
-// ---------------------------------------------------------------------------
-// Coding-agent message roles (JSONL `message` entries)
-// ---------------------------------------------------------------------------
 
 /// `role: "bashExecution"`: a `!`-command execution, rendered as a user turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,10 +166,6 @@ impl AgentMessage {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Session entries
-// ---------------------------------------------------------------------------
 
 /// `type: "thinking_level_change"`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -343,10 +319,6 @@ pub struct CustomMessageEntry {
   #[serde(flatten)]
   pub rest: JsonMap,
 }
-
-// ---------------------------------------------------------------------------
-// File entry
-// ---------------------------------------------------------------------------
 
 /// One line of a session JSONL file: the header on line one, then tree entries.
 ///

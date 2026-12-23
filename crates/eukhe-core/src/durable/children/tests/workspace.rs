@@ -1,6 +1,3 @@
-//! A split child's workspace: the hand-back by its scope that a finished
-//! child's report and registry row carry.
-
 use super::*;
 use crate::durable::children::registry::HandbackOutcome;
 

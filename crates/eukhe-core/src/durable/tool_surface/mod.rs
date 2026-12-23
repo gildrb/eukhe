@@ -1,12 +1,3 @@
-//! The tool surface: the session's roster of tools is
-//! fixed when it opens ([`eukhe_durable::harness::registry::Registry::fix_roster`]);
-//! a tool that comes later (an MCP server's tool, a host tool that joins)
-//! is reached through the one roster tool `dyn`, which lists the dynamic
-//! tools and calls one by name with arguments. `report_issue`, the `AutoQA`
-//! path, is one of them: an agent reports a tool that failed or did not do
-//! what its description says, and the report is stored in the session as a
-//! display-only row the user sees.
-
 #[cfg(test)]
 mod tests;
 

@@ -1,12 +1,3 @@
-//! `/autoresearch <goal> | off | status | clear` (port of the omp
-//! command): `<goal>` puts the workspace on an `autoresearch/*` branch,
-//! turns the Lab's mode on, starts the loop's continuation and sends the
-//! goal alone as the user's message (the mode's instructions are the
-//! system prompt's `autoresearch` section: [`super::prompt`]);
-//! `off` turns the mode and the loop off; `status` (or no argument)
-//! reports; `clear` turns everything off and moves the branch's store
-//! aside.
-
 use eukhe_bend::rules::autoresearch::{Mode, Snapshot};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};

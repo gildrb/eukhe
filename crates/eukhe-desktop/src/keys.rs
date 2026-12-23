@@ -1,6 +1,3 @@
-//! Key chords, parsed once at the edge into [`Chord`] (port of omp
-//! `crates/natives/src/desktop/keys.rs`).
-
 use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;

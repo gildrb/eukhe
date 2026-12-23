@@ -1,6 +1,3 @@
-//! Client commands: envelope, frame types, and the full `DaemonCommand` union.
-//! Wire shapes match the TS daemon protocol exactly.
-
 #[cfg(test)]
 use super::rt;
 use super::{
@@ -8,10 +5,6 @@ use super::{
   DaemonResumeCursor, Deserialize, JsonMap, Serialize, Value,
 };
 use crate::acceptance::CheckSpec;
-
-// ---------------------------------------------------------------------------
-// Commands (client/worker -> supervisor/worker)
-// ---------------------------------------------------------------------------
 
 /// `type: "command"` envelope wrapping a [`DaemonCommand`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

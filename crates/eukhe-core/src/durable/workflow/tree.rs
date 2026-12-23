@@ -1,9 +1,3 @@
-//! The wire between a workflow and the session's agent tree: the
-//! session's tree facts (`rlm.tree_facts`) as a batch's room, the key a
-//! batch's nodes are lent under (`rlm.tree_lend`, `rlm.tree_return`), a
-//! writing leaf's spawn kwargs (`node`, `budget`), and what a settled
-//! writer wrote (`scopedHandback`, `patch` of `rlm.answer`).
-
 use eukhe_bend::rules::agent_tree::{Lim, Patch};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};

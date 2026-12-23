@@ -1,7 +1,3 @@
-//! Shared constants, result shapes, and host-bridge types for the kernel layer.
-//!
-//! Ported from `core/kernel/shared.ts`.
-
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
@@ -55,11 +51,6 @@ pub const SNAPSHOT_EXECUTION_TIMEOUT_MS: u64 = 5_000;
 pub const KERNEL_TERM_GRACE_MS: u64 = 2_000;
 /// After SIGKILL, the teardown waits this long for the exit it reports.
 pub const KERNEL_KILL_VERIFY_MS: u64 = 1_000;
-// The longest kernel teardown (the snapshot flush, the host-request drain,
-// the shutdown send, its reply, the exit wait, then SIGTERM and SIGKILL)
-// is derived from the values above by the compiled core (`eukhe-daemon`
-// `timeouts::derived`; laws `timeouts_ffi_answers`,
-// `timeouts_ffi_malformed_unless_request`).
 /// Restore deserializes everything a snapshot serializes: bounded like the repair step.
 pub const RESTORE_EXECUTION_TIMEOUT_MS: u64 = 30_000;
 /// The provisioner's runtime bootstrap imports the runtime and skills in one
@@ -671,9 +662,6 @@ mod tests {
 
   #[test]
   fn sent_agent_message_json_matches_ts_wire_shape() {
-    // TS `KernelSentAgentMessage`: id, message, deliveryStatus, the
-    // optional receiverRole, and the target endpoint with the optional
-    // sessionName.
     let sent = KernelSentAgentMessage {
       id: "agentmsg_1".to_string(),
       message: "Ping.\nThen report back.".to_string(),

@@ -1,7 +1,3 @@
-//! The lifecycle concern (moved with its concern): the constructors and
-//! the load/new/adopt arm. Loading a legacy session file is read-only: a
-//! migration or an RLM-depth repair rewrites only the in-memory header.
-
 use super::{
   create_session_id, format_iso_now, is_valid_rlm_depth, load_entries_from_file,
   migrate_to_current_version, root_rlm_depth_from_env, FileEntry, HashMap, NewSessionOptions, Path,

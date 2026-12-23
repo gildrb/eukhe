@@ -1,11 +1,3 @@
-//! The theme rules this crate asks for: a theme file read and completed,
-//! and what a name resolves to over the files the sources reach. They run
-//! in the compiled Bend core (`bend/theme/`, entry `bend/ffi_theme.bend`;
-//! `laws/theme.bend`). This crate depends on nothing, so a crate that may
-//! call the core (eukhe-core, eukhe-tui) passes them in as a
-//! [`ThemeRules`], as eukhe-types takes its `PeerRule`. This crate reads
-//! the files, decodes their JSON ([`RawTheme`]) and words the warnings.
-
 use crate::palette::Palette;
 use crate::token::Token;
 

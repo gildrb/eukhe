@@ -1,6 +1,3 @@
-//! Whisper's input features: the log-mel spectrogram of one 30 s window,
-//! computed like the Hugging Face `WhisperFeatureExtractor`.
-
 use std::f32::consts::PI;
 
 use rustfft::num_complex::Complex;

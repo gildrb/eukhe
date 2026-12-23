@@ -1,7 +1,3 @@
-//! The report of a model-list refresh (`eukhe model refresh`, the daemon's
-//! `refresh_models`): per provider, the models its listing added to the
-//! local overlay, or why it was skipped or failed.
-
 use serde::{Deserialize, Serialize};
 
 /// One refresh: when it ran (UTC ISO 8601) and each provider's outcome,

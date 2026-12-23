@@ -1,9 +1,3 @@
-//! The agent-roster vocabulary shared by the supervisor's roster store and
-//! every viewing surface (the TUI agents view, agent observation). Port of
-//! `modes/daemon/agent-roster.ts`: the one status formula every surface
-//! shares, the roster agent-id formula, and the wire entry shape carried by
-//! `roster_subscribe` responses and `roster_update` pushes.
-
 use crate::JsonMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -198,9 +192,6 @@ pub fn session_activity_detail(summary: &Value, options: &SessionActivityOptions
 
 fn activity_label<'a>(summary: &'a Value, options: &'a SessionActivityOptions) -> &'a str {
   let active = |key: &str| flag(summary, key);
-  // A non-ready worker cannot report fresh runtime flags; its state is
-  // the row's story. A row already carrying the ledger mark keeps that
-  // mark out of the activity (its surface shows it as the status).
   if let (Some(worker_state), Some(WorkerState::Other), None) = (
     field::<&str>(summary, "workerState"),
     field(summary, "workerState"),

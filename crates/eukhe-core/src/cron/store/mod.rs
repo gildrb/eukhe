@@ -1,15 +1,3 @@
-//! The cron job store: file-backed job state with cross-process locking,
-//! claim-based dispatch, and heartbeat lifecycle management. Port of the
-//! `AgentCronJobStore` half of core/cron-jobs.ts.
-//!
-//! Split across submodules: construction, the public input types, and the
-//! heartbeat catalog signature live here; state save/load in [`state`],
-//! generic job and dispatch operations in [`jobs`], the facts of a job the
-//! compiled core decides on in [`facts`], the owners of dispatch claims in
-//! [`owner`], `/heartbeat` job management in [`heartbeat`], RLM heartbeat
-//! operations in [`rlm_heartbeat`], and per-session artifact partitioning
-//! in [`session_artifacts`].
-
 use crate::cron::JobSource;
 use std::collections::HashMap;
 use std::path::PathBuf;

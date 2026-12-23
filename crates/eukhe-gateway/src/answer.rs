@@ -1,10 +1,3 @@
-//! What a settled session event answers for the Signal peer that holds
-//! the floor: the agent's text, a failure, or a stop (`crate::report`
-//! decides when the peer hears it). The compiled Bend core
-//! decides (`bend/gateway_answer.bend`, entry
-//! `bend/ffi_gateway_answer.bend`, laws `laws/gateway_answer.bend`); this
-//! file writes what the event holds and reads the answer.
-
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{decide, Entry};
 use eukhe_types::ai::{AssistantContentBlock, StopReason};

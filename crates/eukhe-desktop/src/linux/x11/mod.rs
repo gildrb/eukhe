@@ -1,7 +1,3 @@
-//! X11: the connection, the window list, window properties, focus and
-//! activation (port of omp `crates/natives/src/desktop/linux/x11/mod.rs`,
-//! `x11/capture.rs` window listing and `x11/wm.rs`).
-
 mod capture;
 mod input;
 mod keymap;

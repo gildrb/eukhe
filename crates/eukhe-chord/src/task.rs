@@ -1,11 +1,3 @@
-//! JS promise semantics on Tokio.
-//!
-//! A JS async function runs synchronously until its first suspension, keeps
-//! running whether or not anyone awaits it, and can be awaited by any number
-//! of callers. [`spawn_eager`] reproduces that: it polls the future once on
-//! the calling thread, hands the rest to a spawned Tokio task, and returns a
-//! cloneable [`Task`] that resolves with the result.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll, Waker};

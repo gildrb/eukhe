@@ -1,7 +1,3 @@
-//! Why a hashline section body did not parse. The `Display` of each
-//! variant is the model-facing teaching text ported from omp; change one
-//! only with a tool revision bump.
-
 use super::messages::{
   invalid_absolute_range_message, json_quote, repeated_snapshot_row_message, AbsoluteRangeOp,
   COLONLESS_PUT_TAKES_NO_BODY, COLONLESS_SPAN_PUT, COLON_ON_REGISTER_PUT, CUT_TAKES_NO_BODY,

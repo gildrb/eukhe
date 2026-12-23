@@ -1,14 +1,3 @@
-//! Where a job's result goes once it settles: to a `jobs.wait` that
-//! watches it, or to the session's job-settled notice
-//! ([`HostDeps::job_settled`](super::super::HostDeps::job_settled)), never
-//! both. The compiled Bend core decides each step (`bend/wait_any.bend`
-//! `step`, entry `wait_any`; `laws/wait_any.bend` R2, R4): a result goes to
-//! the notice only when no wait watches it and the session has a wake
-//! path; otherwise it is kept for a wait, and the last watching wait that
-//! ends without taking it hands it to the notice by the same rule. A job
-//! records its result here before its end, so the notice is admitted
-//! before the job reads ended.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 

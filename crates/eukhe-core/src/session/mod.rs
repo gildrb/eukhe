@@ -1,4 +1,3 @@
-//! Session entry parsing, migration, context reconstruction, and tree.
 pub mod discovery;
 pub mod manager;
 pub mod manager_ext;
@@ -17,14 +16,8 @@ use eukhe_types::JsonMap;
 /// Current on-disk session format version.
 pub const CURRENT_SESSION_VERSION: u32 = 3;
 
-/// `custom` entry `customType` marking that this session has already drawn
-/// the Anthropic subscription ban-risk warning (operator directive
-/// 2026-09-29: the warning fires once per session LIFECYCLE, not once per
-/// TUI instance — the shown-state persists in the session's own durable
-/// store, so a reattach or a resume of
-/// the same session reads the row and skips the warning; a genuinely new
-/// session, or a fresh auth landing, shows it once). The row's `data` is
-/// `{ "shown": true }`.
+/// `custom` entry `customType` marking that this session has already drawn the Anthropic subscription ban-risk warning (operator directive 2026-09-29: the warning fires once per session LIFECYCLE, not once per TUI instance — the shown-state persists in the session's own durable store, so a reattach or a resume of the same session reads the row and skips the warning; a genuinely new session, or a fresh auth landing, shows it once).
+/// The row's `data` is `{ "shown": true }`.
 pub const ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE: &str = "anthropic_subscription_warning_shown";
 
 /// ISO-8601 timestamp -> unix milliseconds (best effort, UTC assumed).
@@ -82,7 +75,6 @@ fn parse_offset(offset: &str) -> Option<(i64, i64)> {
   Some((h.parse().ok()?, m.parse().ok()?))
 }
 
-/// Days from the Unix epoch for the civil dates in session and cron records.
 pub(crate) fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
   if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
     return None;
@@ -111,12 +103,7 @@ async fn read_history(path: std::path::PathBuf) -> anyhow::Result<Vec<FileEntry>
   Ok(entries)
 }
 
-/// Fold `child_usage_attributed` aggregates into their target assistant
-/// messages so replayed sessions see the same usage the live turn did.
 fn apply_child_usage_attributions(entries: &mut [FileEntry]) {
-  // Attributions are cumulative, not additive. The last aggregate wins,
-  // even if its assistant appears later in the file. With duplicate ids
-  // only the last assistant is the target.
   let mut aggregates = HashMap::new();
   for entry in &*entries {
     if let FileEntry::ChildUsageAttributed { payload, .. } = entry {
@@ -146,7 +133,6 @@ fn generate_id(taken: impl Fn(&str) -> bool) -> String {
     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
-/// v1 had no ids; threads are the whole file.
 fn migrate_v1_to_v2(entries: &mut [FileEntry]) {
   let mut ids = std::collections::HashSet::new();
   let mut prev_id: Option<String> = None;
@@ -212,7 +198,20 @@ fn entry_base_mut(entry: &mut FileEntry) -> Option<&mut EntryBase> {
 fn first_header(entries: &[FileEntry]) -> Option<&eukhe_types::session::SessionHeader> {
   entries.iter().find_map(|entry| match entry {
     FileEntry::Header { header } => Some(header),
-    _ => None,
+    FileEntry::Message { .. }
+    | FileEntry::ThinkingLevelChange { .. }
+    | FileEntry::ServiceTierChange { .. }
+    | FileEntry::ModelChange { .. }
+    | FileEntry::Compaction { .. }
+    | FileEntry::BranchSummary { .. }
+    | FileEntry::Custom { .. }
+    | FileEntry::ChildUsageAttributed { .. }
+    | FileEntry::Label { .. }
+    | FileEntry::SessionInfo { .. }
+    | FileEntry::SessionState { .. }
+    | FileEntry::GitState { .. }
+    | FileEntry::CustomMessage { .. }
+    | FileEntry::Unknown { .. } => None,
   })
 }
 
@@ -246,7 +245,6 @@ pub struct SessionContext {
 }
 
 impl SessionContext {
-  /// Settings are last-write-wins on a forward walk, including live appends.
   fn apply_settings(&mut self, entry: &FileEntry) {
     match entry {
       FileEntry::ThinkingLevelChange { payload, .. } => {
@@ -267,7 +265,18 @@ impl SessionContext {
           assistant.model.as_ref().to_owned(),
         ));
       }
-      _ => {}
+      FileEntry::Header { .. }
+      | FileEntry::Message { .. }
+      | FileEntry::Compaction { .. }
+      | FileEntry::BranchSummary { .. }
+      | FileEntry::Custom { .. }
+      | FileEntry::ChildUsageAttributed { .. }
+      | FileEntry::Label { .. }
+      | FileEntry::SessionInfo { .. }
+      | FileEntry::SessionState { .. }
+      | FileEntry::GitState { .. }
+      | FileEntry::CustomMessage { .. }
+      | FileEntry::Unknown { .. } => {}
     }
   }
 }
@@ -282,7 +291,6 @@ fn non_bootstrap(entry: &FileEntry) -> bool {
   )
 }
 
-/// Newest first; stop on a missing parent or a corrupt parent cycle.
 fn ancestors<'a>(
   entries: &'a [FileEntry],
   leaf: Option<usize>,
@@ -295,7 +303,6 @@ fn ancestors<'a>(
   .take_while(move |&index| visited.insert(index))
 }
 
-/// File indices from root to leaf, stopping at a missing parent or cycle.
 pub(crate) fn session_path(entries: &[FileEntry], leaf_id: Option<&str>) -> Vec<usize> {
   let by_id: HashMap<&str, usize> = entries
     .iter()
@@ -357,7 +364,19 @@ fn project_messages(entries: &[FileEntry], path: &[usize]) -> Vec<AgentMessage> 
           timestamp: timestamp_to_millis(entry.timestamp()),
         }),
       ),
-      _ => None,
+      FileEntry::Header { .. }
+      | FileEntry::ThinkingLevelChange { .. }
+      | FileEntry::ServiceTierChange { .. }
+      | FileEntry::ModelChange { .. }
+      | FileEntry::Compaction { .. }
+      | FileEntry::BranchSummary { .. }
+      | FileEntry::Custom { .. }
+      | FileEntry::ChildUsageAttributed { .. }
+      | FileEntry::Label { .. }
+      | FileEntry::SessionInfo { .. }
+      | FileEntry::SessionState { .. }
+      | FileEntry::GitState { .. }
+      | FileEntry::Unknown { .. } => None,
     }
   };
 
@@ -495,18 +514,33 @@ mod context_tests {
         assert_eq!(summary.tokens_before, 1234);
         assert_eq!(summary.retained_message_count, Some(1));
       }
-      _ => panic!("expected compaction summary first"),
+      AgentMessage::User(_)
+      | AgentMessage::Assistant(_)
+      | AgentMessage::ToolResult(_)
+      | AgentMessage::BashExecution(_)
+      | AgentMessage::Custom(_)
+      | AgentMessage::BranchSummary(_) => panic!("expected compaction summary first"),
     }
     match &session_context.messages[2] {
       AgentMessage::User(user) => {
         assert_eq!(user.content.text(), "after");
       }
-      _ => panic!("expected final user message"),
+      AgentMessage::Assistant(_)
+      | AgentMessage::ToolResult(_)
+      | AgentMessage::BashExecution(_)
+      | AgentMessage::Custom(_)
+      | AgentMessage::BranchSummary(_)
+      | AgentMessage::CompactionSummary(_) => panic!("expected final user message"),
     }
     // The retained pre-compaction message follows the summary.
     match &session_context.messages[1] {
       AgentMessage::User(user) => assert_eq!(user.content.text(), "kept"),
-      _ => panic!("expected retained user message"),
+      AgentMessage::Assistant(_)
+      | AgentMessage::ToolResult(_)
+      | AgentMessage::BashExecution(_)
+      | AgentMessage::Custom(_)
+      | AgentMessage::BranchSummary(_)
+      | AgentMessage::CompactionSummary(_) => panic!("expected retained user message"),
     }
   }
 

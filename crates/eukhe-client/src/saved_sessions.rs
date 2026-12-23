@@ -1,7 +1,3 @@
-//! What the gateway, the dashboard, and the interactive client share as
-//! daemon clients: the daemon launcher (and its shared handle), the saved
-//! root-session list, and the resident create + slim attach.
-
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;

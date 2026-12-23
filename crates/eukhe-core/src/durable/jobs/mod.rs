@@ -1,36 +1,3 @@
-//! Jobs: everything that runs long is one [`Job`]. A
-//! user bash is a job from its start; an `python` cell or a `bash` tool
-//! script becomes one when its call outlives the blocking budget (ADR
-//! 0010). A job counts its output
-//! under the session's output cap, reports exactly one end, and has a kill.
-//!
-//! The Bend model `bend/job.bend` is the specification. `laws/job.bend`
-//! (S2) states its laws and `proof/job/` proves them. The compiled Bend
-//! core decides; Rust gathers the facts and acts: [`JobState::step`] runs
-//! the model's `feed` (entry `job`), [`JobTable::rewind_to`] its `kills`
-//! (entry `job_rewind`). [`wait_until`] is an event loop over the stepper
-//! `job_wait`, which decides every event of a blocking wait with the
-//! model's `poll`: Rust only sends the timer's tick and the job's end in
-//! the order they arrive, so `laws/job_wait.bend`, which ties the stepper
-//! to the model's `wait` for every order of events, covers it; no bridge.
-//! The tests drive the interleaving of [`wait_until`] (the timer against
-//! the job's end, on a paused clock) step by step against the model's
-//! `wait`.
-//!
-//! The session's [`JobTable`] holds its jobs. The table commits the start
-//! and the end of each job (never its output) as a session document, so
-//! the session state tree holds one node per running job ([`tree`]). The
-//! start is durable before the job starts ([`JobTable::record_start`]
-//! answers the [`StartRecord`] that [`JobTable::start`] takes): a job is
-//! never launched, nor its detach reported, without it. A job's exit is
-//! durable before its end retires the node: a job a crash cut after its
-//! exit is reported ran with its exit code at the next open; one cut
-//! before is treated as not run; neither is run again. A
-//! rewind of the session sends the kill to every running job that started
-//! after its target entry ([`stop_orphans`]), in the order of the entry
-//! commits the table sees; the system prompt shows the running jobs of the
-//! tree ([`running_jobs_section`]).
-
 mod delivery;
 #[cfg(test)]
 mod tests;

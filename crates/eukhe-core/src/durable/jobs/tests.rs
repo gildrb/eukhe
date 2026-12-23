@@ -43,9 +43,6 @@ fn id(id: &str) -> JobId {
   JobId::new(id).expect("id")
 }
 
-/// A table on an open Harness over `storage`, with the Harness and its
-/// root (the main conversation). Its writer does not run: the ends wait
-/// in its queue.
 async fn table_on(storage: Arc<dyn Storage>) -> (JobTable, Harness, Conversation) {
   let cx = &BACKGROUND_CONTEXT;
   let options = HarnessOptions::new(
@@ -67,7 +64,6 @@ async fn table() -> JobTable {
   table_on(Arc::new(MemoryStorage::new())).await.0
 }
 
-/// Record and start a job of `kind` whose kill is `kill`.
 async fn start_with(table: &JobTable, job: &str, kind: JobKind, label: &str, spec: JobSpec) -> Job {
   let record = table
     .record_start(id(job), kind, label.to_owned())
@@ -76,7 +72,6 @@ async fn start_with(table: &JobTable, job: &str, kind: JobKind, label: &str, spe
   table.start(record, spec)
 }
 
-/// A job whose kill counts the signals it got in `kills`.
 async fn start(
   table: &JobTable,
   job: &str,
@@ -100,8 +95,6 @@ async fn start(
   .await
 }
 
-/// The core carries an exit code as the i64's two 32-bit words: every code
-/// comes back as it went, the negative ones and the extremes included.
 #[test]
 fn every_exit_code_crosses_the_core_exactly() {
   for code in [i64::MIN, -1, 0, 1, 255, i64::from(u32::MAX) + 1, i64::MAX] {
@@ -122,8 +115,6 @@ fn every_exit_code_crosses_the_core_exactly() {
   }
 }
 
-/// Output past the wire's largest Nat saturates the bytes kept plus
-/// dropped there, as Rust counted them before (`job_feed_fills`).
 #[test]
 fn output_past_the_wire_saturates_the_counts() {
   let near = eukhe_bend::wire::NAT_MAX - 10;
@@ -200,10 +191,6 @@ async fn the_opt_out_keeps_every_byte() {
   );
 }
 
-/// A rewind sends the kill to the running jobs that started after its
-/// target entry was committed, as the compiled core decides (entry
-/// `job_rewind`); an entry the table did not see, or no target, stops
-/// every running job.
 #[tokio::test]
 async fn a_rewind_kills_the_running_jobs_that_started_after_its_target() {
   let table = table().await;
@@ -237,9 +224,6 @@ async fn a_rewind_kills_the_running_jobs_that_started_after_its_target() {
   assert_eq!(kills.load(Ordering::SeqCst), 7);
 }
 
-/// A job that starts after its run wrote output (a detached cell or
-/// script) counts those bytes first, under the cap, so it counts every
-/// byte of the run.
 #[tokio::test]
 async fn a_job_counts_the_output_written_before_it_started() {
   let table = table().await;
@@ -272,9 +256,6 @@ async fn a_job_counts_the_output_written_before_it_started() {
   );
 }
 
-/// The start record is durable when the caller may launch the job: its
-/// node is in the store before the job starts. A start whose record does
-/// not commit answers an error, and no job starts.
 #[tokio::test]
 async fn a_job_starts_only_once_its_start_record_is_durable() {
   let cx = &BACKGROUND_CONTEXT;
@@ -324,11 +305,6 @@ async fn a_job_starts_only_once_its_start_record_is_durable() {
   harness.close(cx).await.expect("close");
 }
 
-/// A job of an earlier process is reported interrupted once and noted
-/// once in the ledger, whatever the mode its run came back in: a crash
-/// that cut the commit retiring its node (the node is there again) admits
-/// the same notice again, which the harness drops; once the node is gone
-/// nothing more is reported.
 #[tokio::test]
 async fn a_stale_job_is_reported_interrupted_once() {
   let cx = &BACKGROUND_CONTEXT;
@@ -391,9 +367,6 @@ async fn a_stale_job_is_reported_interrupted_once() {
   harness.close(cx).await.expect("close");
 }
 
-/// A job of an earlier process whose exit is on its node ran to its end:
-/// it is reported once with its exit code (status `error` for a code other
-/// than 0; its output lost), and the ledger notes nothing.
 #[tokio::test]
 async fn a_stale_job_whose_exit_is_recorded_is_reported_ran_once() {
   let cx = &BACKGROUND_CONTEXT;
@@ -508,8 +481,6 @@ async fn the_wait_settles_before_the_deadline_and_detaches_at_it() {
   );
 }
 
-/// One event a scripted wait sees: output, an exit, the kill, or one
-/// millisecond of the paused tokio clock.
 #[derive(Clone, Copy)]
 enum Step {
   Output(u64),
@@ -518,13 +489,8 @@ enum Step {
   Tick,
 }
 
-/// What a scripted wait answered after each step: nothing yet, or its
-/// answer.
 type Answers = Vec<Option<Wait<JobEnd>>>;
 
-/// The answers a blocking wait with a `budget` of milliseconds gives
-/// after each of `steps`, on a job whose kill ends it at once: polled
-/// once after every step, and kept once it answered.
 async fn wait_transcript(budget: u64, steps: &[Step]) -> Answers {
   let table = table().await;
   let job = start_with(
@@ -562,10 +528,6 @@ async fn wait_transcript(budget: u64, steps: &[Step]) -> Answers {
   answers
 }
 
-/// The tokio timer against the job's end, step by step, as `bend/job.bend`
-/// `wait` answers: output never settles, an exit or the kill settles while
-/// budget is left, the budget's last tick detaches, and an end after the
-/// detach leaves the wait detached.
 #[tokio::test(start_paused = true)]
 async fn the_wait_answers_each_step_as_the_model_waits() {
   use Step::{Exit, Kill, Output, Tick};
@@ -600,9 +562,6 @@ async fn the_wait_answers_each_step_as_the_model_waits() {
   }
 }
 
-/// Delegates to `inner`, but a read of the `eukhe.job` document `refused`
-/// fails: the record of that job fails its commit, and every record in
-/// the same batch with it.
 struct RefusingJob {
   inner: MemoryStorage,
   refused: &'static str,
@@ -760,9 +719,6 @@ impl Storage for RefusingJob {
   }
 }
 
-/// A batch whose commit fails loses no end: the writer commits the ends
-/// one at a time, the end of an absent node retires nothing, and the end
-/// that fails alone goes to the main conversation as a notice.
 #[tokio::test]
 async fn a_failed_batch_commits_its_ends_one_at_a_time_and_notes_the_one_that_fails() {
   let cx = &BACKGROUND_CONTEXT;

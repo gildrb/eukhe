@@ -1,16 +1,3 @@
-//! The interactive MCP OAuth login flow and its refresh path.
-//!
-//! One login: discover the server's OAuth metadata, register (or take) a
-//! client, run the PKCE authorization-code flow against a local callback
-//! server while racing a manual paste, exchange the code for tokens, and
-//! hand back endpoint-bound credentials for `auth.json`. Refresh validates
-//! every binding before asking the stored token endpoint again.
-//!
-//! With a paste surface, a rejected paste or browser hit and a failed
-//! exchange re-prompt with the same verifier and state while the callback
-//! keeps waiting; only a cancelled paste ends the login. Busy callback
-//! ports leave the paste as the only path.
-
 use std::future::Future;
 use std::pin::{pin, Pin};
 
@@ -245,9 +232,6 @@ pub async fn mcp_login(
   loop {
     let code = loop {
       if server.is_none() && manual.is_none() {
-        // No browser hand-back and no paste surface: the blocking
-        // prompt is the only input (a refusing surface reports the
-        // port failure that left it).
         let input = ui
           .on_prompt(
             "Paste the authorization code or full redirect URL:",

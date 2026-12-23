@@ -1,8 +1,3 @@
-//! Acceptance operations over a conversation: the state every surface
-//! reads, the owner's change of the checks, and the worker's claim. Each
-//! change is one commit that asks the compiled core
-//! (`eukhe_bend::rules::verify::act`) whether the actor may make it.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::verify::{self, Actor, Label, Op};

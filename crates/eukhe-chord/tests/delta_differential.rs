@@ -1,10 +1,3 @@
-//! Replays draft-operation sequences recorded from the TS tracker
-//! (`@earendil-works/chord` v1.0.4) and asserts identical reads, errors, op
-//! batches (byte-exact JSON), and values (byte-exact JSON, key order
-//! included). The fixture holds 50 seeded random cases (random JSON roots,
-//! 1–3 transactions of mixed object writes and deletes, string rewrites,
-//! every array mutator, sorts, held handles, and draft placements).
-
 use std::cmp::Ordering;
 
 use eukhe_chord::delta::{track, Draft, DraftItem, Op, Placement, Seg};

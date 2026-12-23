@@ -1,7 +1,3 @@
-//! Who produced a user-role input. A submission, its queued `pi.inbox`
-//! item, and the `pi.user` entry it places carry an [`InputOrigin`];
-//! consumers classify inputs by this tag, never by the text.
-
 use serde::{Deserialize, Serialize};
 
 use crate::job::{BashStopper, CellStatus, JobId};

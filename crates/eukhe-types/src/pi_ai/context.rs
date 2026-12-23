@@ -1,6 +1,3 @@
-//! Request contexts: the public [`Context`] and the normalized
-//! [`TranscriptContext`] providers receive.
-
 use serde::{Deserialize, Serialize};
 
 use super::message::Message;

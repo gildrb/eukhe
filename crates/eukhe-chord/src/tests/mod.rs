@@ -1,6 +1,3 @@
-//! Ports of the chord package's service, state, and facet tests, with the
-//! shared test helpers.
-
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1,5 +1,3 @@
-//! The intent judge reads the work committed since the checks were set.
-
 use std::process::{Command, Stdio};
 
 use super::super::workspace::git;

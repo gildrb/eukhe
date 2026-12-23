@@ -9,20 +9,16 @@ use eukhe_types::undo::DiffScope;
 use super::store::FILE_CAP_BYTES;
 use super::{prune_snapshots, snapshots_dir, TurnSnapshots, UndoError, UndoReply};
 
-/// A ledger with no irreversible effect.
 fn ledger() -> EffectsState {
   EffectsState::default()
 }
 
-/// What a path of the workspace is: a file's bytes and executable bit, or
-/// a symlink's target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
   File(Vec<u8>, bool),
   Link(PathBuf),
 }
 
-/// Every file and symlink under `root` but `.git`, by relative path.
 fn tree(root: &Path) -> BTreeMap<String, Node> {
   fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Node>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -88,9 +84,6 @@ fn fixture() -> Fixture {
   }
 }
 
-/// The workspace a turn starts on: a plain file, a file the turn
-/// changes, one it removes, a binary file, an executable, a symlink, a
-/// file in a directory, and an ignored file.
 fn seed(ws: &Path) {
   write(ws, ".gitignore", b"*.log\n");
   write(ws, "keep.txt", b"keep\n");
@@ -108,7 +101,6 @@ fn seed(ws: &Path) {
   write(ws, "noise.log", b"before\n");
 }
 
-/// The turn's work: every kind of change, the ignored file included.
 fn work(ws: &Path) {
   write(ws, "mod.txt", b"two\n");
   std::fs::remove_file(ws.join("gone.txt")).unwrap();
@@ -139,10 +131,6 @@ fn names(paths: &[&str]) -> Vec<String> {
   paths.iter().map(|path| (*path).to_owned()).collect()
 }
 
-/// Undo of one turn in a directory that is no git repository: every
-/// added, removed, modified, binary, executable and symlinked path is back
-/// as it was; the ignored file keeps the turn's content; /diff listed the
-/// same paths before.
 #[tokio::test]
 async fn undo_restores_a_plain_directory() {
   let f = fixture();
@@ -188,8 +176,6 @@ async fn undo_restores_a_plain_directory() {
   ));
 }
 
-/// In a git repository the workspace's own `.git` is never snapshotted
-/// nor touched, and a nested repository is held back.
 #[tokio::test]
 async fn undo_keeps_the_repository_and_nested_ones() {
   let f = fixture();
@@ -225,8 +211,6 @@ async fn undo_keeps_the_repository_and_nested_ones() {
   );
 }
 
-/// A file over the size cap is held back: /diff names it skipped, /undo
-/// leaves it, even when the turn shrank it below the cap.
 #[tokio::test]
 async fn a_file_over_the_cap_is_never_touched() {
   let f = fixture();
@@ -251,9 +235,6 @@ async fn a_file_over_the_cap_is_never_touched() {
   );
 }
 
-/// Two turns: /diff shows the second's change, /diff all both; two /undo
-/// restore the start; a third is refused; a turn after an undo stands on
-/// what is left.
 #[tokio::test]
 async fn undo_walks_back_the_turns() {
   let f = fixture();
@@ -294,8 +275,6 @@ async fn undo_walks_back_the_turns() {
   ));
 }
 
-/// Each /undo names the irreversible effects of the undone prompt's run,
-/// in ledger order, and none of another run's: they ran and stay.
 #[tokio::test]
 async fn undo_names_the_irreversible_effects_of_the_undone_run() {
   let f = fixture();
@@ -333,7 +312,6 @@ async fn undo_names_the_irreversible_effects_of_the_undone_run() {
   );
 }
 
-/// Before any turn there is nothing to compare with or to undo.
 #[tokio::test]
 async fn nothing_before_the_first_turn() {
   let f = fixture();
@@ -346,8 +324,6 @@ async fn nothing_before_the_first_turn() {
   ));
 }
 
-/// The turn starting while the shadow index is locked: its snapshot
-/// fails.
 async fn failed_turn(f: &Fixture) -> UndoError {
   let git_dir = snapshots_dir(&f.agent).unwrap().join("s1.git");
   std::fs::create_dir_all(&git_dir).unwrap();
@@ -358,8 +334,6 @@ async fn failed_turn(f: &Fixture) -> UndoError {
   error
 }
 
-/// The reason a lost turn keeps: the first line of why its snapshot
-/// failed.
 fn kept_reason(error: &UndoError) -> String {
   error
     .to_string()
@@ -370,10 +344,6 @@ fn kept_reason(error: &UndoError) -> String {
     .to_owned()
 }
 
-/// A turn whose snapshot failed still counts: /undo takes back the turns
-/// after it, then stops at its start, refused with why and changing
-/// nothing, every time; it never takes back two turns at once. /diff of
-/// that turn is refused alike; /diff all still answers.
 #[tokio::test]
 async fn undo_stops_at_a_turn_without_a_snapshot() {
   let f = fixture();
@@ -393,7 +363,18 @@ async fn undo_stops_at_a_turn_without_a_snapshot() {
   let reason = kept_reason(&failed);
   let refused = |error: &UndoError| match error {
     UndoError::NoTurnSnapshot { turn, reason } => Some((*turn, reason.clone())),
-    _ => None,
+    UndoError::NothingToUndo
+    | UndoError::NothingToDiff
+    | UndoError::RunInProgress
+    | UndoError::Workspace(_)
+    | UndoError::NoSnapshots
+    | UndoError::Unread { .. }
+    | UndoError::TooLarge { .. }
+    | UndoError::Answer(..)
+    | UndoError::Git { .. }
+    | UndoError::Session(_)
+    | UndoError::Io(_)
+    | UndoError::Core(_) => None,
   };
   assert_eq!(
     (
@@ -424,9 +405,6 @@ async fn undo_stops_at_a_turn_without_a_snapshot() {
     );
 }
 
-/// The session's first turn without a snapshot is where /diff all starts:
-/// /diff all and the last /undo are refused for it, never answered from
-/// a later turn's start.
 #[tokio::test]
 async fn a_first_turn_without_a_snapshot_is_where_diff_all_starts() {
   let f = fixture();
@@ -441,7 +419,18 @@ async fn a_first_turn_without_a_snapshot_is_where_diff_all_starts() {
   let reason = kept_reason(&failed);
   let refused = |error: &UndoError| match error {
     UndoError::NoTurnSnapshot { turn, reason } => Some((*turn, reason.clone())),
-    _ => None,
+    UndoError::NothingToUndo
+    | UndoError::NothingToDiff
+    | UndoError::RunInProgress
+    | UndoError::Workspace(_)
+    | UndoError::NoSnapshots
+    | UndoError::Unread { .. }
+    | UndoError::TooLarge { .. }
+    | UndoError::Answer(..)
+    | UndoError::Git { .. }
+    | UndoError::Session(_)
+    | UndoError::Io(_)
+    | UndoError::Core(_) => None,
   };
   assert_eq!(
     (
@@ -459,9 +448,6 @@ async fn a_first_turn_without_a_snapshot_is_where_diff_all_starts() {
   );
 }
 
-/// A turn start that cannot even read the store: from then on every
-/// turn, /undo and /diff is refused as unread, so no /undo ever restores
-/// an older turn's start in place of the lost one.
 #[tokio::test]
 async fn an_unread_store_refuses_every_undo() {
   let f = fixture();
@@ -488,7 +474,6 @@ async fn an_unread_store_refuses_every_undo() {
   assert_eq!(read(&f.workspace.join("a.txt")), "1\n");
 }
 
-/// Old sessions' snapshots go; the running session's and recent ones stay.
 #[test]
 fn prune_removes_only_old_sessions() {
   let f = fixture();

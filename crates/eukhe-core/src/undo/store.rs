@@ -1,16 +1,3 @@
-//! The git IO of the snapshots: one shadow git dir per session
-//! (`<work root>/snapshots/<session id>.git`) whose work tree is the
-//! workspace. A snapshot is a tree, kept by ref
-//! (`refs/eukhe/turns/<turn>`, the session's first under
-//! `refs/eukhe/base/<turn>`), with the paths it held back as a blob
-//! (`refs/eukhe/held/<turn>`) and the root run it starts as a plain file
-//! `runs/<turn>`. A turn whose snapshot failed is a plain
-//! file `lost/<turn>` holding why (no git needed to write it), and a store
-//! that could not even be read at a turn start has `lost/unread`: the turn
-//! still counts, so `/undo` never takes back two turns at once. The
-//! workspace's `.gitignore` files and `.git/info/exclude` apply; `.git`
-//! and `.eukhe` are never taken.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

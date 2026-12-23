@@ -1,13 +1,3 @@
-//! The `wf.*` host globals behind the script API: `wf.batch` (check the
-//! writing agents a script starts together as one group and start its
-//! next wave as one batch on the agent tree, [`super::tree`]), `wf.agent`
-//! (admit, spawn a silent child through `rlm.run`: a read-only help leaf,
-//! or a writing batch's leaf; wait through `rlm.collect`, read the answer
-//! through `rlm.answer`), `wf.phase`, `wf.log`, and `wf.problem` (why a
-//! part of the run came back `null`). Each result is journaled by code mode, so a
-//! replay never calls one twice; a global cut off by a restart runs again
-//! and finds its batch, its agent row and its child by name.
-
 use std::collections::{btree_map, HashMap};
 use std::future::Future;
 use std::sync::Arc;
@@ -1105,9 +1095,6 @@ async fn settled_state(
       Ok(state) => state,
       Err(error) => return Ok(Err(AgentFailure::Host(error))),
     };
-    // A collect that answers at once (its row settled, the answer not
-    // yet kept, or a user message waits for the session's turn): pace
-    // the polls.
     if started.elapsed() < pace && !is_settled(&state) {
       tokio::time::sleep(pace).await;
     }

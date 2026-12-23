@@ -1,36 +1,3 @@
-//! The autonomous extension's `pi.generation` hooks: the autonomous
-//! continuation loop and the Director stack on the Harness.
-//!
-//! - `before_request`: forces the tool of the topmost forced-call Director
-//!   the model did not call yet (`stream.forceTool`).
-//! - `after_response`: counts the response to a forced request: a call of
-//!   the tool makes the forced call; the miss that fails the generation
-//!   removes the layer and records the failure in a display row.
-//! - `on_yield`: at a final answer the Director stack decides
-//!   (`crate::durable::directors`): an autonomous run asks the compiled
-//!   core (`eukhe_bend::rules::autonomous`), from what the checks did with
-//!   the answer, the session's budget and, for a claim that passed, the
-//!   final-answer judge's reading (asked first, one request: a passing
-//!   claim whose answer states work left goes on with that work), and each
-//!   continuation it makes passes the run's progress check (`progress.rs`):
-//!   continuations in a row with no new work are counted; at
-//!   `directors.stallSteps` the continuation asks once for another
-//!   approach, at twice that the run ends, not done, with a display row.
-//!   Reminders lead the continuation, or stay on the stack when no
-//!   continuation comes; a forced call not made yet continues the run
-//!   forced. Queued user input and unsettled RLM children hold the
-//!   continuation (the queued run or the child's report run reaches its
-//!   own final answer). An aborted run never reaches `on_yield`.
-//! - `on_truncated`: the display row of a final answer that hit the output
-//!   limit and that the stop Directors kept as it is (`eukhe.output_limit`:
-//!   the Harness's warning, shown after the answer, never model context).
-//!
-//! The autonomous run has no limit of its own: a budget the user set
-//! (`crate::durable::budget`) is its only one. Every decision is recorded
-//! in `eukhe.goal.loop` keyed by the generation task, in the same commit
-//! as its autonomous and stack changes, so a rerun after a crash repeats
-//! the decision.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::work_left::Reading;

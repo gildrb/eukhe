@@ -1,9 +1,3 @@
-//! Session titles (the `tiny` role): a top-level session's first user
-//! message becomes a 3–7 word title (`eukhe_tiny::title_request`, read
-//! back by `eukhe_tiny::normalize_title`). The host runs it in the
-//! background and stores the title through its session-name path; a
-//! failure leaves the session untitled.
-
 use eukhe_ai::models::Models;
 use eukhe_tiny::{Pick, Role, TinyClient, TinyHome};
 use eukhe_types::pi_ai::Model;

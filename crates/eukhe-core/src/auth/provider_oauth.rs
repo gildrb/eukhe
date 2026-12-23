@@ -1,22 +1,3 @@
-//! The built-in subscription providers' OAuth integration (TS the auth
-//! storage delegates to the AI library's oauth registry): the stored
-//! `openai-codex`, `anthropic`, `github-copilot`, and `xai`
-//! credentials refresh through the pi-ai OAuth flows
-//! ([`OAuthAuth::refresh`]) when they expire. Every other provider
-//! serves its access token until expiry (no refresh flow exists for
-//! it), so refresh answers that reason and resolution keeps the stored
-//! credential for a later explicit re-login.
-//!
-//! The [`OAuthIntegration`](crate::auth::OAuthIntegration) seam is
-//! synchronous by contract (it runs under the storage's file lock), so
-//! the refresh runs on its own short-lived thread with a private runtime
-//! — the same bridge the MCP integration uses. Refreshes are rare: token
-//! expiry, once per hour at worst.
-//!
-//! The stored credential keeps the `auth.json` wire shape: the flows'
-//! `accountId` (Codex) and `enterpriseUrl` (Copilot) extras ride the
-//! credential's own fields; the flows' other extras are not stored.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -546,9 +527,6 @@ mod tests {
 
   #[test]
   fn non_subscription_providers_do_not_refresh() {
-    // A stored OAuth credential for a provider outside the four
-    // subscription ids never refreshes: resolution stays absent and
-    // the credential stays.
     let mut auth = storage_with_credential("other-oauth", &expired_credential("other-oauth"));
     assert_eq!(auth.get_api_key("other-oauth"), None);
     assert!(auth.get_all().credential("other-oauth").is_some());

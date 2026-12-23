@@ -1,7 +1,3 @@
-//! `ScreenCaptureKit` window capture, in process (port of omp
-//! `crates/natives/src/desktop/macos/capture/screen_capture_kit.rs`, whose
-//! helper process only worked around Bun's run loop).
-
 use std::ffi::c_void;
 use std::sync::mpsc;
 use std::time::Duration;

@@ -1,6 +1,3 @@
-//! File permission policy: owner-only mode bits (0o600 files, 0o700 dirs,
-//! the constants of `eukhe_types::platform::access`).
-
 use std::fs::OpenOptions;
 use std::path::Path;
 

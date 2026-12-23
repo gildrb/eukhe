@@ -1,11 +1,3 @@
-//! The HTTP transport seam for the MCP OAuth flow.
-//!
-//! The flow itself is transport-agnostic: it issues exact requests and
-//! validates exact responses, so tests inject a scripted transport (the TS
-//! suite stubs `fetch` the same way) and the product uses a `reqwest` client
-//! that never follows redirects (the TS flow passes `redirect: "error"`,
-//! so a redirected request must fail instead of silently following).
-
 use anyhow::{Context, Result};
 
 /// One OAuth HTTP request.

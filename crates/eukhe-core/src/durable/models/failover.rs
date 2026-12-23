@@ -1,6 +1,3 @@
-//! Provider retry timing. The resolver orders candidates; the compiled
-//! retry rule selects the next provider and delay.
-
 use eukhe_bend::rules::retry::{self as rules, Policy, Switch, Tried};
 use eukhe_bend::{expect_core, Entry};
 use eukhe_types::pi_ai::Model;

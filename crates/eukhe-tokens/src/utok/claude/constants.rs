@@ -1,12 +1,3 @@
-//! Marker notation and the measured character tables.
-//!
-//! Port of ctok's `constants.py`. The tables were measured against Anthropic's
-//! `count_tokens`; tables noted as enumerated must stay enumerated — no Unicode
-//! category rule reproduces them.
-//!
-//! The marker alphabet uses one C0 byte per marker. Text cannot collide:
-//! [`super::normalize::nfc`] folds NUL to space and strips the other C0 controls.
-
 /// ⟨bow⟩ — begin-of-word marker byte.
 pub(crate) const BOW: u8 = 0x01;
 /// ⟨eow⟩ — end-of-word marker byte.

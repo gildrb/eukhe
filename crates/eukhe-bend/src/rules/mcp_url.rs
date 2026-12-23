@@ -1,9 +1,3 @@
-//! Whether a URL host is a literal loopback, private, link-local or
-//! unspecified address, or a `localhost` name (`bend/mcp_url.bend`, entry
-//! `bend/ffi_mcp_url.bend`; `laws/mcp_url.bend`): a structural check of
-//! the host text, no DNS. Rust sends the host as the url crate gives it
-//! and reads the verdict.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

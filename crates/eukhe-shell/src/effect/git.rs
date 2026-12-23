@@ -1,6 +1,3 @@
-//! The `git` row of the classification table: the effects of a `git` step
-//! from its global options, subcommand and subcommand options.
-
 use super::{long, operands, short, GIT_UNTRUSTED_REPO_ARGS};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 

@@ -1,17 +1,3 @@
-//! The seen lines beyond one process (model `reload` in
-//! `bend/doc_seen.bend`, laws `reload_splits`, `reload_keeps_live`,
-//! `reload_drops_stale` and `reload_sees_exactly_the_live_records` in
-//! `laws/doc_seen.bend`): each
-//! time lines of a version become seen, the [`EditStore`] appends a
-//! [`SeenRecord`] to the host's [`SeenJournal`]. A later process of the same
-//! session restores, for each file it edits, the records of the text the
-//! file holds then ([`EditStore::restore`]): those whose tag and digest name
-//! that text. The records of any other version are dropped, so a file
-//! changed between the processes has no seen lines, as in one process.
-//!
-//! [`EditStore`]: crate::EditStore
-//! [`EditStore::restore`]: crate::EditStore::restore
-
 use std::path::PathBuf;
 
 /// Lines of one version of a file that became seen: the canonical path,

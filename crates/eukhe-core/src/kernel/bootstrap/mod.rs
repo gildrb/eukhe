@@ -1,21 +1,3 @@
-//! The Python a local kernel runs on: one pinned standalone `CPython`, the
-//! same on every machine, which Eukhe fetches into its own directory the
-//! first time a kernel is needed ([`toolchain`]: a pinned uv release, then
-//! `uv python install` of the pinned version, each checked against its
-//! pinned sha256). No Python of the system or of `PATH` is ever used, and
-//! nothing has to be installed by hand.
-//!
-//! The kernel process starts on the standard library alone: the runtime's
-//! sources and the session's Python skills reach it on `PYTHONPATH`
-//! ([`runtime_python_path`]). Packages install on demand from a lock
-//! ([`lock`]). The setup's plan is the compiled Bend core's ([`setup`]);
-//! the code injected into each kernel after start is [`runtime_code`]'s.
-//!
-//! Entry points: [`ensure_kernel_python`] (a kernel start, and `eukhe
-//! kernel install`: fetch what is absent), [`kernel_unavailable`] (a
-//! session's open: the fetch failed, so the session offers no `python`
-//! tool), [`kernel_state`] (`eukhe kernel install --check`: no network).
-
 pub(crate) mod dir_lock;
 pub mod lock;
 #[cfg(test)]

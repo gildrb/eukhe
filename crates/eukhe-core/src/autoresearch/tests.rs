@@ -1,9 +1,3 @@
-//! The autoresearch loop end to end on a real temporary git repository:
-//! the branch, the harness commit, a baseline, a kept improvement and its
-//! commit, a worse keep the Lab refuses, a discard that resets the tree, a
-//! crash, the iteration cap, and the replay of the log after a reopen;
-//! and a run's steps through the caller's hooks.
-
 use std::future::Future;
 use std::path::Path;
 use std::process::Command;

@@ -1,7 +1,3 @@
-//! Silent children (a dynamic workflow's agents): the `label`, `phase`,
-//! and `report` spawn kwargs; a silent child settles its row with its full
-//! answer and posts nothing to the parent's inbox.
-
 use super::*;
 
 /// A silent child keeps its label, phase, and full answer on its row, and

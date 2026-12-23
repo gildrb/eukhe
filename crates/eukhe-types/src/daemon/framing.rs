@@ -1,10 +1,3 @@
-//! Length-prefixed private frames: the worker-socket wire codec shared by
-//! the serving side (eukhe-daemon workers) and direct-attach clients
-//! (eukhe-tui/eukhe-cli).
-//!
-//! Port of `modes/session-worker/private-framing.ts`: 8-byte big-endian prefix
-//! (u32 header length, u32 payload length), JSON header, binary payload.
-
 use anyhow::{anyhow, Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -138,10 +131,6 @@ impl PrivateFrameDecoder {
       }
       let frame_len = FRAME_PREFIX_BYTES + header_len + payload_len;
       if self.buffer.len() - offset < frame_len {
-        // The rest of the frame arrives in later chunks: room for
-        // all of it (and the next read's overshoot) in one
-        // allocation, instead of doubling the buffer through a large
-        // payload and keeping the doubled capacity.
         self.buffer.drain(..offset);
         self
           .buffer
@@ -161,9 +150,6 @@ impl PrivateFrameDecoder {
         offset += frame_len;
         payload
       } else {
-        // A large payload (an attach transcript) leaves in the
-        // buffer it arrived in, not as a copy; the bytes after its
-        // frame start the next buffer.
         let rest = self.buffer.split_off(offset + frame_len);
         let mut payload = std::mem::replace(&mut self.buffer, rest);
         payload.drain(..payload_start);

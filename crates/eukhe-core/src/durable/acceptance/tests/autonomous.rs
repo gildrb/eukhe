@@ -1,7 +1,3 @@
-//! An autonomous run's checks on a real Harness with faux models: the
-//! claim the checks end stops the run with its label, unless it passed
-//! and the final answer states work left.
-
 use eukhe_types::budget::BudgetLimits;
 
 use super::*;

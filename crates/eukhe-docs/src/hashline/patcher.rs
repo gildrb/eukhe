@@ -1,7 +1,3 @@
-//! Staging hashline sections: resolve, read, apply in memory, diff (omp
-//! `modes/hashline/patcher.rs`). Nothing here writes; staging is
-//! all-or-nothing, so any failure stages no file.
-
 use std::{
   collections::HashMap,
   path::{Path, PathBuf},

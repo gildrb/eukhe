@@ -1,8 +1,3 @@
-//! The saved chat model through the role table: the choices the previous
-//! version wrote survive an update, `modelRoles.all` keeps the chat model
-//! when `settings.json` loses `defaultProvider`/`defaultModel`, and a saved
-//! model the catalog lacks names its setting without a settings write.
-
 use std::path::PathBuf;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -193,9 +188,6 @@ async fn saved_choices_survive_an_update_and_a_settings_json_rewrite() {
     )
   );
 
-  // The chat default lives in config.cfg now: a settings.json rewrite
-  // (the old Home Manager activation) leaves it, and the other roles
-  // run on `modelRoles.all`.
   home.set_global("modelRoles.all", "battery/mock-reason");
   std::fs::write(home.agent.join("settings.json"), "{}").unwrap();
   let all = Some("battery/mock-reason");

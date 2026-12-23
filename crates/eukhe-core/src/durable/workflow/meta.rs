@@ -1,8 +1,3 @@
-//! A workflow script's leading `export const meta = { ... };`: a pure
-//! literal (strings, numbers, booleans, `null`, arrays, objects; keys bare
-//! or quoted; trailing commas), read without running the script. The
-//! script the VM runs declares `const meta` with the same value.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 

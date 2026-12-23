@@ -1,10 +1,3 @@
-//! The ledger against the requirements of spec/README.md B1-B11: nothing
-//! is spent past a budget, a tree spends within its root's budget whether
-//! its children share the root's account or are given their own, no child
-//! takes the final-answer reserve of an agent above it, the deadline holds
-//! across restarts, a crash neither doubles nor loses a spend, the
-//! ledger's total is the sum of its settled spends.
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;

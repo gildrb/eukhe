@@ -1,7 +1,3 @@
-//! The command runner of the acceptance checks and the loop's
-//! until-condition: a shell command in the session cwd with a time limit
-//! and capped output, and a snapshot of the git worktree as evidence.
-
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 

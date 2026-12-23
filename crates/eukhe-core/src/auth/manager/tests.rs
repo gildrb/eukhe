@@ -1,8 +1,3 @@
-//! The `AuthStorage` unit battery (moved with its concern): the candidate
-//! memo + staleness machinery, the runtime/stored/environment/fallback
-//! precedence, and the OAuth refresh contract (the hermetic `ScriptedEnv`
-//! seam against the ambient env).
-
 use super::*;
 
 /// Fixed environment credential source: hermetic against the ambient
@@ -78,11 +73,6 @@ fn stale_marking_skips_source_and_clears() {
 
 #[test]
 fn candidate_memos_supersede_exactly_when_material_changes() {
-  // The memo is keyed by the hashed material itself (TS #2479's
-  // `authCandidateMemos`): a changed env value must re-resolve to the
-  // new fingerprint, so a stale marking from the old value never gates
-  // the new one, and the same value keeps serving the same
-  // resolution.
   let mut auth = storage_with_env(
     &serde_json::json!({}),
     ScriptedEnv(HashMap::from([(
@@ -97,9 +87,6 @@ fn candidate_memos_supersede_exactly_when_material_changes() {
     None,
     "the marked value is gated"
   );
-  // A changed value changes the memo key: the rebuilt candidate's
-  // value fingerprint differs from the stale token's, so the new
-  // value resolves.
   auth.env_credentials = Arc::new(ScriptedEnv(HashMap::from([(
     "ANTHROPIC_API_KEY".to_string(),
     "sk-two".to_string(),
@@ -117,9 +104,6 @@ fn candidate_memos_supersede_exactly_when_material_changes() {
   assert_eq!(auth.get_api_key("anthropic"), None);
   auth.clear_auth_stale("anthropic");
   assert_eq!(auth.get_api_key("anthropic").as_deref(), Some("sk-one"));
-  // The stored arm: replacing the credential changes the hashed
-  // material, so a stale marking of the old key never gates the new
-  // one.
   let mut auth = storage_with(&serde_json::json!({
       "anthropic": { "type": "api_key", "key": "sk-old" }
   }));
@@ -222,9 +206,6 @@ fn set_over_an_unreadable_auth_file_is_refused_and_writes_nothing() {
       before,
     )
   );
-  // A storage that loads an unreadable file records a load error, and
-  // its write is refused too. A new path: the process read cache still
-  // holds the readable copy of the first one.
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("auth.json");
   std::fs::write(&path, document).unwrap();
@@ -426,10 +407,6 @@ fn an_unexpired_oauth_credential_serves_without_a_fetch() {
 
 #[test]
 fn the_token_fetch_holds_no_document_lock_and_a_peer_write_keeps_its_fresher_credential() {
-  // The fetch runs outside every lock: a locked writer lands
-  // mid-fetch, and the write phase keeps the peer's fresher
-  // credential instead of overwriting it with this attempt's own
-  // fetched token.
   let oauth = Arc::new(CountingOAuth {
     calls: std::sync::atomic::AtomicUsize::new(0),
     delay_ms: 120,
@@ -557,9 +534,6 @@ fn resolve_on_thread(
 
 #[test]
 fn a_second_refresh_joins_the_first_flight_instead_of_fetching_again() {
-  // The first caller's fetch is in flight when the second caller
-  // arrives: the second joins the flight and serves its credential
-  // without a fetch of its own.
   let (oauth, backend, started, answers) = gated_flight();
   let leader = resolve_on_thread(&oauth, &backend);
   started.recv().expect("the leader's fetch started");
@@ -583,9 +557,6 @@ fn a_second_refresh_joins_the_first_flight_instead_of_fetching_again() {
 
 #[test]
 fn a_leader_that_panics_lands_its_flight_with_a_failure() {
-  // The leader's fetch panics while a second caller waits for the
-  // flight: the flight lands with a failure, and the waiting caller
-  // gets it instead of waiting forever.
   let (oauth, backend, started, answers) = gated_flight();
   let leader = resolve_on_thread(&oauth, &backend);
   started.recv().expect("the leader's fetch started");

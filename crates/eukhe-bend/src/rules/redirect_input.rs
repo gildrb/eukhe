@@ -1,10 +1,3 @@
-//! The pasted authorization input of the localhost-callback logins
-//! (`bend/redirect_input.bend`, entry `bend/ffi_redirect_input.bend`;
-//! `laws/redirect_input.bend`): the cleaned paste, the code and state it
-//! carries (query values percent-decoded as `form_urlencoded` does), the
-//! state check, and the user-facing texts of the paste loop. Rust sends the
-//! text and reads the answer.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry};
 

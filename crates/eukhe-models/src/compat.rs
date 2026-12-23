@@ -1,12 +1,3 @@
-//! `compat` validation for catalog entries (`isModelCompat` in the TS).
-//!
-//! Ported from `packages/ai/src/model-compat-schema.ts`: the top-level keys
-//! of a `compat` object must match the schema the model's `api` selects
-//! (unknown keys reject the entry), and every value must match its declared
-//! type. Nested routing, price and threshold objects likewise accept only
-//! their declared fields. Validation is structural and independent of the
-//! permissive `eukhe_types` wire structs.
-
 use serde_json::Value;
 
 const COMPLETIONS_FLAGS: &[&str] = &[

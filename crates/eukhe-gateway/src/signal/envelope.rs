@@ -1,6 +1,3 @@
-//! The `receive` notification of `signal-cli` and which envelopes become
-//! inbound messages.
-
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 

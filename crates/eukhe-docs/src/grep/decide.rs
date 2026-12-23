@@ -1,12 +1,3 @@
-//! Grep's decisions, made by the compiled Bend core (`bend/ffi_doc_search.bend`
-//! over the rules of `bend/doc_search.bend`, laws `laws/doc_search.bend`): the
-//! scope of a search, what becomes of each file of the walk (searched or not,
-//! the matches it fetches and keeps, cut, shown or paged out, searched in
-//! part), the page of matching files and the match limit. Rust walks, reads
-//! and counts matches; every rule runs in the core. Every request and reply is
-//! one list of Nats; a number past the wire's largest is sent as that largest
-//! (no count of files, matches or lines reaches it).
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{decide, expect_core, Entry, Stepper};
 

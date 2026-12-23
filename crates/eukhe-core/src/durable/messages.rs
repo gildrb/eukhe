@@ -1,6 +1,3 @@
-//! LLM-facing message conversion. Port of convertToLlm and the message
-//! presentation constants in core/messages.ts.
-
 use crate::agent_messaging::sanitize_message_header_value;
 use crate::cron::AgentCronJob;
 use eukhe_types::ai::{TextContent, UserContent, UserContentBlock, UserMessage};
@@ -212,10 +209,6 @@ pub fn create_heartbeat_prompt_message(
   timestamp: u64,
 ) -> eukhe_types::session::CustomMessage {
   let content = heartbeat_report(job).render(&job.prompt);
-  // The details block mirrors the TS JSON exactly: the fixed keys in
-  // the TS order, and the optional `nextRunAt`/`lastRunAt` omitted
-  // while undefined (TS `JSON.stringify` drops undefined fields, so a
-  // first fire carries no `lastRunAt`).
   let mut details = serde_json::Map::new();
   details.insert("jobId".to_string(), serde_json::json!(job.id));
   details.insert(
@@ -479,9 +472,6 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
         ) {
           continue;
         }
-        // TS wraps a string content into a text-part array and
-        // passes block content through (the request's cacheable
-        // shape is the array either way).
         let content = match custom.content.clone() {
           UserContent::Text(text) => UserContent::Blocks(vec![text_block(text)]),
           blocks @ UserContent::Blocks(_) => blocks,
@@ -723,9 +713,6 @@ mod tests {
 
   #[test]
   fn async_bash_completion_message_matches_the_ts_shape() {
-    // TS `createAsyncBashCompletionMessage`: the custom type, the
-    // `[bash-done pid:N exit:M]` header with the JSON-encoded
-    // command, display, and the `{pid, command, exitCode}` details.
     let bash = |pid, command: &str, exit_code| JobSettled::Bash {
       pid,
       command: command.to_owned(),

@@ -1,11 +1,3 @@
-//! The admission rule of one provider runs as its Bend model: the live
-//! controller of `bend/admission.bend` (`Live.step`, which `laws/admission.bend`
-//! `admission_live_step` pins to the model of rule H3), kept in the Bend
-//! heap by a [`Stepper`] of `bend/ffi_admission.bend`. Each op crosses the
-//! wire; the reply is the controller's new state, which [`Live`] mirrors:
-//! the live tickets (an ended ticket leaves; the others keep their
-//! numbers), in ticket order, and the number of the next ticket.
-
 use std::num::NonZeroU32;
 
 use eukhe_bend::wire::{Reader, WireError, Writer};

@@ -1,7 +1,3 @@
-//! The custom message types a client renders with a dedicated row. A
-//! custom message's `customType` string parses into [`CustomType`] once;
-//! renderers match the enum, never the string.
-
 use crate::slash_commands::{
   SESSION_SLASH_COMMAND_CUSTOM_TYPE, SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 };

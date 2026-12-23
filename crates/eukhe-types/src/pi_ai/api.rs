@@ -1,8 +1,3 @@
-//! API and provider identifiers (`KnownApi`, `KnownProvider`, ...).
-//!
-//! TS `Api = KnownApi | (string & {})` is an open string; the Rust aliases
-//! are `String` and the `Known*` enums name the built-in members.
-
 use super::string_enum::string_enum;
 
 string_enum! {

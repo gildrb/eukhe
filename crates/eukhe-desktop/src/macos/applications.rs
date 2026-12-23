@@ -1,7 +1,3 @@
-//! Installed applications: the bundles in the standard folders and the
-//! running apps, resolved and opened through `NSWorkspace` (port of omp
-//! `crates/natives/src/desktop/macos/applications.rs`).
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

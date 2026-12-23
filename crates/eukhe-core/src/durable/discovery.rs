@@ -1,13 +1,3 @@
-//! Session listing and `--resume` resolution over a sessions directory that
-//! holds durable storages (`<sessions_dir>/<id>/`) and legacy `<stem>.jsonl`
-//! files not imported yet (a legacy file whose `<stem>/` directory exists is
-//! that directory's session; the id of a legacy row is its stem, the name
-//! of the storage it imports into). A durable session's cwd is its main conversation's
-//! `pi.agent` cwd, read through a view that never writes (the session may be
-//! open in another process); its recency is the newest file mtime in its
-//! directory. Selector tiers and messages are those of
-//! [`crate::session::discovery::resolve_session_path`].
-
 mod read_only;
 #[cfg(test)]
 pub(super) mod tests;

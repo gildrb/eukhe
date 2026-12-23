@@ -1,8 +1,3 @@
-//! Kokoro text to speech, as kokoro-js runs it: English text to phonemes
-//! (misaki lexicons, [`g2p`]), phonemes to vocabulary ids in chunks of at
-//! most 510 on sentence boundaries, each chunk voiced with the voice's
-//! style row for its length, the waveforms concatenated (24 kHz).
-
 mod g2p;
 mod numbers;
 

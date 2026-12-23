@@ -1,17 +1,3 @@
-//! Writing batches for kernel callers (the factory executor), under the
-//! same rules as a workflow's writing `agent()` calls ([`super::batch`]):
-//! each agent names its files; the harness builds the balanced tree and
-//! runs its integrators. The caller does the session's IO itself
-//! (`rlm.tree_facts`, `rlm.tree_lend`, `rlm.run`, `rlm.answer`,
-//! `rlm.tree_return`); these requests keep the batch:
-//! - `tree.batch {key, facts, agents: [{scope}]}`: admit the agents as one
-//!   batch, all or none; `{key, nodes, leaves: [{kwargs, head}]}`: the
-//!   nodes to lend, and per agent the spawn kwargs (`node`, `budget`) and
-//!   the task line that names its files;
-//! - `tree.batch_end {key, ordinal, state}`: record agent `ordinal`'s end
-//!   from its settled `rlm.answer` state; `{conflicts, settled}`;
-//! - `tree.batch_drop {key}`: drop a batch whose nodes were refused.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

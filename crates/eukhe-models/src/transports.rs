@@ -1,11 +1,3 @@
-//! The compiled transport table.
-//!
-//! The compiled model catalog (`eukhe_ai::models_generated::MODELS`, the
-//! pi-ai port of the TS `models.generated.ts`) is the hand-maintained table
-//! of transports the client implements: the `(provider, api, baseUrl)`
-//! tuples of the public providers. It only changes with a client release —
-//! the catalog can select among these transports but never introduce one.
-
 use std::collections::HashSet;
 use std::sync::LazyLock;
 

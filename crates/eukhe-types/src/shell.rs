@@ -1,6 +1,3 @@
-//! The shell's effect vocabulary (S7): the effects of one step of a
-//! `bash` script (a set).
-
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::effects::EffectClass;

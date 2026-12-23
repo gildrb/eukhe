@@ -1,14 +1,3 @@
-//! Which compaction threshold a request compacts at and where a compaction
-//! cuts (`bend/infer_threshold.bend` `plan`, entry
-//! `bend/ffi_infer_threshold.bend`; `laws/infer_threshold.bend`). A
-//! compaction runs once the context actually crossed a threshold: the
-//! thresholds read the tokens the last turn reached, and the request only
-//! has to stay within the window. The caller counts the request's tokens
-//! and the last turn's, sizes the entries after the head and gives the
-//! policy's reserve and margin in whole tokens ([`whole`]);
-//! [`Compaction::plan`] encodes them, calls [`Entry::InferThreshold`] and
-//! decodes the decision.
-
 use crate::wire::{Reader, Writer, NAT_MAX};
 use crate::Entry;
 

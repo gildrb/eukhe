@@ -1,8 +1,3 @@
-//! How a reader bills a replayed signed thinking block as input, by the
-//! catalog's `thinking-replay-tokens` rules: a model line's lineage rule
-//! (`rules/classes/*.kdl`) applies on every host; readers without one are
-//! charged the counted tokens of the signature.
-
 use super::ModelRef;
 use super::cascade::{Selector, Target, resolve_axis};
 

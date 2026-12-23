@@ -1,23 +1,3 @@
-//! Pairing: the token a tab must present before the bridge runs anything
-//! for it. The token is 32 random bytes, kept as 64 hex digits in a file
-//! of the agent dir (mode 0600), so a link that holds it keeps working
-//! across restarts until a rotation replaces it. `eukhe dashboard` puts
-//! the token in the URL's fragment, which the browser never sends to a
-//! server; the app sends it in the first frame of each socket.
-//!
-//! Every frame reads the file again, so a rotation by another
-//! `eukhe dashboard` process takes effect at the next frame of every socket
-//! of this one. The comparison of two tokens is constant-time and stays
-//! here (a primitive, like a hash). The token never goes into a log line or
-//! an error text.
-//!
-//! Every choice runs as the compiled Bend core (`bend/ffi_dash.bend`): what
-//! a presented text and the file hold and what a start does with the file
-//! (its call, `bend/dash.bend` section 1), and what each frame of a socket
-//! means (one [`Gate`] per socket, its stepper, section 2). This module
-//! reads frames and the file, compares tokens and does what the core
-//! answers.
-
 use std::fmt;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

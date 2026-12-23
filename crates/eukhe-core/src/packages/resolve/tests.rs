@@ -1,9 +1,3 @@
-//! Ported TS resolve test cases (package-manager.test.ts): settings entries,
-//! auto-discovery (settings-base dirs, `.agents/skills` ancestors, ignore
-//! files, symlinks), pattern filtering (top-level arrays, pi manifest,
-//! package filters, `+`/`-` force forms), package dedupe, and the report of
-//! missing package sources.
-
 use std::path::{Path, PathBuf};
 
 use super::{MetadataSource, MissingPackage, ResolvedPaths, ResolvedResource, ResourceOrigin};

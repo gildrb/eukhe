@@ -16,7 +16,6 @@ fn set(id: &str, value: Value) -> Set {
   }
 }
 
-/// An in-memory store with a global `settings.json` and cfg files.
 fn storage(settings: &str, cfgs: &[(SettingsScope, &str, &str)]) -> Arc<dyn SettingsStorage> {
   let storage: Arc<dyn SettingsStorage> = Arc::new(InMemorySettingsStorage::default());
   storage
@@ -38,8 +37,6 @@ fn errors(manager: &SettingsManager) -> Vec<(SettingsScope, String)> {
     .collect()
 }
 
-/// The global config.cfg is the config layer over settings.json: its sets
-/// come after the document's, so they win.
 #[test]
 fn config_cfg_sets_over_settings_json() {
   let manager = SettingsManager::from_storage(storage(
@@ -65,8 +62,6 @@ fn config_cfg_sets_over_settings_json() {
   );
 }
 
-/// A project config.cfg cannot set a Global cvar, nor a key an untrusted
-/// project's trust withholds; its other sets apply.
 #[test]
 fn project_config_cfg_cannot_set_global_or_withheld_cvars() {
   let manager = SettingsManager::from_storage(storage(
@@ -108,9 +103,6 @@ fn project_config_cfg_cannot_set_global_or_withheld_cvars() {
   );
 }
 
-/// The global command replaces the line that set the cvar, in place, keeps
-/// every other command and comment, and the value applies at once; a bad
-/// value writes nothing.
 #[test]
 fn run_global_replaces_the_line() {
   let store = storage(
@@ -149,9 +141,6 @@ fn run_global_replaces_the_line() {
   );
 }
 
-/// Regression: a global toggle flipped the value with the project's sets
-/// applied, and wrote that to the global config.cfg. It flips the global
-/// layer's value alone.
 #[test]
 fn a_global_toggle_flips_the_global_value_not_the_projects() {
   let store = storage(
@@ -175,10 +164,6 @@ fn a_global_toggle_flips_the_global_value_not_the_projects() {
   );
 }
 
-/// Regression: a `config.cfg` or `agents/<name>.cfg` that exists but
-/// cannot be read (here: not UTF-8) read as absent, so the load said
-/// nothing and a write replaced the user's file with one line. The load
-/// reports it, every writer refuses, and the bytes stay.
 #[test]
 fn an_unreadable_cfg_file_is_reported_and_never_overwritten() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -235,9 +220,6 @@ fn an_unreadable_cfg_file_is_reported_and_never_overwritten() {
   );
 }
 
-/// Regression: the global write read the file, then wrote it under a
-/// separate lock, so two sessions setting two cvars at once could lose
-/// one. The read-modify-write holds one lock: both sets land.
 #[test]
 fn concurrent_global_sets_both_land() {
   for _ in 0..20 {
@@ -276,8 +258,6 @@ fn concurrent_global_sets_both_land() {
   }
 }
 
-/// What `write_agent_cfg` writes, `read_profile` reads back as the same
-/// profile; the file's other lines stay, and a Global cvar is refused.
 #[test]
 fn write_agent_cfg_round_trips_through_read_profile() {
   let store = storage(
@@ -311,10 +291,6 @@ fn write_agent_cfg_round_trips_through_read_profile() {
   );
 }
 
-/// Regression: a setter used to write the whole global document even when
-/// `settings.json` had failed to parse, replacing the user's file with the
-/// defaults plus one field. The broken file now stays byte-identical: a
-/// document setter fails, and a setting saves in config.cfg alone.
 #[test]
 fn a_setter_never_clobbers_a_global_settings_file_that_failed_to_parse() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -334,9 +310,6 @@ fn a_setter_never_clobbers_a_global_settings_file_that_failed_to_parse() {
   assert_eq!(std::fs::read_to_string(&path).expect("read"), broken);
 }
 
-/// The scope that sets a cvar: the global config.cfg over the global
-/// settings.json, the project settings.json for a Local key it holds,
-/// nothing for an unset key.
 #[test]
 fn config_scope_names_the_file_that_sets_the_cvar() {
   use crate::settings::cvar::table;
@@ -371,9 +344,6 @@ fn config_scope_names_the_file_that_sets_the_cvar() {
   );
 }
 
-/// Clearing a global cvar takes its key out of the global settings.json
-/// and its sets out of the global config.cfg (a line's other commands
-/// stay); the default applies at once.
 #[test]
 fn clear_global_unsets_the_cvar_in_both_global_files() {
   use crate::settings::cvar::table;
@@ -412,10 +382,6 @@ fn clear_global_unsets_the_cvar_in_both_global_files() {
   );
 }
 
-/// A session run from the agent dir's parent (`eukhe` launched in the
-/// home directory) resolves the project `config.cfg` to the global one:
-/// the global sets apply once, and the global file's own Global cvars
-/// raise no project error.
 #[test]
 fn a_session_in_the_agent_dirs_parent_reads_its_config_once() {
   let dir = tempfile::tempdir().expect("tempdir");

@@ -1,9 +1,3 @@
-//! Main's worker tools: the first `worker_assign` creates the worker with
-//! the user's words verbatim; a later one re-tasks the settled worker
-//! under a new task (its own prompt key, report ids and watch), carrying
-//! only the messages since the last hand-over. Images and file references
-//! go along with the words they came with.
-
 use eukhe_types::pi_ai::ImageContent;
 
 use super::*;

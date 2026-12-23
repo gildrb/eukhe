@@ -1,16 +1,3 @@
-//! The resolution of the cvars: the model
-//! `bend/cvar.bend` (`refusal`, `value`, `layered`, `tog`, `check`,
-//! `written`, `document`), entry `bend/ffi_cvar_layers.bend`, laws
-//! `laws/cvar/` and `laws/cvar_layers.bend`.
-//!
-//! The model sees numbers: the caller numbers the cvars, and a value is a
-//! Bool (a toggle flips it) or a number, the caller's reference to a value
-//! it keeps. A value crosses with the type of its cvar when it has that
-//! type, with the other type when it does not (the caller reads its own
-//! values' syntax); the model decides everything else. Every request is
-//! the caller's own encoding, so a failure is an inconsistent build
-//! ([`expect_core`]).
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

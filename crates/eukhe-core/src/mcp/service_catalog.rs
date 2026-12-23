@@ -1,17 +1,3 @@
-//! The merged MCP service catalog: resolution of the compiled built-ins and
-//! the declared local sources, plus the durable endpoint pins for installed
-//! connections whose source vanished. Port of
-//! `packages/coding-agent/src/core/mcp/service-catalog.ts`
-//! (`resolveMcpServiceCatalog` + `mapCatalogEntry`) over the
-//! `packages/ai/src/mcp/local-catalog.ts` loader.
-//!
-//! Resolution order, first wins per id: compiled built-ins (linear, notion)
-//! -> declared local sources (`mcp-services.json`, trusted by construction).
-//! A local source can never shadow or rebind a builtin id (refused at load
-//! with a visible diagnostic); a duplicate id across local sources is
-//! dropped with a visible diagnostic. The SAME resolution feeds the host
-//! integrations and the `/mcp` view so both views agree.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -221,9 +207,6 @@ pub fn resolve_mcp_service_catalog(
     );
   };
 
-  // 1. Compiled built-ins: their ids are reserved (spec §3.6 resolution:
-  //    first wins per id, and a local source can never shadow or rebind
-  //    a builtin).
   let builtins = super::catalog_schema::compiled_builtin_services();
   let mut reserved: HashMap<String, String> = HashMap::new();
   for entry in &builtins {
@@ -273,11 +256,6 @@ pub fn resolve_mcp_service_catalog(
     .into_iter()
     .filter_map(|id| by_id.remove(&id))
     .collect();
-  // 4. The total cap: installed connections and built-ins are never
-  //    trimmed (dropping one would resurrect shadow entries or hide
-  //    credential-only accounts); only uninstalled candidates fill the
-  //    remaining budget, and an over-cap retained inventory still wins
-  //    with an explicit diagnostic instead of silent truncation.
   if descriptors.len() > MAX_TOTAL_CATALOG_ENTRIES {
     let installed: std::collections::HashSet<&str> = records
       .iter()

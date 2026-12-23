@@ -1,5 +1,3 @@
-//! Port of `test/state-delivery.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json as j;

@@ -1,6 +1,3 @@
-//! The provider runtime's wrapped streams: privacy, failover, quota park,
-//! image routing and prompt progress, over faux providers.
-
 use super::*;
 use crate::durable::deps::{ResolvedServices, SessionConfig, SessionStorage};
 use crate::durable::EukheSettings;
@@ -1562,10 +1559,6 @@ async fn a_quota_failure_with_a_far_reset_parks_until_the_reset() {
   assert_eq!(wakes.len(), 1, "{:?}", store.list());
   assert_eq!(wakes[0].status, JobStatus::Active);
   assert_eq!(wakes[0].prompt, QUOTA_RESUME_MARKER_TEXT);
-  // Regression (audit H4): the park dropped the failure's diagnostics,
-  // so its text ("429 rate limit") read as retryable and the harness
-  // resent the request to the blocked provider. The server's wait
-  // survives, the park adds its own, and no retry follows.
   let kinds: Vec<&str> = message
     .diagnostics
     .iter()

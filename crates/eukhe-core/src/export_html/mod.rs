@@ -1,20 +1,3 @@
-//! Session HTML export: the standalone viewer file a session export
-//! produces. The template (HTML + CSS + JS, plus vendored markdown and
-//! syntax-highlight libraries, see `assets/export-html/NOTICE.md`) is the
-//! product export template, embedded verbatim; the session data rides inside
-//! the file as a base64 JSON blob the template decodes and renders
-//! client-side (message rows, tool cards, code blocks, the session tree
-//! sidebar).
-//!
-//! Two entry points:
-//! - [`export_session_to_html`] exports a live session (the daemon worker's
-//!   `export_html` command, driven by the TUI `/export`).
-//! - [`export_from_path`] exports a saved session (the CLI `session export`
-//!   command): a durable storage directory, or a legacy session file.
-//!
-//! Rendering of an exported session is the template's job; this module owns
-//! the data shape (`SessionExportData`) and the file write.
-
 use std::path::Path;
 
 use anyhow::{bail, Context as _, Result};

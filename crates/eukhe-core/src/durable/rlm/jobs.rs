@@ -1,21 +1,3 @@
-//! Detached `python` cells: the detached cell of one conversation's
-//! kernel, and the `jobs.*` kernel host requests over the session's work
-//! (ADR 0010).
-//!
-//! A cell whose call outlives the runtime's blocking budget
-//! ([`HostDeps::blocking_budget`](super::super::HostDeps::blocking_budget))
-//! keeps running as a job of the session ([`crate::durable::jobs`]): its
-//! call settles `detached` with the output so far, and the cell's end
-//! settles the job: its result goes to a `jobs.wait` that watches it, else
-//! through [`HostDeps::job_settled`](super::super::HostDeps::job_settled)
-//! (the daemon's job-settled wake), before the job reads ended. A cancel is
-//! the kernel's abort: the cell is interrupted, then its kernel is killed
-//! after the grace (ADR 0011).
-//!
-//! `jobs.list`, `jobs.wait` ([`super::wait`]) and `jobs.cancel` cover the
-//! session's detached cells and `bash` tool scripts; the kernel runtime
-//! adds its own `bash()` handles and the subagents.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_bend::rules::job_notice::{self, Notice};

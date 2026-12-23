@@ -1,6 +1,3 @@
-//! Image-tokenization rule resolution and billed-token cases. A bundled
-//! catalog model is spelled out as its row's `{ provider, id, api }`.
-
 use super::*;
 
 const HIRES: ImageTokenization = anthropic(2576, 4784, true);

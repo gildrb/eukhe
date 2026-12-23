@@ -1,10 +1,3 @@
-//! The agent tree over the children: a split spawns both children in their
-//! own copies with their places, a split child's own first request states
-//! the split rule and its place, a refused split names its first failing
-//! check, a split whose children cannot start fails and shows it once, a
-//! help leaf works read-only in the parent's directory, a failed split
-//! child runs again once, and an abort of the turn cancels the subtree.
-
 use eukhe_ai::utils::text::get_system_message_text;
 use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_types::daemon::agent_tree::{TreePlace, TreeRole};

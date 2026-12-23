@@ -1,7 +1,3 @@
-//! The window list and the on-screen roster from the window server's
-//! records (port of the listing in omp
-//! `crates/natives/src/desktop/macos/capture.rs` and `roster.rs`).
-
 use super::ffi::quartz::{Rect, WindowRecord};
 use crate::geometry::GlobalRect;
 use crate::roster::{Listing, RosterWindow};

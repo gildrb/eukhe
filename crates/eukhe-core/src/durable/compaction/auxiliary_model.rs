@@ -1,19 +1,3 @@
-//! Auxiliary-model routing for background summarizer passes (TS #2411's
-//! `_resolveAuxiliaryModel`): compaction and branch summaries resolve
-//! their model through the auxiliary role's model
-//! ([`crate::models::roles`]: `auxiliaryModel`, else `modelRoles.all`), so
-//! their one-off prompts run off the session model and the session's
-//! provider prompt-cache prefix stays intact. An unset or equal selector
-//! keeps the session model. A set, different selector that cannot be used
-//! falls back to the session model, and the session shows why
-//! ([`AuxiliaryNotices`]): the fallback changes cost, prompt cache and
-//! maybe provider, so the user must see it (TS only writes a
-//! `console.warn`).
-//!
-//! [`decide_auxiliary_route`] is the one decision both resolvers use (this
-//! one and the daemon's branch summary); its Bend model is
-//! `bend/aux_fallback.bend`.
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};

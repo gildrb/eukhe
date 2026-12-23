@@ -1,8 +1,3 @@
-//! `eukhe.rlm` on a durable Harness: the `python` tool streaming to the
-//! live observers, abort, crash recovery with a revived namespace, and host
-//! requests routed with the call context. These run a real Python kernel
-//! built from this checkout's runtime.
-
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -493,13 +488,6 @@ async fn a_crash_mid_cell_answers_interrupted_and_the_reopened_kernel_revives_it
   let pid = result_text(&results(&entries(&session).await)[0])
     .trim()
     .to_owned();
-  // The debounced auto-snapshot after the successful cell. Its manifest
-  // must list `x`: a fresh boot's bootstrap schedules its own debounced
-  // snapshot, and when the cell's enqueue lags past that debounce (a
-  // loaded machine) a skills-only payload lands first. The cell's own
-  // snapshot then queues behind the blocking cell below and never
-  // lands before the crash, so a bare "the file exists" check would let
-  // the reopened kernel revive a namespace without `x`.
   let manifest = fixture.manifest_file(root);
   wait_for("the kernel namespace snapshot holding x", || {
     let saved_x = std::fs::read_to_string(&manifest)
@@ -1029,9 +1017,6 @@ async fn open_with_budget(
   let session = fixture
     .open_configured(move |config| {
       config.job_settled = Some(Arc::new(move |job, admitted| {
-        // Admitted (here: dropped) before the test sees the job:
-        // held past the send, a wait the test runs at once could
-        // find the notice still on its way and end as a message.
         drop(admitted);
         let _closed_receiver_ends_the_test = settled_tx.send(job);
       }));

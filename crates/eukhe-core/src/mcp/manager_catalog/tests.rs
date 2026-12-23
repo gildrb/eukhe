@@ -1,5 +1,3 @@
-//! The manager-catalog unit battery: the resolution order, the endpoint
-//! pinning, the paste install, and the demand-driven verification.
 use super::*;
 use crate::mcp::catalog_schema::McpServiceEntry;
 use crate::mcp::catalog_views::{fresh_mcp_login_allowed, is_pasteable_token_service};
@@ -43,14 +41,12 @@ fn pasteable_entry_json(server: &str, url: &str) -> serde_json::Value {
   })
 }
 
-/// One validated entry from its JSON shape.
 fn entry_from(json: serde_json::Value) -> McpServiceEntry {
   let entry: McpServiceEntry = serde_json::from_value(json).expect("test entry parses");
   entry.validate().expect("test entry validates");
   entry
 }
 
-/// Write a local source file (`version` 1) holding `entries`.
 fn write_local_source(path: &Path, entries: &[serde_json::Value]) {
   let doc = serde_json::json!({ "version": 1, "entries": entries });
   std::fs::write(path, doc.to_string()).expect("write local source");
@@ -60,8 +56,6 @@ fn no_user_servers() -> Box<dyn Fn() -> Option<HashMap<String, McpServerConfig>>
   Box::new(|| None)
 }
 
-/// A manager over the agent dir: the default local source
-/// (`<agent-dir>/mcp-services.json`) plus the `declared` sources.
 fn manager_with_sources(agent_dir: PathBuf, declared: Vec<String>) -> McpManager {
   McpManager::new(McpManagerOptions {
     // File-backed store in the agent dir: credentials persist across
@@ -74,14 +68,11 @@ fn manager_with_sources(agent_dir: PathBuf, declared: Vec<String>) -> McpManager
   })
 }
 
-/// A manager whose default local source holds `entries`.
 fn manager_with_local(agent_dir: &Path, entries: &[serde_json::Value]) -> McpManager {
   write_local_source(&agent_dir.join("mcp-services.json"), entries);
   manager_with_sources(agent_dir.to_path_buf(), Vec::new())
 }
 
-/// Resolution order, first wins per id: builtins > default local source >
-/// declared local sources; a duplicate id is a visible diagnostic.
 #[test]
 fn resolution_order_builtins_then_local_sources() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -150,8 +141,6 @@ fn resolution_order_builtins_then_local_sources() {
   assert!(fresh_mcp_login_allowed(team_only));
 }
 
-/// Local sources cannot shadow a built-in id: a local `linear` entry is
-/// refused at load time with a visible diagnostic (TS loader parity).
 #[test]
 fn local_sources_cannot_shadow_builtins() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -194,9 +183,6 @@ fn local_sources_cannot_shadow_builtins() {
   );
 }
 
-/// ENDPOINT PINNING: an installed connection keeps its approved record
-/// endpoint even when the catalog URL changes afterwards — for config
-/// serving (dispatch), for views, and for management.
 #[test]
 fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -278,8 +264,6 @@ fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
   assert!(pinned.connected);
 }
 
-/// A vanished source keeps a durable pin built from the record: the
-/// connection stays manageable and is NEVER one-click connectable.
 #[test]
 fn vanished_sources_pin_from_the_record_and_stay_manageable() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -319,8 +303,6 @@ fn vanished_sources_pin_from_the_record_and_stay_manageable() {
   assert!(!is_pasteable_token_service(pinned));
 }
 
-/// A record whose service no source defines any more keeps a pinned row
-/// with the byte-exact TS hint; the pin is never one-click connectable.
 #[test]
 fn pinned_hint_shows_when_the_service_left_every_source() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -359,8 +341,6 @@ fn pinned_hint_shows_when_the_service_left_every_source() {
   );
 }
 
-/// A source that still defines the service is not a pin at all: the
-/// record resolves against the catalog and no hint renders.
 #[test]
 fn pinned_hint_stays_hidden_when_a_source_defines_the_service() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -392,8 +372,6 @@ fn pinned_hint_stays_hidden_when_a_source_defines_the_service() {
   );
 }
 
-/// A fake probe: records the (url, token) pairs it verified in a shared
-/// log the test asserts over.
 struct FakeProbe {
   log: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
   tool_count: usize,
@@ -411,9 +389,6 @@ impl McpEndpointProbeImpl for FakeProbe {
   }
 }
 
-/// The paste flow e2e (manager level): a bearer-token service installs
-/// end-to-end — credential stored bound to the endpoint, real handshake
-/// run, record persisted connected, and the views reflect it.
 #[tokio::test]
 async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
@@ -480,9 +455,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     probed,
     vec![(endpoint.to_string(), "ghp_pasted-token-value".to_string())]
   );
-  // The post-install view: connected, with the record's verification.
-  // The view reads snapshot the auth store (blocking) — the daemon
-  // wraps them in spawn_blocking; the test does the same.
   let (views, roster, credential) = {
     let manager = std::sync::Arc::clone(&manager);
     tokio::task::spawn_blocking(move || {
@@ -558,9 +530,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
   );
 }
 
-/// A GitHub entry whose two fields alias one token resolves to exactly ONE
-/// credential (credentialSet aliasing), and the derived prompt label reads
-/// "GitHub personal access token".
 #[test]
 fn github_entry_is_pasteable_with_one_aliased_credential() {
   let field = |id: &str| {

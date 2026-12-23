@@ -1,5 +1,3 @@
-//! Proleptic Gregorian dates relative to 1970-01-01 (Howard Hinnant's civil calendar).
-
 const ERA_DAYS: i64 = 146_097;
 const EPOCH_OFFSET: i64 = 719_468;
 

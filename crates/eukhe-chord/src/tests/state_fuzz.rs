@@ -1,11 +1,3 @@
-//! Port of `test/state-fuzz.test.ts`.
-//!
-//! TS runs one `mutate` against both the plain expected document and the
-//! draft; Rust has one mutation function per representation
-//! ([`mutate_expected`] on a `serde_json::Value`, [`mutate_draft`] on a
-//! [`Draft`]) with the same cases. `clone(...)` (a `JSON.stringify` round trip)
-//! becomes [`copy_json`] for values and a text round trip for operations.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

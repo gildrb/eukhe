@@ -1,7 +1,3 @@
-//! Session-level hashline coverage: omp's patcher fixture and the
-//! coding-agent, loop-guard, seen-line, and block parity cases that do not
-//! need tree-sitter.
-
 mod common;
 
 use common::{DiskWriter, Workspace};

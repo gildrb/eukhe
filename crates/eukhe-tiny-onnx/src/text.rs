@@ -1,6 +1,3 @@
-//! Text generation: a decoder LLM exported to ONNX with its KV (and, for
-//! LFM2, conv) cache as graph inputs and outputs, greedy decoding.
-
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 

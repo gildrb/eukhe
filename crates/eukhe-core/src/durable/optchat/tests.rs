@@ -1,6 +1,3 @@
-//! `eukhe.optchat` over a real Harness, a faux model, and a real chat
-//! memory in a temp dir.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -493,10 +490,6 @@ async fn a_run_sends_its_thread_verbatim_after_the_older_history_and_logs_it() {
   let zoomed = setup.memory.zoom(0, 1).await.unwrap().text;
   let after_first = chat_lines(&setup.chat_dir());
   session.run(&setup.chat, "again").await;
-  // The view of the older history leads the first message, marked at
-  // its end; the user's words follow as they were sent. The second run
-  // sees the first verbatim (its tool call and result too), and its view
-  // still holds only what the transcript does not.
   let first_user = format!("user:{history}|hello");
   assert_eq!(
     (requests.described(), after_first,),
@@ -745,10 +738,6 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
   session.run(&setup.chat, "more").await;
   let all = requests.all();
   let grows = |at: usize| all[at + 1].starts_with(&all[at]);
-  // The compaction cut the first run and the start of the second: the
-  // view takes those lines at once and leads the summary, marked at its
-  // end, in this call and the next run's. The system prompt still leads
-  // the request, ahead of them.
   let compacted = vec![
         "system".to_string(),
         "user:<chat>\n0+1|user: hello\n1+1|eukhe: done\n2+1|user: again\n</chat>[cache]|The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>".to_string(),

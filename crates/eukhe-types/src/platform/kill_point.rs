@@ -1,16 +1,3 @@
-//! Kill points: where the exactly-once tests kill a process (spec O1-O8,
-//! the Rust side).
-//!
-//! The runtime names each point of an effect's lifecycle as it passes it:
-//! `intended` once the intent is durable, `started` once the start is
-//! durable and before the launch, `finished` once the end is durable. A
-//! test sets [`KILL_AT_ENV`] to `<kind>:<point>@<marker file>`; the first
-//! process that reaches that point creates the marker and dies there by
-//! `SIGKILL`, as `kill -9` at that instant would: no handler runs,
-//! nothing is flushed. The marker makes it once: the replacement process
-//! inherits the variable, finds the marker, and passes the point. Unset
-//! (every real run), a point is a no-op.
-
 use std::fs::OpenOptions;
 use std::sync::LazyLock;
 

@@ -1,15 +1,3 @@
-//! `jobs.wait`, the agent's one blocking wait on its own work
-//! (`bend/wait_any.bend`, entry `bend/ffi_wait_any.bend`;
-//! `laws/wait_any.bend`, spec `spec/durable/wait_any.bend`).
-//!
-//! A poll takes the first settled target (a ready one; a gone one too when
-//! the caller named its targets), refuses a wait with nothing running and
-//! nothing ready, then ends on the user's cancel, then on the cap. A job's
-//! result goes to the session's notice only when no wait watches it and
-//! the session has a wake path, else a wait takes it: each result is
-//! delivered at most once (`wait_any_once`). A wait lasts what the caller
-//! asked, at most 30 minutes.
-
 use crate::wire::{Writer, NAT_MAX};
 use crate::Entry;
 
@@ -140,10 +128,6 @@ pub fn poll(named: Targets, signals: Signals, targets: &[Target]) -> Pick {
 /// One event of a job's delivery, from the compiled core.
 #[must_use]
 pub fn step(wake: Wake, delivery: Delivery, event: Event) -> Stepped {
-  // A Watch answers the count plus one, which Rust must read back as a
-  // wire Nat: the count it sends saturates one below `NAT_MAX` for a
-  // Watch, so the count saturates at `NAT_MAX` (no session runs that many
-  // waits on one job) and the reply is never past the wire.
   let most = match event {
     Event::Watch => NAT_MAX - 1,
     Event::Unwatch | Event::Settles | Event::Taken => NAT_MAX,

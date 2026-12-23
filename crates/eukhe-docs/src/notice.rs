@@ -1,9 +1,3 @@
-//! Structured notices attached to a read or search result: pagination,
-//! limits, skipped inputs. Rendered as omp's `<diag>` line, outside the result data.
-//!
-//! Ported from omp `crates/tools/src/diag.rs` and the `<diag>` projection in
-//! `crates/session/src/projection.rs`.
-
 use std::fmt::{self, Write as _};
 
 /// Append one `<diag>` line per notice.

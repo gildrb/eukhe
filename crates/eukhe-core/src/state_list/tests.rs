@@ -23,7 +23,6 @@ fn auto_start(config: &str) -> Vec<StatePart> {
   ])
 }
 
-/// Every part of an install with no override in the environment.
 #[test]
 fn the_list_names_every_part_of_a_default_install() {
   let list = state_list(&Install {
@@ -46,10 +45,6 @@ fn the_list_names_every_part_of_a_default_install() {
   assert_eq!(list, expected);
 }
 
-/// An agent dir override moves the run dir, credentials and work root
-/// with it; the AWS file variables add their files (a relative one
-/// against the working directory); `XDG_CONFIG_HOME` moves the Linux
-/// auto-start dirs. Without a home or executable, those parts drop out.
 #[test]
 fn overrides_move_their_parts() {
   let env = |name: &str| match name {

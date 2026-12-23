@@ -1,16 +1,9 @@
-//! Event dispatch: kernel protocol events routed to streams, display updates,
-//! and background output buffers.
-
 use super::{
   lock, parse_attachment_display, parse_sent_agent_message, ActiveExecution, Arc, Event,
   ExecuteStatus, Guarded, Inner, KernelBashCommands, KernelError, OutputSink, StreamName, Value,
   AGENT_MESSAGE_DISPLAY_MIME, ATTACHMENT_DISPLAY_MIME, BASH_ACTIVITY_DISPLAY_MIME,
   BASH_COMMAND_DISPLAY_MIME, MAX_ATTACHMENT_DATA_CHARS, MAX_BACKGROUND_OUTPUT_CHARS,
 };
-
-// ---------------------------------------------------------------------------
-// Event dispatch
-// ---------------------------------------------------------------------------
 
 impl Inner {
   fn execution_for(&self, id: Option<&str>) -> Option<Arc<ActiveExecution>> {
@@ -41,10 +34,6 @@ impl Inner {
                   .or_insert(pid as i32);
               } else if g.background_bash_handles.get(activity_id) == Some(&(pid as i32)) {
                 g.background_bash_handles.remove(activity_id);
-                // The last live handle settled: the completion
-                // notice for it is already admitted, so owed
-                // continuations may resume. The settlement is
-                // recorded on the map before the callback runs.
                 settled = g.background_bash_handles.is_empty();
               }
             }
@@ -333,10 +322,6 @@ mod tests {
     deliver_activity(&manager, activity);
     assert!(manager.has_background_work());
     assert_eq!(fired.load(Ordering::SeqCst), 0);
-    // Malformed or mismatched releases never settle the track (the
-    // TS validation rows): a zero/negative pid, a missing active flag,
-    // an unknown id, and an unrelated display payload all leave the
-    // handle live.
     for release in [
       json!({ "id": "a".repeat(32), "pid": 0, "active": false }),
       json!({ "id": "a".repeat(32), "pid": -1, "active": false }),
@@ -438,9 +423,6 @@ mod tests {
       json!({ "id": "a".repeat(32), "pid": 42, "active": true }),
     );
     assert!(manager.has_background_work());
-    // The settlement is recorded on the map either way; the callback's
-    // panic lands in the diagnostics tail instead of unwinding through
-    // the event path or the teardown.
     deliver_activity(
       &manager,
       json!({ "id": "a".repeat(32), "pid": 42, "active": false }),

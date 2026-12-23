@@ -1,13 +1,3 @@
-//! Internal URLs (`bend/tools.bend` §3): `scheme://path`
-//! names something the session holds instead of a file under the working
-//! directory. The path is a list of `/`-separated segments under the root
-//! of its scheme: `..` goes up one, `.` and empty segments stay, and a path
-//! that goes above its root is rejected, never clamped. A file-backed URL
-//! also has a real-path guard the model does not need: its real path
-//! (symlinks followed) must stay under the root's real path. An `ssh://`
-//! path has one of two roots on its host: the remote `/`, or the remote
-//! home when its first segment is `~` ([`Url::remote`]).
-
 use std::path::PathBuf;
 
 use eukhe_bend::wire::WireError;

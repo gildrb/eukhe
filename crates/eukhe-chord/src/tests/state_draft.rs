@@ -1,12 +1,3 @@
-//! Port of `test/state-draft.test.ts`.
-//!
-//! "rejects non-strict JSON placements without mutating the draft or base"
-//! places `undefined`, `{ nested: undefined }`, `NaN`, and a `Date`; none of
-//! them is a `JsonValue`, so a placement cannot be built. The Rust-observable
-//! equivalent asserts that building the non-finite number fails and that the
-//! draft and base stay unchanged. `Reflect.apply` argument spreading becomes
-//! passing the 100,000 items as one iterator.
-
 use serde_json::json as j;
 
 use crate::delta::{apply_immutable, track, DraftItem, TrackerError};

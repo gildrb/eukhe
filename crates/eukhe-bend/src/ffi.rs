@@ -1,5 +1,3 @@
-//! The C boundary to the compiled Bend core (`c/shim.c`): the workspace's one
-//! module with `unsafe` code.
 #![allow(unsafe_code, reason = "the C boundary to the compiled Bend core")]
 
 use std::ffi::c_char;
@@ -51,9 +49,6 @@ fn take(text: *mut c_char, n: u64) -> Result<String, CallError> {
     reason = "usize is 64 bits (the assertion above)"
   )]
   let len = n as usize;
-  // SAFETY: the shim answered `text`, non-null, a malloc'd buffer of `n`
-  // initialized bytes that nothing else holds; it stays alive until the
-  // eukhe_bend_free below.
   let bytes = unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) }.to_vec();
   // SAFETY: `text` came from the shim and is freed exactly once, here.
   unsafe { eukhe_bend_free(text) };

@@ -1,11 +1,3 @@
-//! `factory.report`: the kernel's factory executor (`rlm/factory.py`)
-//! reports every milestone that takes a run out of `running` (done,
-//! failed, stopped, or paused by an `escalate` failure) to the agent that
-//! started it. The report is a `[job-settled job:factory-<run_id>
-//! status:S]` input of that agent's conversation: an idle agent wakes into
-//! a turn, a busy one takes it when its turn ends. The run's ledger seq
-//! keys the request id, so a repeated report is admitted once.
-
 use std::sync::Arc;
 
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};

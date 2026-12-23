@@ -1,5 +1,3 @@
-//! `echo`, `cat`, `head`, `tail`, `wc`. The last four stream their input.
-
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;

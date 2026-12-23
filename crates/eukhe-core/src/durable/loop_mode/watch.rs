@@ -19,12 +19,8 @@ impl Snapshot for LoopStatus {
   }
 }
 
-/// Watch the loop of `conversation_id`: the current status first, then
-/// every change. Cancelling `cx` ends the stream.
-///
+/// Watch the loop of `conversation_id`: the current status first, then every change. Cancelling `cx` ends the stream.
 /// # Errors
-///
-/// The Session is closed.
 pub fn watch_loop_updates(
   harness: &Harness,
   conversation_id: ConversationId,

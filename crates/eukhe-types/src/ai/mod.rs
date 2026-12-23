@@ -1,8 +1,3 @@
-//! Model-facing AI message surface, ported from `packages/ai/src/types.ts`.
-//!
-//! Field names and JSON shapes match the TypeScript wire format exactly
-//! (camelCase keys, `type`-tagged content blocks, `role`-tagged messages).
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -11,18 +6,10 @@ use serde_json::Value;
 use crate::pi_ai::ResponseTiming;
 use crate::{JsNumber, JsonMap};
 
-// ---------------------------------------------------------------------------
-// APIs and providers
-// ---------------------------------------------------------------------------
-
 pub use crate::pi_ai::Api;
 
 /// TS `Provider`: the wire value is an arbitrary string.
 pub type Provider = String;
-
-// ---------------------------------------------------------------------------
-// Thinking levels
-// ---------------------------------------------------------------------------
 
 pub use crate::pi_ai::ModelThinkingLevel;
 
@@ -34,18 +21,11 @@ pub use crate::pi_ai::ModelThinkingLevel;
 /// bytes.
 pub type ThinkingLevelMap = std::collections::BTreeMap<ModelThinkingLevel, Option<String>>;
 
-// ---------------------------------------------------------------------------
-// Provider options
-// ---------------------------------------------------------------------------
-
 pub use crate::pi_ai::Transport;
 
 /// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
 /// The wire value can be absent or an explicit null, both mapping to `None`.
 pub use crate::pi_ai::ServiceTier;
-// ---------------------------------------------------------------------------
-// Content blocks
-// ---------------------------------------------------------------------------
 
 pub use crate::pi_ai::CacheBreakpoint;
 
@@ -287,10 +267,6 @@ impl UserContent {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Usage and stop reasons
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCost {
@@ -369,10 +345,6 @@ pub enum StopReason {
   Error,
   Aborted,
 }
-
-// ---------------------------------------------------------------------------
-// Messages
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -476,10 +448,6 @@ pub struct ToolResultMessage {
   pub rest: JsonMap,
 }
 
-// ---------------------------------------------------------------------------
-// Models
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCost {
@@ -494,21 +462,12 @@ pub struct ModelCost {
 
 pub use crate::pi_ai::Modality as ModelInput;
 
-// The compatibility settings family (the OpenAI-completions compat block,
-// the three format enums, the OpenAI-responses and Anthropic compat
-// blocks, and ModelCompat/CompatKind) lives in the child module; every
-// member keeps its pub level and the pub use re-exports keep every
-// external ai:: path stable. ZERO bumps.
 mod compat;
 pub use compat::{
   AnthropicMessagesCompat, CacheControlFormat, CompatKind, MaxTokensField, ModelCompat,
   OpenAiCompletionsCompat, OpenAiResponsesCompat, ThinkingFormat,
 };
 
-// The routing family (the OpenRouter routing block with its sort/max-
-// price/threshold types and the Vercel gateway routing) lives in the
-// child module; every member keeps its pub level and the pub use
-// re-exports keep every external ai:: path stable. ZERO bumps.
 mod routing;
 pub use routing::{
   DataCollection, NumOrString, OpenRouterMaxPrice, OpenRouterRouting, OpenRouterSort,

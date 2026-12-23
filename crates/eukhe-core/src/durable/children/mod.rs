@@ -1,13 +1,3 @@
-//! `eukhe.children`: RLM child sessions on the durable Harness.
-//!
-//! Children stay separate supervised sessions (the daemon's
-//! [`RlmSubagentHost`]); what the parent owes a child lives in the parent's
-//! durable state: one background `eukhe.rlm.child` task per child (spawn,
-//! prompt, settle watch, report) and the `eukhe.rlm.children` registry
-//! document the `rlm.*` kernel host requests read. A restarted parent
-//! resumes every child task where it stopped, so a report owed for a child
-//! still running at the crash is delivered exactly once.
-
 mod assign;
 mod budget;
 mod commands;

@@ -1,7 +1,3 @@
-//! First-run setup in a terminal: find the linked `signal-cli` account, or
-//! link this computer to the phone's Signal app (QR code), and start the
-//! gateway service when one is installed.
-
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};

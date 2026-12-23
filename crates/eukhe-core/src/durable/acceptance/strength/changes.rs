@@ -1,8 +1,3 @@
-//! The lines the task changed: the workspace against the commit it held
-//! when the checks were set (its baseline), committed or not, and every
-//! line of each untracked file that is not ignored. Only these lines are
-//! broken on purpose: a check is judged on the code the task wrote.
-
 use std::path::Path;
 
 use super::super::workspace::{git, EMPTY_TREE};

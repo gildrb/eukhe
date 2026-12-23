@@ -1,9 +1,3 @@
-//! Wire types of the REPL runtime protocol (version 3).
-//!
-//! Requests are newline-delimited JSON objects written to the kernel's stdin;
-//! events arrive as newline-delimited JSON objects on the runtime's private
-//! protocol dup of fd 1. See `rlm/src/rlm/repl.md`.
-
 use serde_json::{json, Value};
 
 /// Protocol version the manager speaks; the runtime announces its own in the

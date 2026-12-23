@@ -81,9 +81,6 @@ fn write(path: &Path, text: &str) {
   std::fs::write(path, text).expect("write");
 }
 
-/// A `/set` commits the agent state on the main conversation: a fork at
-/// an earlier entry starts from the state as of that entry, the session
-/// reads it when the fork becomes main, and a reopen keeps it.
 #[tokio::test]
 async fn a_fork_starts_from_the_agent_state_at_its_fork_point() {
   let fixture = fixture();
@@ -158,9 +155,6 @@ async fn a_fork_starts_from_the_agent_state_at_its_fork_point() {
   session.close(cx()).await.expect("close");
 }
 
-/// A session cannot set a Global cvar, a rejected command applies
-/// nothing of its line, and an alias the session defines runs its body
-/// and is kept in the agent state.
 #[tokio::test]
 async fn a_session_line_applies_whole_or_not_at_all() {
   let fixture = fixture();
@@ -211,9 +205,6 @@ async fn a_session_line_applies_whole_or_not_at_all() {
   session.close(cx()).await.expect("close");
 }
 
-/// `/set --global` writes the global config.cfg (every session reads it),
-/// and `cvar save` writes the session's persisting sets to
-/// `agents/main.cfg`.
 #[tokio::test]
 async fn global_lines_and_saves_write_the_cfg_files() {
   let fixture = fixture();
@@ -258,9 +249,6 @@ async fn global_lines_and_saves_write_the_cfg_files() {
   session.close(cx()).await.expect("close");
 }
 
-/// A subagent starts from its parent's family: it inherits the parent's
-/// Local set, `subagent.cfg` overrides it, and a Global cvar keeps the
-/// config's value whatever a profile says.
 #[test]
 fn a_subagent_inherits_its_parents_family_under_its_profile() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -300,8 +288,6 @@ fn a_subagent_inherits_its_parents_family_under_its_profile() {
   assert_eq!(values(&parent), (Some(json!("sse")), Some(json!(2))));
 }
 
-/// The settings error rows of `main` (oldest first), once there are
-/// `count` of them.
 async fn settings_error_rows(main: &Conversation, count: usize) -> Vec<Value> {
   for _ in 0..500 {
     let rows: Vec<Value> = main
@@ -323,10 +309,6 @@ async fn settings_error_rows(main: &Conversation, count: usize) -> Vec<Value> {
   panic!("fewer than {count} settings error rows");
 }
 
-/// Regression: the settings errors of a session (here a bad line of the
-/// global config.cfg) reached no one. They show as a row of the main
-/// conversation at open, and a reload that finds a new error shows a row
-/// of the new error only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_errors_show_as_a_row_of_the_session() {
   let fixture = fixture();
@@ -357,8 +339,6 @@ async fn settings_errors_show_as_a_row_of_the_session() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression: an `mcpServers` entry that did not parse was dropped from
-/// the session with no word. It shows on the settings error row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bad_mcp_server_shows_as_a_settings_error_row() {
   let fixture = fixture();

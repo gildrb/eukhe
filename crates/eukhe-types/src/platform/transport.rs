@@ -1,26 +1,3 @@
-//! Transport contract for eukhe's sockets and streams.
-//!
-//! Callers bind/connect through these functions and never name a concrete
-//! socket type; `AF_UNIX` sockets are the only implementation. An endpoint
-//! is named by a path:
-//!
-//! - On Linux eukhe binds it as an abstract socket whose name is the path's
-//!   bytes: no file, so no grant on a directory reaches it, and the kernel
-//!   frees the name when the listener closes (`/proc/net/unix` shows it as
-//!   `@<path>`). A Landlock domain scoped for abstract sockets cannot
-//!   connect to it.
-//! - Elsewhere it is a socket file at the path.
-//!
-//! A connect reaches the abstract socket first (Linux) and, when none
-//! listens, a socket file at the path: an earlier release's daemon, or
-//! another program's socket. Both ends apply the compiled core's rules to
-//! the other end: a listener drops a peer of another uid before a frame is
-//! read. A client refuses a socket file's listener of another uid (the
-//! file's private dir keeps other users out), and an abstract endpoint's
-//! listener unless it runs as this uid and is the process recorded for the
-//! endpoint: any user can bind a free abstract name first, so the listener
-//! records its pid beside the name's path ([`record_path`]) once bound.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -825,9 +802,6 @@ mod tests {
       Path::new("/tmp").join(&tag)
     };
     let mut dir = base;
-    // Keep at least one byte of room for a file name after the separator,
-    // and at least one byte for the final pad component (an empty pad
-    // would join a trailing separator instead of a name).
     while dir.as_os_str().len() + 22 < target {
       dir = dir.join("d".repeat(20));
     }

@@ -1,8 +1,3 @@
-//! Port of `test/service-wire.test.ts`.
-//!
-//! TS `toBe` identity checks on parsed values (`parse(x)` returns `x`) become
-//! JSON equality: the Rust parsers build typed values from borrowed JSON.
-
 use std::sync::Arc;
 
 use serde_json::json as j;

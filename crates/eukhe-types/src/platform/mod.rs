@@ -1,12 +1,3 @@
-//! Cross-crate platform contracts: transport, process identity, local
-//! access (own uid, private modes, socket peers), and home-dir resolution.
-//!
-//! eukhe-types is the only crate every platform consumer can depend on
-//! (eukhe-tui depends on eukhe-types alone; eukhe-daemon, eukhe-cli, eukhe-core all sit
-//! above it), so the shared platform traits live here: Unix sockets and
-//! `/proc`/libproc process queries, with call sites never branching on
-//! `cfg` themselves.
-
 pub mod access;
 pub mod daemon_socket;
 pub mod dirs;

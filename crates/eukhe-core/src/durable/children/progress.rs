@@ -1,8 +1,3 @@
-//! `rlm.progress.note`: a session's latest progress note with the 10-second
-//! throttle, kept in the `eukhe.rlm.progress` conversation document so the
-//! note and its throttle window survive a restart (the old store lived in
-//! process memory).
-
 use crate::durable::autonomous::open_doc;
 use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::json::to_json;

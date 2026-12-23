@@ -1,10 +1,3 @@
-//! The plan of one path of the hand-back: `plan` in `bend/sandbox.bend`
-//! (`laws/sandbox.bend` S3, `cow_plan`, `cow_plan_is_merge`), run by the
-//! compiled Bend core (`bend/ffi_sandbox.bend`). The plan compares the
-//! parent's, the base's and the child's contents only for equality, so the
-//! request carries each content as the index of the first equal one
-//! (parent 0, base 0 or 1, child 0, 1 or 2); `None` is no file.
-
 use eukhe_bend::wire::Writer;
 use eukhe_bend::Entry;
 

@@ -1,15 +1,3 @@
-//! The evidence of an acceptance check, gathered by the harness itself:
-//! the check's command run in the session cwd, the protected files hashed
-//! again, the judge asked in a request of its own. The worker's words (its
-//! final answer, its claim) never enter: a judge reads the condition its
-//! owner wrote and what the harness observed, nothing else; the intent
-//! judge also reads the commands the worker ran with their exit statuses,
-//! as the harness recorded them. The verdict of each piece of evidence is
-//! the compiled core's (`eukhe_bend::rules::verify`). The same judge
-//! decides a loop's stated condition (`JudgeQuestion::Stated`, asked by
-//! `eukhe.loop`): there the evidence also holds the turn's final answer,
-//! read as the worker's own account.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

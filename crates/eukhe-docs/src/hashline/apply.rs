@@ -1,10 +1,3 @@
-//! Applying parsed edits to text (omp `modes/hashline/apply.rs`).
-//!
-//! omp also repairs replacement boundaries and opener landings with a
-//! tree-sitter parse probe. Without grammars that probe never parses, which
-//! makes those repairs no-ops in omp too; they are not ported (tool-surface
-//! design, Phase 5).
-
 use std::{
   collections::{BTreeMap, HashSet},
   sync::LazyLock,

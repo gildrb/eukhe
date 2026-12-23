@@ -1,12 +1,3 @@
-//! Blind attackers on the acceptance checks (`bend/attack.bend`, entry
-//! `bend/ffi_attack.bend`; `laws/attack.bend`, spec
-//! `spec/verified/attack.bend`): fresh attackers write wrong code for the
-//! task with a witness; a survivor counts like a break that got through.
-//! Rust asks the attackers and runs their attacks in scratch copies, and
-//! asks the compiled core for every decision: the outcome of one attack
-//! ([`outcome`]), the label ([`label`]) and the exit code of a headless run
-//! ([`exit`]), which replace `strength`'s and equal them with no attack.
-
 use super::strength::{write_gauges, Gauge, Label};
 use super::verify::{write_slots, Label as VerifyLabel, Slot};
 use crate::wire::{Writer, NAT_MAX};

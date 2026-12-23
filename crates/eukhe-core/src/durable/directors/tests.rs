@@ -1,9 +1,3 @@
-//! The Director stack on a real Harness with faux models (the autonomous
-//! extension's setup): the global budget, a reminder, a forced tool call,
-//! the `directors.push` host request, the stack across a reopen and a
-//! fork, and the stacks of old sessions that held the removed goal's
-//! layer.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::{
@@ -234,9 +228,6 @@ async fn a_forced_tool_layer_forces_the_requests_until_the_model_calls_it() {
   submit(&root, "go").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
-  // The first reply missed the call, so the generation asked again (its
-  // one try); once called, the next request went unforced, and the made
-  // call left the stack at the final answer.
   let soft = "Call the `finish` tool now: your reply must include a call to `finish`.";
   assert_eq!(
     *seen.lock().unwrap_or_else(PoisonError::into_inner),

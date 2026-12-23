@@ -1,17 +1,3 @@
-//! The post-compaction kernel-state notice (`ipython_state`).
-//!
-//! A compaction rebuilds the model context from the session file, but the
-//! Python kernel behind the `python` tool survives it with its namespace
-//! intact. After every compaction that commits while a kernel is running,
-//! the session appends a hidden `ipython_state` custom row that tells the
-//! model exactly that: which names are still defined, what the
-//! per-variable size pruning removed, and that the kernel state does not
-//! need rebuilding. The row is model context (it reaches the provider as a
-//! user turn) and display-only bookkeeping for humans (`display: false`),
-//! and it keeps the session branch from ending on the compaction row — a
-//! second `/compact` back-to-back prepares again in update mode instead of
-//! skipping as already compacted.
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -216,9 +202,6 @@ mod tests {
 
   #[test]
   fn notice_content_matches_the_ts_text() {
-    // The full TS text (agent-session-compaction.test.ts asserts the
-    // same sentence): prune disclosure first, then the live-names
-    // detail.
     assert_eq!(
             notice_content(
                 Some(&["large_text".to_string()]),

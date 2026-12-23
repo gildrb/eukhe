@@ -1,16 +1,3 @@
-//! The chat memory's planner (spec/README.md M1, gist §3-§4): the model
-//! `bend/optchat/`, stepper entry `bend/ffi_optchat.bend`.
-//!
-//! The planner lives in the compiled core: which lines the view and the
-//! compaction view hold, which batch a message runs, which nodes the
-//! compactor starts. The chat opens it from its loaded log, sends each
-//! event as it happens (a message, a node built, a call started or freed,
-//! a turn that starts to wait) and each query it needs (the nodes to
-//! start under the due mark, a compaction's view, how many calls run), and
-//! does what each reply says (`optchat_step_is_model` in
-//! `laws/optchat.bend`). The chat keeps the texts and tells the planner
-//! only their sizes.
-
 use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Stepper};
 

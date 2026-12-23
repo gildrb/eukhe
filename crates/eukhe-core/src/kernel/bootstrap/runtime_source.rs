@@ -1,8 +1,3 @@
-//! Where the `rlm` sources of this build live: the packaged
-//! sidecar layout, then the source-checkout fallback. A missing runtime
-//! source is a hard error: there is no registry fallback (the
-//! `eukhe-runtime` name is not ours on any package index).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;

@@ -1,6 +1,3 @@
-//! The `cvar` command's wire shapes: the values it
-//! answers and the typed data of a rejected command.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

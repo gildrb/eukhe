@@ -1,18 +1,3 @@
-//! RLM child-usage attribution rows (the durable form of the
-//! `child_usage_attributed` session rows): one display-only entry per
-//! attributed batch, naming the spawning parent assistant row and the
-//! cumulative aggregate, plus the read-side fold that restores the TS
-//! `applyChildUsageAttributions` view (the newest aggregate per target
-//! replaces the target row's usage; totals keep the row's own context
-//! size).
-//!
-//! Durable entries are immutable, so instead of rewriting the assistant
-//! row at append time the attribution is a
-//! fold at read: [`apply_child_usage_attributions`] over the entries a
-//! surface is about to render. The parent's billable session totals are
-//! unaffected — they come from the `pi.usage` attribution the children
-//! registry bills in the same commit.
-
 use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::harness::usage::add_usage;
 use eukhe_durable::types::{EntryDraft, EntryId, EntryRecord};

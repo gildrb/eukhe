@@ -1,12 +1,3 @@
-//! The reply-ask byte anchors: the exact byte strings the Rust side
-//! (crates/eukhe-durable/src/harness/generation/decide.rs) sends and the
-//! one-line answers the compiled core returns, pinned over
-//! [`eukhe_bend::call`]. The same pins lived as bend laws and moved here:
-//! the identical byte literals mis-compile inside the bend entry's
-//! closure (its string pool hands one literal to another; as a top-level
-//! law the same bytes evaluate correctly), while the wire grammar itself
-//! stays pinned in bend by the codec round-trip laws of the entry.
-
 use eukhe_bend::{call, Entry};
 
 #[test]

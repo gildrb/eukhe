@@ -1,25 +1,3 @@
-//! Kimi K2/K3 pre-tokenizer: hand-written codepoint scanner over `&[U]`.
-//!
-//! Faithful port of the 8-alternate `pat_str` from `tokenization_kimi.py`
-//! (see `KIMI_K2_PATTERN` in `tables.rs`), replicating fancy-regex's
-//! leftmost-first alternation and greedy-with-backtracking quantifiers:
-//!
-//! 1. `[\p{Han}]+`
-//! 2. `P? A* B+ C?` — P = `[^\r\n\p{L}\p{N}]`, A = upper set minus Han, B =
-//!    lower set minus Han, C = `(?i:'s|'t|'re|'ve|'m|'ll|'d)`
-//! 3. `P? A+ B* C?`
-//! 4. `\p{N}{1,3}`
-//! 5. ` ?[^\s\p{L}\p{N}]+[\r\n]*`
-//! 6. `\s*[\r\n]+`
-//! 7. `\s+(?!\S)`
-//! 8. `\s+`
-//!
-//! Alternates 4–8 use [`non_word_end`] without o200k's `/` tail; only
-//! the Han run and the Han-excluded letter cores are Kimi-specific.
-//! Alternates are tried in order at each position; every scalar matches
-//! one of them, so no gaps arise. Differential-tested against the
-//! fancy-regex splitter (the reference tiktoken engine) in `tests` below.
-
 use super::{cased_word_end, cls, newline, non_word_end, run_end};
 use crate::utok::utf::Unit;
 
@@ -151,9 +129,6 @@ mod tests {
 
   #[test]
   fn kimi_scanner_matches_regex_on_random_text() {
-    // Deterministic xorshift over a multilingual pool biased toward the
-    // pattern's trouble spots: Han boundaries, case turns, marks,
-    // contractions, digits, whitespace shapes, astral scalars.
     let pool: Vec<char> = concat!(
       "abcdefgh XYZ ǅǄǆ 中文漢字词语〇々 ",
       "0123456789٠١٢٣๓๔ ７８",

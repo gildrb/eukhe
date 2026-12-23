@@ -1,21 +1,3 @@
-//! The cron scheduler: wake-timer loop, claim-due dispatch, per-session
-//! dispatch lanes. Port of the `AgentCronScheduler` half of core/cron-jobs.ts.
-//!
-//! Deviation from TS, documented: a failing job backs off and then stops.
-//! TS re-fires a job at its full cadence no matter how many consecutive
-//! fires fail (a dead model route re-fires every tick until the job is
-//! cancelled). Here the store's finish step
-//! ([`AgentCronJobStore::record_dispatch_result`]) counts the failures in
-//! a row on the job, stretches the next run past the schedule (2m, 4m, up
-//! to 1h), and pauses the job after 8 of them (the compiled core decides:
-//! `bend/cron_store.bend` `finish`, the model's `CAP`). A good run resets
-//! the count. A skipped fire (busy session, deferral) neither
-//! extends nor resets it.
-//!
-//! Every pass first recovers interrupted claims: its own claims whose run
-//! is no longer live, and the claims of dead processes. The live claim of
-//! another process sharing the jobs file is never cleared.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,9 +122,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
   ///
   /// Returns an error when a cron state lock or write fails.
   pub async fn run_due_at(&self, now: u64) -> anyhow::Result<usize> {
-    // The pass claim is atomic: exactly one pass runs at a time (a
-    // concurrent caller returns before touching another pass's
-    // dispatches).
     if (self.stopped.load(Ordering::SeqCst) && self.has_started.load(Ordering::SeqCst))
       || self
         .running
@@ -151,15 +130,7 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
     {
       return Ok(0);
     }
-    // Panic safety: a claim/dispatch that unwinds must not wedge the
-    // re-entrancy flag at `true` — that would silence every later
-    // pass while the timer keeps spinning. The guard resets it on
-    // the way out however the pass ends.
     let _running = RunningGuard(&self.running);
-    // Recover interrupted dispatches before claiming: a claim this
-    // process left on record (an unwound pass dropped its running
-    // dispatch) or a dead process's claim is released here, so its
-    // job's next occurrence claims and fires. A live claim stays.
     self.store.recover_interrupted_dispatches(now)?;
     let claimed = self.store.claim_due(now, self.hooks.now())?;
     let dispatches: Vec<PendingDispatch> = claimed
@@ -255,11 +226,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
   /// the notify with no waiter, and later wakes would reach nobody.
   async fn schedule_next(&self) {
     let mut timer = self.timer.lock().await;
-    // A live task is never aborted: the parked loop re-evaluates at
-    // its head on the notify, so a wake landing mid-pass needs no
-    // respawn. Only a dead task spawns a replacement; the explicit
-    // `stop` abort stays (the next `start` recovers the interrupted
-    // dispatches).
     if timer.as_ref().is_some_and(|task| !task.is_finished()) {
       self.core.wake.notify_waiters();
       return;
@@ -268,11 +234,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     let core = Arc::clone(&self.core);
     let handle = tokio::spawn(async move {
       loop {
-        // The wake is registered before the store read (the
-        // enabled future holds the waiter slot), so a notify
-        // landing between the read and the wait is captured —
-        // by the park or by the delay select, whichever the read
-        // selects.
         let notified = core.wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -357,9 +318,6 @@ mod tests {
     let scheduler = AgentCronScheduler::new(store.clone(), hooks);
     // Empty store: the bind-time arm leaves no timer running.
     scheduler.start().await;
-    // A later mutation's job (created already-due on the fixed test
-    // clock, like the sibling tests' "in 1m" inputs, so the re-armed
-    // timer fires within milliseconds).
     store
       .create(&input("tick", "in 1m", now - 61_000))
       .expect("create job");
@@ -416,10 +374,6 @@ mod tests {
       runs: Arc::new(AtomicUsize::new(0)),
       panic_first: AtomicBool::new(true),
     });
-    // No start(): the passes below drive `run_due` directly (a
-    // started timer would race the manual passes for the same due
-    // job — the timer task would claim the first dispatch, and the
-    // manual pass would find nothing due).
     let scheduler = Arc::new(AgentCronScheduler::new(Arc::clone(&store), hooks));
     // The first pass panics inside its spawned task (the flag must
     // not stay wedged).
@@ -474,9 +428,6 @@ mod tests {
       async fn run_job(&self, _job: &AgentCronJob) -> anyhow::Result<Option<&'static str>> {
         self.runs.fetch_add(1, Ordering::SeqCst);
         if self.block_first.swap(false, Ordering::SeqCst) {
-          // The delivery holds (the fire's settle wait is
-          // bounded in the real hooks): the pass is still
-          // in-flight when the mutation's wake lands.
           tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         Ok(Some("ran"))
@@ -676,11 +627,6 @@ mod tests {
       now: std::sync::Mutex::new(t1),
     });
     let scheduler = AgentCronScheduler::new(Arc::clone(&store), Arc::clone(&hooks));
-    // No `start()`: the timer task would race the explicit `run_due`
-    // calls below (both re-read the mutable clock), so this test
-    // drives the claim-dispatch-record loop directly.
-    // Failure 1: the schedule rolls next to t1 + 60s, the backoff
-    // raises it to t1 + 120s and the error lands on the job.
     assert_eq!(scheduler.run_due().await.unwrap(), 1);
     let job = store
       .list()

@@ -1,6 +1,3 @@
-//! Returns: a refuted claim goes back to the worker while returns remain,
-//! then ends failed, and the closing line counts the returns it made.
-
 use super::*;
 use crate::durable::acceptance::format_acceptance_status;
 

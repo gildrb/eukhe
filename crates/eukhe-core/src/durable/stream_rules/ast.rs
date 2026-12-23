@@ -1,6 +1,3 @@
-//! Feed only the proposed source to the optional structural matcher. Run
-//! outside the workspace so project language plugins are never loaded.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

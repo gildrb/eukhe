@@ -1,9 +1,3 @@
-//! Authored search targets: `;`-separated roots resolved against the caller's
-//! working directory, glob splitting, and workspace-relative display paths.
-//!
-//! Ported from omp `crates/envd/src/tool_search.rs` and
-//! `crates/tools/src/read/selector.rs`.
-
 use std::{
   fs, io,
   path::{Component, Path, PathBuf},

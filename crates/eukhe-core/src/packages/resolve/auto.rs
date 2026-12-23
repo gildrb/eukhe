@@ -1,7 +1,3 @@
-//! Auto-discovery of session resources: the settings-base convention
-//! directories, the `.agents/skills` ancestor scan, and bundled skills
-//! with their builtin-override exclusion patterns.
-
 use std::path::{Path, PathBuf};
 
 use super::super::PackageManager;

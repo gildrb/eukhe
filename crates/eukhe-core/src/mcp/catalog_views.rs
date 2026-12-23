@@ -1,10 +1,3 @@
-//! Credential, eligibility, and paste-flow helpers over resolved service
-//! descriptors (port of the pure half of
-//! `packages/coding-agent/src/core/mcp/service-catalog.ts`): the shared
-//! usability rules for OAuth grants and pasted static tokens, the paste
-//! credential resolution (credentialSet aliasing), the derived prompt
-//! label, login eligibility (endpoint pinning), and the fresh-login gate.
-
 use std::collections::HashSet;
 
 use super::catalog_schema::{AuthStrategy, McpSetupField, SetupFieldKind, SetupStatus};
@@ -449,9 +442,6 @@ pub fn mcp_login_eligibility(
   {
     return deny_setup("This service requires setup before OAuth login.");
   }
-  // The ENDPOINT PIN: an installed credential or record proves the
-  // endpoint the account approved; a login targets it, never a changed
-  // catalog URL.
   let bound_endpoint = match credential {
     Some(AuthCredential::Oauth {
       access, endpoint, ..
@@ -475,11 +465,6 @@ pub fn mcp_login_eligibility(
       .or_else(|| verified_endpoint.filter(|verified| verified == &record.endpoint)),
     None => bound_endpoint,
   };
-  // Add allocates a NEW account id for an INSTALLED service whose own
-  // record proves the endpoint was approved: the new account lands at
-  // that same durable endpoint, never at a changed or unreviewed URL.
-  // A plain login repairs the same way only when it carries no config of
-  // its own: the installed record is then the only endpoint evidence.
   if repair_endpoint
     .as_deref()
     .is_some_and(concrete_oauth_endpoint)

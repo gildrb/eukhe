@@ -1,5 +1,3 @@
-//! Session services stop on either explicit teardown or a harness close.
-
 use std::sync::Arc;
 
 use eukhe_durable::session::{Session, SessionResult, Unsubscribe};

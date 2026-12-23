@@ -1,16 +1,3 @@
-//! The kernel setup's plan: which of the pinned uv fetch, the pinned Python
-//! fetch and the kernel env's making run before the kernel starts. The
-//! kernel runs on one pinned standalone Python that Eukhe fetches itself,
-//! with a pinned uv release that it also fetches itself, into its own
-//! directory, on the first kernel use; a session and `eukhe kernel install`
-//! run the same plan. The rule is `plan` of `bend/kernel_local.bend`, run by
-//! the compiled Bend core (`bend/ffi_kernel_local.bend`, request 0; laws
-//! `kernel_plan_read_by_rust`, `kernel_offline_once_fetched`,
-//! `kernel_uv_fetched_iff_absent`, `kernel_python_fetched_iff_absent`,
-//! `kernel_env_made_iff_absent`, `kernel_fetch_verified_before_use`,
-//! `kernel_setup_uses_only_present` and `kernel_setup_ends_started` in
-//! `laws/kernel_local.bend`).
-
 use eukhe_bend::wire::{WireError, Writer};
 use eukhe_bend::Entry;
 

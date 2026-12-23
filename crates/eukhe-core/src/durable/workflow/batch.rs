@@ -1,14 +1,3 @@
-//! A writing batch of a workflow on the agent tree: the writing `agent()`
-//! calls a script starts together form a group, checked whole, that
-//! starts in waves ([`wave`]); each wave is one crown, a balanced binary
-//! tree over its agents in call order. Its leaves are the agents; its
-//! internal nodes are integrators the harness runs (no model): each
-//! finishes once both its children settled, its patch the overlay of
-//! theirs. One agent alone is the crown's root. The record keeps the
-//! plan (units, room, leaves) and the leaves' ends in order; the crown is
-//! their replay, every decision the core's (`agent_tree::step`,
-//! `overlay`).
-
 use std::path::{Component, Path};
 
 use eukhe_bend::rules::agent_tree::{

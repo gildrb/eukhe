@@ -1,29 +1,3 @@
-//! The `eukhe.compaction` post-commit observer: watches `pi.compaction`
-//! task records settle and, per task (idempotent by task id, recorded in
-//! the conversation's `eukhe.compaction.outcomes` document in the same
-//! commit as the row):
-//!
-//! - a settled **threshold/overflow** compaction that failed, was aborted,
-//!   or produced no summary appends the durable `compaction_outcome`
-//!   disclosure row (TS `_persistCompactionOutcome`; manual
-//!   compactions stay excluded — a manual compaction reports on the event
-//!   only);
-//! - a compaction that produced a summary gets the post-compaction
-//!   `ipython_state` notice when a kernel survived it (TS
-//!   `_syncKernelStateAfterCompaction`), a model-context row that also
-//!   keeps a back-to-back second `/compact` preparing in update mode
-//!   instead of skipping as already compacted;
-//! - and, when the host keeps the session open between runs, it arms the
-//!   compact-trigger auto-refine (the old
-//!   `_scheduleAutoRefineAfterCompaction`), serviced once the conversation
-//!   is idle.
-//!
-//! It also watches a context-overflow error that ends a run (no compaction
-//! task created in the same commit): after the run's one overflow
-//! compaction it appends the reported-failure row (TS
-//! `_checkCompaction` reported state, keyed `overflow:<entry id>`); with
-//! nothing to cut it appends the skip row.
-
 use std::sync::Arc;
 
 use eukhe_ai::utils::overflow::is_context_overflow;
@@ -126,9 +100,6 @@ pub(crate) fn start(
             let events = barrier_events.clone();
             let harness = barrier_harness.clone();
             async move {
-                // A commit publishes to its listeners in turn on the session
-                // line: a waiter woken by that publication may run before
-                // this listener queued its fact. One line read passes it.
                 if let Err(error) = harness.conversation(barrier_root, &BACKGROUND_CONTEXT).await {
                     tracing::debug!(target: "eukhe.compaction", "observer barrier read failed: {error:#}");
                 }
@@ -359,13 +330,6 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
       // Every trigger, including manual compaction, first reports a
       // surviving kernel (TS `_syncKernelStateAfterCompaction`).
       notice_surviving_kernel(deps, &conversation, cx).await;
-      // The compact-trigger review arms (TS
-      // `_scheduleAutoRefineAfterCompaction`); the spawned task
-      // consumes it once the conversation is idle, and again at its
-      // next idle when a run started first. A host that closes the
-      // session once its runs settle (print mode) reaches that idle
-      // right before its exit, which would abandon the review's
-      // request after its prompt was paid for: it arms none.
       if reason != CompactionReason::Manual && deps.host == SessionHost::Resident {
         runtime.autorefine.arm();
         let arming = Arc::clone(runtime);

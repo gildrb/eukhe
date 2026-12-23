@@ -1,6 +1,3 @@
-//! Snapshot / restore: capture state snapshots from the kernel, restore them,
-//! and flush on dispose.
-
 use super::{
   describe_failure, lock, Arc, CaptureFreshness, Duration, ExecuteOptions, ExecuteStatus, Inner,
   Instant, KernelState, ManifestStat, MemoSlot, Request, RestoreResult, RestoredNamespaceSkip,
@@ -19,10 +16,6 @@ const OVER_CAP_SKIP_REASON: &str = "exceeds per-variable snapshot size cap";
 /// artifacts filesystem must not wedge a capture; a timed-out stat reads
 /// as "not fresh" (the consult skips the skip, the arm never matches).
 const STAT_TIMEOUT: Duration = Duration::from_millis(250);
-
-// ---------------------------------------------------------------------------
-// Snapshot / restore
-// ---------------------------------------------------------------------------
 
 impl Inner {
   /// State operations report a failed cell differently from a transport
@@ -82,25 +75,9 @@ impl Inner {
     if !self.is_running_state() {
       return None;
     }
-    // While the namespace provably cannot have changed since the last
-    // committed capture, a fresh capture would reproduce the committed
-    // payload byte-for-byte: skip the kernel request (the full-namespace
-    // re-dump serialized on the kernel's single request queue).
     if let Some(fresh) = self.fresh_capture(cfg, prune_oversized).await {
       return Some(fresh);
     }
-    // The user-settled count and the invalidation epoch the memo may
-    // claim once this capture commits, read before the request is
-    // queued. This capture and every other internal state request (the
-    // listing, the repair bootstrap) settle without touching the user
-    // counter, and the kernel runs one request at a time, so only a
-    // user cell settling ahead of this capture can move the count
-    // first — which leaves the claim stale-low (the next consult never
-    // matches), never wrong-fresh. The epoch carries the
-    // invalidation-revive ordering: a namespace-code/restore settle or
-    // a kernel start that lands while this capture's own request is in
-    // flight bumps it, and the post-await arm re-checks it before
-    // memoizing.
     let (user_executions_before, epoch_before) = {
       let g = lock(&self.guarded);
       (g.user_executions, g.freshness_epoch)
@@ -130,10 +107,6 @@ impl Inner {
         execution_timeout_ms,
       )
       .await;
-    // A failed or timed-out capture leaves the memo describing the
-    // last successful commit: the payload still matches the
-    // namespace while no execution settled since, so the next
-    // capture consults it unchanged.
     let reply = self.state_result("snapshot", result)?;
     let Some(fields) = &reply.done_fields else {
       self.append_diagnostic("state snapshot failed: no done fields");
@@ -149,10 +122,6 @@ impl Inner {
       bytes: fields.get("bytes").and_then(Value::as_u64).unwrap_or(0),
       path: cfg.path.clone(),
     };
-    // This capture's commit sequence: the arm may only run
-    // while no LATER capture has committed, or a straggling
-    // earlier record's delayed stat probe could pair its stale
-    // result lists with the newer capture's files.
     let capture_sequence = {
       let mut g = lock(&self.guarded);
       g.capture_sequence += 1;
@@ -190,9 +159,6 @@ impl Inner {
     if user_executions != memo.user_executions {
       return None;
     }
-    // A pruning capture still must run while live over-cap names
-    // survive: it removes them from the namespace and the compaction
-    // notice discloses the removal (#227 semantics).
     if prune_oversized && memo.live_over_cap {
       return None;
     }
@@ -201,17 +167,6 @@ impl Inner {
     if current != (memo.payload_stat, memo.manifest_stat) {
       return None;
     }
-    // The invalidation epoch and the settle-race guard, read together
-    // under ONE lock acquisition: a namespace-code/restore settle or a
-    // kernel start invalidated the memo since the arm — never replay;
-    // and the count was sampled before the stat await, so a user cell
-    // can settle while it runs — the decision must describe the
-    // namespace at decision time. Reading both under the same
-    // acquisition the settle bumps closes the split-lock window where
-    // an internal request could invalidate the memo between the two
-    // checks while leaving the count unchanged (a cell settling after
-    // this read is the settles-after-the-capture class a real dump
-    // misses too).
     {
       let g = lock(&self.guarded);
       if g.freshness_epoch != memo.epoch {
@@ -238,18 +193,6 @@ impl Inner {
     epoch: u64,
     capture_sequence: u64,
   ) {
-    // The stat pair is the witness artifact: the payload stat is the
-    // load-bearing one (it fingerprints what a later restore reads),
-    // the manifest stat catches the paired bookkeeping being replaced.
-    // The memo arms ONLY with both stats present and the epoch
-    // unmoved: a stalled, contended, or missing filesystem read never
-    // memoizes, and any previous memo is left untouched (its stat pair
-    // described the files as of its own commit, which this capture
-    // just rewrote — the stale pair can no longer match a later
-    // consult, so it is inert). The epoch re-check after the await
-    // closes the invalidation-revive ordering: a namespace-code or
-    // restore settle or a kernel start that landed while this
-    // capture's own request ran must not be re-described by this arm.
     let Some((payload_stat, manifest_stat)) =
       stats_after_commit(&self.freshness_stat_probe, cfg).await
     else {
@@ -273,14 +216,6 @@ impl Inner {
         live_over_cap,
       });
     }
-    // A missing stat pair (a contended probe) or an epoch move never
-    // arms — and leaves any previous memo untouched: that memo's stat
-    // pair described the files as of ITS commit, and this capture just
-    // rewrote both, so the stale pair can no longer match a later
-    // consult (the count and epoch checks cover the changed-namespace
-    // corners). An inert memo is strictly safer to leave than to wipe:
-    // wiping would cost the next capture a redundant re-dump of an
-    // unchanged namespace.
   }
 
   /// Revive a previously snapshotted namespace into the kernel.
@@ -292,9 +227,6 @@ impl Inner {
     protocol_repair: bool,
   ) -> Option<RestoreResult> {
     let cfg = self.options.snapshot.clone()?;
-    // Before the attempt, so a failed or timed-out restore still arms the
-    // skip; repair retries (reprovision after a failed first restore) keep
-    // the non-repair stat.
     if !protocol_repair {
       // Off the executor: a stalled (network/FUSE) artifacts filesystem
       // must not wedge the async worker during startup or recovery.
@@ -328,10 +260,6 @@ impl Inner {
       )
       .await;
     if !protocol_repair {
-      // Suppress the debounced auto-snapshot the following bootstrap
-      // schedules until the skip arm (installed after that bootstrap) or
-      // a user cell takes over. The awaited enqueue settled the restore
-      // itself, so the recorded count already includes it.
       let mut g = lock(&self.guarded);
       g.restore_boot_hold = Some(g.completed_executions);
     }
@@ -352,9 +280,6 @@ impl Inner {
     if result.is_none() {
       self.append_diagnostic("state restore failed: no done fields");
     }
-    // A partial restore (some names failed to revive) still leaves
-    // the on-disk payload the fuller copy: the dispose flush must
-    // not overwrite it either. A missing reply counts as incomplete.
     {
       let mut g = lock(&self.guarded);
       g.pending_restore = false;
@@ -423,25 +348,13 @@ impl Inner {
     if let Some(existing) = timer.take() {
       existing.abort();
     }
-    // Weak so a dropped manager's pending debounce cannot delay the
-    // teardown kill: with no manager left, the scheduled flush is moot
-    // (dispose paths flush explicitly before dropping).
     let inner = Arc::downgrade(self);
     *timer = Some(tokio::spawn(async move {
       tokio::time::sleep(Duration::from_millis(debounce)).await;
       if let Some(inner) = inner.upgrade() {
-        // The bootstrap that followed a restore schedules this flush;
-        // while the namespace is unchanged, rewriting the just-restored
-        // payload (or clobbering a still-valid one after a failed
-        // restore) is the one write that must not happen.
         if inner.consume_restored_snapshot_skip().await {
           return;
         }
-        // The boot that followed a restore owns this window: the
-        // restore and its bootstrap settle without a user cell, and
-        // the skip arm lands only after the bootstrap (production
-        // order). The +1 is the bootstrap's own settle; any user cell
-        // is the +2 that ends the hold.
         let (held, completed) = {
           let g = lock(&inner.guarded);
           (g.restore_boot_hold, g.completed_executions)
@@ -480,10 +393,6 @@ impl Inner {
     if self.options.snapshot.is_none() || !self.is_running_state() {
       return;
     }
-    // A kernel that never restored the saved namespace — or restored only
-    // part of it, or whose failed restore armed the reprovision retry —
-    // must not overwrite it: the on-disk snapshot is strictly fresher
-    // than this namespace.
     if lock(&self.guarded).pending_restore || lock(&self.guarded).restore_incomplete {
       return;
     }
@@ -550,11 +459,6 @@ async fn stats_after_commit(
   }
   let payload = cfg.path.clone();
   let manifest = cfg.manifest_path.clone();
-  // A drop guard, not a trailing store: the capture future can be
-  // dropped at ANY await (the debounce timer's abort, a teardown) — a
-  // cancelled probe must release the claim or every later call would
-  // read as in-flight and the skip would stay off for the manager's
-  // lifetime.
   let _guard = ProbeClaimGuard(claim);
   let probe =
     tokio::task::spawn_blocking(move || (manifest_stat_of(&payload), manifest_stat_of(&manifest)));

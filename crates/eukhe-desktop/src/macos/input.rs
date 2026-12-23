@@ -1,8 +1,3 @@
-//! Input to one window: background keys and pointer events routed to its
-//! process through `SkyLight`, AX text insertion, and the takeover rerun that
-//! brings the window in front and hands focus back (port of omp
-//! `crates/natives/src/desktop/macos/input.rs`).
-
 use std::thread;
 use std::time::Duration;
 

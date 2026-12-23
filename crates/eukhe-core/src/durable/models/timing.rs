@@ -1,39 +1,3 @@
-//! Per-request phase timing for provider requests on the durable models
-//! layer: the `request_timing` clock (TS #2462,
-//! `packages/coding-agent/src/core/request-timing.ts`).
-//!
-//! It answers "what is the agent waiting for" while the provider request
-//! is in flight: the wire/server phases (request-sent -> first-byte
-//! covers request body serialization, upload, and provider TTFB;
-//! first-byte -> first-token the server-side TTFT; first-token ->
-//! stream-done the decode) plus a stream-done summary carrying the final
-//! usage, so a prompt-cache miss shows as cacheRead ~ 0 with cacheWrite ~
-//! the full prompt.
-//!
-//! Enable with `EUKHE_REQUEST_TIMING=1` (env, inherited by daemon workers)
-//! or `"requestTiming": true` in settings. Entries go to the shared JSONL
-//! diagnostic log ([`crate::agent_log::AgentLog`],
-//! `<agentDir>/logs/agent.jsonl`) under the component
-//! `coding-agent.request-timing`, byte-identical to TS's
-//! lines for every phase observable at the provider-stream seam.
-//!
-//! # Omissions versus TS
-//!
-//! Two TS phases happen above the provider-stream seam the
-//! durable models layer sits at, and are therefore not observable here:
-//!
-//! - the `prompt-built` phase (turn dispatch -> the LLM message array is
-//!   built) and with it the summary's `dispatchToPromptBuiltMs` delta and
-//!   every `contextEntries` field — the durable generation only sees
-//!   [`eukhe_types::pi_ai::Models`], never the loop's convert seam;
-//! - `requestBytes` (the serialized request body size) and the outbound
-//!   payload capture — the body is serialized inside the provider client,
-//!   below this seam.
-//!
-//! Every other entry keeps the TS JSON shape: component, phase names,
-//! `requestSeq`, rounded milliseconds with one decimal, and the usage
-//! fields.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -59,10 +23,6 @@ fn truthy_env_flag(value: Option<&str>) -> bool {
   let normalized = value.to_ascii_lowercase();
   normalized == "1" || normalized == "true" || normalized == "yes"
 }
-
-// ---------------------------------------------------------------------------
-// Wiring
-// ---------------------------------------------------------------------------
 
 /// Per-agent-dir timing state: the shared JSONL log the entries go to and
 /// the request-sequence counter (minus the loop correlation slots this
@@ -102,10 +62,6 @@ impl RequestTimingWiring {
     self.log.log(AgentLogLevel::Info, msg, fields);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Per-request clock
-// ---------------------------------------------------------------------------
 
 /// The summary outcome (TS `emitSummary(outcome: "done" | "aborted" |
 /// "failed")`).
@@ -201,10 +157,6 @@ impl RequestTiming {
     }
     let now = Instant::now();
     self.first_byte_at = Some(now);
-    // Without a request-sent timestamp (the request was never marked
-    // sent) the delta spans from the clock's creation, not just the
-    // wire wait (TS `phaseFrom`, whose fallback label is kept
-    // byte-identical to the old lines).
     let from = self.request_sent_at.unwrap_or(self.started_at);
     let phase_ms = round_ms(elapsed_ms(from, now));
     let mut fields = Map::new();

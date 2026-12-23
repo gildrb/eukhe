@@ -1,10 +1,3 @@
-//! The names and texts the Bedrock client reads (`bend/aws_text.bend`,
-//! entry `bend/ffi_aws_text.bend`; `laws/aws_text.bend`): the partition
-//! of a region, the request-id header, a base64 blob, the region of a
-//! standard Bedrock endpoint host and of a Bedrock ARN, and a FIPS
-//! pseudo-region's real region. Each is an explicit rule stated in plain
-//! words in the laws.
-
 use crate::wire::{read_optional_string, read_string, Writer};
 use crate::Entry;
 

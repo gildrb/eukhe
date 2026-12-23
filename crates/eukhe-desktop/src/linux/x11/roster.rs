@@ -1,6 +1,3 @@
-//! Every window the X server shows, popups and panels included (port of
-//! omp `crates/natives/src/desktop/roster.rs`, its X11 part).
-
 use x11rb::protocol::xproto::{ConnectionExt as _, MapState, WindowClass};
 
 use super::{Kind, XError, XWindow, X11};

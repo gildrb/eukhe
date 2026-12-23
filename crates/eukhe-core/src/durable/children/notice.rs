@@ -1,7 +1,3 @@
-//! Report texts a parent receives about its children (TS
-//! `createRlmChildTerminalNoticeMessage` / `createRlmChildFailureMessage`)
-//! and the roster's one-line labels (daemon `rlm_child_model.rs`).
-
 use eukhe_types::input_origin::{ChildExit, ChildFailure, InputOrigin, Report};
 
 use super::host::RlmChildVerdict;

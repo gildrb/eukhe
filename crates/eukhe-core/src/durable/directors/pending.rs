@@ -1,8 +1,3 @@
-//! The `PendingWork` Director's fact for the run loop's stop Directors
-//! (`bend/stop.bend`): at a candidate stop, the generation asks its
-//! `pending_work` hooks whether the conversation owns running work whose
-//! end wakes it ([`pending_work`]). A stop while it does is a pause.
-
 use std::sync::{Arc, Weak};
 
 use eukhe_chord::context::Context;

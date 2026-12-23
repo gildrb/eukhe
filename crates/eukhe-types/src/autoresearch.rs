@@ -1,6 +1,3 @@
-//! Inputs shared by the experiment log and the compiled lab. Direction,
-//! status and mode are in numeric tag order; the log uses its original JSON names.
-
 use serde::{Deserialize, Serialize};
 
 /// Which way the primary metric improves.

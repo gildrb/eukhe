@@ -1,7 +1,3 @@
-//! Model subsystem: the local registry (bundled/compiled catalog plus the
-//! user's models.json), the resolver, and the model source of every role
-//! (`roles`).
-
 pub use allowlist::{model_allowed, ModelAllowlistRefusal};
 pub use registry::{ModelRegistry, ResolvedRequestAuth, SetModelSelectionError};
 

@@ -1,10 +1,3 @@
-//! Whether the end of one settled job wakes its session
-//! (`bend/job_notice.bend`, entry `bend/ffi_job_notice.bend`;
-//! `laws/job_notice.bend`, spec `spec/durable/job_notice.bend`): a job that
-//! settles after its call stopped blocking the turn wakes the session
-//! unless the agent itself stopped it (`handle.kill()`) or its own call
-//! took the result (a `jobs.cancel` that saw the job settle in time).
-
 use crate::wire::Writer;
 use crate::Entry;
 

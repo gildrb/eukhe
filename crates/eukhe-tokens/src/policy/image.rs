@@ -1,14 +1,3 @@
-//! Billed input tokens per image, by the catalog's `image-tokenization`
-//! rules: a model line's lineage rule (`rules/classes/*.kdl`) applies on
-//! every host, a host rule can refine it (`providers/google-antigravity.kdl`),
-//! and readers without one fall back to the rule for the wire API carrying
-//! the request (`providers/image-tokenization.kdl`, priority -1). Plus the
-//! billed estimate for an image of known or unknown pixel size
-//! ([`billed_image_tokens`]).
-//!
-//! The pixel math runs in `f64` exactly as the reference JavaScript does, so
-//! every intermediate rounding matches.
-
 use super::ModelRef;
 use super::cascade::{ModelSelector, Selector, Target, resolve_axis};
 use super::revision::RevisionTerm::{AtLeast, AtMost, Below, Equal};

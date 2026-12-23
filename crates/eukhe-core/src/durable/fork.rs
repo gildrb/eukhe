@@ -1,10 +1,3 @@
-//! Forking a session into a new storage: the source (a durable storage, or a
-//! legacy file imported on the way) is copied into a staging directory
-//! beside `new_dir`, its main conversation is forked there and recorded as
-//! the copy's main conversation, and the staging directory is made durable
-//! and renamed into place ([`super::staging`]), so `new_dir` holds the whole
-//! fork or does not exist. The source is only read.
-
 #[cfg(test)]
 mod tests;
 

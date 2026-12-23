@@ -1,18 +1,3 @@
-//! The Python-skills-unavailable notice (`python_skills_unavailable`).
-//!
-//! The kernel bootstrap pre-imports every configured Python skill; a broken
-//! one (a missing dependency after a venv rebuild, a failed install, an
-//! import-time error) stays behind a callable-looking placeholder that only
-//! raises on first call. The bootstrap therefore reports failed imports
-//! through the marker line ([`parse_unavailable_python_skills`]), and the
-//! provisioner's `on_unavailable_skills` seam hands them here so the model
-//! is told BEFORE it spends turns reading the skill's SKILL.md and calling
-//! it — in every session shape, because the row rides the conversation.
-//!
-//! TS reference: PR #2381, `agent-session.ts` `_onPythonSkillsUnavailable`
-//! (the `onUnavailableSkills` callback of `IpythonKernelProvisioner`),
-//! delivered through `sendCustomMessage(..., { deliverAs: "nextTurn" })`.
-
 use eukhe_types::session::CustomMessage;
 
 use crate::kernel::bootstrap::UnavailablePythonSkills;

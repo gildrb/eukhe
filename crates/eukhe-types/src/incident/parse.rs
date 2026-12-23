@@ -1,7 +1,3 @@
-//! Log-line parsing for the incident classifier (TS
-//! `parseIncidentLogLine` / `parseIncidentDaemonLogLine` and the
-//! `timestampToMs` helper).
-
 use super::rules::{IncidentRules, IncidentShape};
 use super::{IncidentLogEntry, LogLevel};
 use crate::calendar::{civil_from_days, days_from_civil, valid_date};

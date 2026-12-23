@@ -1,10 +1,3 @@
-//! What an autonomous run does at a final answer: the compiled core's rule
-//! (`bend/autonomous.bend`, entry `bend/ffi_autonomous.bend`, laws
-//! `laws/autonomous.bend`). The run goes on until its checks end the claim
-//! or its budget admits no more work; it has no limit of its own. A claim
-//! that passed does not end a run whose final answer states work left (the
-//! final-answer judge's [`Reading`]).
-
 use crate::rules::verify::Label;
 use crate::rules::work_left::Reading;
 use crate::wire::Writer;

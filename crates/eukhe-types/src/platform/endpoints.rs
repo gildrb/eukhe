@@ -1,11 +1,3 @@
-//! Which socket endpoints exist, by path.
-//!
-//! On Linux eukhe's own endpoints are abstract sockets named by their path
-//! (`transport`): no file marks them, and the kernel's census of listening
-//! Unix sockets (`/proc/net/unix`, where an abstract name shows as
-//! `@<name>`) is where they are found. Socket files (an earlier release's
-//! daemon, another program's socket) are found on disk on every platform.
-
 use std::path::{Path, PathBuf};
 
 /// How a listening endpoint is named.

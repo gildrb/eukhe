@@ -1,30 +1,3 @@
-//! The compactor's model, resolved from settings on every call so a
-//! settings change applies without a restart: `memory.model`
-//! (`provider/model-id`), else `auxiliaryModel`, else the default model —
-//! the agent's startup chain (saved default, provider default, first model
-//! with credentials) — at the `memory.thinking` effort (default medium).
-//! The `allowedModels` pin applies like everywhere else; an unusable model
-//! fails the call (the owner reports it and retries) instead of silently
-//! picking another one. The request runs through the durable model
-//! collection ([`crate::durable::create_models`]), which serves the
-//! registered pi-ai models only. It asks for at most the cap of
-//! [`aux_output_cap`], and a dropped call cancels it.
-//!
-//! Every request first takes a background slot of its provider from the
-//! same admission authority as the sessions' requests
-//! ([`crate::admission`]), so `providerMaxInFlight` bounds the compactor
-//! and the sessions together. A background request waits while a session
-//! request of its provider runs or waits. On a provider with an in-flight
-//! limit, a session request that comes while it runs preempts it: the
-//! call stops its request at once and asks again, so it resumes once the
-//! provider is free; on an unlimited provider it runs to its end. A
-//! preemption is a pause inside one model call, never a failure or an
-//! end of the call: the compactor's [`super::CALL_DEADLINE`] bounds each
-//! model call, its waits for a slot and its preemptions included, so a
-//! call preempted without end fails at the deadline (the deadline is this
-//! crate's; laws/compactor.bend R2: the failure ends the call, H2 R10: the
-//! failure cap still builds the node, so a turn never waits forever).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -173,9 +146,6 @@ impl Summarizer for SettingsSummarizer {
           })
           .await?;
         if waited.try_recv().is_ok() {
-          // The wait may have outlasted the credentials or the
-          // settings: resolve again, and when the compactor's
-          // provider changed meanwhile, ask that one.
           let fresh = resolve_target().await?;
           let moved = fresh.model.provider != target.model.provider;
           target = fresh;
@@ -290,12 +260,6 @@ fn resolve(agent_dir: &Path) -> anyhow::Result<Target> {
         })?;
     (selector, model)
   } else {
-    // The default model: the same chain that picks the agent's model
-    // when no flag or session pins one. A saved default that cannot
-    // run fails the call with its reason; the compactor never moves
-    // past it in silence. The memory role defaults only with
-    // `modelRoles.all` unset, so the chat role's model here is its
-    // own (`defaultProvider`/`defaultModel`).
     let all = registry.get_all();
     let available = registry.get_available();
     let chat = role_model(settings.cvars(), ModelRole::Chat);

@@ -1,5 +1,3 @@
-//! A fixed accessibility tree for tests.
-
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 

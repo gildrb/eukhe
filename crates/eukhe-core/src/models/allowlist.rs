@@ -1,18 +1,3 @@
-//! The daemon-level model allowlist (settings `allowedModels`): the model
-//! patterns a daemon may resolve to. A daemon policy, not a session
-//! preference — `SettingsManager::get_allowed_models` reads the global
-//! scope, and the daemon's model-resolution seams (the `set_model`
-//! command, RLM child-model resolution, and the worker's startup model
-//! chain) enforce it: a model outside the allowlist fails loudly with
-//! [`ModelAllowlistRefusal`] instead of resolving, and the daemon never
-//! falls back to a different model on a refusal.
-//!
-//! Rust-only guardrail (no TS equivalent): unset means unrestricted, which
-//! is byte-for-byte the TS behavior. Motivation: a silent fallback to an
-//! unintended route (an unavailable pinned model falling back to a
-//! metered featured default) must surface as an error, never as a running
-//! session on the wrong model.
-
 use eukhe_bend::rules::glob;
 use eukhe_bend::{expect_core, Entry};
 

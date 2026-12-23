@@ -1,12 +1,3 @@
-//! Desktop computer use: windows, screenshots, accessibility trees with
-//! stable `[ref=eN]` refs, and typed input steps on one window, delivered in
-//! the background unless the caller's takeover policy allows otherwise.
-//!
-//! A [`Desktop`] session owns one worker thread and the platform backend
-//! (`macos` or `linux`, chosen at compile time; see `backend`). Its
-//! [`Reader`] inspects; its [`Executor`] sends input, each step reporting an
-//! [`Effect`]: confirmed, unverifiable, or refused with nothing sent.
-
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 compile_error!("eukhe-desktop supports macOS and Linux");
 

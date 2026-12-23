@@ -1,11 +1,3 @@
-//! The session's agent in the cvar layers (`bend/cvar.bend`): which agent it is ([`CvarAgent`]: the root `main`, or
-//! a subagent with the family it inherited at spawn), and its own state
-//! ([`AgentState`]: the sets and aliases its commands made), kept in the
-//! `eukhe.cvar.agent` document of the main conversation in its own commit.
-//! The document is rewindable: a fork or a move in the tree starts from
-//! the state as of its fork point, and the session re-reads it whenever
-//! its main conversation changes ([`super::EukheSession::reload_main`]).
-
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_durable::documents::{DocDefinition, RewindableConversationDoc};

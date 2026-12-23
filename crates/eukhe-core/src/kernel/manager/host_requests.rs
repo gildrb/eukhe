@@ -1,6 +1,3 @@
-//! Host request handling: execute-side requests answered by the host
-//! (harness/directors/etc.) and their settle/exit waits.
-
 use super::frames::Refusal;
 use super::{anyhow, json, lock, ActiveExecution, Arc, Duration, HostRequestPayload, Inner, Value};
 use crate::kernel::protocol::RequestOrigin;
@@ -70,10 +67,6 @@ impl Drop for BlockingWait {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Host requests
-// ---------------------------------------------------------------------------
-
 impl Inner {
   /// Run one host request the gate served (`frames.rs`) on its handler
   /// and send its one reply over the protocol.
@@ -140,16 +133,6 @@ impl Inner {
     let request_type = host_request_type(&payload)
       .ok_or_else(|| anyhow!("host request payload must have a string type"))?
       .to_owned();
-    // Tag the request with the cell that triggered it. A blocking call is
-    // still the in-flight execution; detached spawns fire after the
-    // scheduling cell goes idle, so fall back to that last cell's source.
-    // The durable call context only rides an active execution whose call
-    // has not settled: a settled call's API rejects every operation, and
-    // a detached cell's call settled at the blocking budget. The cell's
-    // stop signal rides with its call, and only on a request the cell
-    // sent itself (its code or a task it created): a task an earlier
-    // cell left running is not stopped with this cell. A runtime that
-    // names no sender is taken to be the executing cell.
     let (cell_source_code, call, signal) = {
       let g = lock(&self.guarded);
       let active = g.active_execution.as_ref();
@@ -177,11 +160,6 @@ impl Inner {
         Value::String(code.to_string()),
       );
     }
-    // A wrapped kernel's `fs.*` paths are the sandbox's: they reach the
-    // handler as the host's, through the shared mounts, and the reply's
-    // paths go back as the sandbox's. A path outside every mount is
-    // refused here as the fs functions' typed rejection (`FsError`
-    // with reason `outside` in the kernel); no handler runs.
     let path_map = match &self.options.transport {
       KernelTransport::Wrapped(wrapper) if request_type.starts_with("fs.") => {
         Some(&wrapper.path_map)

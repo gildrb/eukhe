@@ -1,11 +1,3 @@
-//! Transport pinning — the security invariant of the catalog.
-//!
-//! Ported from `parseProviderModelCatalog` in
-//! `provider-model-catalog.ts`: every catalog model must match a compiled
-//! `(provider, api, baseUrl)` tuple. Non-matching entries drop silently;
-//! request headers come from the compiled transport templates
-//! (`template?.headers ?? transport.headers`), never from catalog data.
-
 use std::collections::{BTreeMap, HashMap};
 
 use crate::schema::{parse_model_catalog, InvalidEntries, ModelCatalogError};

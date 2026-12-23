@@ -1,38 +1,3 @@
-//! The declaration of every cvar : each setting of
-//! `settings.json` once, by the dotted path of its key.
-//!
-//! Global: one value for the whole family, read from the global config
-//! only (a daemon-wide limit, a security gate, a machine-level path).
-//! Local: each agent may have its own value. `persist`: an agent may write
-//! its sets to its cfg. `replicate`: clients see the value.
-//!
-//! The Global cvars are the settings eukhe read from the global document
-//! only before cvars (`rlmMaxDepth`, `providerMaxInFlight`,
-//! `providerMaxQueued`, `idleEvictionMinutes`, the session archive rules,
-//! `allowedModels`, `factory.enabled`, `trustedProjects`, `gateway.*`,
-//! `ssh.hosts`)
-//! plus `memory.model` and `memory.thinking`: the chat-memory compactor is
-//! one per daemon, built over the agent dir alone
-//! (`memory::summarizer::configured_memory_model` and
-//! `SettingsSummarizer::new` read `SettingsManager::create(agent_dir,
-//! agent_dir)`), and the client's memory-model picker showed the global
-//! value. Every other setting is read through a session's cwd (the merged
-//! global + project document), so it stays Local: a value per agent keeps
-//! that behavior. `sessionDir` is read with the cwd at startup (`eukhe-cli`
-//! `lib.rs`), so it stays Local. The `budget.*` settings are Global: the
-//! principal's own limits of every run, which a project file never sets.
-//!
-//! Persist is off for the settings an untrusted project may not set
-//! (`settings::trust`: programs, commands, code sources, execution gates,
-//! where sessions live) and for the ones eukhe writes itself
-//! (`recentModels`) or no longer reads (`onboardingCompleted`). Replicate
-//! is on for what a client renders or reads (the TUI `ClientSettings`
-//! getters, the session switches, the model and thinking defaults the
-//! client shows).
-//!
-//! A setting with no default of its own is Text `""`, the empty list, or
-//! Json `null` (its reader takes the provider's or the Harness's default).
-
 use super::{CvarScope, CvarType, Decl, Init};
 
 #[cfg(test)]

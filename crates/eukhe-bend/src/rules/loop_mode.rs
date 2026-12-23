@@ -1,15 +1,3 @@
-//! The decisions of `/loop`: the model `bend/loop.bend`, entry
-//! `bend/ffi_loop.bend`, laws `laws/loop/`.
-//!
-//! The caller keeps the [`LoopState`] (in the session's durable storage)
-//! and sends it with each [`LoopEvent`]; the core answers the next state
-//! and the one [`LoopAct`] to carry out. The caller gathers the facts (the
-//! clock, the condition command's exit status or the ruling of a stated
-//! condition's judge, whether the session is idle, whether the budget
-//! funds a turn, whether the shell finds a condition's first word) and
-//! decides nothing: the core also classifies the text after `--until` /
-//! `--while` ([`classify`]).
-
 use eukhe_types::loop_mode::{
   LoopCheck, LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase, LoopState, LoopVerdict,
 };

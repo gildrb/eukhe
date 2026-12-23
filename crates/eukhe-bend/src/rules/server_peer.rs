@@ -1,10 +1,3 @@
-//! Whom a client accepts as the listener of an abstract endpoint
-//! (`bend/server_peer.bend`, entry `bend/ffi_server_peer.bend`;
-//! `laws/server_peer.bend`): the listener runs as the client's uid and is
-//! the process recorded for the endpoint. [`server_verdict`] encodes the
-//! facts the transport read, calls [`Entry::ServerPeer`] and decodes the
-//! verdict; [`PEER_RULES`] hands both ends' rules to the transport.
-
 use eukhe_types::platform::access::{PeerRules, ServerVerdict};
 
 use crate::wire::Writer;

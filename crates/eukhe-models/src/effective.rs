@@ -1,27 +1,3 @@
-//! The effective catalog: the union of the bundled snapshot and the
-//! compiled catalog.
-//!
-//! A model is its `(provider, id)`. The effective catalog has every model
-//! of either source, so neither source can hide a model the other has. A
-//! model in both sources takes each field from one stated source:
-//!
-//! - the bundled entry wins every field it states: its route (`api`,
-//!   `baseUrl`), its data (`name`, `reasoning`, `input`, `cost`,
-//!   `contextWindow`, `maxTokens`) and each optional field it carries;
-//! - the compiled entry fills each optional field the bundled entry
-//!   leaves out (`thinkingLevelMap`, `compat`, `featured`, `headers`),
-//!   but only when both entries use the same `api` (these fields are
-//!   shaped by the wire API).
-//!
-//! A model that only one source has comes from that source unchanged. The
-//! order: the bundled entries in bundled order, then the compiled models
-//! the bundle lacks, in compiled order. Each model's fields depend only on
-//! its entry in each source, so the result does not depend on the order
-//! the sources are read. `laws/catalog_union.bend` states these
-//! rules over `bend/catalog_union.bend`; the rule is one pure call
-//! ([`union`]) over the sources projected to [`Ent`]s, and the models are
-//! assembled back from what it answers.
-
 use std::collections::HashMap;
 
 use eukhe_bend::wire::{Reader, WireError, Writer};

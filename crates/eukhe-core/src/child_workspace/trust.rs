@@ -1,16 +1,3 @@
-//! The tool trust a child's copy keeps from its parent's workspace.
-//!
-//! mise keys its trust by the config file's path: a `mise.toml` the user
-//! trusted in the parent's workspace is untrusted in the child's copy, so
-//! every mise-activated command there fails ("Config files in
-//! .../tree/mise.toml are not trusted"). At the create the host asks mise
-//! which config roots of the parent are trusted (`mise trust --show`,
-//! without input, bounded in time) and records the copy's config files
-//! under them ([`carried`]); the child's tools get them as
-//! `MISE_TRUSTED_CONFIG_PATHS` ([`tool_env`]). A config the parent does
-//! not trust stays untrusted in the copy, and nothing is written to mise's
-//! own trust store.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};

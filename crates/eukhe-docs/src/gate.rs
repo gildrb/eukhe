@@ -1,6 +1,3 @@
-//! The host's check of every path a document tool reads or writes (the
-//! path policy, `laws/path_policy/` (G1)).
-
 use eukhe_types::path_policy::RealPath;
 
 /// What a document tool does to a path.

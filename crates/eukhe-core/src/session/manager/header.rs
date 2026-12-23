@@ -1,7 +1,3 @@
-//! The header + rlm-depth concern (moved with its concern): the
-//! first-line header read, the depth validation, and the root depth
-//! from the environment.
-
 use super::{Path, SessionHeader};
 
 /// Read just the header of a session file (first line).

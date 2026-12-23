@@ -1,16 +1,3 @@
-//! The shell's own coreutils: the common commands with their common
-//! options, in process. [`run`] answers `None` for a command or option it
-//! does not implement, before it reads or writes anything; the step then
-//! runs the external program on the same streams.
-//!
-//! The commands that read input (`cat`, `head`, `tail`, `wc`, `grep`)
-//! stream it: `head` stops reading when it has its lines, so its input
-//! pipe closes. A write to a closed pipe ends a command with status 141,
-//! as SIGPIPE ends a program.
-//!
-//! `ls` sorts names by byte (as `LC_ALL=C`), `grep -r` walks in name
-//! order; messages follow GNU coreutils.
-
 mod files;
 mod grep;
 mod text;

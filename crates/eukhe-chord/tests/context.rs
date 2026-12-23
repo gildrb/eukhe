@@ -1,5 +1,3 @@
-//! Port of `test/context.test.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::{

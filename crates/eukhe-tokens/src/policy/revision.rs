@@ -1,8 +1,3 @@
-//! Revision triples (`major.minor.patch`) extracted from model ids: three
-//! unsigned 8-bit components, omitted ones zero (`4.6` ≡ `4.6.0`). The
-//! parsed triple is kept and compared directly, which orders revisions the
-//! same as formatting them as `"4.6.0"` strings and reparsing them.
-
 /// A parsed `major.minor.patch` revision; the derived order is
 /// lexicographic over the components.
 pub(crate) type Revision = [u8; 3];

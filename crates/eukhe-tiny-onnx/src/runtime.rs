@@ -1,5 +1,3 @@
-//! ONNX Runtime, loaded at run time from the system library (CPU).
-
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};

@@ -1,7 +1,3 @@
-//! Serde helper for TS fields typed `T | null` that are also optional: the
-//! outer `Option` is presence, the inner one is the explicit `null`.
-//! Use with `#[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]`.
-
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Serialize a present field: `Some(None)` as `null`, `Some(Some(v))` as `v`.

@@ -1,23 +1,3 @@
-//! The check an agent tree's node runs on its work: in a child's checkout
-//! before it reports, in the parent's workspace after integration. The
-//! project's configured command (`agentTree.checkCommand`) when set, else
-//! the narrowest check detected for the touched files:
-//! - Cargo: `cargo test -p <crate>` for each crate owning a touched file
-//!   (the nearest `Cargo.toml` with a `[package]`);
-//! - npm: `npm test` in the nearest directory with a `package.json`;
-//! - Python: `python -m pytest` over the touched test directories (else
-//!   the nearest `pyproject.toml`'s directory).
-//!
-//! The command runs under `sh -c` in its own process group, killed at the
-//! timeout, with the mise trust a child's copy keeps ([`super::tool_env`]);
-//! the report keeps the output's tail. While it runs, the caller hears from
-//! it at its start, at each interval (time since the start, the last line
-//! it printed) and at its end (how it ended, its last lines). The
-//! workspace is not frozen while the check runs (a copy would lack the
-//! build caches and dependency dirs the command needs): stamps of it
-//! before and after name each path written meanwhile ([`WorkspaceDrift`]),
-//! so a result that judged no single tree state says so.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

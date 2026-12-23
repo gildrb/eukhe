@@ -1,17 +1,3 @@
-//! Port of `test/facets.test.ts`.
-//!
-//! Deviations:
-//! - "rejects missing dependencies, cycles, and asynchronous setup": the
-//!   asynchronous-setup case is not ported; a Rust facet setup returns
-//!   `Result<(), E>`, so an asynchronous setup does not compile.
-//! - "provides arbitrary host services through the facet graph": the
-//!   `expect(hostValues).not.toBe(values)` check is omitted; a Rust service
-//!   handle and the typed implementation are distinct types, so identity
-//!   cannot coincide.
-//! - Remote implementations are described `ServiceObject`s; process-local
-//!   implementations are typed values read through `ServiceHandle::get`, whose
-//!   errors are the TS property-access throws.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

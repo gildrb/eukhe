@@ -1,15 +1,3 @@
-//! Orphan-process journal: how the host tracks `bash()` children a kernel left
-//! behind, so a killed/crashed kernel cannot leak process groups.
-//!
-//! The kernel manager hands every kernel it spawns its own journal file
-//! through `EUKHE_INTERNAL_ORPHAN_PROCESS_JOURNAL`; the Python runtime
-//! journals every `bash()` process group there under the kernel pid
-//! (`kernelPid`). `bash()` groups run in their own sessions, so a kernel
-//! killed without running its shutdown hook leaves them alive: the host
-//! reaps them from the journal at teardown and deletes the file.
-//!
-//! Ported from `core/orphan-process-journal.ts`.
-
 use std::collections::HashMap;
 use std::path::Path;
 

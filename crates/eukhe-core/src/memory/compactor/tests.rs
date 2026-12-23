@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
+
+use crate::kernel::shared::lock;
 
 use eukhe_types::pi_ai::{AssistantContentBlock, Usage};
 
 use super::*;
 
-/// A scripted summarizer: replies in order and records every request
-/// with the (tokio) time it came.
 #[derive(Default)]
 pub(crate) struct Scripted {
   replies: Mutex<VecDeque<anyhow::Result<AssistantMessage>>>,
@@ -24,17 +24,14 @@ impl Scripted {
     })
   }
 
-  /// Every request so far, in order.
   pub(crate) fn requests(&self) -> Vec<Context> {
-    locked(&self.requests).clone()
+    lock(&self.requests).clone()
   }
 
-  /// When each request came.
   pub(crate) fn times(&self) -> Vec<tokio::time::Instant> {
-    locked(&self.times).clone()
+    lock(&self.times).clone()
   }
 
-  /// Wait until `count` requests have come; returns them.
   pub(crate) async fn requested(&self, count: usize) -> Vec<Context> {
     loop {
       let asked = self.asked.notified();
@@ -48,21 +45,16 @@ impl Scripted {
 }
 
 impl Summarizer for Scripted {
-  /// A whole-reply model: its response starts when it is asked.
   fn complete(&self, context: Context, mut started: ResponseStarted) -> SummarizerFuture {
-    locked(&self.requests).push(context);
-    locked(&self.times).push(tokio::time::Instant::now());
+    lock(&self.requests).push(context);
+    lock(&self.times).push(tokio::time::Instant::now());
     self.asked.notify_waiters();
     started.signal();
-    let reply = locked(&self.replies)
+    let reply = lock(&self.replies)
       .pop_front()
       .unwrap_or_else(|| Err(anyhow::anyhow!("no scripted reply left")));
     Box::pin(async move { reply })
   }
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-  mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn reply(text: &str) -> AssistantMessage {
@@ -79,7 +71,6 @@ pub(crate) fn reply(text: &str) -> AssistantMessage {
   .expect("a faux reply")
 }
 
-/// A reply with thinking only: no text.
 pub(crate) fn thinking_only() -> AssistantMessage {
   let mut message = reply("");
   message.content = vec![AssistantContentBlock::Thinking(
@@ -92,8 +83,6 @@ pub(crate) fn thinking_only() -> AssistantMessage {
 const CONTEXT: &str = "<chat>\n0+1|user: hi\n</chat>";
 const TASK: &str = "Compaction: compress message 1";
 
-/// A message input over [`NODE`] bytes, a 2-byte character across the
-/// cut.
 fn input() -> String {
   format!("user: {}é{}", "a".repeat(NODE - 7), "b".repeat(40))
 }
@@ -113,10 +102,6 @@ fn user(blocks: Vec<UserContentBlock>) -> Message {
   })
 }
 
-/// The first request: the compactor's system prompt and no tools, then ONE
-/// user message with the view and the task, the task marked as the
-/// request's end (a view shorter than one block carries no mark of its
-/// own).
 fn first_request() -> Context {
   Context {
     system_prompt: Some(compactor_system_prompt()),
@@ -128,7 +113,6 @@ fn first_request() -> Context {
   }
 }
 
-/// `build_line` on `summarizer` with the test's request.
 async fn line_of(summarizer: &dyn Summarizer) -> anyhow::Result<String> {
   build_line(summarizer, &request(), 7, ResponseStarted::default()).await
 }
@@ -143,8 +127,6 @@ async fn a_line_within_the_limit_is_taken_at_once() {
   );
 }
 
-/// An over-long line is cut to [`NODE`] bytes at once: one call, no
-/// follow-up round trip.
 #[tokio::test]
 async fn an_over_long_line_is_cut_after_one_call() {
   let long = |n: usize| "x".repeat(n);
@@ -156,8 +138,6 @@ async fn an_over_long_line_is_cut_after_one_call() {
   );
 }
 
-/// A failed reply fails the call; an empty or thinking-only reply is a
-/// try that ends the call with the input, cut to [`NODE`] bytes (H1.4).
 #[tokio::test]
 async fn failed_replies_fail_and_empty_ones_give_the_input_cut() {
   let mut failed = reply("partial");
@@ -190,7 +170,6 @@ async fn failed_replies_fail_and_empty_ones_give_the_input_cut() {
   );
 }
 
-/// A compactor that never answers.
 pub(crate) struct Silent;
 
 impl Summarizer for Silent {
@@ -199,9 +178,6 @@ impl Summarizer for Silent {
   }
 }
 
-/// A model call that does not answer within [`CALL_DEADLINE`] fails the
-/// call (the deadline is Rust's; laws/compactor.bend R2: a failure ends
-/// the call): a call never waits forever.
 #[tokio::test(start_paused = true)]
 async fn a_model_call_past_its_deadline_fails() {
   let asked = tokio::time::Instant::now();
@@ -215,8 +191,6 @@ async fn a_model_call_past_its_deadline_fails() {
   );
 }
 
-/// The view goes in blocks of four lines: the mark sits on the last whole
-/// block, the rest follows unmarked, and the task ends the request marked.
 #[tokio::test]
 async fn the_view_is_marked_at_its_last_whole_block() {
   let mut context = String::from("<chat>\n");

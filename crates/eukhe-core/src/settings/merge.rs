@@ -1,5 +1,3 @@
-//! Deep-merge of settings documents (settings-manager.ts).
-
 use eukhe_bend::rules::config;
 use serde_json::{Map, Value};
 

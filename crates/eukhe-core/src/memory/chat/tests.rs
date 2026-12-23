@@ -1,10 +1,3 @@
-//! The planner's merge order, sawtooths, compaction view and work queue
-//! run as the compiled core and are secured by the Bend laws
-//! (`laws/optchat.bend`, `PROOF.bend`) for every order of events. What
-//! stays here is what the chat does around them: node steps, zoom, free
-//! nodes, the load from the logs, and the chat doing what the planner
-//! answers.
-
 use super::*;
 use crate::memory::store::MergeRecord;
 

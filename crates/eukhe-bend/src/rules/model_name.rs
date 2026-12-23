@@ -1,8 +1,3 @@
-//! Rules over a model's name (`bend/model_name.bend`, entry
-//! `bend/ffi_model_name.bend`; `laws/model_name.bend`): the explicit
-//! name rules of the quirks rulebook (families, 1h cache-write prices)
-//! and the separator rule of its match candidates.
-
 use crate::wire::Writer;
 use crate::Entry;
 

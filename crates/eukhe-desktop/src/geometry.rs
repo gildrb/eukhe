@@ -1,6 +1,3 @@
-//! Points, sizes and rectangles. Pixels of a delivered screenshot and global
-//! desktop points are distinct types: only a frame maps one to the other.
-
 use serde::{Deserialize, Serialize};
 
 /// A point in pixels of the last screenshot delivered for a window.

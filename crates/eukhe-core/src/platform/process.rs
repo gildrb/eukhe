@@ -1,10 +1,3 @@
-//! Process control: signals, process groups, detached spawns.
-//!
-//! nix `kill`/`killpg` / `process_group(0)`. Signatures that report
-//! outcomes return `bool` where callers treat "unproven" conservatively (a
-//! kill that could not be proven reports false, matching the TS
-//! `killOrphanProcess` contract).
-
 use std::os::fd::OwnedFd;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -275,10 +268,6 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
     Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(()),
     Err(error) => return Err(error),
   };
-  // The handle closes on drop, on every path. RUSTSEC-2026-0386 is about an
-  // `AsyncFd` over a borrowed or arbitrary fd; this pidfd is an owned `OwnedFd`
-  // that the `AsyncFd` holds for its whole life. The safe replacement
-  // (`register_with_interest`) is `unsafe`, which this workspace forbids.
   #[allow(deprecated)]
   let fd = AsyncFd::with_interest(fd, Interest::READABLE)?;
   // Every wake is confirmed by a zero-timeout poll (AsyncFd readiness
@@ -336,15 +325,7 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
       0,
       0,
     );
-    // Registers one change and reads no events. With no event space,
-    // an attach failure comes back as -1/errno (kevent(2)), not an
-    // `EV_ERROR` event.
     if let Err(errno) = kq.kevent(&[change], &mut [], None) {
-      // `ESRCH` means the pid names no attachable process (reaped,
-      // or already past its exit ref-drain - XNU runs the drain
-      // before the exit knote fires): the exit already happened.
-      // Every other errno (EMFILE, ENOMEM, ...) is a watch that
-      // could not register; the caller falls back.
       return if errno == Errno::ESRCH {
         Ok(())
       } else {

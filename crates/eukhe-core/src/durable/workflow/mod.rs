@@ -1,20 +1,3 @@
-//! `eukhe.workflow`: dynamic workflows. The `workflow` tool starts a run of
-//! a model-written JavaScript orchestration script and returns at once with
-//! the run's id. The run is a background `eukhe.workflow.run` task of the
-//! calling conversation ([`run_task`]): the script runs on the code mode
-//! sandbox (`eukhe_durable::codemode`), deterministic, journaled, and
-//! replayed after a worker restart, and its end reaches the conversation as
-//! a `[job-settled job:workflow-<id> ...]` report that wakes the model. The
-//! script's `agent()` calls are nodes of the session's agent tree
-//! (`eukhe.children`): a read-only agent is a help leaf; the writing agents
-//! a script starts together form a group that starts in batches
-//! ([`batch`]), each a balanced binary tree whose integrators the harness
-//! runs, as many at once as the tree has room for. At most the run size's
-//! concurrency read-only agents run at once and its `max_agents` agents in
-//! total; each run's progress lives in the `eukhe.workflow.runs` document
-//! the `/workflows` view reads, and its report lists why any part of the
-//! run came back `null`.
-
 pub(crate) mod batch;
 mod batch_doc;
 pub(crate) mod command;

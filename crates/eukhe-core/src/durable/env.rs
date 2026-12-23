@@ -1,6 +1,3 @@
-//! Execution environments of eukhe conversations: the local machine at the
-//! conversation's working directory.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};

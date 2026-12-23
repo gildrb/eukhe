@@ -1,6 +1,3 @@
-//! Dynamic workflows: the size presets, and the run snapshot the
-//! `workflow_activity` daemon lane returns to the `/workflows` view.
-
 use serde::{Deserialize, Serialize};
 
 crate::pi_ai::string_enum! {
@@ -167,9 +164,6 @@ mod tests {
         .collect::<Vec<_>>()
     );
     assert_eq!(WorkflowSize::parse("huge"), None);
-    // The wire words themselves: the size rides the `workflow_activity`
-    // snapshot, the durable run record and the cvar table, so the
-    // `as_str`/`parse` pair must read exactly these.
     for (size, word) in [
       (WorkflowSize::Small, "small"),
       (WorkflowSize::Medium, "medium"),

@@ -1,16 +1,3 @@
-//! `grep`: regex search over files, grouped by file, with file tags.
-//!
-//! Every shown file is snapshotted in the session [`EditStore`] from the
-//! exact bytes that were searched, so its tag names the text its rows come
-//! from. The caller records the rows that reach the model as seen
-//! ([`GrepAccount`]), and each class of skipped or cut files gets a notice.
-//! Every rule of the search (its scope, what each file of the walk becomes,
-//! the page, the match limit) is decided by the compiled Bend core
-//! (`decide`); this module walks, reads, matches, records and renders.
-//! Ported from omp `crates/tools/src/grep.rs` (request, paging, rendering)
-//! and `crates/envd/src/tool_search.rs` (roots, targets); the per-call match
-//! cap is omp v1's `totalMatchLimit` (`packages/coding-agent/src/tools/grep.ts`).
-
 #[cfg(test)]
 mod bridge;
 mod decide;

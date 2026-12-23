@@ -1,17 +1,3 @@
-//! The accounts of one provider in the auth document: every login of a
-//! provider is an account, named by its identity (the email and the
-//! organization or workspace of a subscription login, the end of an API
-//! key), kept in login order. A provider's entry is
-//!
-//! ```json
-//! { "accounts": [ { "type": "oauth", ..., "identity": "a@x.com [org-1]",
-//!                   "limitedUntil": 1700000000000 }, ... ] }
-//! ```
-//!
-//! An entry written before accounts (one credential object) reads as one
-//! account and is rewritten in this form at the next load
-//! ([`migrated_entries`]). `mcp:<server>` entries keep one credential each.
-
 use eukhe_ai::auth::oauth::oauth_identity;
 use eukhe_ai::auth::OAuthCredential;
 use serde_json::{Map, Value};

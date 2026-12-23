@@ -1,10 +1,3 @@
-//! What follows a slash command's path: the words, options and live
-//! values its handler reads (`/budget set cost= time=`, `/accept cmd`,
-//! `/effects ran <id>`, `/loop 7 --until`), and the menu of a typed
-//! argument text over them. The command table (`slash_commands`) names
-//! the paths; this table names their argument text. Completion only: the
-//! handlers parse their text themselves.
-
 /// The argument text below one place: a command path, or a word of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grammar {

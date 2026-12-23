@@ -1,11 +1,3 @@
-//! The command a mistyped slash command most likely meant
-//! (`bend/slash_suggest.bend`, entry `bend/ffi_slash_suggest.bend`;
-//! `laws/slash_suggest.bend`): the first candidate of the fewest
-//! Levenshtein edits in chars, when that many edits are within the limit
-//! of the typed name's UTF-8 length (1 up to 3 bytes, else a third of it,
-//! at least 2). Rust sends the typed name and the candidates and maps the
-//! answered index back to its candidate.
-
 use crate::wire::{WireError, Writer};
 use crate::Entry;
 

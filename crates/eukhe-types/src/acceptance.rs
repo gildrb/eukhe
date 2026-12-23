@@ -1,10 +1,3 @@
-//! Verified-completion wire state. The `acceptance_update` session event
-//! and the attach snapshot's `state.acceptance` field carry this object to
-//! every attached surface (TUI, ACP, CLI, SDK clients), so the shared
-//! vocabulary lives in eukhe-types; the verifier (evidence, verdicts, the
-//! compiled core's decisions) lives in eukhe-core. Field shape: camelCase,
-//! optional keys omitted.
-
 use serde::{Deserialize, Serialize};
 
 /// What one acceptance check asks. Set by the task's owner, never by the

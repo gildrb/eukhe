@@ -39,7 +39,6 @@ use crate::prompts::system_prompt::{
 
 mod peers;
 
-/// The captured request: the system prompt text and the offered tool names.
 type Captured = Arc<Mutex<Option<(String, Vec<String>)>>>;
 
 fn cx() -> &'static Context {
@@ -133,7 +132,6 @@ fn text_of(message: &Message) -> Option<String> {
   }
 }
 
-/// `(kind, text)` of the conversation's entries, oldest first.
 fn transcript(entries: &[EntryRecord]) -> Vec<(String, Option<String>)> {
   entries
     .iter()
@@ -246,9 +244,6 @@ async fn the_state_tree_follows_the_history_and_the_live_commits() {
     .expect("the state tree is built");
   session.close(cx()).await.expect("close");
 
-  // The whole committed history makes the same tree. The ids may differ:
-  // the history keeps no early state of a terminal task, so the tree
-  // can see its records in another order.
   let SessionStorage::Jsonl { dir, .. } = fixture.jsonl() else {
     unreachable!("a JSONL storage")
   };
@@ -267,8 +262,6 @@ async fn the_state_tree_follows_the_history_and_the_live_commits() {
   assert_eq!(live, by_key(&replayed));
 }
 
-/// The nodes of the state tree by key, each with the key of its parent,
-/// and the last commit.
 type NodesByKey = BTreeMap<StateKey, (Option<StateKey>, StateNode)>;
 
 fn by_key(state: &StateTree) -> (NodesByKey, Option<Seq>) {
@@ -298,7 +291,6 @@ fn tool_call(name: &str, arguments: serde_json::Value, id: &str) -> FauxResponse
   .into()
 }
 
-/// `(tool name, is_error, text)` of each tool result, oldest first.
 fn tool_results(entries: &[EntryRecord]) -> Vec<(String, bool, String)> {
   entries
     .iter()
@@ -321,8 +313,6 @@ fn tool_results(entries: &[EntryRecord]) -> Vec<(String, bool, String)> {
     .collect()
 }
 
-/// The coding agent offers `codemode`: a script calls the session's wire
-/// `read` tool as a nested call and gets its text output.
 #[tokio::test]
 async fn a_model_calls_the_session_tools_from_a_codemode_script() {
   let fixture = fixture();
@@ -357,9 +347,6 @@ async fn a_model_calls_the_session_tools_from_a_codemode_script() {
   session.close(cx()).await.expect("close");
 }
 
-/// A model's wire `read` then `edit` round-trip through the session's edit
-/// store: the read's header and rows anchor the edit, the misspelled
-/// argument is repaired with a warning, and the file changes on disk.
 #[tokio::test]
 async fn a_model_reads_then_edits_through_the_wire_tools() {
   let fixture = fixture();
@@ -410,14 +397,8 @@ async fn a_model_reads_then_edits_through_the_wire_tools() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression (a measurement run lost its README.md): a session whose
-/// kernel cannot start has no `python` tool, so no `write()`, and `edit`
-/// changes existing files only; to create `todo/__init__.py` the model
-/// wrote its lines into README.md and moved README.md onto the new path.
-/// Such a session creates a new file through the wire `write` tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_without_a_kernel_creates_a_file_through_the_write_tool() {
-  /// Puts an env variable back when dropped.
   struct EnvVar(&'static str, Option<std::ffi::OsString>);
   impl EnvVar {
     fn set(name: &'static str, value: Option<&std::ffi::OsStr>) -> Self {
@@ -501,13 +482,6 @@ async fn a_session_without_a_kernel_creates_a_file_through_the_write_tool() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression (a remote session corrupted a stylesheet): the scrubber of a
-/// remote model's requests (`privacy.anonymizeRemote`) read `::before` as
-/// an IPv6 and hashed it one way, so the model read `.cardIP_<hash>` and
-/// its edit wrote that into the file. Now the model reads the stylesheet
-/// as it is (only the address in its comment becomes a token), its edit
-/// names that token, and the file on disk is the edit applied to the real
-/// bytes.
 #[tokio::test]
 async fn a_remote_model_edits_a_stylesheet_through_the_scrub_without_corrupting_it() {
   let fixture = fixture();
@@ -590,9 +564,6 @@ async fn a_remote_model_edits_a_stylesheet_through_the_scrub_without_corrupting_
   let mut config = fixture.config(SessionStorage::Memory);
   config.model = Some(fixture.model().into());
   let session = open_session(config, cx()).await.expect("open");
-  // A caller-supplied collection stays unwrapped at open; the session's
-  // own collection gets the provider runtime, whose dispatch scrubs a
-  // remote model's requests and restores its answers.
   let _runtime = ProviderRuntime::install(
     &session.deps().models,
     session.deps(),
@@ -653,10 +624,6 @@ async fn a_new_root_takes_the_settings_default_model() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression (audit H4): a saved default model missing from the catalog
-/// was replaced by the next startup default with only a log line. The
-/// session now opens on the next model and shows one row that names the
-/// saved default and the reason.
 #[tokio::test]
 async fn a_saved_default_missing_from_the_catalog_shows_a_notice_row() {
   let fixture = fixture();
@@ -708,9 +675,6 @@ async fn a_saved_default_missing_from_the_catalog_shows_a_notice_row() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression (audit M1): a bad models.json entry failed the session open
-/// as a whole. Now the session opens on the good providers, and the bad
-/// entry shows on its settings-error row.
 #[tokio::test]
 async fn a_bad_models_json_entry_shows_on_the_settings_error_row() {
   let fixture = fixture();
@@ -775,11 +739,6 @@ async fn a_bad_models_json_entry_shows_on_the_settings_error_row() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression: a main conversation with a model and no stored thinking
-/// level (a legacy import) ran at `off`'s wire value, or at the server's
-/// own default, while the session showed `off`. Open settles it on the
-/// settings default clamped to the model's ladder (`xhigh` -> `high` on a
-/// ladder that stops at `high`), so the shown level is the sent one.
 #[tokio::test]
 async fn open_settles_an_unset_thinking_level_on_the_clamped_default() {
   let fixture = fixture();
@@ -835,10 +794,6 @@ async fn open_settles_an_unset_thinking_level_on_the_clamped_default() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression: closing right after open, with no `await` in between that
-/// parks (the cached agent snapshot answers without the line), must still
-/// stop the session services — their stop signals are delivered to a task
-/// that has never been polled.
 #[tokio::test]
 async fn closing_a_session_that_never_yielded_stops_its_services() {
   let fixture = fixture();
@@ -917,11 +872,6 @@ async fn a_fork_made_main_in_its_creating_commit_is_main_after_reopen() {
   session.close(cx()).await.expect("close");
 }
 
-/// `--no-skills`, `--no-prompt-templates`, and `--no-context-files` reach
-/// the session's resources: discovery stops (agent-dir skills and
-/// templates, `AGENTS.md`), while the explicit `--skill` and
-/// `--prompt-template` paths still load (TS resource loader
-/// `noSkills`/`noPromptTemplates`/`noContextFiles`).
 #[tokio::test]
 async fn the_discovery_switches_reach_the_session_resources() {
   let fixture = fixture();
@@ -987,10 +937,6 @@ async fn the_discovery_switches_reach_the_session_resources() {
   assert_eq!(context_files, 0);
 }
 
-/// The system prompt the provider receives is `build_system_prompt`'s
-/// output for the same inputs, with the `codemode` section just before its
-/// closing `<critical>` block, which the project's instructions and the
-/// environment follow.
 #[tokio::test]
 async fn prompt_sections_join_to_the_old_system_prompt() {
   let fixture = fixture();
@@ -1080,9 +1026,6 @@ async fn prompt_sections_join_to_the_old_system_prompt() {
   let (head, tail) = expected
     .split_once(&format!("\n\n{critical}\n\n"))
     .unwrap_or_else(|| panic!("the old prompt holds the critical block:\n{expected}"));
-  // The `codemode` section, which the old builder lacks, sits between the
-  // install-stable sections and the critical block when scripts can call
-  // tools the model lacks; it is absent otherwise.
   let codemode = actual
     .strip_prefix(head)
     .and_then(|rest| rest.strip_suffix(tail))
@@ -1097,9 +1040,6 @@ async fn prompt_sections_join_to_the_old_system_prompt() {
   session.close(cx()).await.expect("close");
 }
 
-/// The Anthropic Messages body an OAuth client sends for a request the
-/// faux provider captured: the payload hook keeps it and fails the request
-/// before anything goes out.
 pub(crate) async fn anthropic_body(
   context: &eukhe_types::pi_ai::TranscriptContext,
   options: &eukhe_ai::types::SimpleStreamOptions,
@@ -1126,10 +1066,6 @@ pub(crate) async fn anthropic_body(
   body.expect("the payload was captured")
 }
 
-/// Sessions in two projects (other working directory, other AGENTS.md)
-/// send the shared prefix of the system prompt as the same cache-marked
-/// block at the same position, so the second session reads it from the
-/// provider's cache; each project's values follow in a block of their own.
 #[tokio::test]
 async fn sessions_in_two_projects_send_one_marked_prompt_prefix() {
   let fixture = fixture();
@@ -1189,10 +1125,6 @@ async fn sessions_in_two_projects_send_one_marked_prompt_prefix() {
   }
 }
 
-/// Every segment the old builder can produce has a section, in the same
-/// order, for each memory side and for a replaced prompt; the closing
-/// `<critical>` block is in a layered prompt only. The shared sections are
-/// exactly the static segments, the breakdown's cached prefix.
 #[test]
 fn section_keys_follow_the_breakdown_order() {
   let skills = Vec::new();
@@ -1279,7 +1211,6 @@ fn legacy_file_is_imported_only_into_a_missing_directory() {
   assert_eq!(legacy_session_file(Path::new(&storage), "abc"), None);
 }
 
-/// The job nodes of the state tree (their ids), in start order.
 fn job_nodes(state: &StateTree) -> Vec<String> {
   state
     .tree()
@@ -1291,7 +1222,6 @@ fn job_nodes(state: &StateTree) -> Vec<String> {
     .collect()
 }
 
-/// Wait until the job nodes of the state tree are `expected`.
 async fn job_nodes_become(session: &EukheSession, expected: &[&str]) {
   let mut cursor = session.state_tree().cursor();
   let nodes = async {
@@ -1308,7 +1238,6 @@ async fn job_nodes_become(session: &EukheSession, expected: &[&str]) {
     .unwrap_or_else(|_| panic!("the job nodes never became {expected:?}"));
 }
 
-/// A recorded job of `session` whose kill ends it at once.
 async fn sleeper(session: &EukheSession, id: &str) -> Job {
   let jobs = &session.deps().jobs;
   let record = jobs
@@ -1331,11 +1260,6 @@ async fn sleeper(session: &EukheSession, id: &str) -> Job {
   )
 }
 
-/// A job is a node of the state tree while it runs; the system prompt
-/// shows the running jobs of the tree; a rewind to an entry stops the
-/// running jobs started after it and keeps the others; a reopen reports
-/// the job the closed session left running interrupted and retires its
-/// node.
 #[tokio::test]
 async fn jobs_are_state_tree_nodes_the_prompt_shows_and_a_rewind_stops_the_orphans() {
   let fixture = fixture();
@@ -1407,8 +1331,6 @@ async fn jobs_are_state_tree_nodes_the_prompt_shows_and_a_rewind_stops_the_orpha
   session.close(cx()).await.expect("close");
 }
 
-/// The index of the first record of the state tree that puts a node
-/// `put` matches (its key, the node).
 fn put_at(state: &StateTree, put: impl Fn(Option<&StateKey>, &StateNode) -> bool) -> Option<usize> {
   state
     .records_since(0)
@@ -1420,11 +1342,6 @@ fn put_at(state: &StateTree, put: impl Fn(Option<&StateKey>, &StateNode) -> bool
     })
 }
 
-/// A rewind orders the jobs by the entry commits they started after: a
-/// job's node commits before the job starts, so the node of a job that
-/// started before an entry comes before it. That job stays; a job started
-/// after the entry stops; a job whose kill sends only a signal is
-/// `stopping` until its end comes.
 #[tokio::test]
 async fn a_rewind_keeps_a_job_that_started_before_its_target() {
   let fixture = fixture();
@@ -1507,9 +1424,6 @@ async fn a_rewind_keeps_a_job_that_started_before_its_target() {
   session.close(cx()).await.expect("close");
 }
 
-/// What the main conversation of `session` holds of interrupted jobs: the
-/// texts of its interrupted-job notices, and its ledger of unknown effects
-/// as (id, kind, what, resolution).
 async fn interrupted_jobs(
   session: &EukheSession,
 ) -> (
@@ -1546,11 +1460,6 @@ async fn interrupted_jobs(
   (notices, unknown)
 }
 
-/// A job the closed session left running died with it: the reopen reports
-/// it interrupted to the main conversation once (a `job_settled` notice)
-/// and notes it once in the conversation's ledger of unknown effects, in
-/// the commit that retires its node; a second reopen finds nothing to
-/// report.
 #[tokio::test]
 async fn a_job_cut_by_a_restart_is_reported_interrupted_once() {
   let fixture = fixture();
@@ -1588,8 +1497,6 @@ async fn a_job_cut_by_a_restart_is_reported_interrupted_once() {
   session.close(cx()).await.expect("close");
 }
 
-/// A chat-memory compactor that is never asked: every test message is
-/// short.
 struct NoSummarizer;
 
 impl crate::memory::Summarizer for NoSummarizer {
@@ -1602,10 +1509,6 @@ impl crate::memory::Summarizer for NoSummarizer {
   }
 }
 
-/// The wire `read` tool serves the internal URLs:
-/// a chat-memory message, a subagent's chat, a skill's `SKILL.md` and a
-/// workspace file; a `..` above `repo://` is rejected even though the file
-/// it names exists, never clamped to the root.
 #[tokio::test]
 async fn the_read_tool_serves_internal_urls() {
   use crate::durable::children::{tx_put_row, ChildRow, ChildStatus};
@@ -1748,8 +1651,6 @@ async fn the_read_tool_serves_internal_urls() {
   session.close(cx()).await.expect("close");
 }
 
-/// A raw JSON-RPC stdio MCP server with resources: a paginated listing, a
-/// text resource and a binary one.
 const RESOURCE_SERVER: &str = r#"import base64, json, sys
 while line := sys.stdin.readline():
     request = json.loads(line)
@@ -1774,10 +1675,6 @@ while line := sys.stdin.readline():
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 "#;
 
-/// The wire `read` tool reads an MCP server's resources through the
-/// session's kernel (where the MCP client runs): `mcp://<server>` lists
-/// them, `mcp://<server>/<uri>` reads one (a binary one as a note of its
-/// size and type); a server the session does not have is rejected.
 #[tokio::test]
 async fn the_read_tool_reads_mcp_resources() {
   let fixture = fixture();
@@ -1845,8 +1742,6 @@ async fn the_read_tool_reads_mcp_resources() {
   session.close(cx()).await.expect("close");
 }
 
-/// A session dir that an older eukhe made with the umask (0755) is made
-/// private (0700) when the session opens.
 #[tokio::test]
 async fn open_makes_an_existing_session_dir_private() {
   use std::os::unix::fs::PermissionsExt;
@@ -1866,8 +1761,6 @@ async fn open_makes_an_existing_session_dir_private() {
   session.close(cx()).await.expect("close");
 }
 
-/// A root session with chat memory and its subagent (depth 1, no chat
-/// memory, the daemon's subagent cvar agent), otherwise configured alike.
 async fn root_and_subagent_configs(fixture: &Fixture) -> (SessionConfig, SessionConfig) {
   use crate::durable::cvar_agent::CvarAgent;
   use crate::durable::deps::{ParentLink, SessionRole};
@@ -1900,10 +1793,6 @@ async fn root_and_subagent_configs(fixture: &Fixture) -> (SessionConfig, Session
   (root, child)
 }
 
-/// A subagent's first request offers exactly its parent's tools (names,
-/// descriptions, parameters, order), so it reads the tools prefix the
-/// parent wrote to the provider's prompt cache: a session without chat
-/// memory still offers `zoom` and `date`.
 #[tokio::test]
 async fn a_subagent_offers_the_same_tools_as_its_root_with_chat_memory() {
   let fixture = fixture();
@@ -1941,9 +1830,6 @@ async fn a_subagent_offers_the_same_tools_as_its_root_with_chat_memory() {
   assert_eq!(offered[1], offered[0]);
 }
 
-/// In a session without chat memory, `zoom` on a line and `date` refuse
-/// with a tool error; `zoom("Name")` reads the subagent registry, which
-/// needs no chat memory.
 #[tokio::test]
 async fn without_chat_memory_zoom_on_a_line_and_date_refuse() {
   let fixture = fixture();

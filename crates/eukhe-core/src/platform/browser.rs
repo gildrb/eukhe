@@ -1,6 +1,3 @@
-//! Browser launch for OAuth login URLs: the platform opener (the TS
-//! login dialog's command table — macOS `open`, Linux `xdg-open`).
-
 use std::process::{Command, Stdio};
 
 /// The opener program for one URL.

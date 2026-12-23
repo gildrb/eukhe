@@ -1,11 +1,3 @@
-//! The transport-independent service wire grammar: `$chord.service` control
-//! calls, JSON forms of service values, and their validating parsers (port
-//! of `services/wire.ts`).
-//!
-//! TS parsers take `unknown` and return the same object typed. Rust parsers
-//! take a [`JsonValue`] and build the typed value; `to_json` methods produce
-//! the JSON the TS code builds, in the same key order.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

@@ -1,7 +1,3 @@
-//! `NSWorkspace` and `NSRunningApplication`: running apps, bundles,
-//! launching and activation (port of the `AppKit` calls of omp
-//! `crates/natives/src/desktop/macos/applications.rs`).
-
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;

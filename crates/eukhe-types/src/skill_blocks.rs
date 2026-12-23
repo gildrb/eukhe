@@ -1,13 +1,3 @@
-//! The skill-invocation block format. Port of `core/skill-blocks.ts`: the
-//! `<skill name="..." location="...">...</skill>` wrapper the session
-//! engine expands `/skill:<name>` submissions into, and the parse the
-//! renderers use to pull that block back out of a persisted user message.
-//!
-//! Pure data and pure functions only, like the slash-command table: the
-//! session engine (eukhe-core) builds the block, every surface that renders
-//! user messages (the TUI live and replay paths) parses it, so the format
-//! lives in the shared crate.
-
 /// A parsed skill block from a user message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedSkillBlock {
@@ -47,9 +37,6 @@ pub fn parse_skill_block(text: &str) -> Option<ParsedSkillBlock> {
   loop {
     let end = body[search_from..].find(close)? + search_from;
     let tail = &body[end + close.len()..];
-    // The TS match after the close tag: end of text, or the
-    // `\n\n`-separated user message (`([\s\S]+)`, so the trailing
-    // text must be non-empty for the occurrence to win).
     let user_message = match tail.strip_prefix("\n\n") {
       Some(trailing) if !trailing.is_empty() => {
         let trimmed = trailing.trim();
@@ -133,9 +120,6 @@ mod tests {
 
   #[test]
   fn the_body_keeps_close_tags_the_tail_cannot_absorb() {
-    // The non-greedy TS body group extends past a close tag whose tail
-    // cannot satisfy the anchored match; a LATER close tag with a valid
-    // tail wins instead.
     let nested = "<skill name=\"x\" location=\"/x\">\nkeep \n</skill> inner\n</skill>";
     let parsed = parse_skill_block(nested).expect("parses");
     assert_eq!(parsed.content, "keep \n</skill> inner");

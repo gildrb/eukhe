@@ -1,15 +1,3 @@
-//! The autonomous extension's conversation documents and their typed
-//! read/write helpers.
-//!
-//! - `eukhe.goal.loop`: continuation bookkeeping that makes the hooks
-//!   idempotent across a crash rerun (the last `on_yield` decision, keyed
-//!   by the generation task), and the autonomous run's progress check. The
-//!   kind keeps the name the sessions already hold.
-//! - `eukhe.autonomous`: the autonomous run state (see `run.rs`).
-//!
-//! The removed goal's `eukhe.goal` records stay in old sessions as records
-//! no definition reads.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

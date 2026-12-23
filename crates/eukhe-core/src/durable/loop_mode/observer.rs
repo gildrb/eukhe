@@ -1,27 +1,3 @@
-//! The loop's run-end observer: a run that ends without a final answer
-//! never reaches `on_yield`, so a post-commit observer tells the loop.
-//!
-//! - A run that ended without an answer (it failed: a terminal provider
-//!   failure, no model, a fault, the run limit; or an abort) is a failed
-//!   turn: the compiled core counts it and, under the cap of failed turns
-//!   in a row, the loop goes on (the check, then the next iteration as a
-//!   submission). The user's interrupt never reaches here as one: it
-//!   pauses the loop before it aborts the run ([`super::interrupt_loop`]),
-//!   and a paused loop has nothing to take up. Every other abort (a
-//!   session replaced, a tree move, a host that stopped a hung worker's
-//!   run) is no interrupt of the user's.
-//! - The abort a manual compaction makes is no failed turn either: the
-//!   compaction holds the loop first ([`super::hold_loop_for_compaction`])
-//!   and sends the cut turn again; the cut turn's end, seen after the
-//!   compaction already released the loop, is known by its request id.
-//! - The abort of a session that closes leaves the loop as it is: the
-//!   reopened session takes the turn up.
-//!
-//! At open the observer takes up a loop whose pending work nothing carries
-//! any more (a worker that died between the state and the submission of an
-//! iteration, in the condition command of a failed turn, or while its run
-//! ended without an answer).
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::loop_mode::TurnOutcome;

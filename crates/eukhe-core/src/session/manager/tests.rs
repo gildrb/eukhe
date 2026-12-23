@@ -1,6 +1,3 @@
-//! The manager unit battery (moved with its concern): the id mint, the
-//! compaction row shape, the ISO round-trip, and the read-only legacy load.
-
 use super::*;
 
 #[test]

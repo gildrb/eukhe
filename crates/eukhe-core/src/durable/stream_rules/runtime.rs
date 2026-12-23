@@ -1,7 +1,3 @@
-//! A monitor belongs to one generation attempt. Its corrective chain is
-//! suppressed unconditionally; repeat gaps use the committed request history.
-//! Side requests (rule generation, judgments, summaries) never enter this hook.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;

@@ -1,6 +1,3 @@
-//! The `sed` row of the classification table: a `sed` step reads unless
-//! it edits in place, and only while every script is a known-safe form.
-
 use super::{long, long_value, short_value};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 

@@ -1,9 +1,3 @@
-//! The terminal colors (`bend/tui_color.bend`, entry
-//! `bend/ffi_tui_color.bend`; `laws/tui_color.bend`): the effort ramp
-//! between two colors, the usage band of a context, and the token of every
-//! color slot of the terminal UI. Each function encodes its facts, calls
-//! [`Entry::TuiColor`] and decodes the answer.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 

@@ -1,19 +1,3 @@
-//! The Director stack (the model `bend/director.bend`):
-//! after each final answer the agent loop asks a stack of Directors what to
-//! do. The autonomous run, a reminder, and a forced tool call are layers
-//! ([`LayerKind`]); the top layer decides first, and the loop of one run
-//! has a global budget of steps ([`Loop::tick`]).
-//!
-//! The stack and the loop of the conversation's last run live in the
-//! rewindable `eukhe.directors` document ([`DIRECTORS_DOC`]): each step
-//! commits it, a resume reads it back, and a fork or a branch move starts
-//! from the stack as of its fork entry. The autonomous extension's
-//! `on_yield` hook runs the steps (`autonomous/hooks.rs`); after it, the
-//! work-left Director's extension (`work_left.rs`) continues a run whose
-//! final answer leaves task work undone, and records its decision in the
-//! same document. The autonomous run's step and the work-left Director
-//! both record there what the run found left of its task, for its report.
-
 mod pending;
 mod progress;
 mod stack;

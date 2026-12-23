@@ -1,78 +1,3 @@
-//! The pi-ai model collection of a durable eukhe session and the model of a
-//! new root conversation.
-//!
-//! [`create_models`] registers every built-in pi-ai provider serving the
-//! built-in catalog `eukhe model list` lists (`catalog`), composes the
-//! user's
-//! `<agent_dir>/models.json` over them (`compose`), and wires the
-//! credential store (`stores`): a pi-ai `CredentialStore` over eukhe's
-//! `<agent_dir>/auth.json`, through eukhe's own `FileAuthStorageBackend`
-//! (same file, same lock directory, same atomic 0600 writes, same
-//! process-local serialization), so every eukhe reader and writer shares
-//! one document.
-//!
-//! Catalogs are fully local: every provider serves its compiled catalog
-//! plus the bundled snapshot's models it lacks, and the collection never
-//! refreshes a provider's model list over the network.
-//!
-//! # auth.json mapping
-//!
-//! eukhe entries (`crate::auth::AuthCredential`) map to pi-ai credentials:
-//!
-//! | eukhe entry | pi-ai credential |
-//! |---|---|
-//! | `{type:"api_key", key, env?}` | `ApiKeyCredential { key, env }` (`env` is pi-ai's field) |
-//! | `{type:"oauth", access, refresh, expires, accountId?, enterpriseUrl?, …}` | `OAuthCredential { access, refresh, expires, extra: {accountId, enterpriseUrl, …} }` |
-//! | `{type:"mcp_static_token", …}` and other eukhe-only types | not a pi-ai credential: `read` gives `None`, `list` skips it |
-//!
-//! Field names are identical on both sides (`access`, `refresh`, `expires`
-//! in epoch milliseconds, `accountId`, `enterpriseUrl`); OAuth extras round
-//! trip verbatim. An OAuth entry without a string `refresh` token is invalid
-//! for pi-ai (the TS `ReadOnlyAuthStorage` rule) and its read fails with
-//! `Invalid auth.json credential for provider "<id>"`.
-//!
-//! Reads apply eukhe's resolution rules: a stored key goes through
-//! `resolve_config_value` (`!command`, env var name, or literal; the TS
-//! `AuthStorage.read`). Fields an entry carries that this build does not
-//! read are ignored.
-//!
-//! Writes (OAuth refresh, login, logout) rewrite only the provider's entry:
-//! OAuth credentials in the pi-ai shape (a superset of eukhe's own),
-//! api-key credentials as `{type, key, env?}`. The OAuth refresh runs
-//! outside the document lock (eukhe's load-then-lock shape: a token fetch
-//! never holds the file lock); the write re-reads under the lock and, when
-//! another writer changed the entry meanwhile, keeps that writer's newer
-//! credential and writes nothing.
-//!
-//! # models.json
-//!
-//! eukhe's schema (`crate::models::custom`) with eukhe's semantics: provider
-//! `baseUrl`/`compat` apply to the provider's built-in models,
-//! `modelOverrides` deep-merge into built-in models, `models` add or replace
-//! models (defaulting `api`/`baseUrl` from the provider's first built-in
-//! model), model `headers` ride the model, provider `headers` and
-//! `authHeader` ride every request, and the provider `apiKey` (a config
-//! value) applies when neither a stored credential nor the provider's
-//! environment key resolves. A bad `providers.<id>` entry drops only that
-//! provider; [`SessionModels::diagnostics`] names it, the same way the
-//! registry's diagnostics do (one loader serves both views).
-//!
-//! # The saved default model
-//!
-//! The saved chat model is the chat role's model
-//! ([`crate::models::roles`]): `defaultProvider`/`defaultModel`, else the
-//! all-roles model `modelRoles.all`. [`resolve_session_model`] never moves
-//! past it in silence. A saved model that is not in the catalog, or not
-//! in the `enabledModels` scope, gives the next startup default with the
-//! [`Substitution`], which names the setting. A saved model whose
-//! provider has no credentials is the typed error
-//! [`ModelsError::DefaultUnusable`]: the session never moves to another
-//! provider. A session opens on [`resolve_open_model`] and shows the
-//! notice row [`DEFAULT_MODEL_NOTICE_CUSTOM_TYPE`]; a session with no
-//! model and nothing saved shows where to get one. The resolution never
-//! writes settings. The Bend models are `bend/default_model.bend` and
-//! `bend/model_roles.bend`.
-
 pub mod accounts;
 pub mod backups;
 mod catalog;
@@ -314,9 +239,6 @@ fn build_models(agent_dir: &Path, auth_context: Option<Arc<dyn AuthContext>>) ->
     models_store: None,
     auth_context,
   });
-  // The built-in catalog (the bundled snapshot's union with the compiled
-  // catalog, resolved once per process) resolves on a thread of its own
-  // while the compiled providers are made.
   let (providers, catalog) = std::thread::scope(|scope| {
     let catalog = scope.spawn(crate::models::ModelRegistry::built_in_catalog_models);
     let providers = builtin_providers();
@@ -706,9 +628,6 @@ mod tests {
         .cloned()
         .collect();
       for model in &mut listed {
-        // The flag is the registry's own (pi-ai has no slot), the
-        // collection folds an addressed map into `reasoning`, and
-        // catalog metrics stay registry-only provenance.
         model.max_tokens_explicit = false;
         model.int = None;
         model.tps = None;

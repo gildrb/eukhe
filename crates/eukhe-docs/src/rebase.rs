@@ -1,14 +1,3 @@
-//! Line-level three-way rebase of a stale edit: the plumbing around the
-//! compiled core's decision (`eukhe_bend::rules::rebase`, `bend/rebase.bend`).
-//!
-//! The session wrote `proposed` from `base` (the snapshot its tag names);
-//! the file is now `head`. This module interns every line (jsdiff line
-//! tokens: a line keeps its `\n`) to one id, describes the session's change
-//! as line edits against the base (the runs of the jsdiff line diff, the
-//! same diff the hashline engine shows), asks the core where those edits
-//! land in the head, and splices the session's lines there. Where an edit
-//! lands, or why the rebase is refused, is the core's alone.
-
 use std::collections::HashMap;
 
 use eukhe_bend::rules::rebase::{self, LineEdit, Outcome, Refusal};

@@ -1,17 +1,3 @@
-//! `eukhe.compaction`: eukhe's compaction behaviors on the
-//! durable Harness:
-//!
-//! - `before_compact` supplies eukhe's own summary (eukhe's prompts,
-//!   serializer, auxiliary model, update mode, recent-state anchor, and
-//!   `[compaction-summary]` wrapper) and streams
-//!   its text deltas to the session's [`SummaryDeltaSink`]; chat-memory
-//!   roots decline (`summary`).
-//! - The post-commit observer (`observer`) records `compaction_outcome`
-//!   rows when `pi.compaction` tasks settle (idempotent per task id),
-//!   appends the post-compaction `ipython_state` notice when a kernel
-//!   survived, and arms the compact-trigger auto-refine (`autorefine`),
-//!   serviced once the conversation goes idle.
-
 mod autorefine;
 pub mod auxiliary_model;
 pub(crate) mod head;

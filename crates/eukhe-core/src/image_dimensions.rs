@@ -1,5 +1,3 @@
-//! Image pixel dimensions read from a bounded prefix of a base64 payload.
-
 use base64::Engine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +25,6 @@ pub fn get_image_dimensions_prefix(
   max_decoded_bytes: usize,
 ) -> Option<ImageDimensions> {
   let trimmed = data.trim();
-  // Keep the prefix at a multiple of 4 base64 characters so the slice
-  // decodes as a complete unpadded sequence; `get` returns `None` when
-  // the cut lands inside a multi-byte character (a non-ASCII payload is
-  // not decodable base64 anyway).
   let take = (max_decoded_bytes.div_ceil(3) * 4).min(trimmed.len());
   let prefix = trimmed.get(..take)?;
   let bytes = base64::engine::general_purpose::STANDARD

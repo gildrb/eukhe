@@ -1,7 +1,3 @@
-//! The refinement rows and auto-refine gates: the `refinement_outcome` /
-//! `refinement_notice` message builders (core/messages.ts), who triggered a
-//! run, and the resolved `autoRefine` settings block.
-
 use serde_json::{json, Value};
 
 use super::super::CustomNotice;

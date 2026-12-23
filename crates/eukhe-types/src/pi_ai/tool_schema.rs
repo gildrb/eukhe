@@ -1,13 +1,3 @@
-//! TS `TSchema` as a tool's `parameters`: the JSON Schema sent on the wire,
-//! plus — for schemas built with `eukhe_ai::typebox::Type` — the
-//! non-enumerable markers `TypeBox` attaches to every node (`~kind`,
-//! `~optional`, `~readonly`, `~unsafe`).
-//!
-//! The markers never reach the wire (`JSON.stringify` skips non-enumerable
-//! properties), but `Value.Convert` dispatches on `~kind`, so tool argument
-//! validation converts `TypeBox`-built schemas and leaves plain JSON schemas
-//! alone, exactly like the TS.
-
 use std::ops::Deref;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

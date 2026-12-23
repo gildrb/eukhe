@@ -1,11 +1,3 @@
-//! Each session is its own thread (`bend/thread.bend`, entry
-//! `bend/ffi_thread.bend`; `laws/thread.bend`, spec
-//! `spec/memory/thread.bend`): a root turn's request carries the view lines
-//! of the history that scrolled out of the verbatim transcript, then the
-//! session's own transcript. Of the view lines (oldest first), it keeps the
-//! leading ones that start before end = through - verbatim (0 when verbatim
-//! passes through); a line that straddles end stays whole.
-
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 

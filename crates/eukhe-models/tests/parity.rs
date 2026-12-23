@@ -1,8 +1,3 @@
-//! Parity verifier: parse the shipped models asset (the pinned models.dev
-//! snapshot mapped through `crates/eukhe-models/catalog/overrides.json`;
-//! refresh with `.github/scripts/generate-catalog-fixture.py`) against the strict
-//! schema and transport pinning. Every entry must survive both passes.
-
 use std::collections::HashSet;
 
 use eukhe_models::pinning::{parse_provider_model_catalog, PinnedTemplates};

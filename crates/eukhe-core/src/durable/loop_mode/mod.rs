@@ -1,19 +1,3 @@
-//! `eukhe.loop`: `/loop`, the prompt sent again after every turn until its
-//! stop condition is confirmed (spec/README.md L1-L10).
-//!
-//! Every decision is the compiled core's (`bend/loop.bend`, laws
-//! `laws/loop/`, called through `eukhe_bend::rules::loop_mode`): Rust keeps
-//! the state in the conversation document `eukhe.loop`, gathers the facts
-//! (the clock, the exit status of the condition command or the ruling of
-//! the judge of a stated condition, whether the shell finds the first word
-//! of a condition, whether the session is idle, whether the budget funds a
-//! turn) and carries out the core's answer; no word of a stated condition
-//! reaches the shell but its first, looked up with `type -t`, never run.
-//! The `pi.generation` hooks drive the loop at each final
-//! answer; the run-end observer at each run that ends without one; the
-//! `/loop` session command starts and stops it. [`watch_loop_updates`]
-//! feeds the `loop_update` event.
-
 mod args;
 mod docs;
 mod drive;

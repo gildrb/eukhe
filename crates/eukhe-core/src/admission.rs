@@ -1,28 +1,3 @@
-//! Per-provider model-request admission (omp2 `AdmissionController`): a
-//! provider with a `providerMaxInFlight` limit serves at most that many
-//! requests at once; later requests wait in FIFO order, and once
-//! `providerMaxQueued` requests wait the next one fails at once with a
-//! non-retryable error.
-//!
-//! Requests come in two classes ([`AdmissionPriority`]). A session's
-//! requests are interactive; the chat-memory compactor's are background.
-//! Both count against the same limit, and a background request is
-//! admitted only while no interactive request of its provider holds or
-//! waits for a slot. On a provider with an in-flight limit, an
-//! interactive request that comes while background requests hold slots
-//! preempts them all: their slots free at once and their holders stop
-//! their requests, so a user's turn never waits behind the compactor,
-//! even on a server that runs one request at a time. An unlimited
-//! provider admits every request at once, so it preempts nothing: running
-//! background requests finish (a preemption there would only send them
-//! again), and new ones still wait while interactive ones run.
-//!
-//! The controller and its registry are process-local. Every eukhe session
-//! runs in its own worker process, so the daemon supervisor owns the one
-//! registry of a daemon and workers reach it through
-//! [`ProviderAdmission`]; a run without a daemon uses
-//! [`local_admission`], the same semantics in this process.
-
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::num::NonZeroU32;

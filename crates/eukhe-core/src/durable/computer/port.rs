@@ -1,8 +1,3 @@
-//! Where a session's desktop calls go: this machine's desktop, opened at
-//! the session's first computer call and kept for its refs and frames, or
-//! (in tests) a fake. Every call blocks, so it runs on a blocking thread;
-//! a cancelled tool call cancels the desktop's running call.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

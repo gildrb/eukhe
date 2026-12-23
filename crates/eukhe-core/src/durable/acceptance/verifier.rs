@@ -1,38 +1,3 @@
-//! The verifier: at a final answer it judges the claim that the task is
-//! done. It gathers the evidence of each acceptance check on the
-//! conversation's state now, records each verdict, and lets the compiled
-//! core (`eukhe_bend::rules::verify::advance`) decide the step: run the
-//! next check, give the evidence back to the worker, or end the claim.
-//! A claim whose checks all passed is done only when the checks were shown
-//! to catch broken code: the core (`eukhe_bend::rules::strength::settle`)
-//! has each gauged check measured on the state now (the breaks of the
-//! changed code, in a scratch copy), then names the label (checks passed,
-//! unconfined; checks passed, not certified; failed; unverified).
-//!
-//! - A final answer is a claim, unless the claim it would make was
-//!   already judged on this state.
-//! - Queued user input, unsettled children and workflow runs, and jobs
-//!   whose end wakes the session hold the verdict: the run they start
-//!   reaches its own final answer.
-//! - Every verdict is committed before the next step, with what the
-//!   harness observed; the decision of a final answer is recorded by its
-//!   generation task, so a rerun after a crash repeats it and a check
-//!   whose verdict was not committed runs again.
-//! - A verdict judges the state its check's run left when only the
-//!   workspace moved while it ran (the check's own output), else the
-//!   state before the run, which then no longer counts.
-//! - A state that keeps moving while the checks run ends the runs after
-//!   twice as many runs as checks, plus four: each check not judged on
-//!   the state then is recorded unjudged, naming the checks whose runs
-//!   changed the state, and the claim settles on it (back to the worker,
-//!   or ended at the cap). A claim never waits with nothing running.
-//! - The worker's next effect clears the recorded end: the result has to
-//!   be earned again on the new state. Until then a further final answer
-//!   is no new claim: the verdict of that state stands.
-//! - A strength mark is committed like a verdict, by the verifier only,
-//!   and measures the state it was taken on: a later change measures
-//!   again. Breaks run only for a claim whose checks all passed.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -235,11 +200,6 @@ impl Verifier {
         .unwrap_or_default();
       let before = doc_parts(conversation, &current, cx).await?;
       let now = before.state();
-      // Each check runs once per state. A state that keeps moving
-      // (checks whose runs change it, edits made meanwhile) ends the
-      // runs: every check not judged on the state now is recorded
-      // unjudged with the reason, and the core settles the claim on
-      // it, so no claim waits with nothing running.
       let unsettled = (runs >= current.checks.len().saturating_mul(2).saturating_add(4))
         .then(|| unsettled_reason(&movers));
       let cwd = self.gatherer.cwd.clone();
@@ -275,9 +235,6 @@ impl Verifier {
                                 Step::Decided(None)
                             }
                             Action::Return => {
-                                // The text and the row show the verdicts the
-                                // claim was judged by: the core reopens a
-                                // broken or unjudged check, so it runs again.
                                 let mut judged = doc.clone();
                                 doc.adopt(&next, None)?;
                                 judged.tries = doc.tries;
@@ -296,10 +253,6 @@ impl Verifier {
                                 Step::Decided(Some(text))
                             }
                             Action::End(ended) => {
-                                // Every check passed: done only when the
-                                // gauged checks were shown to catch broken
-                                // code on this state; each one not measured
-                                // on it is measured first.
                                 let gauges = doc.gauges();
                                 let label = match strength::settle(ended, now, &gauges)
                                     .map_err(core_error)?
@@ -322,10 +275,6 @@ impl Verifier {
                                     }
                                     StrengthStep::End(label) => label,
                                 };
-                                // Then blind attacks, while the checks
-                                // passed and none is weak or unshown
-                                // (an attack never lifts those): at most
-                                // MAX_ATTACKS on this state.
                                 let outcomes = doc.outcomes(now);
                                 let passing = matches!(
                                     label,
@@ -409,13 +358,6 @@ impl Verifier {
         .gatherer
         .check(conversation, &round.checks[index], &round, cx)
         .await?;
-      // The run itself may have written to the workspace (a build's
-      // output, new at every run when a link fails): with no new
-      // effect and no new message of the user meanwhile, the verdict
-      // judges the state the run left, else that of every next run
-      // would be stale on arrival and the claim would wait forever.
-      // A new effect or message leaves it on the state before, which
-      // no longer counts: the check runs again.
       let after = doc_parts(conversation, &current, cx).await?;
       let after_state = after.state();
       if after_state != now {

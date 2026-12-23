@@ -1,36 +1,3 @@
-//! Universal offline tokenizer (`utok`).
-//!
-//! Exact token counting (and, where meaningful, encoding) for six model
-//! families, with all vocabulary data zstd-compressed and embedded in the
-//! binary. No network, no files, no external tokenizer runtimes.
-//!
-//! | [`Encoding`] | family | mechanism |
-//! |---|---|---|
-//! | `O200kBase` | GPT-4o / o1 / GPT-5+ | byte-level BPE (tiktoken ranks) |
-//! | `Cl100kBase` | GPT-3.5 / GPT-4 | byte-level BPE |
-//! | `ClaudeV3` / `ClaudeV47` / `ClaudeV5` / `ClaudeV5Sonnet` | Claude generations | ctok count reconstruction (count-only) |
-//! | `Qwen3` | Qwen 3.5 / 3.6 / 3.8 (248k vocab) | byte-level BPE + NFC |
-//! | `DeepSeekV3` | `DeepSeek` V3 … V4 | byte-level BPE, 3-stage split chain |
-//! | `KimiK2` | Kimi K2 … K3 | byte-level BPE (tiktoken ranks) |
-//! | `Glm5` | GLM-5.x (exact), GLM-4.x (near-exact) | byte-level BPE, `ignore_merges` |
-//! | `Jev` | `TypeSafe` Jev 1.13 | measured whole-word vocab + restricted o200k BPE (count-only) |
-//!
-//! Semantics are `encode_ordinary`: plain content, no special tokens, no
-//! chat-template frame. This matches budget checks where fragments are
-//! summed.
-//!
-//! Every vocabulary is decoded once, on the first count or encode of its
-//! family, and reused for the life of the process.
-//!
-//! Internally the input is encoding-generic ([`Utf`]): `&str`/`String`
-//! (UTF-8), `&[u16]` (UTF-16) and `&[u32]` (UTF-32) tokenize natively in
-//! their own code units — no UTF-8 transcode, no scratch buffer. The
-//! pre-tokenizer scans codepoints in place, and rank tables lazily
-//! expand per-flavor lookup views (`bpe.rs`). Valid text yields
-//! flavor-invariant ids/counts; malformed units decode permissively as
-//! U+FFFD (matching a lossy JS crossing). The public API takes `&str`; the
-//! UTF-16/UTF-32 flavors stay crate-internal, exercised by the parity tests.
-
 mod bpe;
 mod claude;
 mod jev;

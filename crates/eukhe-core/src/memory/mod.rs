@@ -1,36 +1,3 @@
-//! The chat memory, after Victor Taelin's `OptChat` spec
-//! (<https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449>):
-//! one endless, append-only chat log,
-//! a binary tree of one-line summaries over it, the fixed-budget view, and
-//! the background compactor that builds the tree.
-//!
-//! Each session is its own thread with its own chat
-//! ([`session_chat_dir`]): its log holds that session's messages alone, and
-//! its view shows a turn only the history that scrolled out of the
-//! session's verbatim transcript. No session reads another's chat.
-//!
-//! Layout under a chat directory (`<agent-dir>/chat/sessions/<session>/`;
-//! `<agent-dir>/chat/` holds the shared chat of earlier versions and
-//! `chat import`):
-//!
-//! - `main/YYYY-MM-DD.jsonl`: one message per line, `{i, kind, text, size, date}`.
-//! - `images/<i>.json`: the images message `i` carried, written and fsynced
-//!   before its line and never changed; `zoom(i, 1)` gives them back (§5).
-//! - `tree/YYYY-MM-DD.jsonl`: one node per line, `{l, i, text, size}`, and
-//!   one line per merge batch of the view, `{merge: [[l, i], ...]}`.
-//! - `view.json`: the live view as `[l, i]` pairs, a cache: the view is the
-//!   fold of the messages and the merge batches (§3.2), checked against it
-//!   at load.
-//! - `lock`: the owner's Unix socket. One process owns the chat for its whole
-//!   life and is the only writer; every other process is its client.
-//! - `turn`: locked by the process whose root turn holds the chat's
-//!   root-turn lease (one root turn of the thread at a time).
-//!
-//! Node `(l, i)` covers messages `[i·2^l, (i+1)·2^l)` and is named `id+n`
-//! with `id = i·2^l` and `n = 2^l`. Level 0 summarizes one message; level
-//! `l > 0` merges its two children. Nothing in the logs is ever edited or
-//! deleted.
-
 mod browse;
 mod chat;
 mod compactor;

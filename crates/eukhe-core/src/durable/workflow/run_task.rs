@@ -1,19 +1,3 @@
-//! The `eukhe.workflow.run` durable task: one per run, background and
-//! owned by the conversation that called `workflow`, so the run outlives
-//! the tool call (the call returns at once) and resumes after a restart.
-//!
-//! Phases: `run` (the script on the code mode sandbox; a restart replays
-//! its journal), `report` (a follow-up input to the conversation with a
-//! request id, so a rerun cannot report twice, held until it reaches the
-//! transcript and submitted again under the next id when the inbox
-//! withdraws it: the children's report rule, [`report_step`]), then
-//! terminal. A close of the Harness stops the `run` phase without an
-//! outcome, and the reopened session runs it again. An abort of the task
-//! (`/workflows` cancel) cancels the run's agents, marks the run
-//! cancelled, and hands the cancelled report to a new task that starts in
-//! the `report` phase, which the abort does not reach. A run's end and its
-//! abort return every writing batch's nodes to the session.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 

@@ -1,12 +1,3 @@
-//! Strict schema for one MCP service entry: the compiled built-ins and the
-//! user-authored `mcp-services.json` local sources (v1), validated with the
-//! shipped TS contract (`packages/ai/src/mcp/catalog.ts`
-//! `validateMcpServiceEntry`).
-//!
-//! Fail-closed: any unknown key, wrong type, or broken invariant rejects the
-//! entry (`deny_unknown_fields`: additive schema changes require a version
-//! bump).
-
 use serde::Deserialize;
 
 /// One catalog entry = one reviewed connection (endpoint) of a service

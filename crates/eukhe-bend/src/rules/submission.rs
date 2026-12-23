@@ -1,9 +1,3 @@
-//! One staged change of a submission's lifecycle (`bend/submission.bend`,
-//! entry `bend/ffi_submission.bend`; `laws/submission.bend`): whether a
-//! submission stays, moves to its next lifecycle, or refuses the change.
-//! [`step`] encodes the submission and the change, calls
-//! [`Entry::Submission`] and decodes the outcome.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 

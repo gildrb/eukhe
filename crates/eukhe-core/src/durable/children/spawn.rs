@@ -1,22 +1,3 @@
-//! Spawns: every child is a node of the agent tree
-//! (requirements T1-T16 of `spec/README.md`).
-//!
-//! - `rlm.split` admits a split of this session's crown and spawns both
-//!   children, each in its own copy-on-write workspace over its scope.
-//! - `rlm.run` (`rlm.spawn`) asks a read-only help leaf in the shared
-//!   workspace; with a `node` kwarg it spawns a node of a crown the caller
-//!   keeps itself (a workflow's batch).
-//! - Main's `worker_assign` creates the tree's root (one at a time).
-//! - `rlm.tree_facts`, `rlm.tree_lend` and `rlm.tree_return` serve a
-//!   caller that keeps its own crown.
-//!
-//! The compiled core decides each admission
-//! (`eukhe_bend::rules::agent_tree::step`) in the commit that creates the
-//! child tasks, their registry rows and their budget carves: a refusal
-//! admits nothing. A child the core gives a limit is carved that limit
-//! out of this session's account ([`super::budget`]); its unspent part
-//! returns when it settles.
-
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -550,10 +531,6 @@ pub(super) async fn admit_spawns(
         if let Admission::Root { forward_cursor } = admission {
           super::worker::tx_hand_over(&tx, conversation_id, forward_cursor).await?;
         }
-        // Each carve leaves the account here, all of them or none,
-        // before the commit that starts the children: a refusal
-        // admits nothing, and no child starts without its carve on
-        // disk.
         let allotted = allot(&gate, allotments).await?;
         *taken.lock().unwrap_or_else(PoisonError::into_inner) = allotted;
         Ok((task_ids, previous))
@@ -570,9 +547,6 @@ pub(super) async fn admit_spawns(
       return Err(anyhow!("{error}"));
     }
   };
-  // Every task is admitted; each child is waited for, so a failure names
-  // every child that did not start and every one that did (it stays
-  // admitted and listed), never a success with fewer children.
   let mut handles = Vec::with_capacity(task_ids.len());
   let mut failures = Vec::new();
   for task_id in &task_ids {
@@ -591,12 +565,6 @@ pub(super) async fn admit_spawns(
   }
   let failed = failures.join("; ");
   if handles.is_empty() {
-    // No child started: the admission never happened. Roll it back —
-    // the rows to tombstones, the crown to its pre-admission state,
-    // the carves back to this session — or a split whose children all
-    // failed would hold the node split forever: never splittable
-    // again, its node bound spent on ghosts, its carves never
-    // returned.
     rollback_admission(
       &harness,
       children,
@@ -629,9 +597,6 @@ async fn rollback_admission(
   previous: Option<Local>,
 ) {
   let rollback = commit(harness, conversation_id, move |tx| async move {
-    // The crown first: it is what the next split reads. A row may
-    // already be gone (the spawn failure removed it); its tombstone
-    // is best effort and never fails the crown's restore.
     match previous {
       Some(local) => tree::tx_put_local(&tx, conversation_id, &local).await?,
       None => {
@@ -670,10 +635,6 @@ async fn return_carves(children: &Children, carved: &Mutex<Vec<String>>, reason:
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// rlm.run / rlm.split
-// ---------------------------------------------------------------------------
 
 /// `rlm.spawn`: a read-only help leaf of this session's node, or (with
 /// `node`) a node of a crown the caller keeps.
@@ -847,10 +808,6 @@ pub(super) async fn show_spawn_failure(
   }
 }
 
-// ---------------------------------------------------------------------------
-// rlm.tree_facts / rlm.tree_lend / rlm.tree_return
-// ---------------------------------------------------------------------------
-
 /// This session's crown as committed, or opened at its place.
 async fn session_local(
   children: &Children,
@@ -951,10 +908,6 @@ pub(super) async fn tree_return(children: Arc<Children>, call: HostCall) -> anyh
   update_crown(&children, &call, move |local| Ok(local.take_back(&key))).await?;
   Ok(json!({ "returned": true }))
 }
-
-// ---------------------------------------------------------------------------
-// checks, names, admission waits
-// ---------------------------------------------------------------------------
 
 /// The keys a check of `kind` takes (the `CheckSpec` wire shape); `None`
 /// for a kind that is no check.
@@ -1120,10 +1073,6 @@ async fn wait_for_admission(
   }
   outcome
 }
-
-// ---------------------------------------------------------------------------
-// kwargs helpers
-// ---------------------------------------------------------------------------
 
 /// Present-but-non-string kwargs fail like the TS normalizers do.
 fn optional_string_kwarg<'a>(

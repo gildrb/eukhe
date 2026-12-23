@@ -1,19 +1,3 @@
-//! Image-model routing for dispatched durable turns (the image role's
-//! model, TS `resolveImageModelOverride`): a request whose context
-//! attaches image blocks, served on a model without image input, routes to
-//! the image role's model ([`crate::models::roles`]: `imageModel`, else
-//! `modelRoles.all`) instead. An unusable or missing reference fails the
-//! turn with the actionable refusal naming the setting — nothing silently
-//! downgrades the images to "(image omitted)" placeholders.
-//!
-//! The decision is pure and synchronous: it resolves against the
-//! collection's last-known chat catalog (`Models::get_models`), so the
-//! dispatcher (which owns the request pipeline) applies the swap itself.
-//! The durable decision carries no
-//! thinking-level/tier clamps (the durable request builds those from the
-//! routed model) and no auth probe (the routed model's provider resolves
-//! auth per request, like every other served model).
-
 use eukhe_ai::models::Models;
 use eukhe_types::pi_ai::{Modality, Model};
 
@@ -135,10 +119,6 @@ mod tests {
     image_role(RoleSource::Own, Some(selector))
   }
 
-  // The old table (eukhe-core models/image_model_routing.rs tests, TS
-  // test/image-model-override.test.ts): routes image turns to imageModel;
-  // a vision session model serves image turns natively; refusals name the
-  // setting.
   #[test]
   fn routes_image_turns_to_image_model() {
     let (models, text, vision) = models();

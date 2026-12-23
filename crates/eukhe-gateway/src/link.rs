@@ -1,7 +1,3 @@
-//! The gateway's daemon connection: start the daemon through the launcher,
-//! reconnect with backoff, and open (create + attach) the session the phone
-//! talks to.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

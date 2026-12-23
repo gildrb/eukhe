@@ -1,6 +1,3 @@
-//! `string_enum!`: TS string-literal unions as Rust enums with their exact
-//! wire strings, `as_str`, `parse`, `ALL`, and `Display`.
-
 /// Declare a TS string-literal union. Each variant maps to its wire string.
 macro_rules! string_enum {
     (

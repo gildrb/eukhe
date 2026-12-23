@@ -1,9 +1,3 @@
-//! The error every document operation returns.
-//!
-//! The `Display` output of each variant is the model-facing message: the
-//! teaching contract ported from omp. Models are trained on these strings;
-//! change one only with a tool revision bump.
-
 use std::path::PathBuf;
 
 use crate::hashline::HashlineParseError;

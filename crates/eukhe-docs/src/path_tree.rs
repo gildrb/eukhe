@@ -1,7 +1,3 @@
-//! Prefix-folded path trees: the `# dir/` headings grep and glob render.
-//!
-//! Ported from omp `crates/tools/src/render/paths.rs`.
-
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]

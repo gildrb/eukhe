@@ -1,5 +1,3 @@
-//! Array mutators of the overlay (`arrayMutators` of `tracker.ts`).
-
 use std::collections::{HashMap, HashSet};
 
 use super::overlay::{ContextState, Item, NodeId, Slot, Supplied};

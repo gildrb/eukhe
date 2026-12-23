@@ -1,8 +1,3 @@
-//! The session gate over a shared in-process authority: limited providers
-//! run at most their limit, a waiting session reports `queued`, an abort
-//! leaves the queue, a full queue fails the request at once, and an
-//! unlimited provider admits at once (and goes out without an authority).
-
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -173,9 +168,6 @@ async fn sessions_share_the_limit_and_a_waiting_session_reports_queued() {
     ),
     (3, 1)
   );
-  // Session A: generating while its first request runs (its waiting
-  // third request never outranks a held slot), queued once the first
-  // ended and the slot went to B, generating again, then idle.
   assert_eq!(
     *seen_a.lock().unwrap(),
     vec![

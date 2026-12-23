@@ -1,15 +1,3 @@
-//! Invocation contexts: explicit cancellation plus typed values. Port of
-//! `@earendil-works/chord/context` and the platform `AbortController` /
-//! `AbortSignal` it builds on.
-//!
-//! A [`Context`] is immutable. Deriving one never changes its parent.
-//! Cancelling a context's signal cancels every context derived from it.
-//!
-//! JS promises run whether or not anyone awaits them; Rust futures run only
-//! while polled and stop when dropped. [`await_with_context`] drops the
-//! awaited future on cancellation, so pass it a future whose drop does not
-//! cancel shared work: a channel receive, a watch, or a spawned task's join.
-
 use std::any::Any;
 use std::fmt;
 use std::future::Future;

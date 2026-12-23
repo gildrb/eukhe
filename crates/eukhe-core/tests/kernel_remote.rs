@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,12 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! `@remote` on the real runtime: a decorated
-//! function registers with the host (name, schema from its type hints,
-//! docstring); the host's `call` request runs it and gets its result; a
-//! function that raises, is unknown, or hangs past the bound answers a
-//! typed error, and the kernel keeps serving cells and calls.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

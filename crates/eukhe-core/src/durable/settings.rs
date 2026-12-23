@@ -1,11 +1,3 @@
-//! eukhe settings as the Harness settings source: the global
-//! `<agent_dir>/settings.json` merged with the project
-//! `<cwd>/.eukhe/settings.json`, then the cfg layers:
-//! config.cfg (global, then project), the family this session inherited,
-//! its profile (`agents/main.cfg`, or `subagent.cfg` and
-//! `agents/<name>.cfg`), and its own sets. Re-read when any of those files
-//! changes or the session's own state changes.
-
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -243,9 +235,6 @@ impl EukheSettings {
     {
       return Err(error);
     }
-    // The session's own aliases: the ones it had, then every alias the
-    // commands defined or redefined.
-    // A body that does not parse is in the manager's errors (`load`).
     let (mut own, _in_manager_errors) = guard.agent.state.alias_table();
     for (name, body) in aliases.iter() {
       if guard.loaded.aliases.body(name) != Some(body) {
@@ -561,12 +550,6 @@ pub fn harness_settings(manager: &SettingsManager) -> HarnessSettings {
       reserve_tokens: manager.get_compaction_reserve_tokens_opt().map(u64_to_f64),
       trigger_tokens: manager.get_compaction_trigger_tokens_opt().map(u64_to_f64),
       keep_recent_tokens: Some(u64_to_f64(manager.get_compaction_keep_recent_tokens())),
-      // reaches a tenth of the model's context window below the
-      // blocking threshold (`contextWindow - reserveTokens`), so it
-      // runs beside the next request instead of blocking it
-      // (`bend/infer.bend` §5); the blocking threshold, the window
-      // (a request past it waits) and the overflow arm stay the
-      // safety nets.
       background: Some(BackgroundMargin::WindowPercent(10.0)),
       token_count: Some(if manager.get_compaction_provider_token_count() {
         ThresholdTokens::Provider

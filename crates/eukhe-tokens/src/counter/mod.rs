@@ -1,22 +1,3 @@
-//! Model-aware token counting over eukhe's message types.
-//!
-//! A [`Tokenizer`] is fixed to one reading model: its tokenizer family (the
-//! catalog policy of [`crate::resolve_model_tokenizer`]; a model without one
-//! counts in `o200k_base`, never a characters-per-token guess), its image
-//! pricing rule and how it bills a replayed thinking block. Text counts are
-//! exact; an image is priced by the reader's image rule from the pixel size
-//! in its header. Counts measure message content, not the wire frame around
-//! it: the provider-reported usage of a turn covers that, so transcript
-//! sizes anchor on the newest usage and count only the messages after it.
-//!
-//! Counting follows what eukhe's replay (`eukhe-ai` `transform_messages`)
-//! actually sends the reader: an aborted or failed turn is dropped; another
-//! model's thinking becomes plain text and its redacted thinking is dropped;
-//! the reader's own signed thinking is billed as the reader bills it (Claude:
-//! the turn's reported output, the reasoning the signature rebuilds;
-//! everyone else: the signature's own tokens, or a native `OpenAI` Responses
-//! reasoning item at the turn's reported reasoning tokens).
-
 mod view;
 
 use std::collections::HashMap;

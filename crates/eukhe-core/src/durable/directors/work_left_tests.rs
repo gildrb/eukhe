@@ -1,11 +1,3 @@
-//! The work-left Director on a real Harness with faux models and a
-//! scripted final-answer judge (recorded replies): an answer that asks to
-//! go on continues the run with no user input; an answer the judge reads
-//! as done, or gives no verdict on, stands, and so does one that leaves
-//! only the user's steps; a run that only read, or has input queued, is
-//! never judged; the progress check ends a chain that makes no new tool
-//! result.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 

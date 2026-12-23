@@ -1,7 +1,3 @@
-//! The session's Python skills split for the kernel: which skills the
-//! kernel installs and pre-imports at bootstrap, and which an untrusted
-//! project keeps out.
-
 use crate::kernel::bootstrap::KernelPythonSkill;
 use crate::settings::TrustLevel;
 use crate::skills::{Skill, SkillKind, SourceScope};

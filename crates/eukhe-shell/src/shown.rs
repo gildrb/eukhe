@@ -1,7 +1,3 @@
-//! How a step is shown to the user: exactly what runs, with no character
-//! that a terminal hides or moves (control characters, bidi and other
-//! invisible format characters).
-
 use std::fmt::Write as _;
 
 /// Whether a terminal hides `c` or moves the text around it: a control

@@ -1,9 +1,3 @@
-//! The retired settings a settings file holds (`migrate::RETIRED`) are
-//! named to the user once per file: the record
-//! `<agent dir>/retired-settings.json` keeps each one named, or pending
-//! when the migration saved its file without it before any session named
-//! it.
-
 use serde::{Deserialize, Serialize};
 
 use super::storage::{SettingsScope, SettingsStorage, CONFIG_DIR_NAME};

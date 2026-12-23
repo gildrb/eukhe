@@ -1,7 +1,3 @@
-//! `session export` over durable storages: the CLI path
-//! ([`crate::export_html::export_from_path`]) reads a storage through
-//! [`read_export_data`] and embeds exactly the rows [`export_rows`] maps.
-
 use std::path::Path;
 
 use serde_json::{json, Value};

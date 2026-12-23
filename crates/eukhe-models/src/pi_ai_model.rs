@@ -1,15 +1,3 @@
-//! The conversion of a pi-ai catalog model ([`eukhe_types::pi_ai::Model`],
-//! the `eukhe-ai` compiled catalog's entry) into the registry's
-//! [`Model`] (`eukhe_types::ai::Model`).
-//!
-//! Every field the registry model has carries over unchanged. The pi-ai
-//! fields the registry model has no slot for drop: the request-wide
-//! pricing tiers (`cost.tiers`), the input limits, the prompt-cache
-//! lifetimes, the chat `type` tag, and the sampling parameters (the pi-ai
-//! request path reads them from its own catalog). The registry-only
-//! `maxTokensExplicit` flag stays unset: a compiled entry is catalog data,
-//! never explicit configuration.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

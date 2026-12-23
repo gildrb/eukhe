@@ -1,11 +1,3 @@
-//! Re-task an existing child (`assign`): a new `eukhe.rlm.child` task on
-//! the child of an earlier spawn. It skips the spawn and starts at the
-//! prompt; its own task id names the prompt's idempotency key and its
-//! report's request ids (`rlm:{task}:report:{n}`), so a second task's
-//! report never collides with the first's, and its watch arms the stall
-//! clock for this task only. Between tasks no task watches the child: an
-//! idle child is not stalled.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::to_json;

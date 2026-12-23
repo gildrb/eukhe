@@ -1,11 +1,3 @@
-//! The session-file form of a durable conversation's history, the shape the
-//! HTML exporter and the JSONL export read: `message`, `compaction`,
-//! `custom_message`, and `branch_summary` rows chained linearly under a
-//! `session` header. The daemon maps its live main conversation through
-//! [`export_rows`]; the CLI `session export` reads a storage on disk through
-//! [`read_export_data`] (a read-only view, the session may be open
-//! elsewhere).
-
 use anyhow::{Context as _, Result};
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};

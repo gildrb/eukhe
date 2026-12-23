@@ -1,19 +1,3 @@
-//! Hand-written per-family codepoint scanners (runtime pre-tokenization).
-//!
-//! Contract (see `pretoken`): each family exposes
-//! `pub fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize` returning
-//! the END unit offset of the piece starting at `pos` (`pos < end <= len`).
-//! Scanners run natively over any UTF flavor via [`Unit::decode`] — no
-//! regex engine, no transcode. Correctness bar: piece boundaries identical
-//! to the family's reference regex under fancy-regex/`regex`-module
-//! semantics (leftmost-first alternation, greedy with backtracking);
-//! fancy-regex remains a dev/test-only differential reference.
-//!
-//! Shared pieces: [`cls`] holds the character classes the patterns use,
-//! and the helpers below implement whole alternates that recur across
-//! families (contraction suffix, digit runs, punctuation runs, the
-//! whitespace trio).
-
 pub(crate) mod cl100k;
 pub(crate) mod deepseek;
 pub(crate) mod kimi;

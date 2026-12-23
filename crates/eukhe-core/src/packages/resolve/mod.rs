@@ -1,14 +1,3 @@
-//! Session resource resolution (`resolve()`): precedence-ranked collection of
-//! skill/prompt/theme paths from configured packages (pi manifest,
-//! convention directories, filter patterns), settings top-level arrays, and
-//! auto-discovery (settings-base directories, `.agents/skills` ancestor
-//! scan, bundled skills).
-//!
-//! Name collisions resolve first-wins downstream: consumers receive entries
-//! ordered by [`resource_precedence_rank`] (project settings > project auto >
-//! user settings > user auto > package > builtin) and deduplicated by
-//! canonicalized path.
-
 pub(crate) mod auto;
 pub(crate) mod collect;
 pub(crate) mod discovery;

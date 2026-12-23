@@ -1,8 +1,3 @@
-//! Directory reads (port of omp `read/dirtree.rs` `render_directory` and the
-//! envd directory walk): a tree two levels deep, `- name` rows indented by
-//! depth with size and age columns, non-root directories capped at
-//! [`CHILD_LIMIT`] children.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};

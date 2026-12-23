@@ -1,19 +1,3 @@
-//! The workspace snapshot manifest: the portable, verifiable description
-//! of a captured worktree delta.
-//!
-//! A staged snapshot directory is
-//!
-//! ```text
-//! <staging>/manifest.json    this module's types, written last
-//! <staging>/blobs/<sha256>    content-addressed file blobs
-//! ```
-//!
-//! Every manifest path is a repo-relative POSIX path in git's own form, so
-//! a snapshot stages the same content on any filesystem. The manifest is
-//! written after all blobs, so a reader that sees it holds a complete
-//! set; determinism (path-sorted entries, no timestamps) makes two
-//! snapshots of the same worktree byte-identical.
-
 use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};

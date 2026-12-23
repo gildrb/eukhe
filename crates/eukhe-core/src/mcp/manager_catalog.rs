@@ -1,12 +1,3 @@
-//! The catalog-driven `McpManager` surface: service-catalog resolution
-//! (compiled built-ins -> local sources), integrations
-//! over resolved descriptors with ENDPOINT PINNING (an installed record or
-//! bound credential keeps its approved endpoint even when the catalog URL
-//! moves), the static-token paste install, and demand-driven verification.
-//! Port of the catalog half of
-//! `packages/coding-agent/src/core/mcp/mcp-manager.ts` `resolveIntegrations`
-//! plus the TS `verifyMcpConnection`/static-token install flow.
-
 use serde::Deserialize as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -225,9 +216,6 @@ fn expand_tilde(path: &str) -> PathBuf {
 impl McpManager {
   pub(crate) fn resolve_integrations_over_catalog(&mut self) {
     self.resolve_service_catalog();
-    // Resolution never takes the auth-store lock: construction may run
-    // on an async runtime, and the durable RECORD endpoint is the pin
-    // (credential-bound repair re-resolves at view/serve time).
     let credentials = SnapshotCredentials::empty();
     let records = self.records_by_id();
     let mut integrations: HashMap<String, ResolvedIntegration> = HashMap::new();
@@ -251,10 +239,6 @@ impl McpManager {
         false,
         false,
       );
-      // Token services authenticate with a pasted static token
-      // credential: the marker tells the kernel where the bearer
-      // comes from, and the config is only served once credentials
-      // exist (is_authed).
       let static_token = is_pasteable_token_service(&service);
       let config_url = if eligibility.repair && record.is_some() {
         eligibility
@@ -337,9 +321,6 @@ impl McpManager {
         },
       );
     }
-    // User-declared servers: a legacy-builtin shadow is a dead entry
-    // (disabled integration with the conflict hint); any other user
-    // entry owns its id.
     let user_servers = (self.get_user_servers)().unwrap_or_default();
     for (server, config) in user_servers {
       let reserved = self
@@ -533,9 +514,6 @@ pub async fn install_static_token(
       record.last_error = Some(category.to_string());
     }
   }
-  // The guard: the stored credential must still be exactly the token we
-  // probed, bound to exactly this endpoint — a rotation or logout between
-  // reads discards the whole result.
   let current = {
     let auth = inputs.auth_storage.lock().await;
     auth.get_all().get(&provider_id).cloned()

@@ -1,9 +1,3 @@
-//! The election with real worker processes: this test binary re-runs
-//! itself as the worker (`worker_helper`, which runs [`run_worker`] with
-//! the [`Echo`] engine) on the command line [`WorkerLauncher`] builds, in a
-//! temp agent dir. The worker child has no agent dir variable and another
-//! `HOME`: only its command line points it at the client's agent dir.
-
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};

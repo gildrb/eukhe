@@ -1,12 +1,3 @@
-//! The `zoom` and `date` tools (§5, §6) over the chat memory: `zoom(id, n)`
-//! opens a line, `zoom(id, 1)` gives a message whole with its images, and
-//! `zoom("Name")` gives an agent's whole chat (its own log, out of the
-//! chat). Every session offers both tools with the same schemas, chat
-//! memory or not: a subagent's tool list then equals its parent's, so its
-//! first request reads the parent's cached tools prefix. Without chat
-//! memory, a line `zoom` and `date` refuse at call time; `zoom("Name")`
-//! needs no memory.
-
 use std::sync::Arc;
 
 use eukhe_ai::typebox::{Options, Type};

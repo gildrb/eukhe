@@ -1,13 +1,3 @@
-//! Migration of the values earlier releases wrote: each legacy shape maps
-//! to the value of the current schema with the same behaviour, on every
-//! read; a setting with no meaning left is retired (dropped, and named
-//! once: `settings::retired`). The load after it never reports a value an
-//! earlier release wrote.
-//!
-//! The settings release fixtures (`tests/settings_releases.rs`) hold every
-//! value each release accepted; a schema change without its migration here
-//! fails them.
-
 use serde_json::{Map, Value};
 
 use super::cvar::registry;

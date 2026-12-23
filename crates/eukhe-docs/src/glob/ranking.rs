@@ -1,10 +1,3 @@
-//! The ranking and the pages of one `glob`, decided by the compiled Bend
-//! core (`bend/ffi_doc_glob.bend`, model `bend/doc_glob.bend`, laws
-//! `laws/doc_glob.bend`): the core gets each matched path's time, asks for
-//! the path itself only while it can still be on the page, keeps the best
-//! `skip + page + 1` paths, and answers the page. Rust reads times, spells
-//! paths and moves them; it keeps no path.
-
 use std::num::NonZeroUsize;
 
 use eukhe_bend::wire::{read_bool, read_nat, WireError, NAT_MAX};

@@ -26,8 +26,6 @@ fn row(role: ModelRole, source: RoleSource, selector: Option<&str>) -> RoleModel
   }
 }
 
-/// The table with only `modelRoles.all` set: every role but speech and
-/// dictation runs on it; those two keep their defaults.
 #[test]
 fn the_all_roles_model_serves_every_role_without_its_own() {
   let all = Some("p/all");
@@ -51,7 +49,6 @@ fn the_all_roles_model_serves_every_role_without_its_own() {
   );
 }
 
-/// Every role's own setting wins over `modelRoles.all`.
 #[test]
 fn every_own_setting_wins_over_the_all_roles_model() {
   let configured = cvars(&[
@@ -99,9 +96,6 @@ fn every_own_setting_wins_over_the_all_roles_model() {
   );
 }
 
-/// The chat role owns its model only with both `defaultProvider` and
-/// `defaultModel` set; the other roles take `modelRoles.all`. Nothing set:
-/// every role defaults.
 #[test]
 fn chat_owns_its_model_with_provider_and_model_set() {
   let all = Some("p/all");
@@ -158,9 +152,6 @@ fn chat_owns_its_model_with_provider_and_model_set() {
   );
 }
 
-/// A saved model of a dotted Cloudflare Claude id (`defaultModel`
-/// `claude-opus-4.5`) is the dashed model the alias names; another
-/// provider's id stays as written.
 #[test]
 fn a_saved_alias_names_the_model_it_aliases() {
   let chat = role_model(

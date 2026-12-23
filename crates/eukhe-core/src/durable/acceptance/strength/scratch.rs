@@ -1,11 +1,3 @@
-//! A scratch copy of the workspace: the breaks are made and the check is
-//! run there, never in the user's workspace. It holds the files git tracks
-//! and the untracked ones it does not ignore, plus the dependency stores a
-//! check reads (`node_modules`, a virtualenv); build output (`target`) is
-//! left out and rebuilt in the copy, and `.git` is not copied. A copy uses
-//! the file system's clone where it has one. The copy is removed when it
-//! is dropped.
-
 use std::io;
 use std::path::{Path, PathBuf};
 

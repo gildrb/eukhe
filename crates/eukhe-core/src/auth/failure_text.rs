@@ -1,7 +1,3 @@
-//! The user-facing text of a failed auth HTTP exchange: the bounded
-//! response text an endpoint answered (trimmed to one line a login panel
-//! can show).
-
 /// The longest body excerpt an error carries (characters).
 const MAX_SNIPPET_CHARS: usize = 300;
 

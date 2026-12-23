@@ -1,10 +1,3 @@
-//! Out-of-band kernel activity for the daemon's session lanes: the
-//! `list/tail/kill_kernel_bash` commands (the kernel's bash handle
-//! registry) and the `/factory` view's `factory_activity` lane. Both reach
-//! a conversation's already-booted kernel without queueing behind a running
-//! cell and never boot an idle one (the old session engine's
-//! `bash_activity` / `factory_activity`).
-
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::Conversation;
 use eukhe_durable::types::ConversationId;

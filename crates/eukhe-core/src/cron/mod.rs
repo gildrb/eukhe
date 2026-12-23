@@ -1,9 +1,3 @@
-//! Cron scheduling core: schedule parsing (`in`/`every`/`at`/cron) and
-//! five-field cron expression evaluation (the `/heartbeat` command language
-//! lives in `eukhe_types::heartbeat_command`, the client parses it).
-//! Port of the pure-function half of core/cron-jobs.ts; the file-backed job
-//! store lives in the `store` submodule.
-
 pub mod rlm_heartbeat;
 pub mod scheduler;
 pub mod store;

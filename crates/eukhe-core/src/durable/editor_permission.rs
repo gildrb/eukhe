@@ -1,9 +1,3 @@
-//! The editor's say on an irreversible effect (spec I12): before a `bash`
-//! step, a document access or an MCP call whose classes are irreversible
-//! runs, the session's [`EditorPermissionSink`] is asked (the daemon
-//! asks the editor attached through ACP). Allow runs it, reject refuses
-//! it; with no sink, nothing asks. A reversible effect never asks.
-
 use eukhe_bend::rules::irreversible;
 use eukhe_types::effects::{EditorPermissionRequest, EditorVerdict, EffectClass};
 

@@ -1,4 +1,3 @@
-//! One conversation document, read at subscription and after matching commits.
 use std::future::Future;
 use std::sync::Arc;
 
@@ -11,8 +10,6 @@ use eukhe_durable::types::{
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-/// The public snapshot derived from one conversation document kind.
-/// Read the latest committed value, including the absent document's default.
 pub(super) trait Snapshot: Clone + PartialEq + Send + 'static {
   const KIND: &'static str;
   fn read(

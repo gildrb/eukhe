@@ -1,5 +1,3 @@
-//! YAML frontmatter parsing. Port of utils/frontmatter.ts.
-
 use serde_json::Value;
 
 fn normalize_newlines(value: &str) -> String {
@@ -17,10 +15,6 @@ fn extract_frontmatter(content: &str) -> (Option<String>, String) {
   else {
     return (None, normalized);
   };
-  // The YAML starts at byte 4, skipping one more byte after `---`.
-  // An EMPTY block (the close follows the open, e.g. `---\n---`) is NO
-  // frontmatter on the TS side (`!yamlString`). Fall back to the whole
-  // document when that byte is missing or not a character boundary.
   if let Some(yaml) = header.get(1..).filter(|yaml| !yaml.is_empty()) {
     return (Some(yaml.to_string()), body.trim().to_string());
   }
@@ -100,9 +94,6 @@ mod tests {
 
   #[test]
   fn an_empty_frontmatter_block_is_no_frontmatter() {
-    // TS `!yamlString`: the close follows the open, so the whole
-    // document is the body (the slice bounds are inverted, which
-    // previously panicked).
     for text in ["---\n---\nbody", "---\n---", "---\n----\nbody"] {
       let (frontmatter, body) = parse_frontmatter(text).unwrap();
       assert!(frontmatter.as_object().unwrap().is_empty(), "{text}");

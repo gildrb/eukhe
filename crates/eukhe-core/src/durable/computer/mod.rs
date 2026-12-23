@@ -1,13 +1,3 @@
-//! The computer tools over `eukhe_desktop` (the tool side of omp
-//! `packages/coding-agent/src/tools/computer.ts`): `computer_windows` and
-//! `computer_observe` read, `computer_act` sends input to one window. The
-//! extension joins only while `computer.enabled` is on; each call reads the
-//! user's settings again: the apps it may reach (`computer.apps`), the
-//! takeover policy, and the consequential actions a step may run. Scripts
-//! of `codemode` call the tools like any other, as journaled nested calls:
-//! a replay answers a finished act from the journal, and an act a crash
-//! interrupted is never sent again (`ToolReplay::Unsafe`).
-
 mod args;
 #[cfg(test)]
 pub(crate) mod fake;

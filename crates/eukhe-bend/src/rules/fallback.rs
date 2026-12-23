@@ -1,11 +1,3 @@
-//! The model a run goes on with after its model failed
-//! (`bend/fallback.bend`, entry `bend/ffi_fallback.bend`;
-//! `laws/fallback.bend`): a retryable failure keeps the run on its model
-//! while the run's retries remain; past that the run switches to the first
-//! configured candidate it has not tried, then to the first such default
-//! model of a signed-in provider; with none left a usage limit holds until
-//! its reset and every other failure ends, the end carrying the failure.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 

@@ -1,6 +1,3 @@
-//! AT-SPI text offsets count characters; the session counts UTF-16 units
-//! (port of the offset conversions in omp `crates/natives/src/desktop/linux/ax.rs`).
-
 use crate::text_range::Utf16Range;
 
 /// The character offsets `[start, end)` of a UTF-16 range in `value`; `None`

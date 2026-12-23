@@ -1,10 +1,3 @@
-//! What a provider's HTTP error shows its user (`bend/error_body.bend`,
-//! entry `bend/ffi_error_body.bend`; `laws/error_body.bend`): the body,
-//! the first usable one of the three places an SDK keeps it, trimmed as JS
-//! trims, none when empty and cut to 4000 UTF-16 code units; the display
-//! string of the status, the body, the message and a provider's prefix;
-//! and the cut of a text to a cap.
-
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 

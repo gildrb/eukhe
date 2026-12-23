@@ -1,6 +1,3 @@
-//! The client of a model's worker: finds, starts, joins or replaces it
-//! ([`crate::election`]), then sends it one request.
-
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Stdio;

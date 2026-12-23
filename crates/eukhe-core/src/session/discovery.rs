@@ -1,15 +1,3 @@
-//! Session discovery: header-only session scans and the `--resume` selector
-//! resolver. Port of `session-resolver.ts` plus the header scanning from
-//! `session-manager.ts` (`findMostRecentSessionForCwd`): the CLI turns a
-//! user selector into a concrete session file path, or a typed selector
-//! error the caller renders.
-//!
-//! These scans see legacy `<id>.jsonl` files only. Durable storages
-//! (`<sessions_dir>/<id>/`) and legacy files not imported yet are listed
-//! and resolved by [`crate::durable::list_sessions`] and
-//! [`crate::durable::resolve_session`], which share this module's selector
-//! tiers and messages.
-
 use std::path::{Path, PathBuf};
 
 use super::manager::read_session_header;

@@ -1,28 +1,3 @@
-//! `DeepSeek` V3..V4 pre-tokenizer: hand-written codepoint scanner over `&[U]`.
-//!
-//! Faithful port of the three-stage HF `Split(Isolated)` chain (see
-//! `DEEPSEEK_STAGE_*` in `tables.rs`). Every stage applies to each piece
-//! produced by the previous one; matches and unmatched gaps both survive
-//! as pieces:
-//!
-//! 1. `\p{N}{1,3}` — after this stage no piece contains a digit outside its own
-//!    1–3-digit piece.
-//! 2. `[一-龥぀-ゟ゠-ヿ]+` — Han U+4E00–9FA5 plus the contiguous
-//!    hiragana/katakana blocks U+3040–30FF.
-//! 3. The main pattern:
-//!    - ``[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+`` (one ASCII
-//!      punctuation codepoint glued to ASCII letters, e.g. `.NET`, `(foo`)
-//!    - `[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+`
-//!    - ` ?[\p{P}\p{S}]+[\r\n]*`
-//!    - the whitespace trio `\s*[\r\n]+|\s+(?!\S)|\s+` ([`ws_end`])
-//!
-//! Stage 3 has no digit alternate, so digit pieces from stage 1 pass
-//! through as single gaps; stage-2 CJK pieces may re-split (゠ U+30A0 is
-//! `Pd`, ・ U+30FB is `Po`, ー U+30FC is `Lm`…). Alternates are tried in
-//! leftmost-first order with greedy backtracking, replicating the
-//! reference regex; differential-tested against the fancy-regex chain in
-//! `tests` below.
-
 use super::{cls, digits_end, newline, punct_end, run_end, word_end, ws_end};
 use crate::utok::utf::Unit;
 
@@ -192,9 +167,6 @@ mod tests {
       "👍🏽x 👨‍👩‍👧‍👦 𝕏≈∑ 𠀀𠀁a𠀂", // astral: So run, ZWJ (Cf prefix), Ext-B Han outside range
       "\u{200b}word \u{a0}x \u{3000}中", // Cf/NBSP/ideographic-space prefixes
       "can't won't it's",   // apostrophe: no contraction alternate in deepseek
-      // Unicode-version skew probes: assigned in 17, Cn in 16 (the
-      // pinned unicode-properties =0.1.3 must agree with fancy-regex
-      // here; caught fleet-wide by QwenFamily).
       "+\u{10953}上 a\u{10953}b \u{10953}\u{10953}",
     ] {
       check(text);
@@ -203,10 +175,6 @@ mod tests {
 
   #[test]
   fn deepseek_scanner_matches_regex_on_random_text() {
-    // Deterministic xorshift over a pool biased toward the chain's
-    // trouble spots: digit/CJK/letter boundaries, katakana punctuation,
-    // ASCII punct+letter gluing, marks, whitespace shapes, astral, and
-    // an unassigned-in-16 codepoint (version-skew probe).
     let pool: Vec<char> = concat!(
       "abcdefgh XYZ Net include ",
       "0123456789٠١٢٣๓๔７８",

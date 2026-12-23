@@ -1,26 +1,3 @@
-//! The strength of a check: a check is only as good as what it catches.
-//! Before a passed claim counts as done, the verifier breaks the code the
-//! task changed on purpose and runs each gauged check (a command, an
-//! until-condition) on every broken copy; a check that still passes on a
-//! break let it through. The compiled core (`eukhe_bend::rules::strength`)
-//! decides from the counts whether the check is strong, whether done is
-//! certified, and the label; this module makes and runs the breaks.
-//!
-//! - Only the lines the task changed are broken ([`changes`]): the
-//!   workspace against the commit it held when the checks were set, and
-//!   the untracked files. The check's own files (its `--protect` files)
-//!   and test files are never broken: they are the check, not the code.
-//! - The breaks ([`mutants`]) know Rust, TypeScript and JavaScript, Python
-//!   and Bend; any other text file gets the breaks that need no grammar.
-//!   At most [`MAX_BREAKS`] are run, spread over the changed lines.
-//! - Every run happens in a scratch copy of the workspace ([`scratch`]),
-//!   never in the user's workspace: first the check unbroken (it must pass
-//!   there, or the breaks show nothing), then the breaks, in parallel over
-//!   a few copies.
-//! - Each run passes the run's budget like a tool call and counts as one
-//!   program run; when the budget refuses one, the measurement is cut
-//!   short and shows nothing.
-
 mod attack;
 mod changes;
 mod mutants;

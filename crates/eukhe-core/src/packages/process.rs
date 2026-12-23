@@ -1,8 +1,3 @@
-//! Child-process helpers for the package manager: an inherit-stdio runner for
-//! user-facing installs (`npm install`, `git clone`) and a capturing runner
-//! with a timeout for network probes (`npm view`, `git ls-remote`). Error
-//! strings are part of the CLI parity surface.
-
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

@@ -1,31 +1,3 @@
-//! Every entry of the compiled core on the largest inputs Rust may write.
-//!
-//! The laws treat a Bend `Nat` as unbounded; the compiled runtime keeps it
-//! as an immediate and stops the whole process past 2^48-1. Rust writes no
-//! Nat above `wire::NAT_MAX` (14 digits, below 2^48-1) and the Bend Nat
-//! reader refuses a 15th digit, so an entry stays inside the bound only if
-//! it computes nothing past its inputs' magnitude. That is the trusted
-//! boundary this test checks: each file `tests/max_magnitude/<area>.txt`
-//! holds valid requests of `bend/ffi_<area>.bend` with every number at its
-//! largest, and the entry must answer each of them.
-//!
-//! A run-time stop ends the process, so each area runs in a child process
-//! (this binary again, test `one_area`, the file named by
-//! `EUKHE_MAX_MAGNITUDE_FILE`); the parent names the area whose child died.
-//!
-//! A file holds one step per line (`#` starts a comment line):
-//!
-//! - `call <input>`: the entry's call answers a value (not the error form);
-//! - `open <input>`: opens a stepper, which answers a value;
-//! - `step <input>`: feeds the last opened stepper, which answers a value;
-//! - `refuse <input>`, `refuse-open <input>`, `refuse-step <input>`: the
-//!   same, answered with the error form (an input the wire refuses, such as
-//!   a 15-digit number: refused, never a stop).
-//!
-//! In an input, `{MAX}` is `wire::NAT_MAX`, `{U32MAX}` is `u32::MAX`, `{LONG}`
-//! is 15 nines (one digit past the wire), `\n` a newline and `\\` a
-//! backslash.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;

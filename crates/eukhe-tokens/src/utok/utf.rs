@@ -1,14 +1,3 @@
-//! Encoding-generic text input: UTF-8 / UTF-16 / UTF-32, xutf-style.
-//!
-//! No transcoding, no scratch buffers. The pipeline runs natively in the
-//! input's own code units: the pre-tokenizer scans a codepoint cursor over
-//! `&[U]`, and the BPE stage looks ranks up in a lazily-expanded per-flavor
-//! table view (see `bpe.rs`). A JS UTF-16 string is tokenized directly.
-//!
-//! Decoding is permissive (xutf semantics): malformed sequences and lone
-//! surrogates decode as U+FFFD and consume minimally. Valid text behaves
-//! identically across flavors, so counts/ids are flavor-invariant.
-
 use std::hash::Hash;
 
 /// One code unit: `u8` (UTF-8), `u16` (UTF-16 native-endian), `u32` (UTF-32).

@@ -1,26 +1,3 @@
-//! `jobs.wait`: the agent's one blocking wait on its own work. It ends with
-//! the first of the agent's work that settles: a detached cell or `bash`
-//! tool script of the session ([`crate::durable::jobs`]), a `bash()` handle
-//! of the calling kernel (the kernel reports it), or an input queued for
-//! the conversation (a user steer, a peer's message, a subagent's report,
-//! a job notice), which follows the wait's result. Running subagents count
-//! as work, so a wait with them running is no refusal; their reports end
-//! it. With nothing running and nothing ready it is refused; it lasts what
-//! the caller asked, at most 30 minutes, and the user's abort ends it.
-//!
-//! The compiled Bend core decides each poll. A queued input comes first:
-//! the agent tree's next action (`bend/agent_tree.bend`, T10) reads it
-//! before any settled work. The rest of the poll and the cap come from
-//! `bend/wait_any.bend` (entry `wait_any`; `laws/wait_any.bend`). The wait
-//! watches the jobs it waits on, so a job settling meanwhile keeps its
-//! result for the wait instead of its notice; the result it takes is
-//! delivered once ([`crate::durable::jobs::JobResult`]), and the ones it
-//! leaves go to the notice when it ends.
-//!
-//! A cell whose whole code is one `await jobs.wait(...)` with literal
-//! arguments runs here, without the kernel, while a detached cell holds
-//! the kernel ([`served`]): a wait needs nothing of the namespace.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -223,9 +200,6 @@ pub(crate) async fn wait(
       Targets::Any => running_children(runtime, conversation).await,
       Targets::Named => 0,
     };
-    // A job's notice handed to the wake and not yet queued is an input
-    // on its way: without it a wait polling between the hand-off (the
-    // job reads delivered) and the queueing found nothing pending.
     let message = deps.jobs.queued_input(conversation) || deps.jobs.notice_in_admission();
     targets.extend(watching.jobs.iter().map(Job::target));
     targets.extend(std::iter::repeat_n(Target::Running, children));

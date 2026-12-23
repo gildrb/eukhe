@@ -1,20 +1,3 @@
-//! The doc guard of a Rust file: an edit keeps each outer doc comment
-//! (`///`, `/** */`) and outer attribute (`#[...]`) above the item it
-//! belonged to. Rust only: there an outer doc and the attributes attach to
-//! the next item by the language's grammar, so a line put between them, or
-//! an item written again without its doc, changes what the doc describes.
-//! Other languages keep docs inside the item (Python) or by convention
-//! only (`JSDoc`); their own scanners would be needed.
-//!
-//! The guard compares the text before and after a staged section through
-//! the origin of each new line ([`super::types::ApplyResult::origins`]):
-//! - a kept doc or attribute line must still sit above its own item (the
-//!   same line, or a rewritten line of the same item), unless that item is
-//!   gone (renamed or removed with its doc);
-//! - an item (`fn`, `struct`, `enum`, …; fields excluded) whose doc lines
-//!   and header the edit removed, and which the new lines define again,
-//!   keeps a doc.
-
 use std::collections::BTreeMap;
 
 use crate::error::EditError;
@@ -495,10 +478,6 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
       now.is_some_and(|line| new_line(line) == Some(item) || replacements.contains(&line));
     let survives = kept[item] || !replacements.is_empty();
     let renamed = !survives && now.is_some_and(|line| new_line(line).is_none());
-    // The origins of a line diff (a rebased section) may pair a head
-    // line with an equal line of another head: a line whose text the
-    // item's new head holds, or (the item gone) the old head of the
-    // line now below it held, stayed where it was.
     let text = old_lines[origin];
     let echoed = place[item]
       .into_iter()

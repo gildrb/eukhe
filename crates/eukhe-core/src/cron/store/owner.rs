@@ -1,10 +1,3 @@
-//! The owner of cron dispatch claims: each dispatch record names the
-//! process that claimed it ([`ProcessIdentity`]), and this process keeps
-//! the set of the dispatches it runs now. For a claim on record it tells
-//! whose the claim is: this process's, and whether it still runs it, or
-//! another's, and whether that process is dead. The compiled core decides
-//! from that whether a recovery clears the claim.
-
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

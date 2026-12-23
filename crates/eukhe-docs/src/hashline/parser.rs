@@ -1,8 +1,3 @@
-//! Hashline section-body parser (omp `modes/hashline/parser.rs`): lowers
-//! classified rows to [`Edit`]s and applies the teaching repairs (bare body
-//! rows, `-` bullets, empty `PUT`, bare ranges, pasted read rows), each with a
-//! one-line warning naming the canonical form.
-
 use std::collections::{BTreeMap, HashSet};
 
 use super::{

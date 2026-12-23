@@ -1,8 +1,3 @@
-//! Pure steps of a session's local crown: units refined by a split's
-//! paths, scopes as masks over the units, the local bounds, the node
-//! allowance of a split's children, the default hold, and the budget
-//! dimension the tree's amounts count.
-
 use std::path::Path;
 
 use eukhe_bend::rules::agent_tree::{Bounds, Crown, Lim, Node, Scope};

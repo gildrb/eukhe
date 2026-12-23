@@ -1,11 +1,3 @@
-//! The dashboard's token tables (`bend/tokens.bend`, entry
-//! `bend/ffi_tokens.bend`; `laws/tokens.bend`) as the lines of
-//! `crates/eukhe-dashboard/ui/src/tokens.stylex.ts` that hold them. The web
-//! app's `StyleX` build needs the values as literals in that file, so the
-//! compiled core writes them: [`blocks`] answers the generated blocks, a
-//! test checks the file holds them, and its ignored twin writes them
-//! (`make dashboard-tokens`).
-
 use crate::wire::Writer;
 use crate::Entry;
 

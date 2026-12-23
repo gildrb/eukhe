@@ -19,12 +19,8 @@ impl Snapshot for AcceptanceState {
   }
 }
 
-/// Watch the acceptance of `conversation_id`: the current state first,
-/// then every change. Cancelling `cx` ends the stream.
-///
+/// Watch the acceptance of `conversation_id`: the current state first, then every change. Cancelling `cx` ends the stream.
 /// # Errors
-///
-/// The Session is closed.
 pub fn watch_acceptance_updates(
   harness: &Harness,
   conversation_id: ConversationId,

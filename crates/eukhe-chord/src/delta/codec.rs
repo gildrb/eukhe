@@ -1,10 +1,3 @@
-//! Path interning between the tracker and a boundary (`encoder`/`decoder` of
-//! `delta/index.ts`).
-//!
-//! One pair per independent state stream: every decoder must observe exactly
-//! the batches encoded by its matching encoder, beginning with that state's
-//! base. An `r` resets both dictionaries.
-
 use std::collections::HashMap;
 
 use super::ops::{

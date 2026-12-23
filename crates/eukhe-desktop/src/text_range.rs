@@ -1,9 +1,3 @@
-//! Locating text inside an element's value for `select_text` (port of omp
-//! `crates/natives/src/desktop/text_range.rs`).
-//!
-//! Accessibility text ranges count UTF-16 code units, so every offset here is
-//! in UTF-16 units, never UTF-8 bytes or Unicode scalars.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

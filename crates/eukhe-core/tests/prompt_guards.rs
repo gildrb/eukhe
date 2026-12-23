@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,23 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Prompt guard tests (the prompt linters):
-//!
-//! 1. **Cache safety**: the static layer files never contain dynamic
-//!    (session-specific) content, and the assembled prompt's cached prefix is
-//!    byte-identical across sessions with different dynamic tails.
-//! 2. **Tool surface**: the documented programmatic-tool surface matches
-//!    the real registered surface — kernel-bound names from the bootstrap
-//!    code, host-request handlers registered by the session engine, and the
-//!    bundled Python skills' public functions. Each tool is documented in
-//!    exactly one place: the core layer, or the bundled skill that owns it
-//!    (progressive disclosure: the prompt never carries a skill's API).
-//!    Adding or removing a tool without updating its documentation fails
-//!    here.
-//! 3. **Skill budget**: every bundled skill's description is a distinct
-//!    trigger within the size limit, its body stays small, and its golden
-//!    routing examples (`evals/cases.jsonl`) name real skills.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -55,10 +35,6 @@ fn sorted_bundled_skills() -> Vec<eukhe_core::skills::Skill> {
     .sort_by(|left, right| left.name.cmp(&right.name));
   loaded.skills
 }
-
-// ---------------------------------------------------------------------
-// Cache safety
-// ---------------------------------------------------------------------
 
 /// Strings that only dynamic segments generate. If one of these ever
 /// appears in a static layer file, the cached prefix has started leaking
@@ -168,10 +144,6 @@ fn cached_prefix_is_stable_across_sessions() {
     );
   }
 }
-
-// ---------------------------------------------------------------------
-// Tool surface
-// ---------------------------------------------------------------------
 
 /// Host-request types that are host-internal plumbing, not model-facing
 /// programmatic tools (the prompt must not document them). The `@remote`
@@ -553,9 +525,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
     "surface extraction produced nothing; the guard would be vacuous"
   );
 
-  // Nothing phantom in the core layer: every documented token exists on
-  // the real surface (as the exact token, or an entry point of an allowed
-  // module).
   for token in &core {
     let root = token.split('.').next().expect("non-empty token");
     let known = allowed.contains(token)
@@ -595,9 +564,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
          keep it in the skill only"
   );
 
-  // Nothing missing: every registered surface entry is documented, as a
-  // core bullet (or through a documented member of its module), or named
-  // by a bundled skill (`token(` or `token.`).
   for token in &required {
     let in_core = core.contains(token)
       || core
@@ -615,10 +581,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
     );
   }
 }
-
-// ---------------------------------------------------------------------
-// Packaged-set parity (TS packages/coding-agent/skills)
-// ---------------------------------------------------------------------
 
 /// The packaged skill set at TS tip `f62dae4d0`
 /// (`packages/coding-agent/skills/`) minus the upstream product skill and

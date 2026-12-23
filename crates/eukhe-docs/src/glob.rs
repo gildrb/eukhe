@@ -1,12 +1,3 @@
-//! `glob`: files and directories matching globs, newest first, rendered as a
-//! prefix-folded listing.
-//!
-//! Ported from omp `crates/tools/src/glob.rs` (request, ranking, rendering)
-//! and `crates/envd/src/tool_search.rs` (`glob_blocking`: targets and walk).
-//! The ranking and the pages run as the compiled Bend core
-//! ([`ranking`]: `bend/ffi_doc_glob.bend`); this module walks, reads times,
-//! spells paths, and renders.
-
 mod ranking;
 
 use std::{

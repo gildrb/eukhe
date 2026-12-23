@@ -1,7 +1,3 @@
-//! Element reads for the tree walk and the element steps: one batched read
-//! per element, labels, identity, and where focus is (port of omp
-//! `crates/natives/src/desktop/macos/ax.rs`).
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 

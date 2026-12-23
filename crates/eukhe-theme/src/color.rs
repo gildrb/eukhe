@@ -1,8 +1,3 @@
-//! Colors: an sRGB color and its `#rrggbb` form, light or dark, and the
-//! xterm-256 indices a terminal defines itself. The color math (luminance,
-//! contrast, the xterm-256 palette and quantization) runs in the compiled
-//! Bend core (`bend/color.bend`; eukhe-bend `rules::color`).
-
 use std::fmt;
 
 /// An sRGB color, 8 bits per channel.

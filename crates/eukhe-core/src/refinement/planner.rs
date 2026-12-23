@@ -1,8 +1,3 @@
-//! The refine planner: proposal parsing, edit validation, application, and
-//! rollback. Port of the apply half of core/refinement/refinement.ts. The
-//! decisions run as the compiled core (`eukhe_bend::rules::refine_plan`):
-//! Rust reads the JSON, gives the facts, and mutates the state as told.
-
 use eukhe_bend::rules::refine_plan as rule;
 use serde::{Deserialize, Serialize};
 
@@ -802,10 +797,6 @@ mod tests {
 
   #[test]
   fn factory_edits_refuse_while_the_opt_in_is_disabled() {
-    // The opt-in gate on the apply path: while `factory.enabled` is
-    // off, a refinement cannot author or re-author factory entries —
-    // the same refusal, byte for byte, the kernel-side factory
-    // writers raise (`rlm.factory.require_factory_enabled`).
     let machine = serde_json::json!({
         "states": [{ "id": "collect", "entry": true, "subagent": "worker" }],
         "transitions": []

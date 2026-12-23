@@ -1,17 +1,3 @@
-//! The child's git view of its own work: a repository of its own in its
-//! copy, made when the child first runs git there. Its index and its one
-//! commit are `base/`, the copy as the child found it, so `git status`
-//! and `git diff` show the child's changes since its start, whatever it
-//! changed before its first git. The repository starts empty (no
-//! template, no hooks) and takes nothing from the parent's: no history,
-//! branch, remote or object store. Its objects are the base's files,
-//! compressed once.
-//!
-//! The base commit is written as an object: `git status` compares the
-//! index with `HEAD`, and without a commit every path reads as a new
-//! staged file. Its author and committer are fixed text with time 0; no
-//! identity is read from or set in the environment or the configuration.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 

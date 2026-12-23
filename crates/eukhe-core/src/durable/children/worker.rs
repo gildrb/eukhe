@@ -1,29 +1,3 @@
-//! Main's workers (`sessionShape` `main-worker`): main talks
-//! to the user; a persistent worker child does the work. Main reaches its
-//! workers through three tools, and the route of each user message is the
-//! model's choice of tool (no code picks it):
-//!
-//! - `worker_assign {note?, worker?, fresh?}`: a new task. The first one
-//!   creates the worker: the agent tree's root (the whole workspace, shared
-//!   with main, which writes nothing; report `inbox`, a chat of its own);
-//!   later ones re-task it ([`super::assign`]) when it is idle. One root
-//!   runs at a time: `fresh` names another worker (`worker-2`, ...) for
-//!   unrelated work once the running one settled.
-//! - `worker_forward {kind, note?, worker?}`: the user's words for the
-//!   running work, as `context` (fold it in) or `redirect` (re-plan), placed
-//!   at the worker's next boundary (never inside a tool call). A paused tree
-//!   wakes for it. An idle worker gets it as a new task of that kind.
-//! - `worker_status {worker?}`: where each worker stands.
-//!
-//! No tool takes the user's words from the model: the host attaches every
-//! user message main received since its last hand-over, byte for byte, in
-//! order, once (`forward_pick`, the compiled core's `worker` entry; laws
-//! `forward_*`): its text (file references as typed) and its images, the
-//! images of exactly the picked messages after the text, in their order.
-//! The model may add a `note`, sent apart and labeled `[note from main]`.
-//! The hand-over cursor (`eukhe.workers`) moves in the commit that admits
-//! the task, or right after a forward is admitted.
-
 use std::sync::Arc;
 
 use eukhe_ai::typebox::Type;

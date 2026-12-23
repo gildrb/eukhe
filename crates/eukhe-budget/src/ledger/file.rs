@@ -1,6 +1,3 @@
-//! An account file held under its exclusive lock: the last record read
-//! from its end, each new record appended and synced.
-
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -74,9 +71,6 @@ fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
     .rev()
     .filter(|(_, byte)| **byte == b'\n')
     .map(|(at, _)| from + at as u64 + 1);
-  // At most two newlines decide it: the one ending the line, the one
-  // before it. The line starts at that one, or at the file's start when
-  // the chunk began there.
   let end = end.or_else(|| newlines.next());
   let start = newlines.next().or_else(|| (from == 0).then_some(0));
   match (end, start) {

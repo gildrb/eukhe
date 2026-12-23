@@ -1,6 +1,3 @@
-//! Operation tuples, paths, errors, and their validators (the type and
-//! assertion part of `delta/index.ts`).
-
 use std::fmt;
 use std::sync::Arc;
 

@@ -1,14 +1,3 @@
-//! The decisions of the cron job store. Per job (`bend/cron_store.bend`,
-//! entry `bend/ffi_cron.bend`; `laws/cron.bend` section D2.2,
-//! `laws/cron_user.bend`): a claim pass, the verdict on a claim on record,
-//! a recovery, the finish step of a run, a cancel, a resume, a user's
-//! pause, stop or delete, an edit, a new job, and whether a corrupt file is
-//! moved aside. Per file (`bend/cron_file.bend`, entry
-//! `bend/ffi_cron_file.bend`; `laws/cron_file.bend`): a claim pass, a
-//! recovery and the finish step of a dispatch over every record the store
-//! read. Each function encodes the facts the store read, calls the entry
-//! and decodes what each record becomes. Times are ms since the epoch.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 

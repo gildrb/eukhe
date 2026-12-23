@@ -1,10 +1,3 @@
-//! The slice of the compat rule cascade the catalog axes here read: rules
-//! are conjunctions over `(class, provider, api, family, revision, models)`,
-//! and per axis the matching rule with the greatest `(model-selector
-//! exactness, constrained-dimension count, priority)` wins. Upstream
-//! constraints and `token` model selectors are not ported: no rule on these
-//! axes uses them.
-
 use super::ModelRef;
 use super::revision::{RevisionTerm, revision_satisfies};
 use super::taxonomy::{ModelIdentity, classify_model, glob_match, unknown};

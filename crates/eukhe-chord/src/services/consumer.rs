@@ -1,12 +1,3 @@
-//! Remote service bindings: stable consumer facades over a transport, with
-//! cold replicas, rebinding, readiness, and disposal (port of
-//! `services/consumer.ts`).
-//!
-//! JS calls a remote method as `facade.member(...args, context)` through a
-//! proxy; Rust calls [`ServiceHandle::call`] with the member name, JSON
-//! arguments, and the context. The TS check that the trailing argument is a
-//! `Context` is enforced by the Rust signature.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};

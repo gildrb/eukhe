@@ -1,6 +1,3 @@
-//! Request vocabulary shared by models and stream options: thinking levels,
-//! cache retention, transports, provider env/headers.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 

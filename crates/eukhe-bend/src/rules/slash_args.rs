@@ -1,10 +1,3 @@
-//! The arguments of the session slash command `/auto` (typed as `/auto` or
-//! `/autonomous`), the one answer of the removed `/goal` and the
-//! quote-aware words of a command's argument text (`bend/slash_args.bend`,
-//! entry `bend/ffi_slash_args.bend`; `laws/slash_args/`). Rust sends the
-//! text and reads the answer; the numbers come back as digits the core
-//! checked to fit a `u64`.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

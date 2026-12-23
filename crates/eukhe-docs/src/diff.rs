@@ -1,12 +1,3 @@
-//! jsdiff-compatible line diff (port of omp `crates/edit/src/diff.rs`).
-//!
-//! The Myers O(ND) core keeps jsdiff v9's default tie-breaking and change
-//! coalescing, so hashline diffs and stale-anchor remaps match omp line for
-//! line.
-
-// Myers positions are `isize` like jsdiff's, over token counts far below
-// `isize::MAX`; run lengths and token ids fit `u32` because a text with more
-// than `u32::MAX` lines cannot be held in memory.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,

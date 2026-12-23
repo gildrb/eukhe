@@ -1,5 +1,3 @@
-//! An in-process transport (port of `services/loopback.ts`).
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

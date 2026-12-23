@@ -1,15 +1,3 @@
-//! `eukhe.autonomous`: the autonomous run and the Director stack's loop on
-//! the durable Harness.
-//!
-//! State lives in conversation documents (`eukhe.autonomous`, the
-//! Director stack `eukhe.directors`, and the hooks' bookkeeping
-//! `eukhe.goal.loop`, a kind name kept for the sessions that hold it); the
-//! `pi.generation` hooks drive continuation; `/auto` and the
-//! `directors.push` host request change the documents through commits. An
-//! autonomous run stops at its checks, when the session's budget
-//! (`crate::durable::budget`) admits no more work, or when its
-//! continuations make no progress.
-
 mod docs;
 mod hooks;
 mod host;

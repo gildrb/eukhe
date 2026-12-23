@@ -1,6 +1,3 @@
-//! The session's vocabulary: windows, selectors, capabilities, policies
-//! (port of omp `crates/natives/src/desktop/types.rs`).
-
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;

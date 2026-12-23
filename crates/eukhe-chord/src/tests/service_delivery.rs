@@ -1,8 +1,3 @@
-//! Port of `test/service-delivery.test.ts`.
-//!
-//! TS `context === context` identity checks compare abort signals with
-//! `AbortSignal::same`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;

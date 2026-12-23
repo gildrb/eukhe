@@ -1,14 +1,3 @@
-//! The retry decisions (`bend/retry.bend`, entry `bend/ffi_retry.bend`;
-//! `laws/retry.bend`): the classifier of a failed request, the
-//! wait before a retry, the failover walk over a provider chain, and the
-//! idle deadline after a stall; and the stream-idle deadline of one
-//! watched stream ([`Idle`], the stepper `bend/ffi_retry_idle.bend`;
-//! `laws/retry_idle.bend`). Each function encodes its input, calls
-//! [`Entry::Retry`] or steps [`Entry::RetryIdle`] and decodes the reply;
-//! every number is saturated at the wire's largest Nat ([`NAT_MAX`])
-//! first, where the laws state the model's answer does not change (or
-//! saturates with it).
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 

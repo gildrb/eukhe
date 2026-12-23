@@ -1,10 +1,3 @@
-//! The shapes of the daemon log lines the classifier reads. They run in
-//! the compiled Bend core (`bend/incident_shapes.bend`, entry
-//! `bend/ffi_shape.bend`; `laws/incident_shapes.bend`), not as Rust
-//! regexes. This crate depends on nothing, so a crate that may call the
-//! core (eukhe-cli, eukhe-tui) passes them in as an [`IncidentRules`], as
-//! eukhe-theme takes its `ThemeRules`.
-
 /// One shape of a daemon log line. Its discriminant is its global shape id
 /// (the index of the shape in `bend/incident_shapes.bend` `table`); above
 /// each, the regex it replaces.

@@ -1,13 +1,3 @@
-//! Home-directory resolution shared by every crate that expands `~`.
-//!
-//! The TS product resolves the home directory with Node's `os.homedir()`
-//! (or `process.env.HOME || homedir()` in the package manager, which keeps
-//! the same first step): `HOME` when set. When nothing resolves it
-//! throws - this port returns `None` and each caller owns its fallback
-//! (an explicit error in the daemon, a documented degraded value elsewhere),
-//! so the decision stays visible at the point of use instead of a shared
-//! silent default.
-
 use std::path::{Path, PathBuf};
 
 /// The user's home directory, Node `os.homedir()` semantics.

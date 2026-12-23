@@ -1,6 +1,3 @@
-//! Process start times and the uptime clock (port of omp
-//! `crates/natives/src/desktop/macos/process.rs` and `control/macos.rs`).
-
 use std::mem;
 
 /// When process `pid` started, in microseconds since the epoch.

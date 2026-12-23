@@ -1,7 +1,3 @@
-//! The `signal-cli jsonRpc` child: one request per stdin line, responses
-//! matched by id, `receive` notifications forwarded. A supervisor restarts
-//! the child with backoff; requests fail fast while it is down.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

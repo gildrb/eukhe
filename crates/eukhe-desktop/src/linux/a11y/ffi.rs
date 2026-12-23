@@ -1,7 +1,3 @@
-//! How a reply from the accessibility bus becomes a value. The bus hands back
-//! a `zbus` error and a yes-or-no answer; here they are sorted once, so no
-//! call site re-decides what a failed read or an unanswered write means.
-
 use super::BusFailure;
 use crate::error::{Detail, Error, Refusal, Unverified};
 

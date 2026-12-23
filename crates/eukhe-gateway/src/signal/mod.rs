@@ -1,6 +1,3 @@
-//! The Signal side of the gateway: a supervised `signal-cli jsonRpc` child,
-//! inbound messages of allowed peers, and replies, typing and receipts.
-
 mod envelope;
 mod rpc;
 

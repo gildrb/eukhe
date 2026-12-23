@@ -1,6 +1,3 @@
-//! The model-compat family: the OpenAI-completions compat block, the
-//! format enums, the OpenAI-responses and Anthropic compat blocks, and
-//! the `ModelCompat`/`CompatKind` descriptor.
 use super::{Deserialize, JsonMap, OpenRouterRouting, Serialize, Value, VercelGatewayRouting};
 
 /// Compatibility settings for OpenAI-compatible completions APIs.

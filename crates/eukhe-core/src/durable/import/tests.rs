@@ -1,7 +1,3 @@
-//! Legacy session import: fixtures with branches, compactions, custom rows,
-//! and tool results; the reopened Harness's model context must equal the
-//! legacy session's active context.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

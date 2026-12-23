@@ -1,7 +1,3 @@
-//! The worker process of one model and backend: binds the model's socket
-//! (or adopts a live worker on it), then serves [`Request`] lines, one
-//! [`Response`] each, in order, until a shutdown or the idle window.
-
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;

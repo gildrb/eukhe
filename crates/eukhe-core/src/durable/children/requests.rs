@@ -1,10 +1,3 @@
-//! The `rlm.*` kernel host requests over the durable children registry:
-//! the spawns of [`super::spawn`] (`rlm.run`, `rlm.split`, and the tree
-//! facts of a crown its caller keeps), `rlm.find_models`,
-//! `rlm.list_subagents`, `rlm.delete_subagent`, `rlm.collect`,
-//! `rlm.answer`, and `rlm.progress.note` (`rlm.rename` lives in
-//! [`super::rename`]).
-
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -210,10 +203,6 @@ fn row_of(state: &ChildrenState, task_id: TaskId) -> Option<&ChildRow> {
   state.children.get(&task_id.to_string())
 }
 
-// ---------------------------------------------------------------------------
-// rlm.find_models / rlm.progress.note
-// ---------------------------------------------------------------------------
-
 async fn find_models(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let data = &call.data;
   let Some(query) = data.get("query").and_then(Value::as_str) else {
@@ -290,10 +279,6 @@ async fn items(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value>
   Ok(json!({ "accounted": accounted }))
 }
 
-// ---------------------------------------------------------------------------
-// rlm.list_subagents / rlm.delete_subagent / rlm.collect
-// ---------------------------------------------------------------------------
-
 /// The roster row of `row`, overlaid with the host's live facts.
 pub(super) fn entry(
   row: &ChildRow,
@@ -347,12 +332,6 @@ async fn list_subagents(children: Arc<Children>, call: HostCall) -> anyhow::Resu
         .iter()
         .find(|listing| listing.session_id == row.session_id);
       let mut entry = entry(row, listing, now);
-      // A spawned child the host has no live facts about was spawned
-      // by an earlier process of this session (a restarted parent):
-      // its recorded routing id named a worker that is gone, so the
-      // row carries the durable session id, the selector that
-      // reaches the child resident or not (TS relists a passive
-      // child by its session id).
       if listing.is_none() {
         entry.active_session_id = entry.active_session_id.map(|_| row.session_id.clone());
       }
@@ -524,9 +503,6 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
       cancel_waited(&harness, conversation_id, &live).await?;
       bail!("rlm.collect aborted: the turn was cancelled");
     }
-    // A stop that is no abort request (a closing session signals the
-    // call without marking it) leaves the children running; the wait
-    // goes on as before it.
     waited = wait_for_verdicts(&harness, conversation_id, &live, deadline, None).await?;
   }
   let state = read_children(&harness, conversation_id, &cx()).await?;

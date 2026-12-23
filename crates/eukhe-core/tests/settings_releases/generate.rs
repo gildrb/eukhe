@@ -1,11 +1,3 @@
-//! The settings documents of one release: every setting the release
-//! declares, with each value of its type that the release loads with no
-//! settings error, and the value each setting takes once loaded.
-//!
-//! The candidates per type are fixed here; a candidate enters a document
-//! only when the release itself loads it cleanly, so a document never
-//! holds a value its release rejected.
-
 use std::path::Path;
 
 use eukhe_core::settings::cvar::{registry, CvarType, Decl};

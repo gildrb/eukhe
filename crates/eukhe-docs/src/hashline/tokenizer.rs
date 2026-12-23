@@ -1,6 +1,3 @@
-//! Line classification for hashline payloads (omp
-//! `modes/hashline/tokenizer.rs`).
-
 use super::{
   messages::{
     AbsoluteRangeOp, ABORT_MARKER, BEGIN_PATCH_MARKER, END_PATCH_MARKER, HL_FILE_HASH_LENGTH,

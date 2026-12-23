@@ -1,10 +1,3 @@
-//! RLM heartbeat operations: the agent-owned heartbeat jobs created and
-//! managed through the rlm-heartbeat kernel skill (list/create/update/delete
-//! plus session-teardown cancellation). Every status a job takes, and
-//! whether it takes an edit at all, comes from the compiled core
-//! (`eukhe_bend::rules::cron` `make`, `edit`, `halt`, `resume`).
-//! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
-
 use crate::cron::JobSource;
 
 use eukhe_bend::rules::cron::{self as rule, Again, Edit, Halt};

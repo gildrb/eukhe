@@ -1,6 +1,3 @@
-//! A window's menu bar read and pressed through AT-SPI, without opening any
-//! popup (port of omp `crates/natives/src/desktop/linux/ax/menus.rs`).
-
 use atspi::proxy::action::ActionProxyBlocking;
 use atspi::State;
 

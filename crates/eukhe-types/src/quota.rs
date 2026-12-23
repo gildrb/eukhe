@@ -1,6 +1,3 @@
-//! Plan quota readings: how much of each window of a subscription plan the
-//! account has used, as the provider last reported it.
-
 use serde::{Deserialize, Serialize};
 
 /// One window of a plan quota.

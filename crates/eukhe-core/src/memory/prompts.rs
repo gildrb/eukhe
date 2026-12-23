@@ -1,33 +1,3 @@
-//! The memory's prompts (spec §4, §5, §6), with the agent named
-//! [`AGENT_NAME`]. The texts are §5's, with these deviations:
-//!
-//! - Turns and compactions have system prompts of their own: a compaction
-//!   gets only its instructions and how to read the view, never the
-//!   turns' layers or tools (§5 serves both with one prompt so a
-//!   compaction reads the turns' cache entry; those layers and tools were
-//!   most of every compaction request).
-//! - "Unii" reads "Eukhe" (the spec asks for the agent's own name).
-//! - The paragraph on the user's computers is dropped: eukhe has no device
-//!   tools (no tool takes a `device` field and there are no computer
-//!   tasks), and the spec says to drop it then.
-//! - The agent's replies are the `talk` kind, the name eukhe's logs have
-//!   always used, where the spec writes `unii`.
-//! - Each session is its own chat: a turn is the session's own transcript,
-//!   verbatim, with the view holding only its older history (what scrolled
-//!   out), and the opening says so. The spec starts every turn from one
-//!   endless chat's view; a turn then saw its own last steps only as
-//!   summaries, mixed with other sessions' lines.
-//! - The view is history, not current state: the agent verifies current
-//!   state with its tools, and the user's observations override the view.
-//!   The spec made the view's latest word the truth before any other
-//!   source, so the agent trusted its own stale claims.
-//! - The turns leave subagents and waiting to the harness layers: when to
-//!   split or ask a helper is the core layer's split rule, and a running
-//!   subagent's report is waited for in the turn by the closing
-//!   `<critical>` block. The spec's "use subagents only when the user asks"
-//!   contradicted the core layer, and its "go on, or end your turn" left
-//!   the task unfinished until the report woke the agent.
-
 /// The agent's name in its memory prompts.
 pub const AGENT_NAME: &str = "Eukhe";
 

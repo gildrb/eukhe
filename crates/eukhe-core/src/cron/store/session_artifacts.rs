@@ -1,11 +1,3 @@
-//! Session-artifact partitioning: registration of per-session scheduled-jobs
-//! artifact files and the read of one artifact file. A change keeps each
-//! artifact file holding only its session's jobs and their dispatches
-//! (`AgentCronJobStore::mutate_jobs`, in [`super::state`]); records a file
-//! holds that this build cannot read, and dispatches of no known job, stay
-//! in their file.
-//! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
-
 use std::path::{Path, PathBuf};
 
 use super::state::read_jobs_state;

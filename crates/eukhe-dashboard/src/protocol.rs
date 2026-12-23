@@ -1,10 +1,3 @@
-//! The browser bridge's frames (protocol 3): JSON text messages on the
-//! tab's WebSocket. The tab's first frame pairs (`pair` with the token);
-//! the server answers `unpaired` and closes, or greets with `hello`. Then
-//! the tab sends numbered requests, which run concurrently, and the
-//! server answers each with a reply or a failure under the same number.
-//! The bound session's events and resyncs are pushed as they come.
-
 use eukhe_types::daemon::{DaemonResumeCursor, MemoryZoom, SessionEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

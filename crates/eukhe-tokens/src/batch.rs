@@ -1,25 +1,3 @@
-//! Batch token counting via the embedded utok universal tokenizer: one
-//! encoding, many texts, one count per text.
-//!
-//! Encodings (see [`Encoding`]):
-//!
-//!   - `O200kBase` — GPT-4o / o1 / GPT-5 (the modern `OpenAI` default).
-//!   - `Cl100kBase` — GPT-3.5 / GPT-4 / older models.
-//!   - `ClaudeV3` / `ClaudeV47` / `ClaudeV5` / `ClaudeV5Sonnet` — offline
-//!     reconstructions of Anthropic's `count_tokens`: v3 serves Claude 3
-//!     through Opus 4.6, v4.7 serves Opus 4.7–4.9, v5 the 5-series.
-//!   - `Qwen3` — Qwen 3.5 / 3.6 / 3.8 (248k vocabulary, NFC input).
-//!   - `DeepSeekV3` — `DeepSeek` V3 through V4 (identical base BPE).
-//!   - `KimiK2` — Kimi K2 through K3.
-//!   - `Glm5` — GLM-5.x exact; GLM-4.x near-exact (ID-preserving subset).
-//!   - `Jev` — `TypeSafe` Jev 1.13 `state` input tokens (measured
-//!     reconstruction, request frame excluded).
-//!
-//! All vocabularies are zstd-embedded in the binary and decoded once on
-//! first use. Counts measure content, not wire-protocol framing: BPE
-//! encodings use ordinary encoding without special-token handling, and the
-//! Claude counts exclude the fixed per-message frame.
-
 use rayon::prelude::*;
 
 use crate::utok::Encoding;

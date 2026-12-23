@@ -1,8 +1,3 @@
-//! The kernel's `acceptance.get` and `acceptance.set` host requests: what
-//! the worker may do with its own acceptance. It may read the checks it
-//! has to pass; its attempt to set them goes to the compiled core as the
-//! worker's act, which the core refuses (`verify_assign_needs_owner`).
-
 use std::path::PathBuf;
 use std::sync::Arc;
 

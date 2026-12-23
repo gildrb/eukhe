@@ -1,23 +1,3 @@
-//! Qwen3 (3.5/3.6/3.8) split pattern as a codepoint scanner.
-//!
-//! Reference (qwen3.8.tokenizer.json `pre_tokenizer`, = families.json qwen3):
-//! ```text
-//! (?i:'s|'t|'re|'ve|'m|'ll|'d)
-//! |[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+
-//! |\p{N}
-//! | ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*
-//! |\s*[\r\n]+
-//! |\s+(?!\S)
-//! |\s+
-//! ```
-//! Deviations from cl100k: letter runs include marks (`[\p{L}\p{M}]+`)
-//! and the optional prefix class admits marks (real backtracking: a lone
-//! mark is both prefix- and run-eligible), `\p{N}` is a SINGLE codepoint
-//! (not `{1,3}`), and punctuation runs exclude marks.
-//!
-//! NFC is not this layer's concern: the engine normalizes before scanning
-//! (`BpeEncoding` nfc funnel).
-
 use super::{cls, contraction_end, newline, punct_end, word_end, ws_end};
 use crate::utok::utf::Unit;
 
@@ -47,8 +27,6 @@ pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   reason = "test PRNG output and fixture ids narrow on purpose"
 )]
 mod tests {
-  //! Differential: scanner piece boundaries vs the reference fancy-regex
-  //! splitter, over corpus + torture cases + seeded random strings.
 
   use crate::utok::tests::support::random_strings;
   use crate::utok::{pretoken::Splitter, tables::QWEN3_PATTERN};

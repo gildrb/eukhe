@@ -1,7 +1,3 @@
-//! The file operations of a child workspace: which paths it holds, the
-//! content of one path, and copies that share extents where the
-//! filesystem can.
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;

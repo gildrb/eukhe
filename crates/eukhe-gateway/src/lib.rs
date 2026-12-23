@@ -1,7 +1,3 @@
-//! Signal gateway: one `signal-cli` child carries chat messages between a
-//! phone and the eukhe daemon. The phone shares the CLI's session and
-//! hears one report per run, when the run ends.
-
 mod answer;
 mod commands;
 mod gateway;

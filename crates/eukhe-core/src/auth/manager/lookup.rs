@@ -1,9 +1,3 @@
-//! The API-key lookup + OAuth refresh arm (moved with its concern): the
-//! resolution walk over the candidate sources (runtime override, stored,
-//! environment, fallback) with the staleness gate, the OAuth expiry
-//! refresh through the document's refresh flights, and the passthrough
-//! `get_api_key` (TS getApiKey).
-
 use std::sync::Arc;
 
 use super::{
@@ -80,10 +74,6 @@ impl AuthStorage {
                   cause,
                 },
               };
-              // The reason rides the result, not `errors`: that
-              // channel reports the caller's own writes (login
-              // and remove flows drain it after a `set`). A
-              // peer may have refreshed meanwhile: reload first.
               self.reload();
               let peer = self
                 .data
@@ -105,9 +95,6 @@ impl AuthStorage {
                 ..AuthApiKeyResult::default()
               };
             }
-            // A pasted MCP static token IS the api key for its
-            // `mcp:<server>` provider: the bearer value, used
-            // verbatim (no resolution, no expiry).
             AuthCredential::McpStaticToken { bearer, .. } => {
               return AuthApiKeyResult {
                 api_key: Some(bearer.clone()),
@@ -201,9 +188,6 @@ impl AuthStorage {
       },
     );
     if outcome.is_ok() {
-      // The in-memory snapshot must not serve the pre-refresh
-      // credential to a later read (a rotated refresh token is
-      // single-use).
       self.reload();
     }
     outcome
@@ -321,9 +305,6 @@ impl RefreshIo for DocumentRefresh<'_> {
           };
           if stands(&peer) {
             if let Stored::Credential(peer) = peer.found {
-              // A peer refreshed while this fetch ran: its
-              // fresher credential stands and this attempt
-              // writes nothing.
               stored = peer;
               return None;
             }

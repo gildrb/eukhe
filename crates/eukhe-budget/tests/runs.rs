@@ -1,9 +1,3 @@
-//! The runs of an account (spec/README.md B15-B21): a run opens the account
-//! of a session that has none and renews it after; each run counts its
-//! spend from zero, the dimensions without a limit included, keeps what is
-//! still held out of what is free, and counts the tool calls that run a
-//! program.
-
 use std::path::Path;
 
 use eukhe_budget::{Audit, Ledger, LedgerError, Reserved, RunRecord, Use};
@@ -136,9 +130,6 @@ fn a_run_opens_the_account_and_the_next_run_renews_it() {
     Some(run(RunKind::Scheduled)),
     "the run and what the principal set for every run are recorded"
   );
-  // The file replays. The new run's spend starts at zero (`renewed`), the
-  // account keeps what was spent (B19): the request in the limited
-  // dimension, money and tokens in the tally of what no limit counts.
   let kept = BudgetAmounts {
     requests: 1,
     ..BudgetAmounts::default()

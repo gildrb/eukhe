@@ -1,5 +1,3 @@
-//! Which embedded tokenizer a model reads with, by model id and provider.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -82,9 +80,6 @@ fn claude_tokenizer(identity: &ModelIdentity) -> ModelTokenizer {
     Some("sonnet" | "fable" | "mythos") if revision >= Some([5, 0, 0]) => {
       ModelTokenizer::ClaudeV5Sonnet
     }
-    // Haiku 5.5 moved to the post-4.7 tokenizer (~30% more tokens than
-    // Haiku 4.5). No Haiku-measured vocabulary is embedded; Sonnet 5's
-    // is the nearest.
     Some("haiku") if revision >= Some([5, 5, 0]) => ModelTokenizer::ClaudeV5Sonnet,
     _ => ModelTokenizer::ClaudeV3,
   }
@@ -103,9 +98,6 @@ fn openai_tokenizer(identity: &ModelIdentity) -> Option<ModelTokenizer> {
 }
 
 fn resolve_uncached(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
-  // Provider-scoped identity overrides (e.g. Yolo-Auto's `yolo` alias for
-  // Qwen3.8 Flash) only apply when the provider is known; bare ids stay
-  // provider-agnostic so unrelated namespaces never inherit them.
   let identity = classify_model(provider, bare_of(model_id));
   let revision = identity.revision;
   // `class` is a taxonomy id from the embedded class table.

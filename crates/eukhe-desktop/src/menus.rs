@@ -1,6 +1,3 @@
-//! Menu-bar paths and label matching (port of omp
-//! `crates/natives/src/desktop/menus.rs`).
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

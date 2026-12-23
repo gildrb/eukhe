@@ -1,13 +1,3 @@
-//! The strength of the acceptance checks (`bend/strength.bend`, entry
-//! `bend/ffi_strength.bend`; `laws/strength.bend`, spec
-//! `spec/verified/strength.bend`): a check certifies done only when it was
-//! shown to catch broken code. Rust breaks the code the task changed in a
-//! scratch copy (mutants), runs each gauged check on the broken copies and
-//! asks the compiled core for every decision: the strength of a check
-//! ([`strength`]), the verifier's step after verify ended a claim
-//! ([`settle`]), the label ([`label`]), who records a mark ([`record`]) and
-//! the exit code of a headless run ([`exit`]).
-
 use super::verify::{write_slots, Actor, Label as VerifyLabel, Slot};
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};

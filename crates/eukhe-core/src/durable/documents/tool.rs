@@ -1,10 +1,3 @@
-//! The wire documents tools: `read` (`read@1`), `edit` (`edit@hl.1`),
-//! `grep` (`grep@1`), and `glob` (`glob@1`). Each performs its function on
-//! the session's documents, the same engine and edit store as the kernel's
-//! `read()`/`edit()`/`grep()`/`glob()`, so lines either shows are anchorable
-//! by both. The Harness repairs the arguments by the function's declared
-//! dialect before the call; the text is bounded once by [`BoundedOutput`].
-
 use std::sync::Arc;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
@@ -69,10 +62,6 @@ pub(super) fn document_tool(
   );
   registration.dialect = dialect;
   match function {
-    // A write of a known content leaves the file as one write does,
-    // however often it runs: a restart that cannot tell whether it
-    // landed runs it again (spec O13). An edit's change depends on the
-    // bytes it finds: never repeated.
     Function::Write | Function::Edit => {
       registration.execution_mode = Some(ToolExecutionMode::Sequential);
       registration.replay = Some(if function == Function::Edit {

@@ -1,8 +1,3 @@
-//! The limits a run works under: the size's, with the concurrency capped
-//! by `subagentMaxConcurrency`. The rule is the Bend model's `effective`
-//! (`bend/workflow.bend`, law `wf_limits_effective`), run by the compiled
-//! core.
-
 use eukhe_bend::wire::Writer;
 use eukhe_bend::Entry;
 use eukhe_types::workflow::{WorkflowLimits, WorkflowSize};

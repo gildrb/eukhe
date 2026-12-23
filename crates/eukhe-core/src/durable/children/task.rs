@@ -1,28 +1,3 @@
-//! The `eukhe.rlm.child` durable task: one per spawned child, background and
-//! owned by the spawning conversation, so a child's lifecycle survives a
-//! parent restart (the old daemon settle watcher died with the worker).
-//!
-//! Phases: `spawn` (host create under the identity derived from the task
-//! id), `prompt` (at once, while the spawning tool call may still run),
-//! `watch` (host long-poll; a pause between polls, which a reopened
-//! parent's first poll skips; child usage attributed per poll; the watch's
-//! clock ([`Vigil`]) reports a child with no progress for
-//! `subagentStallMs` as stalled and one whose polls fail
-//! [`CHILD_POLL_FAILURES`] times in a row as unreachable), `report` (a
-//! follow-up input to the parent with a request id, so a rerun cannot
-//! report twice, held until it reaches the parent's transcript and
-//! submitted again under the next id when the inbox withdraws it), then
-//! terminal. Abort cancels the child's run and delivers the report a
-//! delete owes. `bend/child.bend` models the phases (LAWS.bend H5); their
-//! decisions ([`watched_next`], [`report_step`], [`owed_on_abort`]) are
-//! the compiled core's (entry `child`).
-//!
-//! A session with a budget shares it with each child ([`super::budget`],
-//! spec B4): a child draws from its parent's account, or holds the
-//! allotment its spawn named; the prompt phase makes sure the child is in
-//! the account, and the end of the child's run (a failed spawn or prompt,
-//! the watch's last poll, an abort) gives its budget back.
-
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -556,9 +531,6 @@ pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
       },
       phase(services, abort),
     )
-    // Version 1 stored a report as its text only: the watch derives the
-    // report again from the settled child, and the request id keeps a
-    // report already submitted from queueing twice.
     .migrate(|input, checkpoint, _version| {
       let checkpoint = match checkpoint.get("phase").and_then(JsonValue::as_str) {
         Some("report") => fresh_watch(0, 0.0),
@@ -669,9 +641,6 @@ async fn spawn(
 ) -> SessionResult<()> {
   let (task_id, identity) = served_child(&services, &task);
   let row = require_row(&runtime, task.conversation_id, task_id, &cx).await?;
-  // Exactly once (spec O1, O7): the task and its row are the intent; the
-  // host dedupes a repeat of the spawn on its idempotency key and the
-  // child's identity, so a spawn a restart repeats creates one child.
   kill_point("spawn", "intended");
   let request = RlmChildSpawnRequest {
     idempotency_key: host_key(task_id, "spawn"),
@@ -802,10 +771,6 @@ async fn prompt(
     details: task.input.details,
     images,
   };
-  // The child of a spawn draws from this session's account, or holds the
-  // allotment its admission carved. A child that gave its budget back
-  // when its last task ended (a re-task) joins the account again first;
-  // without that the prompt is not sent.
   let prompted = async {
     super::budget::relend(&services.budget, &identity.session_id).await?;
     if services.host.prompt(request.clone()).await.is_err() {
@@ -1047,11 +1012,6 @@ async fn watch(
   };
   let started = runtime.now()?;
   let task_id = task.id.erase();
-  // Only a poll tells a reopened (restarted) parent whether the child's
-  // run was interrupted while it was down (H5), so its first poll does
-  // not wait out a pause the closed session scheduled: after a poll the
-  // daemon's own shutdown failed, that was 4 s (up to 32 s), and the
-  // restarted roster read the interrupted child as `running` meanwhile.
   let first_poll = services
     .polled
     .lock()
@@ -1087,9 +1047,6 @@ async fn watch(
     (now - started).max(0.0)
   };
   let call = move |obs| verdict(vigil, stall.as_secs_f64() * 1000.0, elapsed, obs, report);
-  // An answer's call reads whether the child replied to its parent, on
-  // the row the commit holds; every other call is made here, before the
-  // watch acts on it.
   let (usage, progress, answer, seen, called) = match observed {
     Ok(RlmChildObservation {
       state,
@@ -1136,9 +1093,6 @@ async fn watch(
     | Call::Settles(Some(Report::Stalled | Report::Unreachable)),
   ) = called
   {
-    // Abort its run, then stop its agent, so its worker is released.
-    // Each may take its full host timeout: an abort mark ends the wait
-    // (the abort handler cancels the child itself).
     let request = |verb| cancel_request(task_id, &identity.session_id, verb);
     let cancelled = interruptible(&signal, services.host.cancel(request("cancel"))).await?;
     let stopped = interruptible(&signal, services.host.stop(request("stop"))).await?;
@@ -1163,10 +1117,6 @@ async fn watch(
     None
   };
   let tree_spawn = task.input.tree.as_ref();
-  // A failed split child runs again once, from its partial work, when
-  // the core admits the redo (T11). Record its failure and partial patch,
-  // then grant the child's limit again. A refusal or undelivered redo
-  // prompt leaves the failure to be reported.
   let redone = if let (
     Some(
       spawn @ TreeSpawn {
@@ -1225,19 +1175,9 @@ async fn watch(
     None
   };
   let ending = ended && redone.is_none();
-  // The child ended: its budget goes back to this session's
-  // account (an allotment's spend becomes this session's, a shared
-  // member leaves the account), before the commit that ends the
-  // watch (a rerun gives back nothing twice; after a failure the
-  // next open asks again).
   if ending {
     services.release(&runtime, &identity.session_id).await?;
   }
-  // A writer that finished hands its scope's writes back at once,
-  // then its checks run (which may wait long for a slot); one that
-  // failed keeps its partial work in its workspace (applied only
-  // when the parent absorbs it), and its run is cancelled so its own
-  // subtree is too.
   let writer = tree_spawn
     .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated)
     .map(|spawn| spawn.handback(&identity.session_id, &identity.rlm_child_id));
@@ -1246,9 +1186,6 @@ async fn watch(
       let mut integrated =
         interruptible(&signal, hand_back(services.host.as_ref(), request.clone())).await?;
       if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
-        // Commit the integration before checks run: the parent's
-        // status shows the work from its arrival, and an abort
-        // during the checks keeps a stopped child stopped.
         let outcome = HandbackOutcome::Done {
           handback: handback.clone(),
         };
@@ -1295,12 +1232,6 @@ async fn watch(
     .commit(
       move |tx, _current| async move {
         let mut row = tx_row(&tx, conversation_id, row_id, task_id).await?;
-        // A settled child's return is claimed on the parent's ledger BEFORE
-        // the commit that delivers its notice (TS records the return before
-        // the notice triggers the parent's next turn): the child's last
-        // committed request, read from its ledger in its RLM session dir; a
-        // child with no ledger returns nothing (an absent edge beats a wrong
-        // one).
         if let (true, Some(recorder)) = (answered, recorder) {
           let ledger = row
             .session_dir
@@ -1491,11 +1422,6 @@ async fn report(
   let signal = runtime.signal();
   let mut fate: Option<Fate<Arc<dyn Submission>>> = None;
   let again = loop {
-    // Read before each move: a read committed after the last look (it
-    // may have raced the submission, before the row named it) is seen
-    // here. The read report's fate (`Fate.read` in `bend/child.bend`):
-    // a queued submission is withdrawn for the read, one already placed
-    // stays placed (the read lost the race), any other is read.
     let read = read_children(&runtime.hook_api(), conversation_id, &cx)
       .await?
       .children
@@ -1524,11 +1450,6 @@ async fn report(
         if withdrawn > 0 {
           interruptible(&signal, conversation.wait_for_idle(&cx)).await??;
         }
-        // Submit under this ordinal: a replay between submission and commit
-        // finds the same request instead of queueing a second report. A
-        // closing parent aborts its run and withdraws queued inputs first;
-        // admitting a report then would start another run on it. Wait for
-        // close to end this invocation; the reopened session delivers it.
         let draft = InputSubmissionDraft {
           request_id: Some(report_request_id(report_id, ordinal)),
           content: UserContent::Text(report.text()),
@@ -1609,17 +1530,9 @@ async fn abort(
       .cancel(&runtime, task_id, &row.session_id, "")
       .await?;
   }
-  // The abort ends the run of the child this task served (a task in its
-  // report phase serves none: its child ended, and may hold the budget
-  // of a later task): its budget goes back.
   if !matches!(task.checkpoint, ChildCheckpoint::Report { .. }) {
     services.release(&runtime, &row.session_id).await?;
   }
-  // A cancelled writer keeps its partial work in its workspace (applied
-  // only when the parent absorbs it): its patch is measured, nothing is
-  // taken back. A writer the abort met after its integration, while its
-  // checks ran, finished: its work landed. Its checks did not run, and
-  // its checkout closes.
   let writer = task
     .input
     .tree

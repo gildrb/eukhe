@@ -1,8 +1,3 @@
-//! The client side of the chat's `lock` socket: claiming the socket (own
-//! it, or reach its live owner), the request connection, and the update
-//! subscription connection. A `lock` too long to name an endpoint is a
-//! symbolic link to a short endpoint (`crate::platform::endpoint`).
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,9 +67,6 @@ pub(super) async fn claim(dir: &Path) -> anyhow::Result<Claim> {
 }
 
 async fn claim_locked(lock: &Path) -> anyhow::Result<Claim> {
-  // An owner of an earlier release listens on a socket file at the path
-  // while this build's endpoint is abstract (Linux): reach that owner
-  // instead of owning the files beside it; a dead one's file goes.
   if !ENDPOINTS_ARE_FILES && is_socket_file(lock) {
     if let Ok(stream) = connect_transport(lock, eukhe_bend::rules::server_peer::PEER_RULES).await {
       return Ok(Claim::Held(stream));
@@ -176,9 +168,6 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&frame.id);
-          // A reply with no waiter answers a posted release or a
-          // request whose requester stopped waiting; the requester
-          // may be stopping right now.
           let _ = waiter.map(|waiter| waiter.send(frame.outcome));
         }
         closed.store(true, Ordering::SeqCst);

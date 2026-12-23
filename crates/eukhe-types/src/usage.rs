@@ -1,10 +1,3 @@
-//! Context-usage helpers over raw message JSON: pure data helpers shared
-//! by crates that read session files in different representations
-//! (eukhe-daemon's wire-shaped session store, eukhe-core's typed session manager).
-//! Port of `calculateContextTokens` / `getAssistantUsage` from the TS core
-//! (compaction + agent-session). Token counts of text come from the
-//! model's real tokenizer (`eukhe-tokens`).
-
 use serde::Deserialize;
 use serde_json::Value;
 

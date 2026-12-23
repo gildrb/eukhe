@@ -1,6 +1,3 @@
-//! The id + timestamp mint (moved with its concern): the session id
-//! minters, the session file path, and the ISO-8601 timestamps.
-
 use super::{Path, PathBuf};
 
 /// `UUIDv7` (timestamp-ordered, like the TS `createSessionId`).

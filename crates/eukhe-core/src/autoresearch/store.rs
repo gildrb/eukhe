@@ -1,10 +1,3 @@
-//! The durable event log of one autoresearch session (one repository
-//! branch): `~/.eukhe/autoresearch/<repo-key>/events.jsonl`, one accepted
-//! Lab event per line, written before its effect runs. Opening the store
-//! replays the log through a fresh Lab, so the state after a crash, a
-//! restart or a context reset is the state the log holds. Run output goes
-//! to `runs/NNNN/benchmark.log`, the notes to `notes.md`.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

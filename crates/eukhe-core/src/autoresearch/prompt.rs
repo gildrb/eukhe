@@ -1,14 +1,3 @@
-//! The `autoresearch` system prompt section (omp `prompt-setup.md` and
-//! `prompt.md`): the mode's instructions live in the system prompt, not
-//! in a user message. `/autoresearch <goal>` sends the goal alone as the
-//! user's message; while the loop's autonomous run is on in a
-//! conversation and the Lab's mode is on, each of its requests carries
-//! the setup phase (no experiment yet: build and validate the harness,
-//! init, baseline) or the loop phase (the experiment's goal, metric and
-//! branch; iterate). Like every section, it is recorded as a positional
-//! `pi.system` entry, so a resume or replay gives the model the same view,
-//! and no transcript shows it.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::autoresearch::{Mode, Snapshot};

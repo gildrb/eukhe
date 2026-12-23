@@ -1,5 +1,3 @@
-//! Auth credential types (auth-storage.ts).
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

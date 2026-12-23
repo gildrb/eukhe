@@ -1,8 +1,3 @@
-//! The records of a ledger file: one JSON object per line, each an
-//! operation, what the compiled core answered, and the state after it.
-//! The last complete line is the account's state; the whole file replays
-//! through the core to the same states ([`crate::Ledger::audit`]).
-
 use std::collections::BTreeMap;
 
 use eukhe_bend::rules::budget::{Acct, Hold};

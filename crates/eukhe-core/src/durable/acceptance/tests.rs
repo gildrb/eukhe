@@ -1,10 +1,3 @@
-//! The acceptance extension on a real Harness with faux models: a claim is
-//! verified only by checks that pass on the final state, a refuted claim
-//! takes its evidence back to the worker and ends failed at the cap, the
-//! worker cannot change its checks, a judge reads evidence and never the
-//! worker's words, verdicts are recorded and watched, and a crash never
-//! turns a waiting claim into success.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};

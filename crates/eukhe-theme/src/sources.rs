@@ -1,12 +1,3 @@
-//! Theme name resolution: the one resolver of the terminal UI and the
-//! HTML export. This module reads every file the sources reach (the
-//! registered files: the resource system's themes, then `--theme` paths;
-//! then the files of the custom directory, `<agent-dir>/themes`) and words
-//! the warnings; the theme rules ([`ThemeRules`]) decide the theme a name
-//! picks (by the JSON `name` a theme advertises: the registered files, the
-//! builtins, then the custom files; a name no valid theme advertises is
-//! the default theme with a warning; resolution never fails).
-
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 

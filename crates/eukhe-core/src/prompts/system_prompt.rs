@@ -1,9 +1,3 @@
-//! Layered system-prompt assembly, ordered by how often a segment changes:
-//! the static layer files first, then what is stable for an install (tools,
-//! skills, the closing `<critical>` block), then what is stable for a
-//! project (its instructions files, the environment). Two sessions in the
-//! same project send byte-identical prompts. See the parent module docs.
-
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -176,10 +170,6 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
 /// Build the system prompt with its per-layer breakdown.
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
   let mut segments: Vec<PromptSegment> = Vec::new();
-  // The chat memory layer leads (`OptChat` §5, the user's instructions
-  // after it). It is
-  // static and survives a replaced prompt: the model must know how to
-  // read the view either way.
   let harness_memory = if let Some(role) = options.memory {
     segments.push(PromptSegment::static_segment(
       "memory",
@@ -227,12 +217,6 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
     .sum::<usize>()
     + 2 * segments.len().saturating_sub(1);
 
-  // The dynamic tail, by how often each part changes: packages -> skills
-  // inventory -> MCP servers -> session role -> additional guidance ->
-  // appended prompt -> the closing `<critical>` block (stable for an
-  // install), then project context -> environment (stable for a
-  // project). Nothing in the prompt changes per session, so a second
-  // session of a project reads the whole prompt from the provider's cache.
   let tools: &[&str] = options.selected_tools.as_deref().unwrap_or(&["python"]);
   let has_python = tools.contains(&"python");
   let has_file_access = has_python || tools.contains(&"bash");

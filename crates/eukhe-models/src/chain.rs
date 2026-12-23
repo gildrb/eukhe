@@ -1,26 +1,3 @@
-//! The built-in models: where they come from.
-//!
-//! Two local sources, after the TS registry's local catalog layers
-//! (`bundled-model-catalog.ts`):
-//!
-//! 1. the packaged bundled snapshot (`models.bundled.json` beside the
-//!    executable, strict-parsed and pinned);
-//! 2. the compiled catalog (the pi-ai tables compiled into the binary).
-//!
-//! The built-in catalog is their union ([`effective_catalog`]): every
-//! model of either source, the bundled entry winning the fields it states.
-//! Without a bundled snapshot it is the compiled catalog. With a damaged
-//! bundled snapshot it is also the compiled catalog, and the catalog keeps
-//! the reason ([`ModelCatalog::bundled_fallback`]). A user always has
-//! models, and the catalog never touches the network. Catalog-reported
-//! `int`/`tps` metrics are attached after the union by exact
-//! `(provider, id)` (`crate::metrics`); models outside the table keep both
-//! absent. The bundled asset is part of the install, so its resolution is
-//! computed once per catalog instance and served from memory afterwards.
-//!
-//! The user's local `models.json` takes PRECEDENCE over this catalog; the
-//! registry that owns models.json merges custom models over this list.
-
 use std::path::PathBuf;
 use std::sync::OnceLock;
 

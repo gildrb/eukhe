@@ -1,11 +1,3 @@
-//! The gate of one host-request frame of a kernel's stream
-//! (`bend/sandbox.bend` `admit`, entry `bend/ffi_frames.bend`;
-//! `laws/sandbox.bend`): a repeated id, a frame past the limit, a frame
-//! with no type or of a type the host does not serve is refused, the rest
-//! is served. The caller cuts the stream and reads each frame's facts;
-//! [`admit`] encodes them, calls [`Entry::Frames`] and decodes the
-//! verdict.
-
 use crate::wire::Writer;
 use crate::Entry;
 

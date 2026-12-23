@@ -1,20 +1,3 @@
-//! Building one node with the model (spec §4): a call with the compactor's
-//! own system prompt (its instructions and how to read the view; no tools),
-//! then its `<chat>` view and its task. The view goes in blocks of
-//! [`super::BLOCK`] lines with one cache mark on the last whole block and
-//! one on the request's end (§3.3).
-//!
-//! A call always ends with a line of 1 to [`NODE`] bytes, whatever the
-//! model replies (spec/README.md M2): the compiled Bend core decides the
-//! end (`line.open`, `line.step` of `bend/compactor.bend`, through
-//! `eukhe_bend::rules::compactor`) from the reply's length; this file
-//! moves the texts. One model call ([`TRIES`]): a reply within [`NODE`]
-//! bytes is the line; a longer one is cut to [`NODE`] bytes (the last try
-//! ends cut), with no follow-up round trip asking for a shorter one; an
-//! empty or thinking-only reply gives the input cut to [`NODE`] bytes. Only
-//! a provider error (or a model call past [`CALL_DEADLINE`]) fails the
-//! call.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::future::Future;
 use std::pin::Pin;

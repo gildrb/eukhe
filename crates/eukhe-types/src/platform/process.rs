@@ -1,14 +1,3 @@
-//! Process identity, shared by eukhe-core (kernel/orphan journal) and eukhe-daemon
-//! (session leases, wire auth).
-//!
-//! `process_start_id` is the pid-reuse identity the TS product records as
-//! `proc:<starttime>` (TS `getProcessStartId`, `core/session-lease.ts`): the
-//! kernel-reported process start time from `/proc/<pid>/stat` field 22. A
-//! recycled pid has a different start time, so a recorded identity that still
-//! matches proves the pid still names the same process. `None` means the
-//! platform exposes no identity - owners then trust liveness checks alone,
-//! exactly like TS records with `processStartId: undefined`.
-
 /// The pid-reuse identity: `/proc/<pid>/stat` field 22 (starttime) as
 /// `proc:<starttime>`, else the portable `ps:<lstart>` identity (TS
 /// `getPsProcessStartId`) by running `ps -o lstart=` when the pid still
@@ -131,13 +120,6 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     .map(std::path::PathBuf::from)
 }
 
-// Suspend-to-background signal control (TS `handleCtrlZ`): the
-// interactive TUI stops its whole process group with SIGTSTP when the
-// user suspends it, with SIGINT ignored for the stopped window (a
-// Ctrl+C at the shell prompt must not kill the backgrounded process)
-// and restored on the SIGCONT resume. Lives here because eukhe-tui
-// depends on eukhe-types alone (the platform wall).
-
 /// Stop the caller's whole process group with SIGTSTP (TS
 /// `process.kill(0, "SIGTSTP")`): with the default disposition every
 /// process in the group stops, and execution continues after SIGCONT.
@@ -197,9 +179,6 @@ pub fn stop_own_process_group() -> anyhow::Result<()> {
   });
   #[cfg(not(target_os = "linux"))]
   let own = anyhow::Ok(());
-  // Delivers SIGTSTP to the caller's own process group; the default
-  // disposition stops it, exactly like the terminal's own Ctrl+Z (ISIG)
-  // would.
   let delivered = own.and_then(|()| {
     kill(Pid::from_raw(0), Signal::SIGTSTP).map_err(|errno| {
       anyhow::anyhow!(

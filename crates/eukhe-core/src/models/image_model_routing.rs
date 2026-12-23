@@ -1,15 +1,3 @@
-//! Routing for image-attaching turns on session models without image input
-//! (TS `image-model-routing.ts` + the two `auth-guidance.ts` messages).
-//!
-//! The decision is pure: the embedding supplies the session model, its
-//! per-request fields, the configured `settings.imageModel` reference, the
-//! available catalog, and the auth probe; the resolver either returns the
-//! image-capable model that serves the turn (with the session thinking
-//! level and service tier clamped to what it supports) or an actionable
-//! error naming the setting. The turn-dispatch owner (the daemon engine)
-//! invokes it once per dispatched batch and applies the result as the
-//! per-run model override.
-
 use eukhe_ai::models::registry_clamp_thinking_level;
 use eukhe_ai::quirks::supports_service_tier;
 use eukhe_types::ai::ServiceTier;
@@ -171,9 +159,6 @@ mod tests {
     }
   }
 
-  // The TS table (test/image-model-override.test.ts): routes image turns
-  // to imageModel; a vision session model serves image turns natively;
-  // blocked images stay on the session model; refusals name the setting.
   #[test]
   fn routes_image_turns_to_image_model() {
     let session = model("claude-opus-4-7-text-only", false);

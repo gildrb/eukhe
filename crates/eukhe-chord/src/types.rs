@@ -1,11 +1,3 @@
-//! Public contracts shared by replicated state, services, and facets (port of
-//! `types.ts`).
-//!
-//! `Context` and `ContextKey` live in [`crate::context`]; `JsonValue` lives
-//! in [`crate::json`]. The TS compile-time contract checks
-//! (`JsonRepresentation`, `RemoteServiceContract`) have no Rust counterpart:
-//! remote values are [`JsonValue`]s by construction.
-
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;

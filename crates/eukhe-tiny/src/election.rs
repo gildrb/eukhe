@@ -1,14 +1,3 @@
-//! The election of a model's worker: a process that needs the model pings
-//! the worker's socket; a worker with its launch tag is joined, a worker
-//! with another tag is shut down and replaced, and with no live worker one
-//! is started. The run of the election, and of a started worker's seat
-//! (bend/tiny.bend section 4), is a stepper of the compiled Bend core
-//! (`bend/ffi_tiny_run.bend`, laws `laws/tiny/run.bend`): it decides what
-//! each outcome means and what to do next. This module only does it
-//! (connect and ping, shut down, launch, take the bind lock), reports each
-//! outcome to the run as it arrives, and keeps what an outcome left to act
-//! on (the connection a ping opened, the error it met).
-
 use std::future::Future;
 use std::io;
 use std::path::Path;

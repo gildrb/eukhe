@@ -1,13 +1,3 @@
-//! The live-kernel registry: one registry serves every kernel client so
-//! process-wide cleanup (session end, signal-driven shutdown) can dispose
-//! them exactly once.
-//!
-//! Ported from the `liveKernels` registry and `installSignalHandlersOnce` in
-//! `core/kernel/shared.ts`. The TS process hooks (`beforeExit`/SIGINT/SIGTERM)
-//! live in the process layer here: the binary crate calls
-//! [`shutdown_all_live_kernels`] from its own signal handling, keeping the
-//! same flush-then-teardown ordering.
-
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::kernel::manager::Inner;

@@ -1,9 +1,3 @@
-//! Port of `test/facet-loader.test.ts`.
-//!
-//! `GenerationValue.read` of the local service is a plain method on the typed
-//! implementation (read through `handle.get`); the remote one is a described
-//! `read` method. TS `rejects.toBe(failure)` compares the error message.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 

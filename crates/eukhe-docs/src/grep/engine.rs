@@ -1,10 +1,3 @@
-//! The search engine under `grep`: matcher construction with omp's repairs,
-//! the bounded file read, the gitignore-aware walk, and one file's search.
-//!
-//! Ported from omp `crates/envd/src/grep.rs`; per-file matching runs through
-//! `grep-searcher` as in omp v1 `crates/pi-natives/src/grep.rs`, so a line is
-//! reported once even when match contexts overlap.
-
 use std::{
   borrow::Cow,
   fs::File,

@@ -1,6 +1,3 @@
-//! `/rules`: continue the conversation in private, checking each draft against
-//! the assistant outputs that preceded the command. Only the result is shown.
-
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Weak;
@@ -152,9 +149,6 @@ impl Request<'_> {
   }
 
   fn report(&self, rule: &Rule, validation: &Validation, attempt: usize) -> Result<String> {
-    // The verdict is derived once: the fixed not-saved message when the
-    // rule stays out, `None` when it is saved (amended if there was an
-    // original rule to amend).
     let (status, not_saved) = match validation {
       Validation::Matched => ("Matched earlier assistant output.", None),
       Validation::Miss(reason) => (

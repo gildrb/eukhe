@@ -1,35 +1,3 @@
-//! `eukhe.shell`: the `bash` tool (`bash@1`). It runs
-//! a script in process ([`eukhe_shell::Shell`]) in the agent's working
-//! directory. Every step runs unasked but one that writes an own path
-//! (eukhe's own config and credentials, the session record, a protected
-//! file of a check under acceptance), or an irreversible step the editor
-//! attached through ACP rejects ([`HostDeps::editor_permission`]), or a
-//! pipeline whose outputs another session has claimed: that pipeline
-//! and the steps after it do not run, and the model reads why.
-//!
-//! The tool obeys the S2 limits. Its output streams through one
-//! [`BoundedOutput`] under the call's [`Truncation`](eukhe_durable::harness::Truncation):
-//! kept within the cap, every dropped byte counted in the `output_bounded`
-//! diagnostic, all of it kept under the opt-out. While the call blocks,
-//! the output also reaches the call's live observers as its progress. The
-//! call blocks at most
-//! the blocking budget ([`HostDeps::blocking_budget`]): past it the call
-//! settles `detached` with the output so far and the script runs on as a
-//! [`Job`] of the session's [`JobTable`](super::jobs::JobTable). Its end
-//! settles the job and reaches the session through
-//! [`HostDeps::job_settled`]; its output names the workspace paths
-//! written between the detach and the end ([`TreeStamp`]), so a check
-//! that ran across edits says it judged no single tree state. The job's
-//! kill stops the script and every process it started. External steps
-//! get [`local_env`] over
-//! [`session_env`]: the host environment less every credential name (laws
-//! (G3)).
-//!
-//! A script that is one `git push` or one `git commit` records the ref it
-//! moves before it runs ([`git_evidence`]): a restart that cut the call
-//! adopts it when that ref holds its commit, and treats it as not run
-//! otherwise.
-
 mod git_evidence;
 #[cfg(test)]
 mod tests;
@@ -248,9 +216,6 @@ impl Transcript {
     drop(shown);
     match (job, &self.call) {
       (Some(job), _) => job.record(JobEvent::Output(written)),
-      // Progress only: the result carries the whole transcript. A
-      // call that settled in between (its detach) refuses the chunk,
-      // which the job's start already counted.
       (None, Some(call)) => {
         let _ = call.output(ToolOutputChunk::Text(text), None);
       }
@@ -405,15 +370,9 @@ async fn execute(
       )))
     }
     Wait::Detached => {
-      // Stamped at the detach: until then the call blocked the
-      // model, so a later change is an edit made while the job ran
-      // (or the job's own write).
       let before = TreeStamp::take(&workspace).await;
       let id = JobId::new(format!("shell-{}", uuid::Uuid::new_v4().simple()))
         .map_err(|error| SessionError::error(error.to_string()))?;
-      // The job's start is durable before its detach is reported: a
-      // script whose start is not recorded is stopped by the guard,
-      // never left running unrecorded.
       let record = deps
         .jobs
         .record_start(id.clone(), JobKind::Shell, script.to_owned())

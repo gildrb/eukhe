@@ -1,29 +1,3 @@
-//! The min-cost tiling, with the marked-stream vocabulary as an Aho-Corasick
-//! automaton over UTF-8 bytes.
-//!
-//! Port of ctok's `engine.py`, count-only: marker atoms are in the vocabulary
-//! as cost-1 tokens, so a marker no piece absorbs tiles as itself; the count
-//! is the number of tiles. Token materialization (`tokenize()`) is not ported
-//! — every consumer here needs the count alone.
-//!
-//! The vocabulary is matched with one Aho-Corasick transition per stream byte:
-//! the state a byte lands in names, through its dictionary-link chain, every
-//! piece ending at that byte, so the DP scores exactly the candidate tiles that
-//! exist. A trie of reversed pieces answers the same question with a fresh
-//! backwards descent per position, re-walking the vocabulary for every byte.
-//!
-//! Only pieces that end where a tile ends are candidates, and all of them are
-//! scored: `best` is *not* monotone, because a long piece can cover a prefix
-//! that is expensive to tile, so the longest match is not always the cheapest.
-//!
-//! Stream and vocabulary are both UTF-8 byte strings, never decoded character
-//! sequences: a tile boundary is a byte offset, a transition is one byte, and
-//! the byte floor sees only uncovered characters. Byte matching is exact
-//! because a substring of valid UTF-8 that is itself valid UTF-8 must start on
-//! a character boundary — a continuation byte cannot open a sequence — so no
-//! piece can match across a character seam, and no match can be shorter than
-//! its final character.
-
 use std::collections::VecDeque;
 
 use super::normalize::FrameParams;
@@ -191,9 +165,6 @@ impl PieceMatcher {
     let st = &self.states[state as usize];
     let start = st.edge_start as usize;
     let bytes = &self.edge_bytes[start..start + usize::from(st.edge_count)];
-    // Fanout is one or two bytes for most states, where scanning the sorted
-    // run beats a binary search's branch chain; the wide states sit near
-    // the root, and the root itself never gets here.
     let hit = if bytes.len() <= 8 {
       bytes
         .iter()
@@ -526,11 +497,6 @@ impl VocabCore {
       return 0;
     }
     let m = n_tail + appended;
-    // Min-token cover of a homogeneous run: only the pure-newline
-    // pieces can match (each costing one), and a newline left over
-    // costs one. The lengths are not contiguous (v4.7 jumps 16 → 24),
-    // so this is a coin DP, not a division by the longest piece.
-    // Ring over the longest ladder piece: no read reaches further back.
     let mask = (self.newline_ladder.last().map_or(1, |&l| l as usize) + 1).next_power_of_two() - 1;
     let mut best = vec![0u32; mask + 1];
     for end in 1..=m {

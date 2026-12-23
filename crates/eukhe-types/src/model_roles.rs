@@ -1,6 +1,3 @@
-//! The model roles the `/model` hub sets: one per setting that names a
-//! model. A role's [`id`](ModelRole::id) is its `/model <role>` subcommand.
-
 /// One model role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelRole {

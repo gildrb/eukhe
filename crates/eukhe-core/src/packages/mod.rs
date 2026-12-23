@@ -1,16 +1,3 @@
-//! Package manager subsystem: install/remove/list/update of `npm:`, git, and
-//! local-dir package sources against the settings store, plus the
-//! configured-npm/git child-process flows.
-//!
-//! Session resource resolution lives here as well: `PackageManager::resolve`
-//! produces the ranked skill/prompt/theme paths sessions consume. Resolution
-//! uses only installed packages and reports the missing ones; it never
-//! installs, clones, or fetches. Only the explicit `eukhe package` commands
-//! install, update, or remove packages.
-//!
-//! Non-goals: loading/executing session-resource code and Eukhe
-//! self-updates.
-
 mod git;
 mod manager;
 mod npm;

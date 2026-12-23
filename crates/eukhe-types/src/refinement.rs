@@ -1,5 +1,3 @@
-//! Shared refinement action and continual harness component types.
-
 use serde::{Deserialize, Serialize};
 
 /// Refinement entry kinds (the continual harness component set).

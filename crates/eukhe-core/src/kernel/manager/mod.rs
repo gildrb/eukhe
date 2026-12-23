@@ -1,10 +1,3 @@
-//! Kernel client for the REPL runtime: the kernel is a JSON-lines subprocess
-//! (`python -m rlm.repl`) — requests on stdin, events on stdout, stderr kept
-//! as a diagnostics tail. The protocol is documented in
-//! rlm/src/rlm/repl.md (protocol version 3).
-//!
-//! Ported from `core/kernel/repl-manager.ts`.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -640,10 +633,6 @@ mod teardown;
 use requests::{describe_failure, Background, Signal};
 pub(crate) use startup::local_env;
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
 impl ReplKernelManager {
   #[must_use]
   pub fn new(options: KernelManagerOptions) -> Self {
@@ -902,9 +891,6 @@ impl ReplKernelManager {
     if !self.is_running() {
       return Err(anyhow!("Kernel is not running"));
     }
-    // The runtime's pre-validation answers with a protocol error that
-    // carries no request id (so the waiter could only time out);
-    // mirror the contract locally and fail fast instead.
     match action {
       "list" => {}
       "tail" | "kill" => {
@@ -959,10 +945,6 @@ impl ReplKernelManager {
       return Err(anyhow!("unknown factory activity action"));
     }
     let timeout_ms = timeout_ms.unwrap_or(0).min(FACTIVITY_WATCH_TIMEOUT_MS_CAP);
-    // The bound: a watch waits at most its declared timeout, so the
-    // margin covers the executor's own settle work; every other action
-    // settles inside a fixed window (run/stop/resume issue child
-    // requests through the supervisor, which stay well under it).
     let bound_ms = FACTIVITY_SETTLE_TIMEOUT_MS
       + if action == "watch" {
         timeout_ms + FACTIVITY_SETTLE_TIMEOUT_MS
@@ -1083,9 +1065,6 @@ impl ReplKernelManager {
     if servers.is_empty() {
       return Some(Vec::new());
     }
-    // The kernel lists every server concurrently, each bounded by the
-    // per-server timeout, so the settle bound is one timeout plus the
-    // serve work's margin — a wedged reply never hangs the caller.
     let bound_ms = per_server_timeout_ms.saturating_add(MCP_STATUS_SETTLE_MARGIN_MS);
     let reply = self
       .inner
@@ -1339,9 +1318,6 @@ impl ReplKernelManager {
   /// Returns an error when a final dispose flush owns the queue tail, or
   /// when the underlying shutdown or start fails.
   pub async fn restart(&self) -> anyhow::Result<()> {
-    // A final dispose flush owns the queue tail. Taking a slot now and
-    // joining the in-flight shutdown would deadlock: the flush\'s snapshot
-    // waits on our slot while we wait on the flush\'s shutdown.
     if lock(&self.inner.guarded).flushing_snapshot_for_dispose {
       return Err(anyhow!("Kernel is shutting down"));
     }

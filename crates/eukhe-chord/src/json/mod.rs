@@ -1,36 +1,3 @@
-//! Strict JSON values with JS semantics (port of `json.ts` and the `JsonValue`
-//! type of `types.ts`).
-//!
-//! [`JsonValue`] is persistent and immutable: cloning is O(1) and revisions
-//! share unchanged subtrees through `Arc` containers. Mutation goes through
-//! copy-on-write accessors ([`JsonValue::as_array_mut`],
-//! [`JsonValue::as_object_mut`]) that never affect other holders.
-//!
-//! JS semantics kept:
-//! - objects iterate in JS own-property order ([`JsonObject`]);
-//! - numbers are finite doubles ([`JsonNumber`]) printed like `JSON.stringify`;
-//! - `Display` is `JSON.stringify` output byte for byte;
-//! - `==` is deep JSON equality ignoring key order; [`JsonValue::strict_equals`]
-//!   is JS `===` (containers by identity).
-//!
-//! Not representable: `undefined`, prototypes (null-prototype objects are
-//! plain objects here), and lone UTF-16 surrogates (Rust strings are UTF-8).
-//!
-//! `JsonRepresentation<T>` is a TS type-level mapping of an application type
-//! to its strict-JSON shape. Its Rust meaning is the `serde` data model:
-//! a typed record `T: Serialize` is converted with [`to_json`] and read back
-//! with [`from_json`].
-//!
-//! ```
-//! use eukhe_chord::json::{to_json, JsonValue};
-//! #[derive(serde::Serialize)]
-//! struct Usage { input: u32, label: Option<String> }
-//! let value = to_json(&Usage { input: 3, label: None }).unwrap();
-//! assert_eq!(value.to_string(), r#"{"input":3,"label":null}"#);
-//! let parsed = JsonValue::parse(r#"{"b":1,"a":[true,null]}"#).unwrap();
-//! assert_eq!(parsed["a"][0], JsonValue::Bool(true));
-//! ```
-
 mod display;
 mod number;
 mod object;

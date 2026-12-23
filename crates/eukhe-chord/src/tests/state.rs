@@ -1,11 +1,3 @@
-//! Port of `test/state.test.ts`.
-//!
-//! Not ported: "rejects `PromiseLike` callbacks and aborts their draft" (a Rust
-//! change callback returns `Result<(), E>`, so an asynchronous callback does
-//! not compile) and the `Object.isFrozen` checks (`JsonValue` is immutable by
-//! type). The NaN update in "clears a replica when an adopted update is
-//! invalid" cannot be built: `JsonValue` numbers are finite.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json as j;

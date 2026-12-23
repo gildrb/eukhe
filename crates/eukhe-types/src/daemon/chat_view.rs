@@ -1,10 +1,3 @@
-//! The `get_chat_view` reply (Rust-native, advertised by the
-//! [`CHAT_VIEW_CAPABILITY`] server capability): the view the session's
-//! next fresh turn starts from -- its pinned call's pieces, the settled
-//! history that scrolled out of the transcript, never the raw view's
-//! placeholders -- for the interactive client's startup block (`OptChat`
-//! spec §10: "On start, print the view, so you see what the agent sees").
-
 use serde::{Deserialize, Serialize};
 
 /// The server capability that advertises the `get_chat_view` command.

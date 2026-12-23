@@ -1,9 +1,3 @@
-//! The interactive settings-menu accessors (TS settings-manager getters and
-//! setters behind the `/settings` rows). Every
-//! setter writes the global scope like the TS `markModified` + `save` pair;
-//! every getter reads its cvar (`settings::cvar::table`) with its declared
-//! default.
-
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 

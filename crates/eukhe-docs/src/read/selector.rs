@@ -1,6 +1,3 @@
-//! Read selectors: `path:50-120`, `path:raw`, `path:raw:10-20` (port of omp
-//! `read/selector.rs`, the file subset).
-
 /// One inclusive, one-based line range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LineRange {

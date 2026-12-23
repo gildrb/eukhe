@@ -1,16 +1,3 @@
-//! Import of an old `<id>.jsonl` session into a new durable storage.
-//!
-//! The active branch (root to the file's default leaf) becomes the root
-//! conversation: user/assistant/tool-result messages as the built-in
-//! entries, compactions as `pi.compaction` heads, custom rows as eukhe entry
-//! kinds (`crate::durable::entries`); the model, thinking level, and cwd
-//! become the root's `pi.agent`. The removed goal's `thread_goal_state`
-//! rows are not imported.
-//! Everything lands in one commit inside a staging directory that is made
-//! durable and renamed into place ([`super::staging`]), so `storage_dir`
-//! either holds the whole import or does not exist. The legacy file is only
-//! read.
-
 mod plan;
 #[cfg(test)]
 mod tests;

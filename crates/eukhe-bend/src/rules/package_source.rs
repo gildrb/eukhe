@@ -1,9 +1,3 @@
-//! The package sources of `eukhe package` (`bend/package_source.bend`,
-//! entry `bend/ffi_package_source.bend`; `laws/package_source/`): what a
-//! source string is (an `npm:` spec, a git URL, a local path), the parts a
-//! git or npm source names, why such a part is refused, and the texts. Rust
-//! sends the text and reads the answer.
-
 use crate::wire::{read_optional_string, read_string, Reader, WireError, Writer};
 use crate::Entry;
 

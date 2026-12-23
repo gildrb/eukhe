@@ -1,11 +1,3 @@
-//! Budget wire state. The `budget_update` session event, the
-//! `get_budget` / `set_budget` / `add_budget` daemon commands and the SDK
-//! carry these objects to every surface (TUI, CLI, SDK clients), so the
-//! shared vocabulary lives in eukhe-types; the ledger (reserve before
-//! spending, settle after, carve for children) lives in eukhe-budget and
-//! its decisions in the compiled core (`bend/budget.bend`). Field shape is
-//! camelCase, optional keys omitted.
-
 use serde::{Deserialize, Serialize};
 
 use crate::quota::QuotaWindow;

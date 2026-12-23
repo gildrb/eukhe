@@ -1,17 +1,3 @@
-//! A session's place in the agent tree and its local crown
-//! (requirements T1-T16 of `spec/README.md`; decisions:
-//! `eukhe_bend::rules::agent_tree`).
-//!
-//! Each session keeps a LOCAL crown in its `eukhe.rlm.tree` conversation
-//! document: the root is the session itself (its scope), then its two
-//! split children and its help leaves; a child's own subtree lives in the
-//! child's session. The bounds passed to the core are local
-//! ([`plan::bounds`]): the depth left below the session, and its node
-//! allowance less what it gave its split children beyond their first
-//! node, with credit for retained terminal help records. Every event goes
-//! through the core's `step`; Rust maps paths to units ([`plan::refine`],
-//! [`plan::mask`]) and keeps the crown between calls.
-
 mod plan;
 
 #[cfg(test)]

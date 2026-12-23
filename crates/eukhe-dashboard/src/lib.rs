@@ -1,18 +1,3 @@
-//! Web dashboard (`eukhe dashboard`): a small loopback HTTP server that
-//! ships a web app (built from `ui/` into `web/`, embedded in the binary)
-//! and bridges each browser tab over a WebSocket to the eukhe daemon. The
-//! tab chats with the root session the CLI and the Signal gateway use and
-//! browses the chat memory's tree. A daemon-wire client like the TUI: it
-//! never links the session engine.
-//!
-//! It binds 127.0.0.1 only. A tab pairs first: the first frame of its
-//! socket must hold the pairing token (the fragment of the URL that
-//! `eukhe dashboard` prints), and each later frame runs only while that
-//! token is still the current one. A request must also name a loopback
-//! host or a host the user allowed (a forwarder such as `tailscale
-//! serve`), and a WebSocket upgrade must come from the app's own origin,
-//! so other web pages in the user's browser cannot drive it.
-
 mod access;
 mod assets;
 mod bridge;

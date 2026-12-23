@@ -1,19 +1,3 @@
-//! Host-owned service slots and consumer-owned guarded views (port of
-//! `services/handle.ts`).
-//!
-//! TS hands consumers JS proxies that re-resolve every property access
-//! through the slot, so a retained handle follows provider replacement and
-//! rejects use once its owner revokes access. Rust consumers hold a
-//! [`ServiceHandle`]; every [`ServiceHandle::member`] lookup and every
-//! operation on a [`ServiceMemberHandle`] re-resolves the same way.
-//!
-//! Process-local implementations are typed values: read them with
-//! [`ServiceHandle::get`] on each use. Remote services (and local services
-//! implemented by a [`RemoteServiceObject`]) are used through member
-//! handles: [`ServiceMemberHandle::call`] for methods and
-//! [`ServiceMemberHandle::value`] / [`ServiceMemberHandle::subscribe`] for
-//! replicated states.
-
 use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;

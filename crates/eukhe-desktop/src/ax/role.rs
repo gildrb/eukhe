@@ -1,6 +1,3 @@
-//! The cross-platform role vocabulary (port of the role tables of omp
-//! `crates/natives/src/desktop/ax.rs`).
-
 use std::borrow::Cow;
 use std::fmt;
 

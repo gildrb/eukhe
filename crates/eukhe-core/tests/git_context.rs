@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,10 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Git context parity tests: fixture git repos drive `capture_git_context`
-//! (TS `captureGitContext`, utils/git.ts) and the session git-state lifecycle
-//! (TS `SessionManager.recordGitStateIfChanged`, session-manager.ts).
 
 use std::path::Path;
 
@@ -23,9 +16,6 @@ fn git(cwd: &Path, args: &[&str]) -> String {
   let output = std::process::Command::new("git")
     .args(args)
     .current_dir(cwd)
-    // The fixtures are the test's own repos: ambient config (a global
-    // commit signature whose agent the clean gate env strips) must not
-    // reach them.
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
     .env("GIT_CONFIG_SYSTEM", "/dev/null")
     .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -207,10 +197,6 @@ fn ts_binary_session_header_round_trips() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Session git-state lifecycle (TS session-manager-git-state.test.ts)
-// ---------------------------------------------------------------------------
-
 /// A legacy session file whose header carries the repo's current git
 /// context (the header the TS writer stamps), loaded read-only.
 fn session_at_head(repo: &Path, sessions: &Path) -> SessionManager {
@@ -290,9 +276,6 @@ fn re_records_git_state_on_branch_without_it_on_active_path() {
     .record_git_state_if_changed(capture_git_context(repo.path()).unwrap())
     .is_some());
 
-  // Move the leaf before the git_state entry: the nearest git context on
-  // this path is the header again, so a new entry must be appended rather
-  // than deduped against the sibling's.
   manager.branch(&msg_id);
   assert!(manager
     .record_git_state_if_changed(capture_git_context(repo.path()).unwrap())

@@ -1,27 +1,3 @@
-//! The ledger of a task tree's budget (`bend/budget.bend`, entry
-//! `bend/ffi_budget.bend`; `laws/budget.bend`, spec
-//! `spec/budget/ledger.bend`). An account holds, in each of four spent
-//! dimensions (money, tokens, tool calls, model requests), what is free,
-//! spent, lent to live children given their own budget and spent past the
-//! funding, next to its open reservations and its deadline (wall-clock
-//! time). Each agent of the tree has its own phase, an input of
-//! [`reserve`] and [`carve`] and the output of a refusal. Every change of
-//! an account is one call of the compiled core: [`reserve`] before
-//! anything is spent, [`settle`] after (a crash's open hold is settled at
-//! its held amount), [`carve`] and [`close`] for a child given its own
-//! budget, [`fund`] when budget or time is added. [`share_start`] (entry
-//! `bend/ffi_budget_share.bend`) picks the offer a reservation of an agent
-//! sharing its account starts from. Rust (eukhe-budget) keeps the account
-//! on disk and gathers the amounts; it decides nothing.
-//!
-//! Every number crosses the wire, so each must stay within
-//! [`NAT_MAX`](crate::wire::NAT_MAX): a caller keeps its amounts, durations
-//! and deadlines within `eukhe_types::budget::BUDGET_AMOUNT_MAX`, a tenth of
-//! it, so no sum the core forms (free and a hold, a deadline and the
-//! durations it is checked against) passes the wire or the runtime's bound
-//! on a Nat. A number past the wire is an [`Error`], never a panic: the
-//! ledger refuses the operation.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 pub use eukhe_types::budget::{
@@ -441,9 +417,6 @@ mod tests {
       },
       low,
     };
-    // the hold fills what is free, yet two steps of (1,1,1,1)
-    // for 10 ms with the reserves fit what was free: not low, nor before
-    // the agent's first step
     assert_eq!(take(ask_of(amt(1, 1, 1, 1), 10)), granted(false));
     assert_eq!(take(Ask::default()), granted(false));
     // two steps of 5 with the reserves of 2 are past 10: low

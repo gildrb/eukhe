@@ -1,19 +1,3 @@
-//! Provider quota park on the durable path: the pure decision logic of the
-//! TS #2375 park mechanism
-//! over the pi-ai assistant message, plus the durable park state document.
-//!
-//! A quota failure (the `provider_stream_failure` diagnostic's `rate_limit`
-//! kind) whose provider-reported reset exceeds the bounded wait ends the
-//! chain cleanly and parks the session until the reset: the durable
-//! `eukhe.quota_park` document on the root conversation holds the park, a
-//! one-shot cron job (the scheduled-jobs path) wakes the session at the
-//! reset, and the park/resume transitions land in the transcript as
-//! `provider_quota_park` / `provider_quota_resume` rows.
-//!
-//! The decision logic stays pure and clock-free; the provider runtime owns
-//! the clock, the document, and the
-//! wake job.
-
 use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::types::LatestFork;
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageDiagnostic};

@@ -1,5 +1,3 @@
-//! When a response streamed, and how far the server got through the prompt.
-
 use serde::{Deserialize, Serialize};
 
 /// When the stream of one response gave its first byte, its first token and

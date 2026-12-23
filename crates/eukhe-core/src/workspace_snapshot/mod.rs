@@ -1,28 +1,3 @@
-//! Cloud workspace snapshots.
-//!
-//! [`create_workspace_snapshot`] captures a git worktree's working state —
-//! the delta from HEAD (modified, staged, and deleted tracked paths) plus
-//! every nonignored untracked file — into an isolated staging directory
-//! as a portable, self-verifying artifact: content-addressed blobs plus a
-//! manifest that hashes them. [`verify_workspace_snapshot`] re-checks a
-//! staged snapshot offline before it is uploaded anywhere.
-//!
-//! The baseline is the caller's explicit choice ([`BaselineMode`]):
-//! HEAD's tree content staged through the same filters as the delta (no
-//! git history ships, and the secret file-name denylist applies to both
-//! layers), or none at all. That is not a secret-safety guarantee - a
-//! credential under an innocuous name still stages, in either layer.
-//! The capture is bounded (entry count, baseline count, per-file size,
-//! total size) and deliberately incomplete in a recorded way:
-//! credential-shaped file names, symlinks whose targets escape the
-//! worktree (and paths whose ancestors became symlinks), nested
-//! repositories, submodule gitlinks, and absent sparse-checkout
-//! (skip-worktree) paths are excluded and listed in the manifest, so a
-//! materializer knows exactly what was and was not captured. This is
-//! foundation plumbing for cloud sessions; nothing wires it to a
-//! user-facing toggle yet, and there is no transport here - staging and
-//! verification only.
-
 pub(crate) mod git;
 mod manifest;
 #[cfg(test)]
@@ -198,18 +173,8 @@ pub async fn create_workspace_snapshot(
   let worktree_root = git::resolve_worktree_root(root, limits.git_timeout_ms).await?;
   prepare_staging_dir(staging_dir, &worktree_root)?;
   let status = git::read_worktree_status(&worktree_root, limits.git_timeout_ms).await?;
-  // Baseline, in the mode the caller chose. An unborn repository has
-  // no commits and no tracked paths to restore - its delta already is
-  // the whole worktree - so it stages no baseline and the manifest
-  // says so explicitly (head commit and baseline are both null).
   let head_tree =
     if let (Some(commit), BaselineMode::HeadTree) = (&status.head_commit, baseline_mode) {
-      // Enumerate the tree of the commit status just reported, never
-      // `HEAD` again: another process committing in between would
-      // otherwise pair the old `head_commit` with a newer HEAD's tree.
-      // With the enumeration pinned, the manifest's delta, baseline,
-      // and head commit all describe one revision, and any later
-      // worktree drift fails loudly per path instead.
       Some(git::read_head_tree(&worktree_root, commit, limits.git_timeout_ms).await?)
     } else {
       None
@@ -295,11 +260,6 @@ fn build_manifest(
     .map_err(|error| io_error(&blobs_dir, error))?;
   tighten_private(&blobs_dir)?;
   let mut total_bytes: u64 = 0;
-  // One path, one row: `git rm --cached` leaves a tracked deletion and
-  // the same path back as untracked in one `git status` run. The later
-  // (untracked) row describes the worktree leaf that actually ships, so
-  // it replaces the tracked row; both classify the same leaf, and a
-  // duplicated path would trip verify's strictly-sorted check.
   let mut seen = HashSet::with_capacity(status.entries.len());
   let delta_rows = status
     .entries
@@ -317,12 +277,6 @@ fn build_manifest(
     &mut total_bytes,
   )?;
   let baseline = if let Some(head_tree) = head_tree {
-    // HEAD's tree content, staged from the worktree (a path git
-    // status does not list matches HEAD), minus every path the
-    // delta already carries - the delta holds the newer state.
-    // No history ships and the same secret denylist applies; a
-    // credential under an innocuous name still stages, in either
-    // layer.
     let uncovered = head_tree
       .iter()
       .filter(|entry| !seen.contains(entry.path.as_str()))
@@ -474,10 +428,6 @@ fn open_leaf(
   for component in components {
     let fd = match openat(Some(dir.0), component, dir_flags, Mode::empty()) {
       Ok(fd) => FdGuard(fd),
-      // The O_DIRECTORY|O_NOFOLLOW open of a symlink fails ELOOP
-      // on older linux and ENOTDIR on current linux and darwin;
-      // ENOTDIR also means a non-directory stands there, under
-      // which the path does not exist.
       Err(nix::errno::Errno::ELOOP) => return Ok(OpenLeaf::AncestorSymlink),
       Err(nix::errno::Errno::ENOTDIR) => {
         let stat =
@@ -495,11 +445,6 @@ fn open_leaf(
     };
     dir = fd;
   }
-  // O_NONBLOCK: opening a FIFO (or a device) read-only blocks
-  // until a writer or driver appears - an untracked FIFO in
-  // the worktree would otherwise hang the whole capture. Regular
-  // files ignore the flag, and the fstat below classifies before
-  // any read happens.
   match openat(
     Some(dir.0),
     leaf,
@@ -692,10 +637,6 @@ fn verify_against_head(
 ) -> Result<(), SnapshotError> {
   let path = &expected.path;
   let oid = git_blob_oid(content, expected.oid.len() == SHA256_OID_HEX_LEN);
-  // The object id is the primary mutation detector; the mode is
-  // secondary (a host without an observable executable bit reports
-  // its derived mode as 100644, so a mutated file must fail on the
-  // content first, never on a mode it cannot observe).
   if expected.oid != oid {
     return Err(SnapshotError::ConcurrentMutation {
       detail: format!(
@@ -750,11 +691,6 @@ fn write_manifest(
     path: manifest_path.clone(),
     detail: format!("serialization failed: {error}"),
   })?;
-  // The verifier's manifest cap is a property of the format, so a
-  // manifest past it fails the capture loudly instead of producing an
-  // artifact verify would always reject (symlink targets do not count
-  // toward the content budget, so the entry caps alone do not bound
-  // the serialized size).
   if bytes.len() as u64 > verify::MAX_MANIFEST_BYTES {
     return Err(limit_error(
       "max_manifest_bytes",

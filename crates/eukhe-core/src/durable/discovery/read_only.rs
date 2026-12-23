@@ -1,10 +1,3 @@
-//! A read-only view of a durable JSONL storage that another process may be
-//! writing: `JsonlStorage::open` replays the committed records into memory
-//! and then repairs the files (truncating unconfirmed sidecar tails and torn
-//! lines, rewriting reclaimed sidecars, removing `.reclaim` leftovers). A
-//! reader beside a live owner must not repair, so this filesystem skips the
-//! repairs and refuses writes; the replayed records are unaffected.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

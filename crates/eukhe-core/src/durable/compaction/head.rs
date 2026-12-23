@@ -1,7 +1,3 @@
-//! The compaction head of a durable conversation: the typed summary a
-//! `pi.compaction` entry carries, its rendering (the entry's model text),
-//! what update mode reads from it, and the inputs the summarizer gets.
-
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::entries::{CompactionSummary, COMPACTION_ENTRY};

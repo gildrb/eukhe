@@ -1,5 +1,3 @@
-//! The agent tree shared by the compiled rules and the session's version 1 document.
-
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]

@@ -1,9 +1,3 @@
-//! `/heartbeat` job management: create/pause/resume/clear lifecycle plus
-//! the heartbeat management actions (pause/resume/stop). Every status a
-//! heartbeat takes comes from the compiled core (`eukhe_bend::rules::cron`
-//! `make`, `halt`, `resume`).
-//! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
-
 use crate::cron::JobSource;
 
 use eukhe_bend::rules::cron::{self as rule, Again, Halt};

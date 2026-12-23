@@ -1,9 +1,3 @@
-//! Who reaches eukhe's own state (`bend/fsmode.bend`, entry
-//! `bend/ffi_fsmode.bend`; `laws/fsmode.bend`): the check of the socket
-//! dir, the peer rule of every socket listener, the modes of what eukhe
-//! creates and the working dir of a session create. Each function encodes
-//! the facts Rust read, calls [`Entry::Fsmode`] and decodes the verdict.
-
 use eukhe_types::platform::access::PeerVerdict;
 
 use crate::wire::{Reader, WireError, Writer};

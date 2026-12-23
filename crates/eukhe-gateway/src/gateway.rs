@@ -1,7 +1,3 @@
-//! The gateway's event loop: Signal messages go into the routed daemon
-//! session; each run's end-of-run report goes back while Signal holds the
-//! floor.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -320,9 +316,6 @@ impl<L: DaemonLauncher> Gateway<L> {
           () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if !connected => {
               match self.link.try_reconnect().await {
                   Ok(()) => {
-                      // Another client started this daemon. A daemon not older than this gateway means
-                      // eukhe was upgraded: stop, so the service starts the gateway again on the new build.
-                      // An older daemon keeps serving this gateway, which never replaces a daemon.
                       if stop_for_daemon_build(self.link.client.daemon_build()) {
                           tracing::info!(version = self.link.client.daemon_build().version, "a daemon of another eukhe build runs; the gateway stops so its service restarts it on that build");
                           break Ok(GatewayExit::Stopped);

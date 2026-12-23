@@ -1,8 +1,3 @@
-//! Filesystem collectors for resource discovery: recursive file collection
-//! under `.gitignore`/`.ignore`/`.fdignore` rules, skill-entry scanning with
-//! the `SKILL.md` stopping rule, prompt/theme auto-discovery, and the
-//! `.agents/skills` ancestor scan.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::glob::{self, IgnoreEntry, IgnoreRule};
@@ -133,9 +128,6 @@ impl IgnoreMatcher {
     let glob = glob.strip_suffix('/').unwrap_or(glob);
     let anchored = glob.contains('/');
     let Err(error) = expect_core(Entry::Glob, glob::check(glob)) else {
-      // An anchored glob that starts with its directory's prefix,
-      // which holds no special character, matches only paths that
-      // start with the prefix (a `**` after it keeps its `/`).
       let scoped = !prefix.is_empty()
         && anchored
         && glob.starts_with(prefix)

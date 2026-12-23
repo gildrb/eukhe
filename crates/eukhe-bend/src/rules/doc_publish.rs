@@ -1,11 +1,3 @@
-//! The step of a publish after it re-checked its target, just before the
-//! rename (`bend/doc_publish.bend`, entry `bend/ffi_doc_publish.bend`;
-//! `laws/doc_publish.bend`, spec `spec/harness/doc_publish.bend`): a
-//! publish renames only over the bytes its edit was based on; over other
-//! bytes it rebases the edit onto them and checks again, a bounded number
-//! of times; a target gone, or changed once the rebases ran out, is
-//! refused.
-
 use crate::wire::Writer;
 use crate::Entry;
 

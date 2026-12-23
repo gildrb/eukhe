@@ -1,15 +1,3 @@
-//! Line endings and the byte order mark: a file is edited as LF text without a
-//! BOM and written back with both restored.
-//!
-//! Rust scans a text into its [`Projection`] (model `proj` of
-//! `bend/doc_lines.bend`, laws in `laws/doc_lines.bend` and
-//! `laws/doc_rows.bend`): the BOM flag and each line (each piece between
-//! `\n` bytes) with its own ending. Every decision over the lines runs in
-//! the compiled Bend core on that projection: the carry of a loaded file
-//! and what a whole-file write keeps here (`bend/ffi_doc_lines.bend`), the
-//! separators of an edit in `hashline/endings.rs`, what a read shows in
-//! `read/view.rs`. This module only scans and joins bytes.
-
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{expect_core, Entry};
 

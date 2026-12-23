@@ -1,6 +1,3 @@
-//! Accessibility trees: element props, the read seam, the ref registry, the
-//! `[ref=eN]` text tree (port of omp `crates/natives/src/desktop/ax.rs`).
-
 mod readback;
 mod registry;
 mod role;

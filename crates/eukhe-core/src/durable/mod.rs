@@ -1,10 +1,3 @@
-//! The eukhe agent on the durable Harness (`eukhe-durable`): session open,
-//! model collection, settings source, execution environments, and the eukhe
-//! extensions (`eukhe.prompt`, `eukhe.rlm`, `eukhe.optchat`, `eukhe.autonomous`,
-//! `eukhe.children`). Each extension module exposes
-//! `extension(deps: &Arc<HostDeps>) -> Arc<Extension>`; `registry` installs
-//! them in order.
-
 pub mod acceptance;
 mod admission_gate;
 pub mod autonomous;

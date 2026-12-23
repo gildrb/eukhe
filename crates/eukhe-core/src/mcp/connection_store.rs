@@ -1,17 +1,3 @@
-//! Durable MCP connection records (port of
-//! `packages/coding-agent/src/core/mcp/connection-store.ts`, the record
-//! core): the verified connection state per connectionId — the stable alias
-//! the kernel dispatches through — plus the catalog serviceId it connects
-//! and the endpoint the verification ran against. Tokens never live here.
-//!
-//! The record endpoint is the ENDPOINT PIN: an installed connection keeps
-//! its approved endpoint for dispatch and management even if the catalog
-//! later changes the service URL, and the resolver pins vanished sources
-//! from it. Writes are locked read-modify-write (the auth-storage pattern:
-//! lockfile + atomic temp-file rename at mode 0600); the compiled core
-//! decides what a write writes (`laws/config.bend`: a broken file is never
-//! written, every other record stays).
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -1,5 +1,3 @@
-//! Image-generation request and result types.
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

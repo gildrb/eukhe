@@ -1,8 +1,3 @@
-//! The kernel's `rlm_heartbeat.*` host requests (the bundled rlm-heartbeat
-//! skill's `snake_case` bridge; port of handleRlmHeartbeatHostRequest and
-//! rlmHeartbeatHostResponse in agent-session.ts) and the embedding's cron
-//! wiring those requests bind to.
-
 use crate::cron::JobSource;
 use std::future::Future;
 use std::pin::Pin;
@@ -221,9 +216,6 @@ pub fn handle_rlm_heartbeat_host_request(
       {
         anyhow::bail!("rlm_heartbeat.update requires at least one field to update");
       }
-      // TS `updateRlmHeartbeatForState`: instruction/interval/pause/
-      // delivery updates withdraw the queued fire; label-only and
-      // resume-only updates do not.
       let drop_queued = instruction.is_some()
         || interval.is_some()
         || status == Some(RlmHeartbeatStatusUpdate::Pause)

@@ -1,6 +1,3 @@
-//! Installed applications: listing, resolving a name, opening (port of the
-//! shared part of omp `crates/natives/src/desktop/applications.rs`).
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};

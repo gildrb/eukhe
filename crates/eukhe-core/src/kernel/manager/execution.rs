@@ -1,7 +1,3 @@
-//! Execution bookkeeping: request writes, interrupts, the kill after an
-//! unanswered abort, and
-//! active-execution resolution plus late-sent agent message handlers.
-
 use super::{
   anyhow, json, lock, parse_sent_agent_message, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
   Background, BackgroundOutput, ExecBuffers, ExecuteResult, ExecuteStatus, Guarded, Inner,
@@ -94,14 +90,6 @@ impl Inner {
     if !execution.opts.internal {
       g.user_executions += 1;
     }
-    // The freshness memo describes the namespace as of its
-    // commit. A settled request that runs user-namespace code
-    // (an execute — the bootstrap class included, internal or
-    // not) or replaces the namespace wholesale (a restore) ends
-    // that description: the next capture must re-dump. The
-    // state reads (the listing) and the captures themselves do
-    // not clear it — the captures re-arm the memo at their own
-    // commits.
     if execution.invalidates_capture {
       g.invalidate_capture();
     }

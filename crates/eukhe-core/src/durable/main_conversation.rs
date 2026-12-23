@@ -1,8 +1,3 @@
-//! The session's main conversation: the one the user talks to. It starts as
-//! the root; forks and tree navigation move it by committing the
-//! `eukhe.session` document in the same commit that creates or selects the
-//! conversation.
-
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_durable::documents::{DocDefinition, SessionDoc};

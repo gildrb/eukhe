@@ -1,10 +1,3 @@
-//! XDG desktop entries: listing, running state, launching (port of omp
-//! `crates/natives/src/desktop/linux/applications.rs`).
-//!
-//! Running state comes from `/proc` executables; wrappers and sandboxes may
-//! hide it. A background launch carries the startup timestamp zero, the
-//! X11 no-focus hint, which applications and window managers may ignore.
-
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;

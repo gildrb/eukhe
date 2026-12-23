@@ -1,6 +1,3 @@
-//! Data shared by the hashline tokenizer, parser, applier, and patcher
-//! (omp `modes/hashline/types.rs`). Nothing here touches a filesystem.
-
 /// A 1-indexed line anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Anchor {

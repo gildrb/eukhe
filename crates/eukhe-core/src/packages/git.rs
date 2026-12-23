@@ -1,7 +1,3 @@
-//! git package operations: clone with optional ref checkout, npm dependency
-//! install after clone, fetch/reset/clean updates against the upstream ref,
-//! and removal with empty-parent pruning.
-
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Result};

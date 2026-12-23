@@ -1,9 +1,3 @@
-//! The children registry: the `eukhe.rlm.children` conversation document
-//! (one row per `eukhe.rlm.child` task, keyed by task id), selector
-//! resolution, and child-usage attribution into the parent's `pi.usage`
-//! plus the `eukhe.child-usage-attributed` rows that name the spawning
-//! assistant row.
-
 use super::host::{RlmChildHandback, RlmChildIdentity, RlmChildVerdict};
 use super::work_list::Stopped;
 use crate::child_workspace::CheckRun;
@@ -576,9 +570,6 @@ pub(crate) async fn tx_attribute_usage(
   row.usage = Some(total);
   let cumulative_total = total;
   if let Some(target) = tx_attribution_target(tx, conversation_id).await? {
-    // The row's aggregate is the row's own usage plus the CUMULATIVE
-    // child usage; the entry is immutable, so `own` is always the
-    // assistant row's own usage and never a prior aggregate.
     let aggregate = attributed_aggregate(&target.own, &cumulative_total, target.context_tokens);
     tx.append_entry(
       conversation_id,

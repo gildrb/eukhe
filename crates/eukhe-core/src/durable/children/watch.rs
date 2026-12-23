@@ -1,17 +1,3 @@
-//! The watch's call on one poll of a child (rule H5,
-//! `LAWS.bend`): `verdict` in `bend/child.bend`, run by the compiled
-//! Bend core (`bend/ffi_child.bend`). `LAWS.bend` states what it guarantees
-//! (a child with no progress is reported within `subagentStallMs`, failed
-//! polls within [`CHILD_POLL_FAILURES`], a child that progresses never; the
-//! call is the watch's verdict as the task's report mode acts on it, and a
-//! silent task never reports).
-//!
-//! The checkpoint keeps the clock as it always did ([`Vigil`]: the quiet
-//! time counts up, the failed polls count up); the model's clock counts
-//! down what is left (`W{tok, left, tries}`): `left = stall - quiet` and
-//! `tries = CHILD_POLL_FAILURES - failures`, in whole ms. The counts
-//! saturate at the wire's [`NAT_MAX`] (a stall of 3000 years).
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{decide, Entry};
 use serde::{Deserialize, Serialize};

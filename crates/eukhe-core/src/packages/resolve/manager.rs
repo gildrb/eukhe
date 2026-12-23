@@ -1,9 +1,3 @@
-//! The `resolve()` methods on the package manager: configured-source
-//! resolution against what is installed (missing npm and git sources are
-//! reported, never installed or fetched), settings top-level arrays, and
-//! package resource collection (manifest, convention directories, and
-//! filter patterns).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;

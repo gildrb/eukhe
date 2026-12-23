@@ -1,18 +1,3 @@
-//! Staging directories of session imports and forks. A new storage is built
-//! in a hidden directory beside its final place, `.<name>.import-<uuid>` or
-//! `.<name>.fork-<uuid>` (same filesystem, so the final rename is atomic),
-//! made durable, and renamed into place ([`publish`]): the final directory
-//! holds the whole storage or does not exist, and the rename never
-//! replaces an entry at the final place. While it builds, the process
-//! holds an exclusive lock on the staging lock file `<staging>.lock`
-//! ([`lock_staging`]). A process that dies mid-build leaves its staging
-//! directory (and maybe its lock file) behind, as an interrupted
-//! saved-session delete leaves its tombstone (`.<id>.deleted-<uuid>`);
-//! [`sweep_stale_staging_dirs`] removes them. The rule (the publish verdict,
-//! what the sweep enters, judges and removes) runs as compiled Bend
-//! (`bend/staging.bend`, [`rule`]); this file gathers the facts and does
-//! the steps.
-
 pub(crate) mod rule;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,3 @@
-//! The queries concern (moved with its concern): the derived state +
-//! accessor arm - the active context and history snapshot, the branch
-//! scans, the window-backed reads, and the getters.
-
 use super::{FileEntry, Path, SessionHeader, SessionManager};
 
 /// Only ids from disk suppress pending rows. Retained duplicates stay in
@@ -41,15 +37,6 @@ impl SessionManager {
   pub fn history_snapshot(
     &self,
   ) -> impl std::future::Future<Output = anyhow::Result<Vec<FileEntry>>> + Send + 'static {
-    // Full-history fast path (the shared-window pattern): when the
-    // window's walk retained every file row and this manager holds the
-    // session's sole runtime lease, the historical read would re-read
-    // and re-parse a file whose rows are all already resident — the
-    // file's rows are exactly `retained`'s persisted subset, and the
-    // retained copy also carries the current unpersisted tail the
-    // read would have to merge back in. Without the lease another
-    // writer may have appended out of band, so the gate stays closed
-    // and the historical read runs.
     let path = self
       .window
       .as_ref()

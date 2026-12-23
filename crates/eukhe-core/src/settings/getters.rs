@@ -1,10 +1,3 @@
-//! The settings getters: each reads its cvar through the manager's
-//! [`Cvars`](super::cvar::Cvars) (the one resolver: default < config <
-//! the agent's family), with its declaration from [`table`]. A default
-//! lives in the declaration only; a getter parses what its setting's
-//! grammar needs (`idleEvictionMinutes`' `number | "off"`) and takes the
-//! declared default for anything else.
-
 pub use eukhe_types::budget::BudgetLimitsMode;
 use serde::de::DeserializeOwned;
 use serde_json::Value;

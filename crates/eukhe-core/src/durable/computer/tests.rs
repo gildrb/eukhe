@@ -1,10 +1,3 @@
-//! The computer tools in a session on a fake desktop: offered only while
-//! `computer.enabled` is on; a window outside `computer.apps`, an
-//! unallowed consequential step and the desktop's own typed refusals send
-//! nothing; and a replay never sends input again: an act a crash
-//! interrupted is reported, and a `codemode` script that resumes gets its
-//! finished act from the journal.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -277,9 +270,6 @@ async fn a_codemode_replay_answers_a_finished_act_from_the_journal() {
   let all = results(&entries(&session).await);
   assert_eq!(all.len(), 1, "{all:?}");
   assert!(!all[0].is_error, "{}", result_text(&all[0]));
-  // A codemode result reports the script: completed, and its return is
-  // the journaled act's report, then the replayed observation,
-  // JSON-encoded.
   let acted = "1. press: confirmed\n";
   let seen = format!("- id=w1 app=\"TextEdit\" title=\"Notes\" at 0,0 800x600\n{TREE}\n");
   let returned =
