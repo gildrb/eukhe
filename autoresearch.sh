@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BAZEL="${BAZEL:-bazel}"
+BAZEL="${BAZEL:-/home/gilrodrigues/.local/bin/bazel}"
 CACHE="${BAZEL_DISK_CACHE:-/tmp/eukhe-autoresearch-bazel-cache}"
 TARGETS=(
   //crates/eukhe-chord:unit_tests
