@@ -131,11 +131,12 @@ pub fn reap_kernel_orphan_processes(journal: &Path, kernel_pid: i32) -> anyhow::
     // `false` means the group is already gone: nothing left to reap.
     let _ = kill_orphan_process(orphan.pid);
   }
-  match std::fs::remove_file(journal) {
-    Ok(()) => Ok(()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-    Err(error) => Err(error.into()),
+  if let Err(error) = std::fs::remove_file(journal) {
+    if error.kind() != std::io::ErrorKind::NotFound {
+      return Err(error.into());
+    }
   }
+  Ok(())
 }
 
 #[cfg(test)]
