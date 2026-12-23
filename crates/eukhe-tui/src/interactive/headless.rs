@@ -82,7 +82,7 @@ pub enum HeadlessStep {
 
 /// A barrier at the front of the input queue. A settled submission
 /// waits for the event stream to catch up with the supervisor's reply.
-pub(super) enum WaitFor {
+pub(crate) enum WaitFor {
   Idle,
   Sequence(u64),
   Render(String),

@@ -375,7 +375,7 @@ pub struct InteractiveOutcome {
 
 /// Inputs consumed by the UI loop. Terminal keys arrive one event at a time;
 /// headless steps arrive as whole submissions.
-enum UiInput {
+pub(crate) enum UiInput {
   Key(KeyEvent),
   Paste(String),
   Submit(String),
@@ -399,5 +399,7 @@ enum UiInput {
   /// A left-button press, drag or release over a fullscreen surface:
   /// the transcript's text selection takes it.
   Mouse(crossterm::event::MouseEvent),
+  /// A Rex pane connected, resized or closed: repaint its surfaces.
+  RexPoke,
   HeadlessDone,
 }

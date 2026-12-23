@@ -60,6 +60,7 @@ pub(super) async fn finish_failed_connect(
         | UiInput::Wait { .. }
         | UiInput::Scroll(_)
         | UiInput::Mouse(_)
+        | UiInput::RexPoke
         | UiInput::HeadlessDone => {}
       }
     }

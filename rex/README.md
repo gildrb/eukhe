@@ -1,10 +1,29 @@
 # Rex
 
-The Rex custom UI runs Eukhe's studio layout (`eukhe --rex`) in a pane and
-adds Rex command-palette actions for sessions, the context window, the model
-hub, slash commands, clipboard images and prompts.
+Eukhe's Rex-native frontend runs the chat in the launching Rex pane and puts
+the rest of the session in real Rex surfaces: a session sidebar split and a
+floating layer for each open panel. The palette also offers Eukhe actions for
+the studio layout, sessions, slash commands, clipboard images and prompts.
 
-## Install the Rex integration
+## Run the Rex-native frontend
+
+Start Eukhe in a Rex pane with the studio layout:
+
+```sh
+eukhe --rex
+```
+
+The launching pane keeps the transcript and composer. `eukhe --rex` creates a
+Rex split on the right labelled **eukhe context** with the live model, context
+window gauge, budget and activity; any docked panel or picker (`/context`,
+`/model`, `/agents`, `/tree`, `/settings`, `/memory` and the rest) opens in a
+centered Rex floating layer and closes when the panel closes. The frontend
+talks to the Rex control API at `$REX_SERVER`, attaches to `$REX_SESSION` and
+spawns each extra pane as `eukhe __eukhe-rex-pane <socket> <token>`. The panes
+close when the chat exits. Outside a Rex pane, `--rex` keeps the fullscreen
+studio layout.
+
+## Install the Rex palette actions
 
 `eukhe rex install` writes `eukhe.lua` to the Rex config directory: the
 directory of `$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex`, else
@@ -61,9 +80,11 @@ binding defaults to `ctrl+v`. A different Eukhe binding needs the byte in
 
 ## Limits
 
+- The transcript and composer stay in the launching pane; the sidebar split
+  and floating panels are separate terminal panes drawn by Eukhe.
+- The Rex-native frontend needs a Rex pane (`REX_BLOCK`); outside one,
+  `--rex` falls back to the in-pane studio layout.
 - Clipboard image reading happens on the machine running Eukhe (the Rex
   server host); a remote server reads that host's clipboard.
-- The Rex custom UI is the command palette (`rex.ui.input`, `rex.ui.pick`)
-  and terminal output. The transcript stays in Eukhe's studio layout.
 - The actions that start Eukhe or list sessions need `eukhe` on the `PATH`
   of the machine running the Rex configuration.

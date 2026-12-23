@@ -102,6 +102,9 @@ pub(super) enum Renderer {
     /// run, and the terminal renderer owns the seeds for the respawn.
     ui_tx: mpsc::UnboundedSender<UiInput>,
     exit_guard: ExitGuard,
+    /// The Rex-native surfaces (`--rex` in a Rex pane): the sidebar
+    /// split and the open panel's floating layer.
+    rex: Option<Box<crate::rex_native::RexNative>>,
   },
   Headless {
     width: u16,
@@ -185,6 +188,7 @@ pub(super) async fn hand_terminal_to_requests(
     shown,
     ui_tx,
     exit_guard,
+    ..
   } = renderer
   else {
     let _ = session.take_external_editor_request();
@@ -300,6 +304,7 @@ impl Renderer {
           shown: None,
           ui_tx,
           exit_guard,
+          rex: None,
         })
       }
       UiMode::Headless(plan) => {
@@ -376,12 +381,22 @@ impl Renderer {
     }
   }
 
+  /// Attach the Rex-native surface host started for this run.
+  pub(super) fn attach_rex(&mut self, rex: crate::rex_native::RexNative) {
+    if let Renderer::Terminal { rex: slot, .. } = self {
+      *slot = Some(Box::new(rex));
+    }
+  }
+
   /// Paint one frame on the terminal; headless runs capture through
   /// [`Renderer::paint`] instead. The first frame (and the
   /// first after a resume or a `/settings` switch) sets the screen up
   /// for the view's mode.
   pub(super) fn draw(&mut self, view: &mut AgentView) -> Result<()> {
-    let Renderer::Terminal { term, shown, .. } = self else {
+    let Renderer::Terminal {
+      term, shown, rex, ..
+    } = self
+    else {
       return Ok(());
     };
     let mode = view.screen_mode;
@@ -413,7 +428,11 @@ impl Renderer {
     match mode {
       ScreenMode::Inline => crate::app::draw(term, view),
       ScreenMode::Fullscreen => crate::app::draw_fullscreen(term, view, paint),
+    }?;
+    if let Some(rex) = rex.as_deref() {
+      rex.paint(view);
     }
+    Ok(())
   }
 
   /// Paint a session frame or capture it as plain text (headless assertions).
@@ -477,7 +496,12 @@ impl Renderer {
   /// alternate screen and prints the transcript to the normal screen),
   /// then restores the terminal -- the resume hint the composition root
   /// prints next lands right below the transcript.
-  pub(super) fn finish(self, handoff: SurfaceExit, view: &AgentView) -> Vec<String> {
+  pub(super) fn finish(mut self, handoff: SurfaceExit, view: &AgentView) -> Vec<String> {
+    if let Renderer::Terminal { rex, .. } = &mut self {
+      if let Some(rex) = rex.take() {
+        rex.shutdown();
+      }
+    }
     let ending = matches!(handoff, SurfaceExit::Process);
     // The exit that ends the process stands the kitty probe down
     // FIRST: an answer landing after the pop below would re-arm
