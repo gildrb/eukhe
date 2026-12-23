@@ -647,6 +647,7 @@ def side_lane() -> None:
     ]
   )
 
+
 def lane(steps) -> int:
   """Run `steps` as one lane: the exit code of its first failed gate, else 0."""
   try:
