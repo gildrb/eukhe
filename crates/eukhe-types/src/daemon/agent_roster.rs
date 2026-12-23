@@ -141,14 +141,14 @@ pub fn roster_agent_id(
   rlm_child_id: Option<&str>,
   parent_key: Option<&str>,
 ) -> String {
-  match (runtime_kind, rlm_child_id) {
+  match (runtime_kind, rlm_child_id, parent_key) {
     // No-session parents have no path (and no ledger edge); their live
     // parent id still disambiguates.
-    (RuntimeKind::Subagent, Some(child_id)) => match parent_key {
-      Some(key) if !key.is_empty() => format!("{key}#{child_id}"),
-      _ => child_id.to_owned(),
-    },
-    (RuntimeKind::Subagent, None) | (RuntimeKind::Other(_), _) => session_id.to_owned(),
+    (RuntimeKind::Subagent, Some(child_id), Some(key)) if !key.is_empty() => {
+      format!("{key}#{child_id}")
+    }
+    (RuntimeKind::Subagent, Some(child_id), _) => child_id.to_owned(),
+    (RuntimeKind::Subagent, None, _) | (RuntimeKind::Other(_), _, _) => session_id.to_owned(),
   }
 }
 
