@@ -833,14 +833,14 @@ pub(crate) fn reads_cwd(words: &[String]) -> bool {
         match args.get(at).map(String::as_str) {
           Some("-C") => return false,
           Some(arg) if arg.starts_with('-') => at += 1,
-          Some(_) | None => break,
+          Some("grep") => {
+            return walk_operands(&GIT_GREP, args.get(at + 1..).unwrap_or_default()).after == 0;
+          }
+          Some("ls-files") => {
+            break (&GIT_LS_FILES, args.get(at + 1..).unwrap_or_default());
+          }
+          Some(_) | None => return false,
         }
-      }
-      let rest = args.get(at + 1..).unwrap_or_default();
-      match args.get(at).map(String::as_str) {
-        Some("grep") => return walk_operands(&GIT_GREP, rest).after == 0,
-        Some("ls-files") => (&GIT_LS_FILES, rest),
-        Some(_) | None => return false,
       }
     }
     _ => return false,
