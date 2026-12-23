@@ -62,6 +62,7 @@ pub(crate) mod provider_accounts;
 pub(crate) mod provider_command;
 pub(crate) mod provider_login;
 pub(crate) mod public_command;
+pub(crate) mod rex_command;
 pub(crate) mod sanitize;
 pub(crate) mod session_export;
 pub(crate) mod session_reads;
