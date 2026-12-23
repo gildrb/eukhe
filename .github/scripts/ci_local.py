@@ -585,20 +585,67 @@ def sdk_ts() -> None:
   run("make", "--no-print-directory", "sdk-ts", env=clean_env())
 
 
-def side_lane() -> None:
-  gate(
-    "secrets",
-    secrets_range,
-    os.environ.get("CI_LOCAL_SECRETS_RANGE") or "origin/main..HEAD",
-  )
-  gate("deny", make, "deny")
-  gate("laws", laws)
-  gate("runtime-test", make, "runtime-test")
-  gate("nix-test", make, "nix-test")
-  gate("nix-vendor", make, "nix-vendor")
-  gate("embedded js", make, "embedded-js-check")
-  gate("dashboard-ui", dashboard_ui)
+def run_parallel_groups(groups: list[tuple[str, object]]) -> None:
+  """Run independent gate groups in forked children, printing each log in order."""
+  children: list[tuple[str, int, object]] = []
+  sys.stdout.flush()
+  sys.stderr.flush()
+  for label, steps in groups:
+    log = tempfile.TemporaryFile(mode="w+", errors="replace")
+    pid = os.fork()
+    if pid == 0:
+      code = 1
+      try:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        with open(os.devnull) as devnull:
+          os.dup2(devnull.fileno(), 0)
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+        code = lane(steps)
+      finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    children.append((label, pid, log))
+  first_error = 0
+  for label, pid, log in children:
+    code = exit_code(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+    print(f"==> ci-{MODE}: {label} log")
+    log.seek(0)
+    shutil.copyfileobj(log, sys.stdout)
+    log.close()
+    if code and not first_error:
+      first_error = code
+  if first_error:
+    raise SystemExit(first_error)
 
+
+def side_lane() -> None:
+  def secrets_and_deny() -> None:
+    gate(
+      "secrets",
+      secrets_range,
+      os.environ.get("CI_LOCAL_SECRETS_RANGE") or "origin/main..HEAD",
+    )
+    gate("deny", make, "deny")
+
+  def nix_gates() -> None:
+    gate("nix-test", make, "nix-test")
+    gate("nix-vendor", make, "nix-vendor")
+
+  def ui_gates() -> None:
+    gate("embedded js", make, "embedded-js-check")
+    gate("dashboard-ui", dashboard_ui)
+
+  run_parallel_groups(
+    [
+      ("secrets, deny", secrets_and_deny),
+      ("laws", lambda: gate("laws", laws)),
+      ("runtime-test", lambda: gate("runtime-test", make, "runtime-test")),
+      ("nix-test, nix-vendor", nix_gates),
+      ("embedded js, dashboard-ui", ui_gates),
+    ]
+  )
 
 def lane(steps) -> int:
   """Run `steps` as one lane: the exit code of its first failed gate, else 0."""
