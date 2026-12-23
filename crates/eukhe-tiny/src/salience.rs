@@ -1,8 +1,8 @@
-//! Spotlight line-scoring and folding: keep the highest-relevance lines of a
+//! Line salience scoring and folding: keep the highest-relevance lines of a
 //! long tool output or file within a line budget while folding low-signal spans.
 //!
 //! Callers supply per-line relevance scores (from a local attention-head model,
-//! an opted-in remote `/v1/spotlight` endpoint, or the built-in [`lexical_scores`]
+//! an opted-in remote scoring endpoint, or the built-in [`lexical_scores`]
 //! baseline) and pass them to [`fold_lines`] + [`render_folded`].
 
 use std::collections::HashSet;
@@ -131,8 +131,8 @@ pub fn render_folded(lines: &[&str], segments: &[FoldSegment]) -> String {
 /// Fast local baseline scorer: scores each line by query-token overlap plus
 /// diagnostic keywords (`error`, `failed`, `panic`, `traceback`, `exception`).
 ///
-/// Serves as the zero-dependency fallback when neither a local attention-head
-/// ONNX model nor an opted-in remote Spotlight endpoint is active.
+/// Serves as the zero-dependency fallback when no local attention-head ONNX
+/// model is active.
 #[must_use]
 pub fn lexical_scores(query: &str, lines: &[&str]) -> Vec<f32> {
   let query_terms: HashSet<String> = tokenize(query).collect();

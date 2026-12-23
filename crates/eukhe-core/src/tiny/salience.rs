@@ -1,7 +1,6 @@
-//! Spotlight tool-output folding in `eukhe-core`: plugs any [`SpotlightScorer`]
-//! (local attention-head ONNX model, opted-in `/v1/spotlight` client, or the
-//! built-in [`LexicalScorer`]) into [`eukhe_tiny::fold_lines`] +
-//! [`eukhe_tiny::render_folded`].
+//! Tool-output line folding in `eukhe-core`: plugs any [`LineScorer`] (local
+//! attention-head ONNX model or the built-in [`LexicalScorer`]) into
+//! [`eukhe_tiny::fold_lines`] + [`eukhe_tiny::render_folded`].
 
 use eukhe_tiny::{fold_lines, lexical_scores, render_folded, FoldBudget};
 
@@ -9,7 +8,7 @@ use eukhe_tiny::{fold_lines, lexical_scores, render_folded, FoldBudget};
 ///
 /// Implementations return a vector aligned with `lines` (higher is more
 /// relevant); missing or non-finite entries are treated as lowest priority.
-pub trait SpotlightScorer: Send + Sync {
+pub trait LineScorer: Send + Sync {
   fn score(&self, query: &str, lines: &[&str]) -> Vec<f32>;
 }
 
@@ -17,7 +16,7 @@ pub trait SpotlightScorer: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LexicalScorer;
 
-impl SpotlightScorer for LexicalScorer {
+impl LineScorer for LexicalScorer {
   fn score(&self, query: &str, lines: &[&str]) -> Vec<f32> {
     lexical_scores(query, lines)
   }
@@ -28,7 +27,7 @@ impl SpotlightScorer for LexicalScorer {
 /// Returns `text` unchanged when it already fits within `budget.max_lines`.
 #[must_use]
 pub fn fold_tool_output(
-  scorer: &dyn SpotlightScorer,
+  scorer: &dyn LineScorer,
   query: &str,
   text: &str,
   budget: FoldBudget,

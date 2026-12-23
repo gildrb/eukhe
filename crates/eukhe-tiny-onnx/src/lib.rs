@@ -7,6 +7,7 @@
 mod audio;
 mod kokoro;
 mod runtime;
+pub mod salience;
 mod text;
 mod tokenizer;
 mod whisper;
