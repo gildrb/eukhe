@@ -18,8 +18,33 @@ pub use daemon::{ensure_daemon_running, ensure_daemon_running_with};
 #[cfg(test)]
 mod tests;
 
+/// When `eukhe` runs in a Tern pane, the native `eukhe-tern` surface is the
+/// UI: forward the invocation as typed so `--resume`, `--no-session`, model
+/// and cwd flags reach the RPC backend unchanged. `None` outside Tern, for
+/// the agents view, or when `eukhe-tern` is not installed, and the terminal
+/// UI runs instead.
+fn run_in_tern(options: &RunOptions) -> Option<i32> {
+  if should_open_agents_view(options)
+    || std::env::var_os("TERN_TSP").is_some_and(|value| value == "0")
+    || !["TERN_EXE", "TERN_LENSES", "TERN_COMPLETE", "TERN_ACP"]
+      .iter()
+      .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+  {
+    return None;
+  }
+  let binary = std::env::var_os("EUKHE_TERN_BIN")
+    .filter(|value| !value.is_empty())
+    .unwrap_or_else(|| "eukhe-tern".into());
+  let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+  let status = Command::new(binary).args(args).status().ok()?;
+  Some(status.code().unwrap_or(1))
+}
+
 /// Run the interactive TUI attached to the daemon. Returns the exit code.
 pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
+  if let Some(code) = run_in_tern(options) {
+    return Ok(code);
+  }
   let socket_path = resolve_socket_path(options.daemon_socket.as_deref());
   let tui_options = build_tui_options(
     options,
