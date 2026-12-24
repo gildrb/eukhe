@@ -369,10 +369,11 @@ impl CredentialStore for AuthJsonCredentialStore {
       let document = blocking(move || Ok(read_document(&read_backend)?)).await?;
       // The account this session reads: a refresh rewrites only it.
       let previous = session_credential(&book, &id, document.get(&id));
-      let current = match &previous {
-        Some((_, entry)) => stored_credential(&id, entry)?,
-        None => None,
-      };
+      let current = previous
+        .as_ref()
+        .map(|(_, entry)| stored_credential(&id, entry))
+        .transpose()?
+        .flatten();
       // `f` (an OAuth refresh: a network round trip) runs outside the
       // document lock, like eukhe's load-then-lock refresh.
       let Some(next) = f(current.clone()).await? else {

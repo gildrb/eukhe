@@ -1047,6 +1047,7 @@ async fn watch(
     (now - started).max(0.0)
   };
   let call = move |obs| verdict(vigil, stall.as_secs_f64() * 1000.0, elapsed, obs, report);
+  let mut save_answer = false;
   let (usage, progress, answer, seen, called) = match observed {
     Ok(RlmChildObservation {
       state,
@@ -1061,14 +1062,17 @@ async fn watch(
         RlmChildRunState::Running | RlmChildRunState::Idle { .. } => {
           (Seen::Unsettled, Some(call(Obs::Busy { progress })))
         }
-        RlmChildRunState::Answered { answer_preview } => (
-          Seen::Answered {
-            answer_preview,
-            acceptance,
-            work: HandBack::of(&task.input.items, items.as_ref()),
-          },
-          None,
-        ),
+        RlmChildRunState::Answered { answer_preview } => {
+          save_answer = report == ReportMode::Silent;
+          (
+            Seen::Answered {
+              answer_preview,
+              acceptance,
+              work: HandBack::of(&task.input.items, items.as_ref()),
+            },
+            None,
+          )
+        }
         RlmChildRunState::Failed { failure, error } => (
           Seen::Failed {
             failure,
@@ -1281,7 +1285,7 @@ async fn watch(
             *late_tasks.lock().unwrap_or_else(PoisonError::into_inner) = cancelled;
           }
         }
-        if report == ReportMode::Silent && answered {
+        if save_answer {
           row.answer = answer;
         }
         // A reply with items left is no hand-back: the parent gets the stopped report.

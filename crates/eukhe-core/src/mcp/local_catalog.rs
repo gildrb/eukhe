@@ -165,10 +165,7 @@ pub fn load_local_service_catalog(
     if entry.verification.status != VerificationStatus::Unverified {
       return refuse(LocalEntryFault::Verified {
         id,
-        status: match entry.verification.status {
-          VerificationStatus::MetadataReviewed => "metadata-reviewed",
-          VerificationStatus::Unverified => "unverified",
-        },
+        status: "metadata-reviewed",
       });
     }
     if entry.setup.readiness.is_some() {

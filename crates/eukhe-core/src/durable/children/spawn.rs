@@ -962,15 +962,8 @@ fn spawn_check(index: usize, item: &Value, operation: &str) -> anyhow::Result<Ch
   }
   let check = CheckSpec::deserialize(&*fields)
     .map_err(|error| anyhow!("{what} is not a {kind} check: {error}"))?;
-  let blank = match &check {
-    CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => {
-      command.trim().is_empty().then_some("a command")
-    }
-    CheckSpec::Judge { condition, .. } => condition.trim().is_empty().then_some("a condition"),
-    CheckSpec::Intent { .. } => None,
-  };
-  if let Some(missing) = blank {
-    bail!("{what} needs {missing}");
+  if let Some(missing) = crate::durable::acceptance::missing_requirement(&check) {
+    bail!("{what} needs {}", missing.missing);
   }
   Ok(check)
 }

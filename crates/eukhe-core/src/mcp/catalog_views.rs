@@ -427,20 +427,18 @@ pub fn mcp_login_eligibility(
       );
     }
   }
-  if config.is_none()
-    && service.is_some_and(|service| {
+  if config.is_none() {
+    if service.is_some_and(|service| {
       !matches!(
         service.auth_strategy,
         AuthStrategy::Oauth | AuthStrategy::Unknown
       )
-    })
-  {
-    return deny_setup("This service does not use automatic OAuth login.");
-  }
-  if service.is_some_and(|service| service.setup.status == SetupStatus::RequiresSetup)
-    && config.is_none()
-  {
-    return deny_setup("This service requires setup before OAuth login.");
+    }) {
+      return deny_setup("This service does not use automatic OAuth login.");
+    }
+    if service.is_some_and(|service| service.setup.status == SetupStatus::RequiresSetup) {
+      return deny_setup("This service requires setup before OAuth login.");
+    }
   }
   let bound_endpoint = match credential {
     Some(AuthCredential::Oauth {

@@ -178,19 +178,11 @@ impl Judge for ModelJudge {
       else {
         return JudgeReply::Unavailable(format!("the judge's model {selector:?} is not available"));
       };
-      let system_prompt = match request.question {
-        JudgeQuestion::Condition(_) => JUDGE_SYSTEM_PROMPT,
-        JudgeQuestion::Intent(_) => INTENT_SYSTEM_PROMPT,
-        JudgeQuestion::Stated(_) => STATED_SYSTEM_PROMPT,
-        JudgeQuestion::Report => REPORT_SYSTEM_PROMPT,
-        JudgeQuestion::WorkLeft => WORK_LEFT_SYSTEM_PROMPT,
-        JudgeQuestion::Attack(_) => ATTACK_SYSTEM_PROMPT,
-        JudgeQuestion::Witness { .. } => WITNESS_SYSTEM_PROMPT,
-      };
+      let (system_prompt, question) = request.question.render();
       let context = PiContext {
         system_prompt: Some(system_prompt.to_owned()),
         messages: vec![Message::User(UserMessage {
-          content: UserContent::Text(judge_prompt(&request)),
+          content: UserContent::Text(judge_message(&question, &request.evidence)),
           timestamp: now_millis(),
         })],
         tools: None,
@@ -238,31 +230,53 @@ impl ModelJudge {
   }
 }
 
+impl JudgeQuestion {
+  /// The system prompt and question body of a judge request.
+  fn render(&self) -> (&'static str, String) {
+    match self {
+      Self::Condition(condition) => (
+        JUDGE_SYSTEM_PROMPT,
+        format!("<condition>\n{condition}\n</condition>"),
+      ),
+      Self::Intent(messages) => (INTENT_SYSTEM_PROMPT, user_messages_block(messages)),
+      Self::Stated(condition) => (
+        STATED_SYSTEM_PROMPT,
+        format!("<condition>\n{condition}\n</condition>"),
+      ),
+      Self::Report => (
+        REPORT_SYSTEM_PROMPT,
+        format!("<condition>\n{REPORT_CONDITION}\n</condition>"),
+      ),
+      Self::WorkLeft => (
+        WORK_LEFT_SYSTEM_PROMPT,
+        format!("<condition>\n{WORK_LEFT_CONDITION}\n</condition>"),
+      ),
+      Self::Attack(messages) => (ATTACK_SYSTEM_PROMPT, user_messages_block(messages)),
+      Self::Witness {
+        messages,
+        witness,
+        required,
+      } => (
+        WITNESS_SYSTEM_PROMPT,
+        format!(
+          "{}\n\n<witness>\n{witness}\n</witness>\n\n<required>\n{required}\n</required>",
+          user_messages_block(messages)
+        ),
+      ),
+    }
+  }
+}
+
 /// The judge's user message: the condition or the user's messages, then
 /// the evidence.
+#[cfg(test)]
 pub(crate) fn judge_prompt(request: &JudgeRequest) -> String {
-  let question = match &request.question {
-    JudgeQuestion::Condition(condition) | JudgeQuestion::Stated(condition) => {
-      format!("<condition>\n{condition}\n</condition>")
-    }
-    JudgeQuestion::Report => format!("<condition>\n{REPORT_CONDITION}\n</condition>"),
-    JudgeQuestion::WorkLeft => format!("<condition>\n{WORK_LEFT_CONDITION}\n</condition>"),
-    JudgeQuestion::Intent(messages) | JudgeQuestion::Attack(messages) => {
-      user_messages_block(messages)
-    }
-    JudgeQuestion::Witness {
-      messages,
-      witness,
-      required,
-    } => format!(
-      "{}\n\n<witness>\n{witness}\n</witness>\n\n<required>\n{required}\n</required>",
-      user_messages_block(messages)
-    ),
-  };
-  format!(
-    "{question}\n\n<evidence>\n{}\n</evidence>",
-    request.evidence
-  )
+  let (_, question) = request.question.render();
+  judge_message(&question, &request.evidence)
+}
+
+fn judge_message(question: &str, evidence: &str) -> String {
+  format!("{question}\n\n<evidence>\n{evidence}\n</evidence>")
 }
 
 /// The user's messages, numbered, for a judge's user message.

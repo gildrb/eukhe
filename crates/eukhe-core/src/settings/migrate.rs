@@ -71,15 +71,9 @@ fn legacy_shapes(document: &mut Map<String, Value>) {
   }
   // websockets bool -> transport
   if !document.contains_key("transport") {
-    if let Some(websockets) = document.remove("websockets") {
-      if websockets.is_boolean() {
-        let transport = if websockets == Value::Bool(true) {
-          "web-socket"
-        } else {
-          "sse"
-        };
-        document.insert("transport".into(), Value::String(transport.into()));
-      }
+    if let Some(Value::Bool(websockets)) = document.remove("websockets") {
+      let transport = if websockets { "web-socket" } else { "sse" };
+      document.insert("transport".into(), Value::String(transport.into()));
     }
   }
   // skills object -> enableSkillCommands + customDirectories

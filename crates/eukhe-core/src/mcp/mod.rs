@@ -449,16 +449,13 @@ impl McpManager {
     if integration.user_declared && self.is_reserved_server_name(&integration.server) {
       return false;
     }
-    if matches!(integration.config, McpServerConfig::Stdio { .. }) {
-      return true;
-    }
     let McpServerConfig::Http {
       url,
       bearer_token_env_var,
       ..
     } = &integration.config
     else {
-      unreachable!("stdio handled above");
+      return true;
     };
     let all = self.auth_storage_blocking_snapshot();
     let credential = all

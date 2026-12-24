@@ -155,12 +155,19 @@ fn mark(
   got: &str,
   note: String,
 ) -> AttackMark {
+  let (path, witness, required) = attack.map_or_default(|attack| {
+    (
+      attack.path.clone(),
+      attack.witness.clone(),
+      attack.required.clone(),
+    )
+  });
   AttackMark {
     outcome,
     at: probe.at,
-    path: attack.map_or_default(|attack| attack.path.clone()),
-    witness: attack.map_or_default(|attack| attack.witness.clone()),
-    required: attack.map_or_default(|attack| attack.required.clone()),
+    path,
+    witness,
+    required,
     got: cut(got, MAX_GOT_CHARS),
     note,
     attacked_at: now_millis(),

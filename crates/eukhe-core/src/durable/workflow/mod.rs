@@ -403,10 +403,7 @@ pub async fn cancel_run(
     .commit(
       move |tx| async move {
         if let Some(mut record) = tx_run(&tx, conversation_id, &run_id).await? {
-          if !record.state.is_terminal() {
-            record.state = WorkflowRunState::Cancelled;
-          }
-          record.cancel_live_agents();
+          record.finish(WorkflowRunState::Cancelled);
           tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
         }
         Ok(())

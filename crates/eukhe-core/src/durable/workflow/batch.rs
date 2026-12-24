@@ -317,12 +317,7 @@ fn checked(
     }
     scopes.push(paths);
   }
-  let held_paths: Vec<(&str, u32)> = running
-    .iter()
-    .copied()
-    .filter(|batch| !batch.cancelled)
-    .flat_map(held)
-    .collect();
+  let held_paths: Vec<(&str, u32)> = running.iter().copied().flat_map(held).collect();
   if let Some(refusal) = scopes.iter().flatten().find_map(|path| {
     let ordinals: Vec<String> = held_paths
       .iter()

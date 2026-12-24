@@ -194,10 +194,10 @@ impl McpConnectionStore {
     let connection_id = record.connection_id.clone();
     let mut committed = false;
     self.with_disk_state(|records| {
-      let commit = match records.get(&connection_id) {
-        None => still_current,
-        Some(existing) => existing.attempt_id.is_none() && still_current,
-      };
+      let commit = still_current
+        && records
+          .get(&connection_id)
+          .is_none_or(|existing| existing.attempt_id.is_none());
       committed = commit;
       commit.then(|| config::Edit::Set(connection_id, record.clone()))
     })?;

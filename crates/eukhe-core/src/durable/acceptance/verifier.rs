@@ -282,7 +282,18 @@ impl Verifier {
                                         | StrengthLabel::Passed
                                         | StrengthLabel::Uncertified
                                 );
-                                if passing && outcomes.len() < MAX_ATTACKS && clear(&doc, now)? {
+                                let strengths: Vec<Strength> = if passing {
+                                    gauges
+                                        .iter()
+                                        .map(|&gauge| {
+                                            strength::strength(now, gauge)
+                                                .map_err(SessionError::other)
+                                        })
+                                        .collect::<SessionResult<_>>()?
+                                } else {
+                                    Vec::new()
+                                };
+                                if passing && outcomes.len() < MAX_ATTACKS && clear(&strengths) {
                                     let probe = attack_probe_of(
                                         &doc,
                                         &cwd,
@@ -316,7 +327,8 @@ impl Verifier {
                                 });
                                 let message = format!(
                                     "Acceptance {}: {}.",
-                                    label.text(), end_line(&doc, now, label)?
+                                    label.text(),
+                                    end_line(&doc, now, label, &strengths)
                                 );
                                 let row = verdict_row(&doc, now, label.as_str(), message)?;
                                 tx.append_entry(conversation_id, row).await?;
@@ -629,13 +641,13 @@ fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -
 
 /// No check is weak or unshown on the state `now` (an attack never
 /// certifies past one, so none is made then).
-fn clear(doc: &AcceptanceDoc, now: u64) -> SessionResult<bool> {
-  for check in &doc.checks {
-    if matches!(strength_of(check, now)?, Strength::Weak | Strength::Unshown) {
-      return Ok(false);
+fn clear(strengths: &[Strength]) -> bool {
+  for strength in strengths {
+    if matches!(*strength, Strength::Weak | Strength::Unshown) {
+      return false;
     }
   }
-  Ok(true)
+  true
 }
 
 /// The attack number `number` on `doc`'s checks on the state `at` in its
@@ -791,12 +803,11 @@ pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<
 
 /// Complete the line of a passed claim with the breaks its checks caught
 /// and the blind attacks that ran clean, or what blocked certification.
-fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<String> {
+fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Strength]) -> String {
   let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
   let mut blocks = Vec::new();
-  for (index, check) in doc.checks.iter().enumerate() {
-    let strength = strength_of(check, now)?;
-    match strength {
+  for (index, (check, strength)) in doc.checks.iter().zip(strengths).enumerate() {
+    match *strength {
       Strength::Strong => {
         shown = true;
         if let Some(mark) = &check.strength {
@@ -805,7 +816,7 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<
         }
       }
       Strength::Weak | Strength::Unshown => {
-        if let Some(text) = strength_text_of(check, now, strength) {
+        if let Some(text) = strength_text_of(check, now, *strength) {
           blocks.push(format!("check {}: {text}", index + 1));
         }
       }
@@ -835,7 +846,7 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<
     }
   }
   if !blocks.is_empty() {
-    return Ok(format!("{outcome}; {}", blocks.join("; ")));
+    return format!("{outcome}; {}", blocks.join("; "));
   }
   if shown {
     let cleaned = match clean {
@@ -843,21 +854,19 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<
       1 => ", 1 blind attack ran clean".to_owned(),
       n => format!(", {n} blind attacks ran clean"),
     };
-    return Ok(format!(
-      "{outcome}, caught {caught} of {ran} breaks{cleaned}"
-    ));
+    return format!("{outcome}, caught {caught} of {ran} breaks{cleaned}");
   }
   if clean >= MAX_ATTACKS {
-    return Ok(format!("{outcome}, {clean} blind attacks ran clean"));
+    return format!("{outcome}, {clean} blind attacks ran clean");
   }
   let reason = judges_only(&doc.checks).unwrap_or("no check was shown to catch broken code");
   let progress = match clean {
     0 => String::new(),
     n => format!("; {n} did"),
   };
-  Ok(format!(
+  format!(
         "{outcome}; {reason} (a judge or a waived check certifies nothing without {MAX_ATTACKS} blind attacks that ran clean{progress})"
-    ))
+    )
 }
 
 /// Why checks that all passed certify nothing when every one is a judge
@@ -883,13 +892,18 @@ pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
 /// The line of a claim that ended with `label` on the state `now`: the
 /// checks that did not pass, or for a claim whose checks all passed, how
 /// their strength stands.
-fn end_line(doc: &AcceptanceDoc, now: u64, label: AcceptanceLabel) -> SessionResult<String> {
+fn end_line(
+  doc: &AcceptanceDoc,
+  now: u64,
+  label: AcceptanceLabel,
+  strengths: &[Strength],
+) -> String {
   let outcome = outcome_line(doc);
   match label {
-    AcceptanceLabel::Failed | AcceptanceLabel::Unverified => Ok(outcome),
+    AcceptanceLabel::Failed | AcceptanceLabel::Unverified => outcome,
     AcceptanceLabel::Verified
     | AcceptanceLabel::ChecksPassedUnconfined
-    | AcceptanceLabel::ChecksPassedNotCertified => strength_line(doc, now, &outcome),
+    | AcceptanceLabel::ChecksPassedNotCertified => strength_line(doc, now, &outcome, strengths),
   }
 }
 
