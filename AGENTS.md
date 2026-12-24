@@ -75,6 +75,7 @@ Functional: data types first, then small pure passes from data to new data. The 
 
 Dense, telegraphic; only what the reader needs to act on. Cut flattery, history, restated rules. One fact once; lists over prose; example over explanation. README: every line answers "does the reader need this?"; order definition, Install (one command first), Use (first commands, then --help), one section per differentiator (≤3 bullets), Components (one line each), Limitations, Credits, License; cut settings, flags, internals, paths users never touch, what --help shows; dev setup in AGENTS.md; tables only to compare. Skills and AGENTS.md: rules, commands, examples; count tokens. No `·` separators.
 
+- README.md changes only when the user asks; when asked, keep the GIFs and cut prose.
 - Say what the product does for the reader; never explain a dependency's concepts (a Bend-based tool doesn't explain what laws or theorems are).
 - Voice: plain statements of fact in the third person, like HVM2's README. First sentence defines the thing: "<Name> is a <noun phrase>" (HVM2: "a massively parallel Interaction Combinator evaluator"). Then what it does, in nouns and present-tense verbs.
 - No slogans, taglines, eras, promises or superlatives; no "you"; no adverbs that vouch for the text (truly, truthfully, simply, seamlessly). A claim is measurable, checkable or linked, or it is cut.
