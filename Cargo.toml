@@ -195,7 +195,8 @@ debug = false
 # sidecars). .dynsym survives stripping, so dynamic linking and the GLIBC
 # baseline gate are unaffected. The macOS release job overrides dist with
 # per-crate LTO, 16 units and no debug info. It ships no decoder and keeps
-# function names.
+# function names. The ARM Linux release job uses thin LTO in 16 units to
+# stay inside the runner's memory.
 [profile.dist]
 inherits = "release"
 lto = "fat"

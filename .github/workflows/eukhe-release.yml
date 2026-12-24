@@ -230,8 +230,12 @@ jobs:
         run: cargo fetch --locked --target "${TARGET}"
       - name: Build (dist profile, frozen, offline)
         # The build identity names the released commit.
+        # Thin LTO in 16 units stays inside the runner's memory; fat LTO in
+        # one unit OOMs once jj-lib links into the binary.
         env:
           EUKHE_BUILD_COMMIT: ${{ needs.version.outputs.sha }}
+          CARGO_PROFILE_DIST_LTO: "thin"
+          CARGO_PROFILE_DIST_CODEGEN_UNITS: "16"
         run: cargo build --profile dist --frozen --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
       - name: Split the shipped binary and its debug decoder
         run: |
