@@ -1,18 +1,6 @@
-use std::sync::LazyLock;
-
-use crate::model_catalog::{
-  flatten_chat_model_catalog, flatten_classifier_model_catalog, flatten_image_model_catalog,
-  parse_model_groups, ChatModelCatalog, ClassifierModelCatalog, ImageModelCatalog, ModelGroups,
-};
-
-static VALUES: LazyLock<ModelGroups> =
-  LazyLock::new(|| parse_model_groups(include_str!("data/baseten.json")));
-
-pub static BASETEN_MODELS: LazyLock<ChatModelCatalog> =
-  LazyLock::new(|| flatten_chat_model_catalog("baseten", &VALUES));
-
-pub static BASETEN_IMAGE_MODELS: LazyLock<ImageModelCatalog> =
-  LazyLock::new(|| flatten_image_model_catalog("baseten", &VALUES));
-
-pub static BASETEN_CLASSIFIER_MODELS: LazyLock<ClassifierModelCatalog> =
-  LazyLock::new(|| flatten_classifier_model_catalog("baseten", &VALUES));
+crate::model_catalog::provider_model_catalogs!(
+  BASETEN_MODELS,
+  BASETEN_IMAGE_MODELS,
+  BASETEN_CLASSIFIER_MODELS,
+  "baseten"
+);

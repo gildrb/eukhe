@@ -7,6 +7,40 @@ use serde_json::value::RawValue;
 
 use eukhe_types::pi_ai::{ClassifierModel, ImageModel, Model, ModelType};
 
+/// Defines a provider's three catalog statics over its embedded data file
+/// (`data/<provider>.json`), the shared implementation of the `*_models`
+/// modules. Each catalog parses the data file's groups on first use.
+macro_rules! provider_model_catalogs {
+  ($chat:ident, $image:ident, $classifier:ident, $provider:literal) => {
+    static MODEL_GROUPS: std::sync::LazyLock<$crate::model_catalog::ModelGroups> =
+      std::sync::LazyLock::new(|| {
+        $crate::model_catalog::parse_model_groups(include_str!(concat!(
+          env!("CARGO_MANIFEST_DIR"),
+          "/src/providers/data/",
+          $provider,
+          ".json"
+        )))
+      });
+
+    pub static $chat: std::sync::LazyLock<$crate::model_catalog::ChatModelCatalog> =
+      std::sync::LazyLock::new(|| {
+        $crate::model_catalog::flatten_chat_model_catalog($provider, &MODEL_GROUPS)
+      });
+
+    pub static $image: std::sync::LazyLock<$crate::model_catalog::ImageModelCatalog> =
+      std::sync::LazyLock::new(|| {
+        $crate::model_catalog::flatten_image_model_catalog($provider, &MODEL_GROUPS)
+      });
+
+    pub static $classifier: std::sync::LazyLock<$crate::model_catalog::ClassifierModelCatalog> =
+      std::sync::LazyLock::new(|| {
+        $crate::model_catalog::flatten_classifier_model_catalog($provider, &MODEL_GROUPS)
+      });
+  };
+}
+
+pub(crate) use provider_model_catalogs;
+
 /// Models grouped by API, then keyed `"<type>:<id>"`: TS `ModelGroups`.
 /// Each model stays its JSON text in the embedded data file: a catalog
 /// parses only the models of its type, and no parsed tree of the whole
