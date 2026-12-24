@@ -299,13 +299,15 @@ impl CreateParams {
     }
   }
 
-  /// Whether this create reopens an existing session storage.
-  fn reopens(&self) -> bool {
-    match (&self.session_path, &self.session_id) {
-      (Some(path), _) => durable_host::session_exists(path),
-      (None, Some(id)) => !self.no_session && self.session_dir.join(id).is_dir(),
-      (None, None) => false,
+  /// Whether the already resolved `storage` of this create already exists.
+  fn reopens(&self, storage: &SessionStorage) -> bool {
+    let SessionStorage::Jsonl { dir, .. } = storage else {
+      return false;
+    };
+    if let Some(path) = &self.session_path {
+      return dir.is_dir() || path.is_file();
     }
+    self.session_id.is_some() && dir.is_dir()
   }
 }
 
@@ -754,7 +756,7 @@ impl Worker {
     cx: &Context,
   ) -> Result<Arc<HostedSession>, CommandFailure> {
     let (session_id, storage) = params.storage();
-    let existed = params.reopens();
+    let existed = params.reopens(&storage);
     let imported_legacy = legacy_import_source(&session_id, &storage);
     let request = self
       .host_request(params, session_id, storage)

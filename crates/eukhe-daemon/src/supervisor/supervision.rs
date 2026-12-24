@@ -165,9 +165,7 @@ impl Supervisor {
         if pid == Some(resident.descriptor.lock().await.pid) {
           self.reap_worker_groups(&resident).await;
         }
-        if resident.intentional_stop.load(Ordering::SeqCst)
-          || self.shutting_down.load(Ordering::SeqCst)
-        {
+        if self.is_stopping(&resident) {
           self.log_line(&format!(
             "session worker {} stopped intentionally (status {status:?})",
             resident.worker_id
@@ -280,7 +278,7 @@ impl Supervisor {
   }
 
   pub(crate) fn is_stopping(&self, resident: &Arc<ResidentWorker>) -> bool {
-    self.shutting_down.load(Ordering::SeqCst) || resident.intentional_stop.load(Ordering::SeqCst)
+    resident.intentional_stop.load(Ordering::SeqCst) || self.shutting_down.load(Ordering::SeqCst)
   }
 
   /// Give a crash-looping worker up for good (its run was declared

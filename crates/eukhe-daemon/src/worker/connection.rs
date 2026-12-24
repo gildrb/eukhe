@@ -1132,7 +1132,8 @@ impl Worker {
       core.left_at_ms = None;
       // An editor (an ACP attach) is asked about each irreversible
       // effect of the session.
-      let editor = client_kind != DaemonClientKind::Watch
+      let watch = client_kind == DaemonClientKind::Watch;
+      let editor = !watch
         && client_capabilities
           .iter()
           .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY);
@@ -1140,15 +1141,12 @@ impl Worker {
       if editor {
         core.editor_client_ids.push(client_id.clone());
       }
-      match client_kind {
+      if watch {
         // A watch shows the session only: it is not an attached
         // client for the kernel release.
-        DaemonClientKind::Watch => core.attached_client_ids.retain(|id| id != &client_id),
-        DaemonClientKind::Gateway | DaemonClientKind::Interactive => {
-          if !core.attached_client_ids.iter().any(|id| id == &client_id) {
-            core.attached_client_ids.push(client_id.clone());
-          }
-        }
+        core.attached_client_ids.retain(|id| id != &client_id);
+      } else if !core.attached_client_ids.iter().any(|id| id == &client_id) {
+        core.attached_client_ids.push(client_id.clone());
       }
     }
     let summary = self.summary_locked(&core);

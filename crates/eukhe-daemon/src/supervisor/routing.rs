@@ -196,12 +196,10 @@ fn is_rlm_child(descriptor: &eukhe_types::daemon::DaemonWorkerDescriptor) -> boo
 /// cannot be identified.
 fn streamed_attach_lines(
   mut response: DaemonResponse,
+  data: Value,
   active_session_id: &str,
   purpose: SnapshotPurpose,
 ) -> (Vec<Value>, bool) {
-  let Some(data) = response.data.take() else {
-    return local_reply(&response);
-  };
   match stream_attach(data, active_session_id, purpose) {
     Ok((streamed, events)) => {
       response.data = Some(streamed);
@@ -758,7 +756,7 @@ impl Supervisor {
         }
         if let Some(attach) = &attach {
           if response.success {
-            if let Some(data) = response.data.as_mut() {
+            if let Some(mut data) = response.data.take() {
               let active_id = data
                 .get("activeSessionId")
                 .and_then(Value::as_str)
@@ -770,8 +768,9 @@ impl Supervisor {
                 client["capabilities"] = json!(attach.client_capabilities);
               }
               if client_wants_chunked {
-                return streamed_attach_lines(response, &active_id, attach.purpose);
+                return streamed_attach_lines(response, data, &active_id, attach.purpose);
               }
+              response.data = Some(data);
             }
           }
           return local_reply(&response);
@@ -1014,19 +1013,14 @@ pub(crate) enum SpliceEcho {
 }
 
 impl SpliceEcho {
-  /// The opening of the worker payload the splice replaces.
-  fn worker_head(self) -> &'static [u8] {
+  /// The worker payload head and the client replacement head.
+  fn heads(self) -> (&'static [u8], &'static [u8]) {
     match self {
-      SpliceEcho::Worker => b"{",
-      SpliceEcho::Reattach => b"{\"type\":\"response\",\"command\":\"attach\"",
-    }
-  }
-
-  /// What follows the spliced id in its place.
-  fn client_head(self) -> &'static [u8] {
-    match self {
-      SpliceEcho::Worker => b"",
-      SpliceEcho::Reattach => b"\"type\":\"response\",\"command\":\"reattach\"",
+      SpliceEcho::Worker => (b"{", b""),
+      SpliceEcho::Reattach => (
+        b"{\"type\":\"response\",\"command\":\"attach\"",
+        b"\"type\":\"response\",\"command\":\"reattach\"",
+      ),
     }
   }
 
@@ -1035,7 +1029,7 @@ impl SpliceEcho {
   /// field, so prepending one reproduces the typed path's key order
   /// exactly.
   fn splices(self, payload: &[u8]) -> bool {
-    payload.starts_with(b"{\"type\":\"response\"") && payload.starts_with(self.worker_head())
+    payload.starts_with(b"{\"type\":\"response\"") && payload.starts_with(self.heads().0)
   }
 }
 
@@ -1056,8 +1050,9 @@ pub(crate) fn spliced_client_line(
   head.extend_from_slice(b"{\"id\":");
   serde_json::to_writer(&mut head, command_id).expect("a command id serializes");
   head.push(b',');
-  head.extend_from_slice(echo.client_head());
-  worker_payload.splice(..echo.worker_head().len(), head);
+  let (worker_head, client_head) = echo.heads();
+  head.extend_from_slice(client_head);
+  worker_payload.splice(..worker_head.len(), head);
   worker_payload.push(b'\n');
   worker_payload
 }
