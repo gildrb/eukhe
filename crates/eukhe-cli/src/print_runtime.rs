@@ -851,14 +851,18 @@ fn run_stop(opened: &HeadlessSession, now_ms: u64) -> RunStop {
 /// text saying how the session continues; `None` when the failed primary
 /// already printed it).
 fn unanswered_line(stop: &RunStop, detail: Option<&str>) -> Option<String> {
-  let reason = detail.map_or_default(|detail| format!(": {detail}"));
   match stop {
-        RunStop::Ended => detail.map(|_| format!("eukhe: the run ended without an answer{reason}")),
-        RunStop::Parked { until_ms } => Some(format!(
-            "eukhe: the provider's usage limit holds until {}, past the run's wait limit, and parked the session{reason}",
-            eukhe_daemon::util::iso_from_unix_ms(*until_ms)
-        )),
+    RunStop::Ended => {
+      detail.map(|detail| format!("eukhe: the run ended without an answer: {detail}"))
     }
+    RunStop::Parked { until_ms } => {
+      let reason = detail.map_or_default(|detail| format!(": {detail}"));
+      Some(format!(
+        "eukhe: the provider's usage limit holds until {}, past the run's wait limit, and parked the session{reason}",
+        eukhe_daemon::util::iso_from_unix_ms(*until_ms)
+      ))
+    }
+  }
 }
 
 /// The state of a run the budget ended after the agent's final answer from

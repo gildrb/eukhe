@@ -345,10 +345,7 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
   } else {
     println!(
       "{}",
-      crate::sessions_table_format::format_sessions_table(
-        sessions,
-        crate::daemon_session_list::now_ms()
-      )
+      crate::sessions_table_format::format_sessions_table(sessions, crate::util_time::now_ms())
     );
   }
   Ok(())

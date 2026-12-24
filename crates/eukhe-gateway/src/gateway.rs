@@ -662,10 +662,11 @@ impl<L: DaemonLauncher> Gateway<L> {
       .get("isStreaming")
       .and_then(Value::as_bool)
       .context("the session state has no isStreaming")?;
-    let busy = match (busy, waiting_on(&state)?) {
-      (true, _) => "yes".to_string(),
-      (false, Some(waiting)) => waiting.to_string(),
-      (false, None) => "no".to_string(),
+    let waiting = waiting_on(&state)?;
+    let busy = if busy {
+      "yes".to_string()
+    } else {
+      waiting.map_or_else(|| "no".to_string(), |waiting| waiting.to_string())
     };
     let thinking = thinking_level(&state);
     // `get_state` leaves `model` out when the session has none.

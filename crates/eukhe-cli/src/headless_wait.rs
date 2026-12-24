@@ -192,14 +192,9 @@ pub(crate) async fn wait_quiescent(
     .await
     .map_err(HeadlessWaitError::BudgetReport)?;
   let waited = tokio::time::Instant::now() + limit;
-  let budget_deadline = budget.and_then(|report| report.deadline_ms).map(|until| {
-    let now = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(0, |since| {
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-      });
-    tokio::time::Instant::now() + Duration::from_millis(until.saturating_sub(now))
-  });
+  let budget_deadline = budget
+    .and_then(|report| report.deadline_ms)
+    .map(deadline_instant);
   let (deadline, ends) = budget_deadline
     .filter(|until| *until < waited)
     .map_or((waited, Limit::Wait), |until| {
@@ -236,11 +231,11 @@ pub(crate) async fn wait_quiescent(
       return Ok(Settled::GaveUp { work, limit: ends });
     }
     let in_flight = opened.wakes.in_flight();
-    let idle_result = conversation.wait_for_idle(cx).now_or_never();
-    let busy = idle_result.is_none();
-    if let Some(idle) = idle_result {
-      idle?;
-    }
+    let busy = conversation
+      .wait_for_idle(cx)
+      .now_or_never()
+      .transpose()?
+      .is_none();
     let limit_hit = tokio::time::Instant::now() >= deadline;
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
     let decision = settle(&SettleFacts {
@@ -292,11 +287,13 @@ fn park_reset(
   deadline: tokio::time::Instant,
 ) -> Option<(tokio::time::Instant, u64)> {
   let park = opened.session.deps().provider_runtime.get()?.quota_park()?;
-  let wait = park
-    .resume_at_ms
-    .saturating_sub(eukhe_tui::budget_text::now_ms());
-  let reset = tokio::time::Instant::now() + Duration::from_millis(wait);
+  let reset = deadline_instant(park.resume_at_ms);
   (reset <= deadline).then_some((reset, park.resume_at_ms))
+}
+
+fn deadline_instant(until_ms: u64) -> tokio::time::Instant {
+  let wait = until_ms.saturating_sub(eukhe_tui::budget_text::now_ms());
+  tokio::time::Instant::now() + Duration::from_millis(wait)
 }
 
 /// What a give-up still waited on, for the stderr line.
