@@ -1,6 +1,3 @@
-//! `TypeBox`'s format registry (`format/*`): the checks behind the JSON Schema
-//! `format` keyword. Unknown formats pass, as in `Format.Test`.
-
 use unicode_normalization::UnicodeNormalization;
 
 use super::idna;
@@ -174,9 +171,6 @@ fn is_iri(value: &str) -> bool {
   if IRI_INVALID_IRI_CHARS.test(value) {
     return false;
   }
-  // A future-IP literal the URL parser rejects: parse the value with the
-  // literal rewritten to an IPv6 loopback, when it is short enough to bound
-  // the rewrite. Both paths parse the same candidate string.
   let candidate = IRI_IPV_FUTURE_MATCH
     .find_range(value)
     .filter(|_| utf16_len(value) < IPV_FUTURE_MATCH_MAX_LENGTH)

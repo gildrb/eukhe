@@ -1,18 +1,3 @@
-//! ACP session-config pickers (the TS #2455 port): `session/new`
-//! advertises standard `model` and `thought_level` select options, and
-//! `session/set_config_option` applies a client selection — validated
-//! against the discovered models and the current model's supported
-//! levels — republishing `config_option_update` whenever the observed
-//! options change. Model values are opaque serialized
-//! `[provider, model-id]` pairs, exactly like the TS product (Zed
-//! round-trips the value it was handed); effort choices follow the
-//! selected model's supported levels.
-//!
-//! The computation rides the daemon wire commands
-//! (`get_connection_state` / `get_available_models` / `set_model` /
-//! `set_thinking_level`) — the rust forms of the TS `AgentConnection`
-//! seams.
-
 use std::sync::Arc;
 
 use eukhe_types::ai::Model;
@@ -105,9 +90,6 @@ pub fn session_config_options(
   let Some(model) = model else {
     return Vec::new();
   };
-  // The available map (TS `new Map` keyed by model value): discovered
-  // models in discovery order, the current model always present (an
-  // auth-revoked or undiscovered current model stays selectable).
   let mut available: Vec<(String, PickerModel)> = Vec::new();
   let upsert =
     |available: &mut Vec<(String, PickerModel)>, value: String, entry: PickerModel| match available
@@ -140,11 +122,6 @@ pub fn session_config_options(
       })
       .collect(),
   }];
-  // #2858's map-driven capability: the levels list is the capability
-  // (the worker's #2858-computed `availableThinkingLevels`), so a model with
-  // an addressable thinking-level map shows its effort picker even when
-  // the coarse `reasoning` flag is false. A list without a non-`off`
-  // entry (the `["off"]`-only or empty shape) is no selectable surface.
   if available_levels.iter().any(|level| level != "off") {
     options.push(SessionConfigOption {
       id: "thought_level".to_string(),

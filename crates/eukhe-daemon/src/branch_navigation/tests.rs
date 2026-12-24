@@ -39,7 +39,6 @@ async fn prompt(worker: &Worker, text: &str) {
   command(worker, "prompt_and_wait", json!({ "message": text })).await;
 }
 
-/// `(type, role or "", id, parentId)` of every flat node.
 fn shape(tree: &Value) -> Vec<(String, String, String, Option<String>)> {
   tree["flatNodes"]
     .as_array()
@@ -60,8 +59,6 @@ fn shape(tree: &Value) -> Vec<(String, String, String, Option<String>)> {
     .collect()
 }
 
-/// Two answered prompts: user/assistant/user/assistant (the durable tree
-/// shows every stored entry, display rows included).
 async fn two_turns(worker: &Worker) -> [String; 4] {
   prompt(worker, "first").await;
   prompt(worker, "second").await;
@@ -85,8 +82,6 @@ async fn message_roles(worker: &Worker) -> Vec<String> {
     .collect()
 }
 
-/// `get_session_tree`: the shown entries chained by `parentId`, TS-typed
-/// (they parse as session entries), and the leaf at the newest one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn session_tree_chains_the_transcript() {
   let (_dir, worker) = created_worker(&["one", "two"]).await;
@@ -127,7 +122,6 @@ async fn session_tree_chains_the_transcript() {
   }
 }
 
-/// `get_user_messages_for_forking`: the user messages with their text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_messages_for_forking_lists_the_prompts() {
   let (_dir, worker) = created_worker(&["one", "two"]).await;
@@ -142,8 +136,6 @@ async fn user_messages_for_forking_lists_the_prompts() {
   );
 }
 
-/// `set_session_entry_label`: the label shows on its node; a null label
-/// clears it; an unknown entry answers the TS error.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn labels_set_and_clear() {
   let (_dir, worker) = created_worker(&["one", "two"]).await;
@@ -177,9 +169,6 @@ async fn labels_set_and_clear() {
   assert_eq!(missing.error.as_deref(), Some("Entry 999999 not found"));
 }
 
-/// `navigate_tree` onto a user message: the leaf moves before it and its
-/// text returns for the editor; navigating back to the old leaf restores
-/// the branch (the conversation that already ends there).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn navigate_tree_moves_the_leaf_and_back() {
   let (_dir, worker) = created_worker(&["one", "two"]).await;
@@ -213,9 +202,6 @@ async fn navigate_tree_moves_the_leaf_and_back() {
   assert_eq!(missing.error.as_deref(), Some("Entry 424242 not found"));
 }
 
-/// `navigate_tree` back before the user bash started stops it and names
-/// it (`stoppedJobs`); the bash settles killed. A move to a point after a
-/// job started keeps it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn navigate_tree_stops_the_jobs_started_after_its_target() {
   let (_dir, worker) = created_worker(&["one", "two", "three", "four"]).await;
@@ -285,9 +271,6 @@ async fn navigate_tree_stops_the_jobs_started_after_its_target() {
   command(&worker, "abort_bash", json!({})).await;
 }
 
-/// `navigate_tree` with `summarize`: the abandoned branch's summary lands
-/// in the moved-to conversation as a `branch_summary` entry parented on
-/// the target, the label goes on it, and the next turn sees it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn navigate_tree_writes_the_branch_summary() {
   let (_dir, worker) = created_worker(&["one", "two", "branch notes"]).await;
@@ -320,11 +303,6 @@ async fn navigate_tree_writes_the_branch_summary() {
   );
 }
 
-/// `fork`: `position: "at"` keeps the history through the entry; the
-/// default forks before a user message and answers its text; a non-user
-/// entry is not a fork point. A persisted session forks into a new storage
-/// (a new session id) that replaces the live session; the fork inherits the
-/// entries (and their ids) through the fork point.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fork_continues_on_a_fork() {
   let (_dir, worker) = created_worker(&["one", "two", "three"]).await;

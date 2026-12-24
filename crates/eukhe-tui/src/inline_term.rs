@@ -1,47 +1,3 @@
-//! The inline terminal: the one writer that paints the CLI into the
-//! normal screen. No alternate screen, no mouse capture.
-//!
-//! The screen has two parts:
-//!
-//! - history: rows written once into native scrollback, never touched
-//!   again;
-//! - the live area: the rows at the bottom of the output (streaming
-//!   reply, loaders, pickers, editor, footer), redrawn in place each
-//!   frame.
-//!
-//! The writer moves the cursor only relative to the live area (cursor
-//! up/down, carriage return), so it never needs the absolute cursor
-//! position. Every frame goes out as one write inside a synchronized
-//! update with autowrap off: a row wider than the screen clips instead
-//! of wrapping, so the row count on screen always equals the row count
-//! the writer tracks.
-//!
-//! The one exception is a soft-wrapped block ([`crate::soft_wrap`]): its
-//! rows are filled to the edge by the composer and written back to back
-//! with autowrap on, so the terminal joins them into one logical line
-//! (selection and URL detection see it whole) and still shows exactly
-//! the rows tracked. A block is rewritten whole when any row of it
-//! changes.
-//!
-//! Every frame is checked off screen before it is written (the model's
-//! `present` and `resync`, bend/screen.bend, run as the compiled core:
-//! [`paint_decision`]): its bytes run on a copy of
-//! a shadow screen ([`crate::vt::Vt`]) and must leave the history rows
-//! right above the live area, every live row as it reads written fresh,
-//! and the cursor where the writer tracks it. A frame that fails is drawn
-//! again whole and checked again; a frame that fails both is drawn on a
-//! blank screen (the old screen goes into scrollback) and checked a third
-//! time; a frame that fails all three is not written and is reported
-//! ([`take_rejection`]). A check never ends the surface.
-//!
-//! Row text keeps only what prints cells or styles them ([`cells_only`]):
-//! a control character or an escape sequence that moves the cursor would
-//! put every later row off by its move.
-//!
-//! A resize keeps scrollback as the terminal reflowed it: the writer
-//! never clears scrollback or writes a history row again. It estimates
-//! where the reflow put the live area and redraws only that.
-
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -562,9 +518,6 @@ impl InlineTerminal {
         let check = fresh.check();
         match fresh.failure.take() {
           None => {
-            // On the terminal: the screen's rows scroll into
-            // scrollback (nothing is lost) and the cursor goes
-            // home, which leaves the blank screen checked.
             let body = &fresh.bytes[PAINT_BEGIN.len()..];
             fresh.bytes = format!(
               "{PAINT_BEGIN}\x1b[{};1H{}\x1b[H{body}",
@@ -652,12 +605,7 @@ impl InlineTerminal {
     match redraw {
       Redraw::Diff if history.is_empty() => self.diff_live(&mut buf, old, encoded),
       Redraw::Diff | Redraw::Full => {
-        // One erase from the live area's top clears everything
-        // below; an erase after the last row would delete the
-        // last cell of a row that fills the width (the cursor
-        // stays on it).
-        self.move_to(&mut buf, 0);
-        buf.push_str("\x1b[J");
+        self.erase_live(&mut buf);
         if !history.is_empty() {
           push_fresh_rows(&mut buf, history);
           buf.push_str("\r\n");
@@ -788,8 +736,7 @@ impl InlineTerminal {
   /// Propagates the write error of `out`.
   pub fn clear_live(&mut self, out: &mut impl Write) -> io::Result<()> {
     let mut buf = String::new();
-    self.move_to(&mut buf, 0);
-    buf.push_str("\x1b[J");
+    self.erase_live(&mut buf);
     self.shadow.feed(&buf);
     self.finish_live(out, &buf)
   }
@@ -891,6 +838,12 @@ impl InlineTerminal {
       self.cursor_row = row;
       *on_screen = row + 1;
     }
+  }
+
+  /// Move the cursor to the live area's first row and erase it.
+  fn erase_live(&mut self, buf: &mut String) {
+    self.move_to(buf, 0);
+    buf.push_str("\x1b[J");
   }
 
   /// Move the cursor to column 0 of live row `row`.
@@ -1654,9 +1607,6 @@ mod tests {
         .unwrap_or_else(PoisonError::into_inner)
         .push(message.to_string());
     }));
-    // The image row moves the cursor up two rows: on any screen with
-    // rows above the live area it writes over them, so every check
-    // (the fresh redraw with its history rows too) fails.
     let image = "\x1b[2A\x1b_Ga=T;QUJD\x1b\\";
     let bad = rows(&[image, "> |"]);
     let reject = |term: &mut InlineTerminal, history: &[&str]| {

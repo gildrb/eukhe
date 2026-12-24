@@ -6,17 +6,6 @@
   clippy::cast_possible_wrap
 )]
 
-//! Real-terminal e2e for the remote (SSH) Anthropic login: the real
-//! supervisor, the re-executed test binary as the interactive client (the
-//! same `main_with_runtime` entry point the shipped binary calls) on a pty,
-//! and a local fake token endpoint (`EUKHE_ANTHROPIC_TOKEN_URL`). The
-//! harness reads the sign-in URL the panel shows -- whole, from the byte
-//! stream -- and plays the browser on another machine: it pastes the
-//! address of the failed localhost page (bracketed or typed, short or
-//! long, inline or fullscreen), pastes a wrong one first, or lands the
-//! browser callback itself. Every path must end logged in with one token
-//! exchange carrying the login's code, state, and redirect.
-
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -428,9 +417,6 @@ impl Client {
 impl Drop for Client {
   fn drop(&mut self) {
     let _ = self.child.kill();
-    // Keep reading the pty while the child exits, as a terminal does:
-    // on macOS the exiting session leader waits until the master has
-    // read its pending output.
     while matches!(self.child.try_wait(), Ok(None)) {
       self.pty.drain();
       std::thread::sleep(Duration::from_millis(10));

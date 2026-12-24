@@ -1,8 +1,3 @@
-//! The scheduling protocol arms on the worker (`cron_list`, `heartbeats_list`,
-//! `heartbeat_manage`, `cron_add`, `cron_cancel`, `heartbeat_get`,
-//! `heartbeat_set`, `heartbeat_update`): payload validation and the store
-//! calls behind each `scheduled`-surface command.
-
 use super::{
   is_heartbeat_cron_job, job_is_live, job_wire, json, normalize_heartbeat_delivery_mode,
   normalize_heartbeat_schedule, wire_heartbeat_action, CreateAgentCronJobInput,

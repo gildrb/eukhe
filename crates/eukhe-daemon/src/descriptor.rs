@@ -1,9 +1,3 @@
-//! Durable worker descriptors on disk (fs layer over the eukhe-types
-//! `DaemonWorkerDescriptor` contract, port of daemon-worker-protocol.ts
-//! persistence). A descriptor persisted under
-//! `<agent-dir>/daemon-workers/<socket-key>/<workerId>.json` lets a
-//! replacement supervisor adopt or relaunch the worker's session.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};

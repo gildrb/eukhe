@@ -1,25 +1,4 @@
-//! End-to-end verifier for client-command dispatch during a live turn:
-//! the daemon-response timeout class from the 2026-09-22 dogfood
-//! (`/system-prompt` timing out at the client's 10s cap) — a client
-//! command (the TUI's `/system-prompt`, `/context`, `/usage`, `/session`
-//! family) must answer fast while a turn streams, not wait for the turn
-//! to settle (the TS bar: the TS daemon-mode `get_system_prompt` arm is
-//! a synchronous `session.systemPrompt` read on the same event loop that
-//! streams the turn; the provider awaits yield, so the read stays ms).
-//!
-//! The mock provider streams one chunk, then holds the turn open for
-//! `TURN_HOLD_MS` before the finish chunk: every measurement below runs
-//! while the turn is provably mid-flight (an assistant `message_start`
-//! streamed but the run not settled).
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -118,9 +97,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<usize>>) -> std::io::Result
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never counted.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

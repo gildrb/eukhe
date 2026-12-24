@@ -1,9 +1,3 @@
-//! The acceptance commands (`set_acceptance`, `get_acceptance`): a client
-//! of the session (an SDK, a script) sets the checks of the session's task
-//! as its owner, and reads its acceptance. Both answer the main
-//! conversation's `AcceptanceState`; the `acceptance_update` event carries
-//! every later change.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::acceptance::{acceptance_state, set_acceptance};
 use eukhe_types::acceptance::{owner_checks, AcceptanceState, CheckSpec};

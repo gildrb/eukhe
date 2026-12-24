@@ -1,13 +1,3 @@
-//! The durable child host against a recording fake supervisor: keyed calls
-//! run once, a spawn creates under the requested id and finds a resident
-//! child again after a parent restart, a settled child reports its answer,
-//! reply flag, and usage, a restarted parent's resumed watch fails a child
-//! whose run was interrupted (without waking one no worker hosts), the
-//! task prompt lands as the parent's spawn kickoff row (waiting out a
-//! supervisor restart), `rlm.rename` routes self and child renames, and an
-//! isolated child works on a copy of the parent's workspace handed back by
-//! its scope.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -753,13 +743,20 @@ async fn rename_routes_self_and_child_renames_through_the_supervisor() {
   );
 }
 
-/// The files under `dir` (relative path → content).
+/// The files under `dir` (relative path → content), `.jj` and `.git` left
+/// out.
 fn files_under(dir: &Path) -> BTreeMap<String, String> {
   let mut files = BTreeMap::new();
   let mut pending = vec![dir.to_path_buf()];
   while let Some(next) = pending.pop() {
     for entry in std::fs::read_dir(&next).unwrap() {
       let path = entry.unwrap().path();
+      if matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some(".jj" | ".git")
+      ) {
+        continue;
+      }
       if path.is_dir() {
         pending.push(path);
       } else {
@@ -830,15 +827,24 @@ async fn spawn_isolated(
     .map(|create| create["config"]["cwd"].clone())
     .collect();
   assert_eq!(cwds, [json!(tree.to_string_lossy())]);
-  // The copy holds no repository until the child first runs git.
+  // The copy is a jj workspace; no `.git` exists until the child first
+  // runs git.
   assert_eq!(
-    files_under(&tree),
-    file_map(&[
-      (".gitignore", "target/\n"),
-      ("a.txt", "a0"),
-      ("b.txt", "b0"),
-      ("c.txt", "c0"),
-    ])
+    (
+      tree.join(".jj").is_dir(),
+      tree.join(".git").exists(),
+      files_under(&tree),
+    ),
+    (
+      true,
+      false,
+      file_map(&[
+        (".gitignore", "target/\n"),
+        ("a.txt", "a0"),
+        ("b.txt", "b0"),
+        ("c.txt", "c0"),
+      ])
+    )
   );
   (sessions, root)
 }

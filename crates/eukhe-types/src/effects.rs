@@ -1,19 +1,3 @@
-//! Effects on the wire: a step whose outcome a restart could not tell and
-//! that was not safe to repeat, which Eukhe treats as not run
-//! ([`UnknownEffect`], why: [`UnknownCause`]), how a person may correct
-//! that afterwards ([`EffectResolution`]), the run's end-of-run lines of
-//! such steps ([`UnknownEffect::report_line`], [`treated_not_run`]); an
-//! irreversible effect that ran ([`RanEffect`], its classes
-//! [`EffectClass`]), the end-of-run report ([`RunReport`],
-//! [`run_report_text`]), an attached editor's permission question
-//! ([`EditorPermissionRequest`], [`EditorVerdict`]); and the replies of
-//! the daemon commands `get_unknown_effects` ([`UnknownEffectsReply`]),
-//! `resolve_unknown_effect` ([`ResolvedEffectReply`]) and
-//! `get_ran_effects` ([`RanEffectsReply`]). The session keeps them in its
-//! durable `eukhe.effects` ledger (`eukhe_durable::harness::effects`); the
-//! `unknown_effects_update` and `ran_effects_update` session events carry
-//! the whole ledger after each change.
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

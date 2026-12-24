@@ -1,12 +1,3 @@
-//! A streaming assistant entry's render state. Text arrives a few times a
-//! second while frames run at the spinner's pace, so most frames see the
-//! message unchanged: those replay its last render whole, and a frame that
-//! needs only the rows on screen copies only those.
-//!
-//! The text shows at a pace (`crate::pace`, rule 2):
-//! each frame reveals part of what arrived, and a message that stopped
-//! streaming stays live until all of it shows.
-
 use super::AgentView;
 use crate::chat::{render_assistant, AssistantMessage, ChatEntry, Detail, MessageBlock};
 use crate::markdown::MarkdownBlockCache;

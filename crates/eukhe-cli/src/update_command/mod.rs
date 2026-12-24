@@ -1,13 +1,3 @@
-//! `eukhe update`: replaces an install of the release installer with the
-//! newest `eukhe-v*` release of gildrb/eukhe. The tarball is checked against
-//! the release's SHA256SUMS, unpacked beside the install and run once
-//! before the launcher switches to it. Installs another tool owns (Nix,
-//! mise, an app bundle, a cargo build) or a directory this user cannot
-//! write get the command that updates them, and nothing changes. An
-//! interactive launch runs the same check in the background and stages the
-//! release without switching (`launch_check`); `/restart` switches to it
-//! (`restart`).
-
 mod install;
 mod launch_check;
 mod release;
@@ -188,9 +178,6 @@ async fn stage_release(
   let stage = swap::Stage::create(install, &latest.version, voice)?;
   let archive = stage.path(&name);
   voice.say(&format!("Downloading {name}"));
-  // The pin is fetched while the archive downloads; it is judged first.
-  // The download is checked against `sha256`, so a pin that agrees with
-  // it agrees with the archive.
   let (pin, download) = tokio::join!(
     releases.pin(latest, &name, &sha256),
     releases.download(latest, &name, &sha256, &archive),

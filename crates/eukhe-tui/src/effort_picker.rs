@@ -1,9 +1,3 @@
-//! The `/effort` inline picker: the session's thinking levels rendered
-//! through the inline-picker component (TS `ThinkingSelectorComponent`
-//! reduced to this seam -- list, select, apply; Esc cancels). Enter applies
-//! the picked level through the caller; the picker itself owns only list
-//! state.
-
 use crate::config_selector::{ConfigSelector, SelectorKind, SelectorRow};
 use crate::keybindings::KeybindingsManager;
 use crate::theme::Theme;

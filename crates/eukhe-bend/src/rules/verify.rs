@@ -1,14 +1,3 @@
-//! Verified completion (`bend/verify.bend`, entry `bend/ffi_verify.bend`;
-//! `laws/verify.bend`, spec `spec/verified/verify.bend`): "done" is a claim
-//! the harness reports as success only when every acceptance check was
-//! confirmed on the final state. Rust keeps the acceptance of a task,
-//! gathers the evidence of each check and asks the compiled core for every
-//! decision: the verdict of a piece of evidence ([`grade_command`],
-//! [`grade_until`], [`grade_judge`]), who may change what ([`act`]), what
-//! whether a final answer is a claim ([`claims`]), what the verifier does
-//! next ([`advance`]), the label of the result ([`label`]) and the exit
-//! code of a headless run ([`exit`]).
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 

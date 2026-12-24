@@ -1,6 +1,3 @@
-//! Constructors of extensions, tools, sections, hooks, and wraps
-//! (`harness/define.ts`).
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

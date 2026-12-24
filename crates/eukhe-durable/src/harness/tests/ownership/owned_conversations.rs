@@ -1,5 +1,3 @@
-//! TS `describe("owned conversations from tools and supervisors")`.
-
 use super::*;
 
 /// A value a tool or task handler hands back to the test.

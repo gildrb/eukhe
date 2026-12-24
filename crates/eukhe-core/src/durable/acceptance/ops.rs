@@ -1,8 +1,3 @@
-//! Acceptance operations over a conversation: the state every surface
-//! reads, the owner's change of the checks, and the worker's claim. Each
-//! change is one commit that asks the compiled core
-//! (`eukhe_bend::rules::verify::act`) whether the actor may make it.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::verify::{self, Actor, Label, Op};
@@ -161,16 +156,26 @@ pub async fn acceptance_exit_code(
   attack::exit(base, now, &doc.slots(), &doc.gauges(), &doc.outcomes(now)).map_err(core_error)
 }
 
+/// The missing required word of a check, and the refusal `set_acceptance`
+/// returns for it.
+pub(crate) struct MissingRequirement {
+  pub(crate) missing: &'static str,
+  pub(crate) refusal: &'static str,
+}
+
 /// Why a check is no check.
-fn refusal(spec: &CheckSpec) -> Option<&'static str> {
+pub(crate) fn missing_requirement(spec: &CheckSpec) -> Option<MissingRequirement> {
   let blank = |text: &str| text.trim().is_empty();
   match spec {
-    CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => {
-      blank(command).then_some("an acceptance check needs a command")
-    }
-    CheckSpec::Judge { condition, .. } => {
-      blank(condition).then_some("a judge check needs a condition")
-    }
+    CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => blank(command)
+      .then_some(MissingRequirement {
+        missing: "a command",
+        refusal: "an acceptance check needs a command",
+      }),
+    CheckSpec::Judge { condition, .. } => blank(condition).then_some(MissingRequirement {
+      missing: "a condition",
+      refusal: "a judge check needs a condition",
+    }),
     CheckSpec::Intent { .. } => None,
   }
 }
@@ -195,8 +200,8 @@ pub(crate) async fn assign(
   cwd: &Path,
   cx: &Context,
 ) -> SessionResult<AcceptanceState> {
-  if let Some(reason) = specs.iter().find_map(refusal) {
-    return Err(SessionError::error(reason));
+  if let Some(missing) = specs.iter().find_map(missing_requirement) {
+    return Err(SessionError::error(missing.refusal));
   }
   let checks: Vec<AcceptanceCheck> = specs
     .into_iter()

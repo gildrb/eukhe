@@ -1,11 +1,3 @@
-//! npm package operations: install/uninstall/version probes through the
-//! configured npm command (`settings.npmCommand`, default `npm`), install
-//! root/path layout per scope, and the project-root bootstrap files.
-//!
-//! npm user-scope packages install through `npm install -g` and resolve
-//! against `npm root -g`; project-scope packages install into
-//! `<cwd>/.eukhe/npm/node_modules` via `--prefix`.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};

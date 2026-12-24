@@ -1,6 +1,3 @@
-//! Port of `test/delta-diff.test.ts`. Shared JS objects become shared
-//! `JsonValue` clones (same `Arc`), which is the identity diff aligns on.
-
 mod common;
 
 use common::{j, ops, ops_text, wire};

@@ -1,12 +1,3 @@
-//! The worker arm behind the `get_mcp_connections` command: the roster,
-//! the resolved service catalog, and the api-key credential catalog the
-//! interactive client's `/mcp` view renders — every configured connection
-//! (built-in catalog plus user-declared servers) with its connected state,
-//! the service-catalog cards and the stored-key credentials over the same
-//! fresh local state (the TS picker builds both from local reads on every
-//! open, never a kernel round-trip; connected rows carry their record-held
-//! tool count).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{anyhow, bail};
@@ -36,10 +27,6 @@ impl Worker {
     let manager = self.mcp_manager()?;
     let (roster, services, diagnostics) = tokio::task::spawn_blocking(move || {
       let mut manager = manager.lock().unwrap_or_else(PoisonError::into_inner);
-      // The auth store re-read comes FIRST: the interactive client
-      // stores credentials through its own storage instance (the
-      // `/mcp` login flows run client-side), so the view's reads
-      // must reload the store to see them.
       manager.reload_auth_storage();
       manager.refresh();
       (

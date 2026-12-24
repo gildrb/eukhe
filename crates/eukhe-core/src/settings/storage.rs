@@ -1,7 +1,3 @@
-//! Settings storage: global (agentDir/settings.json) + project
-//! (cwd/<config-dir>/settings.json) files with lock-retry and atomic writes.
-//! Port of `FileSettingsStorage` / `InMemorySettingsStorage`.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -424,12 +420,6 @@ pub struct AtomicWriteOptions {
   pub fsync: bool,
 }
 
-// Test-only served-path counter: how many times this thread took the
-// opt-in fsync branch of `atomic_write_with`. The per-call-site durability
-// tests assert their writer's delta through the real write path (0 for the
-// regenerable no-sync sites, exactly 1 for the durable-class writes) — the
-// anti-vacuity pattern: the oracle fails loudly if a site's durability
-// binding flips.
 #[cfg(test)]
 thread_local! {
     static OPT_IN_FSYNC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -723,9 +713,6 @@ mod tests {
 
   #[test]
   fn read_arm_error_matches_with_lock_read() {
-    // A directory at the document path: `with_lock`'s read arm fails
-    // with the raw io error; the read arm surfaces the same class
-    // (not `Ok(None)`).
     let dir = tempfile::tempdir().unwrap();
     let agent = dir.path().join("agent");
     std::fs::create_dir_all(agent.join("settings.json")).unwrap();

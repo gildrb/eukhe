@@ -1,8 +1,3 @@
-//! Port of `openai-completions-reasoning-details.test.ts`.
-//!
-//! The TS fake client shifts one chunk set per `create` call; here each
-//! request runs against its own recording `fetch` with the next chunk set.
-
 use serde_json::{json, Value as JsonValue};
 
 use super::support::{context, model, run_with_chunks};

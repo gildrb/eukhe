@@ -1,5 +1,3 @@
-//! Conversations, transcript entries, and context edits (`types.ts`, spec §2, §2.1).
-
 use std::ops::Deref;
 
 use eukhe_chord::json::{from_json, to_json, JsonError, JsonValue};

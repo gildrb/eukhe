@@ -1,40 +1,3 @@
-//! Offline reconstruction of Claude's tokenizer token counts.
-//!
-//! Ground-up Rust implementation of the tokenizer-count model reconstructed
-//! by [ctok](https://github.com/sanderland/ctok): the algorithm port and its
-//! optimizations come from the upstream tokenizer port credited in
-//! `THIRD-PARTY-NOTICES`; the measured vocabulary *data* is Sander Land's
-//! (MIT — see `data/LICENSE.ctok`), pinned at ctok revision `df3b59b`
-//! (v1.0.0), embedded in the front-coded binary form produced by the
-//! upstream generator `gen-ctok-vocab.ts` and zstd-compressed by
-//! `pack-ctok.ts` into `data/ctok_*.bin.zst`. The research behind the
-//! model is described in "On the biology of Claude's tokenizer"
-//! (<https://tokencontributions.substack.com/p/on-the-biology-of-claudes-tokenizer>).
-//!
-//! The reconstruction targets counts, not boundaries, and this port keeps
-//! only the counting surface (ctok's `tokenize()` token list, witness
-//! verification, and CLI are not ported). For one user message the pipeline
-//! is:
-//!
-//! 1. normalize the text (NFC plus family-specific folding), borrowing it whole
-//!    where no rule can fire;
-//! 2. rewrite it into a marked byte stream, with word, case and boundary
-//!    markers written in as single bytes;
-//! 3. min-cost tile the stream over the measured vocabulary and UTF-8 byte
-//!    fallback, matching pieces with one Aho-Corasick transition per byte;
-//! 4. add the measured message frame.
-//!
-//! Nothing in the pipeline materializes decoded characters for valid UTF-8
-//! input: the stream, the vocabulary and the tiling are all byte-level, and
-//! Unicode tables are read only for the non-ASCII, non-ideograph characters
-//! whose class needs them. UTF-16/UTF-32 (and malformed UTF-8) input decodes
-//! permissively into the normalization stream (utf.rs semantics), so valid
-//! text counts flavor-invariantly.
-//!
-//! Exactness inherited from upstream: 0 mismatches on ~3.4 M recorded
-//! `count_tokens` responses across the v3 and v4.7 corpora. The port is
-//! validated against Python ctok fixtures in `testdata/fixtures.json`.
-
 mod constants;
 mod engine;
 mod normalize;
@@ -93,9 +56,6 @@ impl Family {
     };
     let mut p = core.frame_params();
     if matches!(self, Self::V5 | Self::V5Sonnet) {
-      // The 5-series reuses v4.7's vocabulary; only the message frame
-      // differs (ctok's `FAMILIES` overrides plus the live-measured
-      // sonnet/fable split).
       p.message_overhead = 6;
       p.frame_bow = false;
       p.appended_newlines = (self == Self::V5Sonnet).then_some(0);
@@ -181,10 +141,6 @@ mod tests {
 
   #[test]
   fn matches_live_sonnet5_counts() {
-    // The sonnet/fable-5 frame diverges from opus-5 on trailing
-    // whitespace and is not modeled by upstream ctok: these rows are raw
-    // `count_tokens` responses recorded from `claude-sonnet-5`
-    // (2026-08-19), whitespace-edge heavy, ladder dips included.
     #[derive(Deserialize)]
     struct LiveRow {
       text: String,
@@ -260,9 +216,6 @@ mod tests {
 
   #[test]
   fn utf16_and_utf32_flavor_parity() {
-    // Valid text must count identically in every input flavor: the
-    // UTF-16/UTF-32 paths decode into the same normalization stream the
-    // &str/u8 path sees.
     let families = [Family::V3, Family::V47, Family::V5, Family::V5Sonnet];
     for f in fixtures() {
       let u16s: Vec<u16> = f.text.encode_utf16().collect();

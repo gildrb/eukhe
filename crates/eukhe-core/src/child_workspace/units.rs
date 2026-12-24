@@ -1,8 +1,3 @@
-//! Units of an agent tree's scopes: a unit is a path prefix relative to
-//! the workspace root (`""` is the whole workspace). A file belongs to the
-//! unit of its longest component-wise prefix; the core's scopes and
-//! patches are masks over the units, in order.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::agent_tree::Patch;

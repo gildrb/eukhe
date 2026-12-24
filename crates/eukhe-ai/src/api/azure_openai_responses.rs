@@ -1,10 +1,3 @@
-//! `api/azure-openai-responses.ts`.
-//!
-//! API-specific options (TS `AzureOpenAIResponsesOptions`) are read from
-//! [`ProviderStreamOptions::extra`]: `reasoningEffort`, `reasoningSummary`,
-//! `toolChoice`, and the Azure endpoint keys of
-//! [`AzureEndpointOptions::from_extra`].
-
 use eukhe_types::pi_ai::Api;
 
 use super::azure_openai_config::{

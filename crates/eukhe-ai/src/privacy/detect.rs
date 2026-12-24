@@ -1,27 +1,3 @@
-//! The detectors of the scrubber: one hand-written grammar per class,
-//! each matching only a well-formed value between word boundaries.
-//!
-//! [`detect`] runs at one position of the text, where the char before
-//! (in the scrubbed output) is no word char, and returns the first class
-//! whose grammar matches there. Every match ends before a char that is no
-//! word char (or at the end), so a token written in its place stands
-//! between boundaries and [`token_at`] finds exactly it again.
-//!
-//! The grammars are strict on purpose: a false positive rewrites code
-//! the model reads. A digit run is a card only with a network prefix, the
-//! network's length and the Luhn sum, an uppercase run is an IBAN only
-//! with its country's length and the mod-97 sum, a key only with its
-//! vendor prefix, length and mixed characters.
-//!
-//! IP addresses are the compiled core's (`bend/privacy/ip.bend`, laws
-//! `laws/privacy/ip.bend`): [`Ips::of`] asks it, in one call per text,
-//! about every position that could start one, and [`detect`] reads the
-//! answer. `::` paths and CSS pseudo-elements are no IPv6 (an IPv6 needs
-//! a digit-bearing group, three explicit groups when compressed, and
-//! boundaries on both sides), nor is the loopback `::1`, the unspecified
-//! `::` or an IPv4-mapped or -compatible loopback, 0.x or 255.x in any
-//! written form; a version, a loopback, 0.x and 255.x are no IPv4.
-
 use eukhe_bend::rules::privacy::{
   ip_ends, Candidate, Class, BEFORE_BYTES, OTHER_MARK, REST_CHARS, WORD_MARK,
 };

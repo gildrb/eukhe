@@ -1,7 +1,3 @@
-//! The parts of a message the counter reads, borrowed from each of eukhe's
-//! message shapes: the `pi_ai` transcript types, the session's agent
-//! messages, and wire JSON rows.
-
 use std::borrow::Cow;
 
 use eukhe_types::session::AgentMessage;

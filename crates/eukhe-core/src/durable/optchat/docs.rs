@@ -1,6 +1,3 @@
-//! The conversation documents of `eukhe.optchat`: the pinned view of the
-//! current call, and the chat logger's cursor.
-
 use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{to_json, JsonValue};

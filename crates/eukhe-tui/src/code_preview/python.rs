@@ -1,10 +1,3 @@
-//! Python-side preview analysis: the python half of
-//! `packages/coding-agent/src/core/tools/code-preview.ts`.
-//!
-//! Covers `previewPythonCode`/`previewIpythonCode` and their statement
-//! scanner. Split from the bash-side preview module for module-size
-//! hygiene; behavior matches the TS source.
-
 use super::bash::{
   descriptor, js_trim, js_trim_end, path_tail, preview_bash_command, simplify_bash_command_line,
   CodePreview,

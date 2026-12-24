@@ -1,5 +1,3 @@
-//! Port of `test/radius-provider.test.ts`.
-
 mod common;
 
 use std::sync::Arc;

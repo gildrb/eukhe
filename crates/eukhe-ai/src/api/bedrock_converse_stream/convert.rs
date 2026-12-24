@@ -1,7 +1,3 @@
-//! Converse request building: messages, system prompt, tool configuration,
-//! additional model request fields, and the model-capability checks behind
-//! them. Section of the port of `api/bedrock-converse-stream.ts`.
-
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
@@ -348,9 +344,6 @@ fn convert_assistant_content(
         let Some(text) = non_blank_text(&thinking.thinking) else {
           continue;
         };
-        // Only Claude accepts `reasoningText.signature`.
-        // A partial or externally persisted message without a
-        // signature replays as plain text, matching Anthropic.
         let block = if is_anthropic_claude_model(model) {
           thinking
             .thinking_signature
@@ -588,10 +581,6 @@ pub(crate) fn build_additional_model_request_fields(
   if let ReasoningFields::Nested(effort) = fields {
     return Some(json!({ "reasoning": { "effort": gpt_effort(effort) } }));
   }
-  // Anthropic's thinking block: Claude's, and every other reasoning model
-  // the rulebook gives no effort shape (budget thinking is the default).
-  // GovCloud Bedrock rejects the Claude thinking.display field and block
-  // binding.
   let is_gov_cloud = is_gov_cloud_bedrock_target(model, options);
   let display = if is_gov_cloud {
     None
@@ -609,9 +598,6 @@ pub(crate) fn build_additional_model_request_fields(
     let use_block_binding = uses_block_binding(&quirks, is_gov_cloud);
     let mut thinking = JsonObject::new();
     thinking.insert("type".to_owned(), "adaptive".into());
-    // `display` goes only where the model takes it (the rulebook's
-    // `thinking_display`: adaptive Claude 4.7 and later; Opus 4.6 does
-    // not).
     display
       .filter(|_| quirks.thinking_display() == Some(true))
       .inspect(|display| {

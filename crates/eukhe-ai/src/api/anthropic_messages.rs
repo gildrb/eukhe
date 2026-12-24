@@ -1,20 +1,3 @@
-//! The `anthropic-messages` wire API: port of `api/anthropic-messages.ts`.
-//!
-//! Submodules: [`client`] emulates the `@anthropic-ai/sdk` request path the
-//! TS module drives, [`federation`] the SDK's workload identity federation,
-//! [`params`] builds the request body, [`sse`] decodes the event stream,
-//! [`events`] folds stream events into the assistant message, and
-//! [`client_version`] keeps the client version of subscription requests.
-//!
-//! eukhe additions on top of v1.0.4:
-//! - explicit prompt-cache breakpoints (`TextContent::cache_breakpoint`):
-//!   marked user and assistant text blocks carry `cache_control`, the
-//!   optional marks share the four-mark budget, and over-marked transcripts
-//!   fail before sending (see [`crate::api::cache_breakpoints`]);
-//! - provider stream-failure diagnostics: failed streams carry a
-//!   `provider_stream_failure` diagnostic
-//!   ([`crate::utils::stream_failure::record_stream_failure`]).
-
 mod billing;
 mod client;
 pub(crate) mod client_version;
@@ -768,9 +751,6 @@ fn stream_simple_sharing(
   }
 
   let base = build_base_options(model, context, Some(options), request.api_key.as_deref());
-  // Anthropic rejects a forced tool choice (`any`, `tool`) under manual
-  // extended thinking (`thinking: {type: "enabled"}`), so such a request
-  // omits it, with a warning; adaptive thinking accepts it.
   let manual = manual_thinking(model, options.reasoning);
   let unsupported = rejects_forced_tool_choice(model);
   let tool_choice = options
@@ -819,9 +799,6 @@ fn stream_simple_sharing(
     );
   }
 
-  // Thinking on top of the caller's answer cap (`None`: the catalog's
-  // max), through the one output cap rule, the answer's room kept; no
-  // room to think leaves thinking off.
   let adjusted = adjust_max_tokens_for_thinking(
     model,
     context,

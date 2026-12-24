@@ -27,7 +27,6 @@ fn queued(admission: Result<Admission, AdmissionRejected>) -> QueuedPermit {
   }
 }
 
-/// Interactive counters only.
 fn snapshot(active: u32, waiting: u32) -> AdmissionSnapshot {
   AdmissionSnapshot {
     active,
@@ -36,7 +35,6 @@ fn snapshot(active: u32, waiting: u32) -> AdmissionSnapshot {
   }
 }
 
-/// Interactive, then background counters.
 fn classes(
   active: u32,
   waiting: u32,
@@ -107,12 +105,6 @@ fn zero_means_unlimited_and_the_queue_default_applies() {
   );
 }
 
-/// Background requests take slots under the same limit: past it they
-/// wait, oldest first, and `providerMaxQueued` never rejects them.
-/// An interactive request takes back every background slot at once, so it
-/// is admitted even when background requests fill the limit; the
-/// preempted permits' slots are gone already, so dropping them frees
-/// nothing more.
 #[test]
 fn an_interactive_request_preempts_every_background_permit() {
   let controller = AdmissionController::new("p", &limits(2, 8));
@@ -134,12 +126,6 @@ fn an_interactive_request_preempts_every_background_permit() {
   assert_eq!(controller.snapshot(), classes(2, 1, 0, 0));
 }
 
-/// An interactive request preempts running background requests only on a
-/// provider with an in-flight limit, where it might otherwise wait for
-/// their slots. An unlimited provider has a slot for every request, so
-/// there a preemption would only send the background request again: it
-/// keeps its slot and finishes, and only new background requests wait
-/// while the interactive one runs.
 #[test]
 fn only_a_limited_provider_preempts_a_running_background_request() {
   let unlimited = AdmissionController::new("p", &limits(0, 8));
@@ -160,15 +146,6 @@ fn only_a_limited_provider_preempts_a_running_background_request() {
   );
 }
 
-/// A background request waits while an interactive request of its
-/// provider holds a slot (even with room to spare) or waits for one, and
-/// gets its slot once none does.
-/// At a limit of one (a server that runs one request at a time), the
-/// rounds of a turn keep the slot: a waiting round gets it before any
-/// background request, the compactor gets it only between rounds, and the
-/// next round takes it back from the compactor at once.
-/// A background grant its waiter has not collected yet goes back to the
-/// head of the background queue when an interactive request comes.
 #[test]
 fn an_uncollected_background_grant_goes_back_to_the_queue() {
   let controller = AdmissionController::new("p", &limits(1, 8));
@@ -220,7 +197,6 @@ async fn local_admission_notifies_only_requests_that_wait() {
   assert_eq!(registry.controller("p").snapshot(), snapshot(1, 0));
 }
 
-/// A background model permit learns of its preemption.
 #[tokio::test]
 async fn a_preempted_model_permit_says_so() {
   let admission = AdmissionHandle::new(Arc::new(LocalAdmission::new(

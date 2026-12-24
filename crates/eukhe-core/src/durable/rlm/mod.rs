@@ -1,15 +1,3 @@
-//! The `eukhe.rlm` extension: the `python` tool backed by one Python kernel
-//! per conversation, and the kernel host requests the session answers
-//! (`rlm_heartbeat.*`, `mcp.*`, `model.info`, `compact.*`, `refine.*`,
-//! `rlm.query_batch`, `history.*`, `chat.*`, `factory.report`, plus the
-//! embedding's extra
-//! handlers). `rlm.*` (children) and `directors.push` (autonomous) register from their
-//! own extensions into the same
-//! [`HostRequestRegistry`](super::HostRequestRegistry).
-//!
-//! Every kernel host request reaches its handler with the durable tool
-//! call running the requesting cell ([`super::HostCall::call`]).
-
 mod activity;
 mod boundary;
 pub mod factory;
@@ -28,6 +16,7 @@ pub mod state_restore_notice;
 mod tool;
 mod wait;
 
+pub(crate) use boundary::refine_harness_dir;
 pub(super) use host::optional;
 pub(crate) use kernels::session_env;
 pub(crate) use tool::{aborted, call_aborted, with_diagnostics};

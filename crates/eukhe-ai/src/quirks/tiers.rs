@@ -1,6 +1,3 @@
-//! The service tiers: the tiers that a provider
-//! honors for a model, as the rulebook's `service_tiers` table.
-
 use eukhe_types::ai::ServiceTier;
 use serde::Deserialize;
 

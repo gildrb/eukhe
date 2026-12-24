@@ -1,7 +1,3 @@
-//! Test support for the Bedrock ports: a local HTTP/1.1 server speaking the
-//! Bedrock `vnd.amazon.eventstream` response encoding (the stand-in for the
-//! TS tests' AWS SDK mocks), a process-env guard, and request helpers.
-
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eukhe_ai::api::bedrock_converse_stream::stream;

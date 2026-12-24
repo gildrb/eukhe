@@ -1,6 +1,3 @@
-//! Scans, storage writes, commit publications, and the [`Storage`] contract
-//! (`types.ts`, spec §10).
-
 use std::ops::Deref;
 use std::sync::Arc;
 

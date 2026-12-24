@@ -1,7 +1,3 @@
-//! The ctrl+x stop-or-delete family: the arm/execute grammar, the honest
-//! no-effect reports, the re-arm/retirement rules, and the deleted row
-//! the late catalog apply cannot resurrect.
-
 use super::*;
 
 /// The ctrl+x stop-or-delete flow (TS `handleDeleteSelected`, the
@@ -12,9 +8,6 @@ use super::*;
 #[test]
 fn ctrl_x_arms_then_executes_the_stop_or_delete() {
   let mut mode = mode_with_parent_and_child();
-  // Subagent rows materialize only inside the parent's expanded
-  // list: expand the parent (found by its Agent kind, never by
-  // section order), then select the child by its own rlmChildId.
   expand_parent(&mut mode);
   let child_index = mode
     .rows
@@ -114,9 +107,6 @@ fn the_delete_confirm_hint_and_the_cleared_arm() {
     hint.contains("again to stop"),
     "the live row reads stop: {hint}"
   );
-  // A moved selection never executes the armed row: the arm dies
-  // with the key that moved the selection (the clear-on-any-other-
-  // key), and no dispatch ever rode along.
   mode.handle_key("down");
   assert!(mode.pending_delete.is_none(), "the arm dies with the move");
   assert!(mode.pending_delete_action.is_none());
@@ -214,11 +204,6 @@ fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
   mode.handle_key("ctrl+x");
   let armed = mode.delete_arm_target().expect("an armed target");
   assert!(armed.stop);
-  // The settled child: the section reads idle while the arm
-  // rides the same row. The parent's ONE merged group already
-  // carries the settled child (the merged line renders every
-  // child, running or not), so the armed row stays visible through
-  // the rebuild (the arm only rides a row the list still carries).
   mode.roster[1]["status"] = serde_json::json!("idle");
   mode.rebuild_rows();
   mode.selected = mode
@@ -226,9 +211,6 @@ fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
     .iter()
     .position(|row| row.summary.get("rlmChildId").is_some())
     .expect("the child row");
-  // The armed stop word no longer matches the settled row: the
-  // confirm re-arms over the current state instead of executing
-  // the stale stop.
   mode.handle_key("ctrl+x");
   assert!(
     mode.pending_delete_action.is_none(),
@@ -267,10 +249,6 @@ fn the_confirm_hint_rides_the_current_live_work() {
     hint.contains("again to stop"),
     "the running row's confirm reads stop: {hint}"
   );
-  // The settled child keeps the arm on its identity and session
-  // key; the hint reads the settled row's word. The parent's ONE
-  // merged group keeps the settled child visible through the
-  // rebuild, so the armed row stays rendered for the hint to ride.
   mode.roster[1]["status"] = serde_json::json!("idle");
   mode.rebuild_rows();
   let hint = mode

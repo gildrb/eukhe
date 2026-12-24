@@ -1,16 +1,3 @@
-//! The fullscreen chat frame: exactly `height` rows, a transcript window
-//! on top and the dock below it. The window shows the whole transcript
-//! (splash, every entry, the tail) through a scroll position that
-//! follows the bottom until the user scrolls up (and holds still while a
-//! mouse press over it is held, so a selection being made stays put).
-//!
-//! The transcript is a list of blocks: block 0 is the splash, block
-//! `i + 1` is chat entry `i`, and the last block is the tail (pending
-//! bash cards, loaders). Settled blocks render once, when the window
-//! first reaches them, and their rows are kept; unsettled entries and
-//! the tail render every frame, as inline mode does. A frame walks only
-//! the blocks the window and its "more below" count need.
-
 use super::frame::{ChatFrame, FrameStart};
 use super::AgentView;
 use crate::inline_term::LiveCursor;

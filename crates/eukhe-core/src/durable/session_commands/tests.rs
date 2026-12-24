@@ -1,5 +1,3 @@
-//! Session commands on an open eukhe session with faux script models.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{

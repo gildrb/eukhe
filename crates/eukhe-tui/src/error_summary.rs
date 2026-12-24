@@ -1,8 +1,3 @@
-//! Error-detail normalization and collapsing, a port of the TS
-//! `collapsible-error.ts`: multi-line provider/tool errors render as a
-//! one-line summary (the last non-stack-context line) while conversation
-//! detail is below `all`, and expand to the full text in `all` mode.
-
 use crate::theme::{Theme, ThemeColor};
 use crate::width::wrap_line;
 use crate::{Line, Span};

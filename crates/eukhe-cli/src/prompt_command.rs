@@ -1,8 +1,3 @@
-//! `eukhe prompt`: dump the fully-assembled effective system prompt
-//! with its per-layer breakdown. Assembles the prompt exactly the way a
-//! fresh root session would (same resource loading, MCP gating, and tool
-//! surface), without starting a session or a provider.
-
 use eukhe_core::resources::{load_resources, ResourceLoaderOptions};
 use eukhe_core::settings::SettingsManager;
 
@@ -114,9 +109,6 @@ fn assemble_breakdown(
         .map(|file| (file.path.display().to_string(), file.content.clone()))
         .collect(),
       skills: resources.skills.clone(),
-      // The shipped model-tool surface: `python` plus the chat
-      // memory's `zoom`/`date`; bash/edit are kernel-resident
-      // programmatic tools.
       selected_tools: Some(vec!["python", "zoom", "date"]),
       allow_recursion: Some(true),
       generic_mcp_servers: generic_servers,

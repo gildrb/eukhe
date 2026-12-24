@@ -1,6 +1,3 @@
-//! "compaction estimates and interactions" and "compaction events and live
-//! status".
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::faux_tool_call;
@@ -546,10 +543,6 @@ pub(super) fn faulting(policy: CompactionPolicy) -> CompactionPolicy {
   }
 }
 
-// TS replaces `models.getModel` with a throwing function. Rust `Models`
-// cannot throw there; the closest observable fault is an uncaught phase
-// error, here the summarize phase rejecting the negative `maxTokens` the
-// selection pinned.
 #[tokio::test]
 async fn removes_the_status_of_a_faulted_compaction() {
   let chat = open(OpenOptions::default()).await;

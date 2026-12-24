@@ -1,13 +1,3 @@
-//! The daemon-attached picker machinery (the TS #2455 port's wire side):
-//! the hosted session's picker state, the `session/set_config_option`
-//! handler over the worker's own wire commands (`get_connection_state`,
-//! `get_available_models`, `set_model`, `set_thinking_level`), and the
-//! refresh that republishes `config_option_update` on change.
-//!
-//! The wire-shape builders live in [`super::config_options`]; this module
-//! owns the wire command flow and the hosted session's serialized config
-//! queue (TS `enqueueConfig`/`configTask`).
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -62,9 +52,6 @@ pub(super) async fn handle_set_config_option(
   };
   // One config operation at a time (TS `enqueueConfig`).
   let _guard = config.queue.lock().await;
-  // The queue can outlive the session: a close admitted between the
-  // resolution and the run refuses further config work (TS
-  // `sessionCloseInFlight`).
   let live = {
     let guard = state.lock().await;
     guard.session_close_done.is_none() && guard.hosted(&params.session_id).is_some()
@@ -81,9 +68,6 @@ pub(super) async fn handle_set_config_option(
       params.value.as_str(),
     )
     .await?;
-    // TS's `refreshConfig` rethrows a failed `getState`, so the enqueued
-    // config task — and this response — reject: an applied selection must
-    // not be acknowledged with the stale pre-change pickers.
     refresh_wire_config(link, &daemon_session_id, &config, &producer).await
   }
   .await;
@@ -185,9 +169,6 @@ async fn apply_wire_config(
         .as_deref()
         == Some(value)
       {
-        // The current model re-selected: the caller refreshes
-        // without discovery (a resync during a discovery outage
-        // still answers).
         return Ok(());
       }
       let models = fetch_available_models(link, daemon_session_id)
@@ -217,27 +198,14 @@ async fn apply_wire_config(
       Ok(())
     }
     ("thought_level", Some(value)) => {
-      // A failed state fetch is the request's own internal error,
-      // never a verdict on the client's value (TS's handler
-      // surfaces a failed `getState`; the refresh does the same).
       let Some(state) = fetch_connection_state(link, daemon_session_id).await else {
         return Err(WireConfigError::StateUnreadable);
       };
-      // The levels list is part of the state's contract (the
-      // worker always answers it); its absence or a malformed
-      // shape is the same unreadable-state error, not an empty
-      // list the gate would blame the selection for.
       let levels: Vec<String> = match state.get("availableThinkingLevels") {
         Some(levels) => serde_json::from_value(levels.clone())
           .map_err(|source| WireConfigError::LevelsMalformed { source })?,
         None => return Err(WireConfigError::LevelsMissing),
       };
-      // The worker's levels are #2858's map-driven capability
-      // (`get_supported_thinking_levels` over the resolved model):
-      // a route with an addressable thinking-level map advertises
-      // its levels even when the coarse `reasoning` flag is false,
-      // so the flag must not veto a selection the map offers. A
-      // `["off"]`-only (or empty) list is the no-surface shape.
       let supported =
         levels.iter().any(|level| level != "off") && levels.iter().any(|level| level == value);
       if !supported {

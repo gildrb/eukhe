@@ -1,8 +1,3 @@
-//! The desktop session: one worker thread that owns the platform backend,
-//! the ref registry and the screenshot frames; callers reach it through a
-//! read tier ([`Reader`]) and an exec tier ([`Executor`]). Replaces the
-//! napi `DesktopSession` of omp `crates/natives/src/desktop/mod.rs`.
-
 mod worker;
 
 use std::path::PathBuf;

@@ -1,7 +1,3 @@
-//! The `/heartbeats` view's unit battery (moved with its concern): the wire-parse
-//! contract, the columned-list geometry, the detail drill-in, and the natural-language
-//! schedule and countdown vocabulary.
-
 use super::*;
 use crate::theme::{ColorMode, Theme};
 
@@ -130,10 +126,6 @@ fn the_list_renders_columned_rows_and_one_hint() {
     .expect("a column header row");
   assert!(header.contains("Label"));
   assert!(header.contains("Status"));
-  // The rows align under the columns: the schedule expression, the
-  // label, the next-run countdown, and the status word all ride
-  // one row. The fixture's next run is long past, so the
-  // one-second floor renders ("in 1s").
   let row = text
     .iter()
     .find(|row| row.contains("every 10m"))
@@ -303,9 +295,6 @@ fn the_next_run_label_is_natural_language() {
   assert_eq!(label("2026-06-01T12:00:45.000Z"), "in 45s");
   assert_eq!(label("2026-06-01T12:05:00.000Z"), "in 5m");
   assert_eq!(label("2026-06-01T22:00:00.000Z"), "in 10h");
-  // Unit boundaries round up into the next unit (TS
-  // `formatHeartbeatCountdown`): 59.5s and 60s read "in 1m", an
-  // hour reads "in 1h", a day reads "in 1d".
   assert_eq!(label("2026-06-01T12:00:59.500Z"), "in 1m");
   assert_eq!(label("2026-06-01T12:01:00.000Z"), "in 1m");
   assert_eq!(label("2026-06-01T13:00:00.000Z"), "in 1h");
@@ -569,9 +558,6 @@ fn short_viewports_never_clip_the_panes() {
       "the hint survives a {viewport_rows}-row viewport"
     );
   }
-  // The detail pane fits too: the fixed rows (name, schedule, the
-  // two action rows, the hint) always render, and the prompt and
-  // pairs blocks give way.
   let mut picker = HeartbeatsPicker::new(entries(), None, None, 12);
   picker.handle_key("enter", &kb());
   let frame = picker.render(&theme(), 70, &kb());
@@ -625,9 +611,6 @@ fn a_missing_next_run_keeps_the_columns_aligned() {
     .iter()
     .find(|row| row.contains("Interval") && row.contains("Next run"))
     .expect("the header");
-  // The display column is a CHAR offset (the glyphs before the
-  // status cell are multi-byte UTF-8; a byte offset would read the
-  // row as misaligned).
   let column_of =
     |text: &str, needle: &str| text.find(needle).map(|byte| text[..byte].chars().count());
   let (Some(h), Some(r)) = (column_of(header, "Status"), column_of(row, "~")) else {

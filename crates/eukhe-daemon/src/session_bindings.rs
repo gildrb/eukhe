@@ -1,22 +1,3 @@
-//! The supervisor's durable session-binding table (the stale-active-id
-//! rebind fix): every active session id the supervisor has ever routed is
-//! remembered with the session's durable identity, so a client holding a
-//! SUPERSEDED id - a worker replaced after the give-up cap, a session
-//! re-opened under a fresh worker - resolves to the session's current
-//! resident instead of failing with `Unknown active session`.
-//!
-//! The registry is the live roster; this table is its durable shadow. It
-//! survives worker removal (`stop_worker`, the give-up path) by design:
-//! the binding, not the worker, is what the client's stale id addresses.
-//! A supervisor restart empties it - the descriptor-file fallback in
-//! [`crate::supervisor`] covers that case from disk.
-//!
-//! Growth is bounded by sessions that exist on disk: a binding without a
-//! session file is never recorded (a rebind resolves through the file, so
-//! a file-less worker can never serve one), and a deleted session file
-//! forgets its binding with the delete (nothing can take the file over
-//! once it is gone).
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -71,10 +52,6 @@ impl SessionBindingTable {
     if active_session_id.is_empty() {
       return None;
     }
-    // Nothing durable to remember: a rebind resolves through the
-    // session file (`binding_target` has no file, no successor), so a
-    // file-less worker (an in-memory session) is never a rebind
-    // source and earns no entry.
     let session_file = session_file.filter(|file| !file.is_empty())?;
     let binding = Arc::new(SessionBinding {
       active_session_id: active_session_id.to_string(),
@@ -84,13 +61,6 @@ impl SessionBindingTable {
     let mut by_active_id = Self::locked(&self.by_active_id);
     let mut by_session_file = Self::locked(&self.by_session_file);
     by_active_id.insert(active_session_id.to_string(), Arc::clone(&binding));
-    // Every id still holding an older binding for this same durable
-    // session is superseded - not just the immediately previous one,
-    // so a client that missed an intermediate supersede still
-    // converges. The session id must match too, and it must be
-    // present: only the same session's ids may repoint at the new
-    // binding, and a session id that never resolved (a boot
-    // registration racing the create) identifies nothing.
     let file = binding.session_file.as_deref().expect("file-backed");
     let mut superseded_ids: Vec<String> = by_active_id
       .iter()
@@ -115,9 +85,6 @@ impl SessionBindingTable {
   /// The binding one active id addresses (the latest binding for its
   /// session when the id was superseded).
   pub(crate) fn binding_for(&self, active_session_id: &str) -> Option<Arc<SessionBinding>> {
-    if active_session_id.is_empty() {
-      return None;
-    }
     Self::locked(&self.by_active_id)
       .get(active_session_id)
       .cloned()
@@ -305,9 +272,6 @@ mod tests {
   fn a_different_session_at_a_reused_file_path_never_supersedes() {
     let table = SessionBindingTable::new();
     table.record("worker-1", Some("sess-a"), Some("/tmp/sess.jsonl"));
-    // The file path is reused by a DIFFERENT durable session: the old
-    // session's ids keep their own identity - no supersede, no silent
-    // rebind into the foreign session.
     assert!(table
       .record("worker-2", Some("sess-b"), Some("/tmp/sess.jsonl"))
       .is_none());
@@ -331,11 +295,6 @@ mod tests {
 
   #[test]
   fn an_identity_less_record_never_supersedes() {
-    // A boot registration racing the create carries no session id: it
-    // supersedes nothing (the identity cannot match), and the
-    // create-completion record does. Two identity-less records over
-    // the same file never match each other either: `None` identifies
-    // no durable session.
     let table = SessionBindingTable::new();
     table.record("worker-1", Some("sess-a"), Some("/tmp/sess.jsonl"));
     assert!(table

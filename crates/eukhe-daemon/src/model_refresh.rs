@@ -1,10 +1,3 @@
-//! `refresh_models`: the explicit model-list refresh a client asks for
-//! (`/models refresh`). The worker asks the providers' listing endpoints
-//! (`eukhe_core::models::refresh`), the refreshed models join this
-//! session's collection, and the answer carries the report, its text lines
-//! and the catalog after the refresh (the `get_model_catalog` payload).
-//! Nothing else here sends a request.
-
 use std::time::SystemTime;
 
 use eukhe_core::models::refresh::{local_clock, refresh_models, report_lines, ProviderSelection};

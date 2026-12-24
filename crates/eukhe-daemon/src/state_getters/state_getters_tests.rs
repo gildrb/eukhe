@@ -1,6 +1,3 @@
-//! The getter test battery: the TS wire shapes of every `get_*` handler
-//! over an in-process worker hosting a scripted (faux) durable session.
-
 use std::path::Path;
 use std::sync::Arc;
 

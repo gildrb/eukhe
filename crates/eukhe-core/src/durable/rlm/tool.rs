@@ -1,29 +1,3 @@
-//! The `python` tool on the durable Harness: the conversation's kernel runs
-//! the cell, its output streams into the call's durable output, and the
-//! result content/details are the `python` tool result.
-//!
-//! The call is not replay-safe: a cell interrupted by a crash is answered
-//! by the Harness with an `interrupted` result carrying the output
-//! committed so far; the next boot of the conversation's kernel revives its
-//! last namespace snapshot and tells the model only what it lost
-//! (`ipython_state_restored`).
-//! An abort the cell ignores past the grace kills the kernel: the call
-//! settles `killed` with the output so far and a `kernel_killed`
-//! diagnostic naming what was lost, and the next call revives the same way.
-//!
-//! The runtime's blocking budget bounds the call (ADR 0010): a cell still
-//! running when it expires keeps running as a job, the call settles
-//! `detached` with the output so far, and the cell's end settles the job
-//! ([`super::jobs`]). A cell inside a blocking wait (`jobs.wait`,
-//! `rlm.collect`) does not detach: the budget restarts when its last wait
-//! ends. A later call while a detached job holds the kernel settles `busy`
-//! at once without running its code, unless its whole code is one
-//! `await jobs.wait(...)`, which runs without the kernel
-//! ([`super::wait::served`]).
-//!
-//! A cell runs code that may run any program (the effect `exec`): it runs
-//! unasked, as every `bash` step does.
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -99,9 +73,6 @@ pub(crate) fn python_tool(runtime: &Arc<RlmRuntime>) -> Arc<ToolRegistration> {
     },
   );
   registration.execution_mode = Some(ToolExecutionMode::Sequential);
-  // The settled text is bounded once, here (`bounded_output`), to the
-  // call's truncation. The running output's live copy keeps its end, so
-  // the live view shows where errors are.
   registration.truncation = Truncation::On(OutputLimits {
     retain: OutputRetain::Tail,
     ..OutputLimits::default()
@@ -176,10 +147,6 @@ async fn execute(
     .ok_or_else(|| SessionError::error("python tool requires a code string"))?
     .to_owned();
   let label = cell_label(args, &code);
-  // The runtime's one blocking budget bounds this call's wait on its cell
-  // (ADR 0010), the one blocking wait on a job ([`jobs::wait_until`]).
-  // Booting the kernel is the provisioner's, bounded by its own startup
-  // deadlines, so its time extends the deadline.
   let budget = runtime.deps.blocking_budget();
   let mut deadline = tokio::time::Instant::now() + budget;
   let conversation_id = api.conversation_id();
@@ -194,10 +161,6 @@ async fn execute(
     .kernel(conversation_id, cwd)
     .map_err(|error| session_error(&error))?;
 
-  // A detached cell still holds the kernel. A cell that only waits on
-  // the agent's work runs without the kernel; any other is answered at
-  // once with the job holding it: the agent's turn never stalls behind a
-  // job, whose result arrives on its own.
   if let Some(running) = kernel.jobs.running() {
     return match wait::served(&code) {
       Some(ask) => serve_wait(runtime, &running, ask, conversation_id, &api, cx).await,
@@ -267,9 +230,6 @@ async fn execute(
       })
     })
   };
-  // An agent message the kernel reports after this cell settled reaches
-  // the embedding's sink with this call's id (TS
-  // `onLateSentAgentMessage`).
   let on_late_sent_agent_message = runtime.deps.late_agent_message.as_ref().map(|sink| {
     let sink = Arc::clone(sink);
     let call_id = api.call_id().to_owned();
@@ -319,9 +279,6 @@ async fn execute(
   let executed = match waited {
     Wait::Settled(joined) => joined,
     Wait::Detached => {
-      // The job's start is durable before its detach is reported; a
-      // cell whose start cannot be recorded is stopped (the abort
-      // interrupts it, then kills its kernel after the grace).
       let record = runtime
         .deps
         .jobs

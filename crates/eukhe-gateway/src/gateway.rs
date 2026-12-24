@@ -1,7 +1,3 @@
-//! The gateway's event loop: Signal messages go into the routed daemon
-//! session; each run's end-of-run report goes back while Signal holds the
-//! floor.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -293,7 +289,6 @@ impl<L: DaemonLauncher> Gateway<L> {
           Some(retry)
         }
       };
-      let connected = retry.is_none();
       tokio::select! {
           // The only shutdown update is a stop; a closed watch stops us too.
           _ = self.shutdown.changed() => break Ok(GatewayExit::Stopped),
@@ -305,7 +300,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                   break Ok(GatewayExit::Restart(target));
               }
           },
-          event = self.link.events.recv(), if connected => {
+          event = self.link.events.recv(), if retry.is_none() => {
               if let Some(event) = event {
                   self.handle_event(event).await;
               } else {
@@ -316,13 +311,10 @@ impl<L: DaemonLauncher> Gateway<L> {
               }
           }
           // The loop top handles a dead connection.
-          _ = self.link.reader_dead.changed(), if connected => {}
-          () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if !connected => {
+          _ = self.link.reader_dead.changed(), if retry.is_none() => {}
+          () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if retry.is_some() => {
               match self.link.try_reconnect().await {
                   Ok(()) => {
-                      // Another client started this daemon. A daemon not older than this gateway means
-                      // eukhe was upgraded: stop, so the service starts the gateway again on the new build.
-                      // An older daemon keeps serving this gateway, which never replaces a daemon.
                       if stop_for_daemon_build(self.link.client.daemon_build()) {
                           tracing::info!(version = self.link.client.daemon_build().version, "a daemon of another eukhe build runs; the gateway stops so its service restarts it on that build");
                           break Ok(GatewayExit::Stopped);
@@ -669,10 +661,11 @@ impl<L: DaemonLauncher> Gateway<L> {
       .get("isStreaming")
       .and_then(Value::as_bool)
       .context("the session state has no isStreaming")?;
-    let busy = match (busy, waiting_on(&state)?) {
-      (true, _) => "yes".to_string(),
-      (false, Some(waiting)) => waiting.to_string(),
-      (false, None) => "no".to_string(),
+    let waiting = waiting_on(&state)?;
+    let busy = if busy {
+      "yes".to_string()
+    } else {
+      waiting.map_or_else(|| "no".to_string(), |waiting| waiting.to_string())
     };
     let thinking = thinking_level(&state);
     // `get_state` leaves `model` out when the session has none.

@@ -1,9 +1,3 @@
-//! Model-facing hashline errors and warnings (omp
-//! `modes/hashline/messages.rs`). Models are trained on these strings: keep
-//! them close to omp's. eukhe's tag guidance differs: every rejection of a
-//! missing, unknown or stale tag says where the real header comes from
-//! ([`tag_source_hint`]), never a placeholder header to copy.
-
 use std::collections::{BTreeSet, HashSet};
 
 use crate::{store::MAX_SNAPSHOT_FILE_BYTES, text::format_bytes};

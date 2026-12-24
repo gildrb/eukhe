@@ -1,11 +1,3 @@
-//! Identity of a daemon socket endpoint.
-//!
-//! A ticket or stale-file check must prove the endpoint at a socket path is
-//! the same object it was when the identity was recorded: a socket file's
-//! dev + ino, or (Linux) a listening abstract socket's sockfs inode with dev
-//! 0. Both survive path rewrites and pid reuse, and a new bind of the path
-//! gets a new one.
-
 use std::path::Path;
 
 use crate::daemon::SocketIdentity;

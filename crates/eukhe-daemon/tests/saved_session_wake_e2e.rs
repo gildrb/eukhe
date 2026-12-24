@@ -1,20 +1,4 @@
-//! Saved-session wake e2e (messaging-7 gap): a `send_message` that targets a
-//! saved-but-inactive session wakes it. The supervisor catalog-resolves the
-//! selector, spawns a worker over the persisted session file (the headless
-//! resume machinery), and delivers; the woken session's turn completes
-//! against the mock provider. A second send reuses the resident worker, and
-//! a selector that matches no saved session keeps the TS unknown-session
-//! error. The provider is a local always-200 OpenAI-completions mock, so
-//! the woken worker resolves the real engine path hermetically.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -79,9 +63,6 @@ fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
 fn serve(mut stream: TcpStream, answer: &str) -> std::io::Result<()> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut content_length = 0usize;
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404.
   let mut request_line = String::new();
   if reader.read_line(&mut request_line)? == 0 {
     return Ok(());
@@ -130,10 +111,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
       // process pair, exactly like the TS daemon's default session config.
       .env("EUKHE_MODEL_PROVIDER", "local-inference")
       .env("EUKHE_MODEL", "mock-1")
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -277,9 +254,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   assert_eq!(saved_rows.len(), 1, "the killed session is saved");
   assert_eq!(saved_rows[0]["name"], "alpha");
 
-  // The wake: send by name to the inactive session. The supervisor
-  // catalog-resolves "alpha", spawns a worker over the saved file, and
-  // delivers the message with the TS receipt.
   client.send_command(
     "s1",
     &json!({ "type": "send_message", "targetActiveSessionId": "alpha", "message": "wake up" }),

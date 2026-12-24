@@ -1,21 +1,4 @@
-//! Supervisor kill -9 restart e2e: sessions must survive a supervisor death
-//! (invariable: a supervisor restart must not lose sessions). Three scripted
-//! sessions with active streams, `kill -9` the supervisor, assert the worker
-//! processes/sockets and their in-flight turns survive, restart the
-//! supervisor on the same socket path, and assert all three workers
-//! re-register within a bounded window, the roster rebuilds, and a scripted
-//! turn completes through an attach to the rebuilt roster.
-//!
-//! Exercises `AF_UNIX` sockets and `kill -9` semantics.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -194,10 +177,6 @@ fn distinct(values: Vec<String>) -> Vec<String> {
   values
 }
 
-// The restart regression families live in the child modules at the same
-// tree position (supervisor_restart_e2e::{boot_cleanup, plain_boot,
-// restart, revival}); every child's use-super glob resolves through this
-// root's harness, and the families stay ONE test binary.
 mod boot_cleanup;
 mod plain_boot;
 mod restart;

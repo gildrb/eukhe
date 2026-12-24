@@ -1,20 +1,4 @@
-//! Direct-attach transport e2e (thin-supervisor stage 2): a client attaches to
-//! a session through a supervisor-issued ticket, streams the session over the
-//! worker's OWN socket, `kill -9`s the supervisor mid-stream, keeps receiving
-//! events, restarts the supervisor, and reattaches with a fresh ticket for the
-//! same session. Also verifies the peer gate (single-use grants, session-plane
-//! command allowlist) at the socket level.
-//!
-//! Exercises `AF_UNIX` sockets and `kill -9` semantics.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -283,11 +267,6 @@ fn direct_attach_ticket_streams_across_supervisor_kill9() {
     }),
   );
   assert_eq!(prompt["success"], true, "direct prompt failed: {prompt}");
-  // The wire emits the accepted user message as a message_start +
-  // message_end pair at turn start; the scripted reply arrives after its
-  // delayMs, so killing at the user row is still mid-turn. The break lands
-  // on the assistant message_end (the user pair's message_end is not the
-  // reply).
   let mut saw_message_start = false;
   let event = loop {
     let event = worker
@@ -468,9 +447,6 @@ fn unused_ticket_expires() {
     "an expired grant must not authenticate: {auth}"
   );
 
-  // A fresh ticket still works: expiry is per grant. The rejected
-  // connection was closed by the worker (TS ends failed peer_auth
-  // sockets), so the fresh grant is presented on a new connection.
   let fresh = get_ticket(&mut client, &session_id);
   let (mut worker2, _hello) = WorkerClient::connect(&identity.socket_path);
   let auth_fresh = peer_auth(&mut worker2, &fresh);

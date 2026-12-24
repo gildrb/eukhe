@@ -1,10 +1,3 @@
-//! `TypeBox`'s evaluation contexts (`schema/engine/_context.mjs`): the stack of
-//! evaluated array indices and object keys `unevaluatedItems` /
-//! `unevaluatedProperties` consult, plus the collected errors.
-//!
-//! The root is permanent. A loop reading unevaluated members captures its
-//! frame by depth, even if a failed nested check leaves another frame on top.
-
 use std::collections::HashSet;
 
 use super::js_value::JsError;

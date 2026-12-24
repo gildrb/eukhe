@@ -1,14 +1,3 @@
-//! The branch row grammar for expanded content: the first content row
-//! of an expansion hangs off its event's header row on a dim
-//! branch (`BRANCH`) gutter, and every following row sits at the
-//! four-column continuation indent (the one-column chat margin plus the
-//! gutter's three columns) -- the same geometry the expanded python cell
-//! code (TS `renderCode`) and the received agent-message body use.
-//!
-//! Expandable chat bodies render on this grammar (TS #2779's shared
-//! `guttered` layout), with one sanctioned divergence: the gutter hangs
-//! off the first non-blank row, not row 0.
-
 use crate::{Line, Span};
 
 /// The branch gutter: a dim branch (`BRANCH`) on the first content row
@@ -35,9 +24,6 @@ pub(crate) fn branch_content_width(width: usize) -> usize {
 /// continuation indent, both after the one-column chat margin.
 pub(crate) fn branch_rows(lines: Vec<Line>, theme: &crate::theme::Theme) -> Vec<Line> {
   let dim = theme.fg_style(crate::theme::ThemeColor::Dim);
-  // `render_markdown` can emit leading empty rows (a summary beginning
-  // with a blank line), so the gutter must hang off the first row that
-  // actually carries content, not the vector's first row.
   let mut first_content = true;
   lines
     .into_iter()
@@ -164,9 +150,6 @@ mod tests {
 
   #[test]
   fn gutter_hangs_off_the_first_nonblank_row() {
-    // A summary beginning with a blank line: `render_markdown` emits
-    // the leading empty row first, so the gutter must land on the
-    // first row that carries content, not the first vector row.
     let line = vec![Span::raw("\nthe session story")];
     let rows = branch_block(&line, &theme(), 40);
     let flat = flat(&rows);

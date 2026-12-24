@@ -1,6 +1,3 @@
-//! Generated catalog of the `qwen-token-plan` provider. Port of
-//! `providers/qwen-token-plan.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

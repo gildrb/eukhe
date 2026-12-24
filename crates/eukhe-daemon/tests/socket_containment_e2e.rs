@@ -1,22 +1,3 @@
-//! Socket containment e2e: a supervisor on a custom socket keeps every
-//! endpoint it mints - its own socket, its workers' sockets, their pid
-//! records and cleanup lock dirs - under that socket's directory, never the
-//! per-user default socket dir (`<agent dir>/run`) nor the temp dir of
-//! earlier releases (`<TMPDIR>/eukhe-<uid>`), and leaves none behind: a
-//! stopped worker's endpoint is gone with it, and the leftovers a dead
-//! predecessor on the same socket left are reaped when the supervisor
-//! starts.
-//!
-//! The default socket: two clients share the supervisor in the run dir, a
-//! stale socket file and pid record there do not stop it, and a process of
-//! another uid is refused at both ends (it cannot talk to the supervisor,
-//! and a client does not talk to an endpoint it bound first).
-//!
-//! The supervisor runs with `TMPDIR` pinned to a fixture dir, so the old
-//! default socket dir is observable here without ever touching the real
-//! per-user one. Linux-only (`/proc` liveness, abstract endpoints whose
-//! listeners leave a pid record beside the path), like the other
-//! eukhe-daemon e2e verifiers.
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -212,9 +193,6 @@ fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket()
     std::fs::create_dir_all(path).expect("fixture dir");
   }
 
-  // A dead predecessor's leftovers beside this socket, named the way
-  // this socket's worker endpoints are: a worker socket nobody listens
-  // on, and the cleanup lock dir of a holder that crashed.
   let leftover = |worker_id: &str| {
     let minted = eukhe_daemon::socket::worker_socket_path(&socket, worker_id);
     socket_dir.join(minted.file_name().expect("worker socket name"))

@@ -1,13 +1,3 @@
-//! The pasted authorization input of the localhost-callback logins (the
-//! subscription logins' paste prompt and the MCP logins): one parser for
-//! every shape a user can copy out of a browser or a terminal, plus the
-//! user-facing texts of the paste retry loop. A browser on another machine
-//! cannot reach the localhost callback, so the user copies the address of
-//! the failed page; terminal and browser copies add quotes, angle brackets,
-//! surrounding whitespace, and line breaks inside a wrapped address. Every
-//! decision and text is the compiled core's
-//! (`eukhe_bend::rules::redirect_input`, `laws/redirect_input.bend`).
-
 use std::fmt;
 
 use eukhe_bend::rules::redirect_input as rules;

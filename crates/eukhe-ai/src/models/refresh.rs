@@ -1,6 +1,3 @@
-//! Dynamic catalog refresh: [`Models::refresh`] and the generation-checked
-//! publication its providers use.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -173,7 +170,7 @@ impl Models {
         })
       }),
       allow_network,
-      force: if allow_network { force } else { None },
+      force,
       signal: signal.clone(),
     })
     .await

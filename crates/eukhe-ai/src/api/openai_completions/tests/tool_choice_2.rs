@@ -1,7 +1,3 @@
-//! Port of `openai-completions-tool-choice.test.ts`, second half (from
-//! "ignores empty custom objects on function tool call deltas"); helpers
-//! live in `tool_choice.rs`.
-
 use std::collections::BTreeMap;
 
 use serde_json::json;

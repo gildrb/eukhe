@@ -110,9 +110,6 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   install(compaction::extension(deps))?;
   install(retry_outcome::extension(deps))?;
   install(optchat::extension(deps))?;
-  // The loop decides a final answer before the acceptance verifier and
-  // the autonomous run do: while a loop runs, its next iteration owns the
-  // boundary.
   install(super::loop_mode::extension(deps))?;
   install(acceptance::extension(deps))?;
   install(autonomous::extension(deps))?;

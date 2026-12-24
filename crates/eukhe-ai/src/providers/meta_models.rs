@@ -1,6 +1,3 @@
-//! Generated catalog of the `meta` provider. Port of
-//! `providers/meta.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,9 +1,3 @@
-//! End-to-end budgets (spec/README.md B1-B9) through the real binary: an
-//! isolated HOME, the scripted faux provider (`EUKHE_FAUX_SCRIPT`), the
-//! `--budget-*` flags, and the ledger the run leaves (one account per
-//! file, `<agent dir>/budgets/<owner session>.jsonl`, each line an
-//! operation, the core's answer and the state after it).
-
 #[path = "support/eukhe.rs"]
 mod eukhe;
 use std::collections::BTreeSet;

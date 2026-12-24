@@ -1,7 +1,3 @@
-//! The `/tree` list state: flatten, filter, fold, search, and navigation.
-//! Port of the TS `TreeList` component's model (interactive-mode's
-//! tree-selector.ts).
-
 use std::collections::{HashMap, HashSet};
 
 use crate::keybindings::KeybindingsManager;
@@ -180,10 +176,6 @@ impl TreeList {
     let Some(leaf) = self.current_leaf_id.clone() else {
       return;
     };
-    // An id-indexed walk (TS `entryMap`): a linear session nests one
-    // level per entry, and a scan per hop turns the walk quadratic.
-    // The visited set terminates a corrupted parent cycle instead of
-    // spinning.
     let index_by_id: HashMap<&str, usize> = self
       .flat
       .iter()
@@ -262,9 +254,6 @@ impl TreeList {
     let has = |node: &TreeNode| contains_active.get(&std::ptr::from_ref(node)) == Some(&true);
 
     let mut result: Vec<FlatNode> = Vec::new();
-    // Stack of (node, indent, just_branched, show_connector, is_last,
-    // gutters, is_virtual_root_child) pushed in reverse so pops come in
-    // forward order.
     let mut ordered_roots: Vec<&TreeNode> = roots.iter().collect();
     // Active-leaf root first (stable within the groups).
     ordered_roots.sort_by_key(|node| !has(node));
@@ -461,11 +450,6 @@ impl TreeList {
       .iter()
       .filter_map(|index| self.flat[*index].data.entry.id().map(str::to_string))
       .collect();
-    // Nearest visible ancestors resolve in one pass over the
-    // parent-index graph: hidden chains memoize (a later walk through
-    // the same chain stops at the memo instead of re-walking it), and
-    // the stamp array closes corrupted parent cycles without
-    // per-node allocations.
     let index_by_id: HashMap<&str, usize> = self
       .flat
       .iter()
@@ -488,9 +472,6 @@ impl TreeList {
       .iter()
       .map(|node| node.data.entry.id().is_some_and(|id| visible.contains(id)))
       .collect();
-    // `memo[node]` holds `Some(outcome)` once resolved (the visible
-    // ancestor's flat index, `None` when no visible ancestor exists);
-    // `stamp[node]` marks the chain the current walk already walked.
     let mut memo: Vec<Option<Option<usize>>> = vec![None; self.flat.len()];
     let mut stamp: Vec<u32> = vec![0; self.flat.len()];
     let mut generation = 0u32;
@@ -499,9 +480,6 @@ impl TreeList {
         Some(id) => id.to_string(),
         None => continue,
       };
-      // Hidden nodes never join the visible tree: only filtered
-      // (visible) entries attach to their nearest visible ancestor
-      // (TS builds the maps over `filteredNodes` only).
       if !visible.contains(&id) {
         continue;
       }
@@ -624,9 +602,6 @@ impl TreeList {
       .enumerate()
       .filter_map(|(position, index)| self.flat[*index].data.entry.id().map(|id| (id, position)))
       .collect();
-    // The same id-indexed walk as [`Self::build_active_path`]: Map
-    // lookups per hop (TS `entryMap`), with the visited set
-    // terminating a corrupted parent cycle.
     let index_by_id: HashMap<&str, usize> = self
       .flat
       .iter()
@@ -861,9 +836,6 @@ impl TreeList {
     } else if matches("app.tree.toggleLabelTimestamp") {
       self.show_label_timestamps = !self.show_label_timestamps;
     } else if let Some(text) = crate::editor::decode_printable(id) {
-      // Printable characters build the search query. TS's final arm
-      // reads raw key data, where only printables join; the port gets
-      // parsed ids, so the editor's printable decode gates the append.
       self.search_query.push_str(&text);
       self.refilter_unfolded();
     }

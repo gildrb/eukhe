@@ -1,19 +1,4 @@
-//! End-to-end verifier for the agents-view thinking-level roster push: a
-//! `thinking_level_change` (the `set_thinking_level` command) must reach the
-//! roster surfaces immediately, in the same turn-free window the TS worker
-//! covers (`ROSTER_SESSION_EVENT_TRIGGERS` includes `thinking_level_changed`,
-//! and the `set_model`/`cycle_model` handlers flush explicitly) — a raise
-//! the roster never carries leaves the agents view rendering the stale
-//! `model:low` until the next turn's busy flip.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -221,11 +206,6 @@ fn setup(name: &str) -> Harness {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // `mock-1` reasons without a thinkingLevelMap (off..high); `mock-2`
-  // does not reason at all, so a switch to it clamps the level to `off`.
-  // No prompt ever runs: the thinking switches and the roster pushes they
-  // trigger are turn-free paths, so the mock provider is just the
-  // registry entry the engine resolves from disk.
   std::fs::write(
     agent_dir.join("models.json"),
     json!({
@@ -410,9 +390,6 @@ fn thinking_level_changes_reach_the_roster_push() {
     "the snapshot parent row is at low: {parent_row}"
   );
 
-  // Raise the child: the roster push must carry the raised level without
-  // a turn (the agents view's Model column reads `model:level` right
-  // after the raise, never the stale low).
   harness.client.send_command(
     "stl-child",
     &json!({ "type": "set_thinking_level", "activeSessionId": child_id, "level": "high" }),
@@ -459,9 +436,6 @@ fn thinking_level_changes_reach_the_roster_push() {
   });
   let raised_agent = persisted_agent(&session_file);
 
-  // A model switch that clamps the level flushes the roster too: the
-  // non-reasoning model forces `off`, and the push carries BOTH the new
-  // model and the clamped level (TS `set_model` schedules the flush).
   harness.client.send_command(
     "sm",
     &json!({
@@ -492,12 +466,6 @@ fn thinking_level_changes_reach_the_roster_push() {
     "the switched parent stays idle in the roster push: {update}"
   );
 
-  // The durable agent the switch persisted backs the saved surfaces (the
-  // agents view's saved-catalog rows read the same level). The durable
-  // session keeps the current choices in its `pi.agent` document rather
-  // than `thinking_level_change` history rows, so the raise's `high` was
-  // checked before the switch and the stored state now is the switched
-  // model at the clamped level.
   let switched_agent = persisted_agent(&session_file);
   assert_eq!(
     (
@@ -544,9 +512,6 @@ fn unchanged_thinking_level_answers_without_a_roster_push() {
     "subscribe failed: {subscribed}"
   );
 
-  // Drain the create's benign roster pushes first (the `SessionCreated`
-  // re-registration refresh carries the persisted session id), so the
-  // quiet window below only measures `set_thinking_level` pushes.
   harness
     .client
     .drain_roster_pushes(Duration::from_millis(600));

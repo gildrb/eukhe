@@ -1,5 +1,3 @@
-//! The `deepseek` provider. Port of `providers/deepseek.ts`.
-
 use super::deepseek_models::DEEPSEEK_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

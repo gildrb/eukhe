@@ -1,16 +1,3 @@
-//! End-to-end verifier for provider failover: a daemon worker session whose
-//! model is served by two configured providers. When the primary provider
-//! fails, the turn must re-route to the next configured provider serving
-//! the same model (the `reason: "backup"` retry event), succeed there, and
-//! restore the primary (`restoredModel`). With every provider failing, the
-//! chain walks all candidates and surfaces the final failure like the
-//! single-provider loop does.
-//!
-//! Durable composition: pi-durable's generation owns the quick retries (it
-//! re-issues the whole request after a backoff), and eukhe's provider
-//! runtime sits under it, inside one request — so the switch to the backup
-//! happens within the failed request, immediately, and a pi-durable retry
-//! re-issues the request to the primary again (where the switch repeats).
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -91,9 +78,6 @@ fn serve(
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never counted.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -212,12 +196,6 @@ fn setup(
     .to_string(),
   )
   .expect("write models.json");
-  // A fast quick-retry policy (one pi-durable retry of the request) and a
-  // failover switch budget of one (`retry.failover.maxRetries`; its
-  // per-provider retry budget is pi-durable's `retry.maxRetries` on the
-  // durable path) so the test asserts the chain, not the delays.
-  // No session title: its background request would add to the request
-  // counts of the chain the test asserts.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({
@@ -292,10 +270,6 @@ fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
   assert_eq!(done["success"], true, "prompt must succeed: {done}");
   client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-  // Durable composition (see the module doc): the runtime switches inside
-  // the primary's failed request, so the backup answers that same
-  // request and pi-durable never retries — one primary request, no quick
-  // retry before the switch.
   assert_eq!(primary.count(), 1, "primary requests: the failed initial");
   assert_eq!(backup.count(), 1, "backup served the switched turn");
 
@@ -338,9 +312,6 @@ fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
     .expect("backup assistant message_end");
   assert_eq!(answer["message"]["provider"], "local-backup");
 
-  // The turn ends clean with the TS `turn_end` payload: the terminal
-  // assistant message (the backup provider's answer) and the turn's
-  // empty tool-result list, no error anywhere.
   let turn_end = client
     .events
     .iter()

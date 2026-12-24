@@ -1,7 +1,3 @@
-//! The notices due before the agent's next request ([`BudgetGate::due`]):
-//! what the budget's extension writes into the conversation before the
-//! request reads its context.
-
 use eukhe_types::budget::{BudgetAmounts, BudgetLimits};
 use tempfile::TempDir;
 

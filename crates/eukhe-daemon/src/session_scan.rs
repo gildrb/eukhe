@@ -1,15 +1,3 @@
-//! The saved-session roster scan (`list_sessions`) over a sessions
-//! directory's durable storages (`<id>/`, read through their read-only
-//! views) and its legacy `<id>.jsonl` files not imported yet. A legacy
-//! file's listing loop is gated by a bounded first-line header read (the
-//! `isValidSessionFile` precedent): a file whose complete first line is a
-//! parseable record that is not the `session` header is skipped without
-//! its fold (the TS `acc.invalid` arm); an unparseable or blank first line
-//! leaves the fold to decide (TS never invalidates on a parse failure).
-//! The rows stay the fold's own values: a perf-only reshape, the row
-//! contract is the fold's (now the #2713 resumable scan: the gate runs
-//! first, then `read_session_info`).
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -17,8 +5,8 @@ use std::time::SystemTime;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 
 use crate::session_store::{
-  is_durable_storage, parse_session_header_line, read_durable_session_info,
-  read_first_line_bounded_from, read_session_info_from, storage_modified, SessionInfo,
+  is_durable_storage, read_durable_session_info, read_first_line_bounded_from,
+  read_session_info_from, session_header_value, storage_modified, SessionInfo,
   SESSION_LIST_HEADER_READ_MAX_BYTES,
 };
 
@@ -49,23 +37,12 @@ fn bounded_header_gate(file: &mut fs::File) -> HeaderGate {
     return HeaderGate::NotAHeader;
   };
   if text.trim().is_empty() {
-    // A blank first line judges nothing: the fold skips blank lines and
-    // may find the header on a later one (TS skips blank lines the same
-    // way), so the fold decides.
     return HeaderGate::Unjudged;
   }
-  // TS `foldSessionScanLine` never invalidates a file on a parse failure
-  // (the catch returns before the header check, session-manager.ts:1563-1569):
-  // an unparseable first record leaves a later `session` header free to
-  // produce the row, so the fold decides.
-  if serde_json::from_str::<serde_json::Value>(text).is_err() {
+  let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
     return HeaderGate::Unjudged;
-  }
-  // A parseable first record that is not the `session` header marks the
-  // file invalid (the TS `acc.invalid` arm, session-manager.ts:1602-1608):
-  // TS breaks the scan and lists no row for such a file, so the gate skips
-  // it without the fold.
-  if parse_session_header_line(text).is_some() {
+  };
+  if session_header_value(value).is_some() {
     HeaderGate::Header
   } else {
     HeaderGate::NotAHeader
@@ -92,7 +69,7 @@ fn roster_session_info(path: &Path) -> Option<SessionInfo> {
 }
 
 /// One roster candidate of a sessions directory.
-enum RosterItem {
+pub(crate) enum RosterItem {
   /// `<id>.jsonl`, not imported yet: the legacy fold.
   Legacy(PathBuf),
   /// `<id>/` holding a durable storage: the storage views.
@@ -104,7 +81,7 @@ enum RosterItem {
 /// storage (hidden directories are not sessions) and every legacy file
 /// whose `<stem>/` storage does not exist (an imported file is the
 /// storage's row).
-fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
+pub(crate) fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
   let Ok(read) = fs::read_dir(session_dir) else {
     return Vec::new();
   };
@@ -206,9 +183,6 @@ pub(crate) fn list_sessions_with(
       if cwd.is_some_and(|cwd| info.cwd != cwd) {
         continue;
       }
-      // `false` stops the scan: the stream consumer is gone (the
-      // connection loop dropped its channel), so the remaining
-      // folds serve nobody - the scan returns the rows it has.
       if !on_row(index, total, &info) {
         break;
       }
@@ -298,10 +272,6 @@ mod tests {
   #[test]
   fn skips_a_file_whose_first_parseable_line_is_not_the_session_header() {
     let dir = temp_dir();
-    // A session header preceded by a parseable non-session record: TS
-    // marks the file invalid (`acc.invalid`, session-manager.ts:1602-1608)
-    // and lists no row, so the gate skips it without the fold - even
-    // though a header follows.
     let mistyped = dir.join("mistyped.jsonl");
     let mut session = SessionFile::create("/repo/mistyped", None, 0);
     session.set_path(mistyped.clone());
@@ -322,10 +292,6 @@ mod tests {
   #[test]
   fn still_lists_a_file_with_an_unparseable_first_line_and_a_later_header() {
     let dir = temp_dir();
-    // TS `foldSessionScanLine` never invalidates on a parse failure (the
-    // catch returns before the header check, session-manager.ts:1563-1569):
-    // a truncated or foreign first line must not hide a recoverable
-    // session, so the fold decides the file.
     let path = write_session(&dir, "/repo/junk-first", None, 1);
     let content = fs::read_to_string(&path).unwrap();
     fs::write(&path, format!("not a session file at all\n{content}")).unwrap();
@@ -350,9 +316,6 @@ mod tests {
   #[test]
   fn still_lists_a_file_with_an_over_long_header_line() {
     let dir = temp_dir();
-    // A cwd long enough to push the serialized header past the 512-byte
-    // bound: the bounded read refuses to judge the line, and the row
-    // must still come out exactly as the fold produces it.
     let long_cwd = format!("/repo/{}", "x".repeat(600));
     write_session(&dir, &long_cwd, Some("wide"), 1);
     let scanned = list_sessions(&dir);
@@ -365,9 +328,6 @@ mod tests {
   }
 
   #[test]
-  // A wall-clock probe, not a correctness test: it only prints timings of a
-  // real sessions dir (EUKHE_ROSTER_BENCH_DIR), so it runs on demand with
-  // `cargo test -p eukhe-daemon --release -- --ignored roster_scan_wall_clock --nocapture`.
   #[ignore = "wall-clock probe, not a correctness test: prints timings of a real sessions dir (EUKHE_ROSTER_BENCH_DIR)"]
   fn roster_scan_wall_clock() {
     let dir = match std::env::var_os("EUKHE_ROSTER_BENCH_DIR") {

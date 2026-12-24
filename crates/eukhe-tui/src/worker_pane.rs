@@ -1,21 +1,3 @@
-//! The live worker pane (docs/interface.md, "Worker pane"): the main
-//! session's worker shown next to the main chat, without leaving it.
-//!
-//! The pane is a watch attach (`clientKind: "watch"`) of the worker on the
-//! main connection: the worker's snapshot seeds a transcript of its own,
-//! and its events fold into it live (text as it streams, tool cards as
-//! they run and settle, the rows main forwarded). A watch never holds the
-//! worker's kernel, so showing the pane changes nothing about how the
-//! worker runs. The rows render through a nested [`AgentView`], the same
-//! row renderers the main chat uses.
-//!
-//! Where the pane sits: a right split when the terminal is at least
-//! [`SPLIT_MIN_WIDTH`] columns wide, otherwise a strip of
-//! [`STRIP_ROWS`] rows under the transcript; the full view gives it the
-//! whole transcript area. The inline screen mode commits finished rows to
-//! the terminal's scrollback at full width, so there the pane is always
-//! the strip.
-
 use eukhe_types::daemon::{StreamUpdate, WorkerRunState};
 
 use crate::activity::TurnPhase;
@@ -286,10 +268,6 @@ impl WorkerPane {
   ) {
     let (blocks, tool_calls) = crate::snapshot::assistant_message_parts(message);
     let has_tool_calls = !tool_calls.is_empty();
-    // An entry still streaming at a message_start never got its
-    // message_end: the starting message takes its place (see
-    // `SessionUi::apply_assistant_message`); the reply the attach
-    // adopted settles where it is.
     let starts = matches!(stream_event, Some(StreamUpdate::Start));
     let adopted = starts
       && self

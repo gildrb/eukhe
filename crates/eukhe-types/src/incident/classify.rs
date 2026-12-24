@@ -1,6 +1,3 @@
-//! Log-entry classification into incident events (TS
-//! `classifyIncidentEntry` and its helpers).
-
 use super::rules::{IncidentRules, IncidentShape};
 use super::{
   error_message, first_line, lifecycle_classes, truncate_text, EventClass, IncidentCategory,
@@ -669,9 +666,6 @@ fn line_event(
 
 /// The event of a `Daemon supervisor startup failed: <err>` line.
 fn startup_failed_event(entry: &IncidentLogEntry, err: &str) -> IncidentEvent {
-  // TS tests the message case-insensitively
-  // (/lock file is already being held/i): real log lines carry
-  // "Lock file is already being held".
   let (severity, summary) = if err
     .to_ascii_lowercase()
     .contains("lock file is already being held")
@@ -754,10 +748,6 @@ fn daemon_event(
 ) -> Option<IncidentEvent> {
   let msg = first_line(&entry.msg);
   let own = match entry.component.as_str() {
-    // The worker logs its own lifecycle lines; reusing the stderr-body
-    // classifier gives them the same summaries as the supervisor's
-    // stderr forward, so the duplicated log pair collapses in the
-    // timeline.
     "coding-agent.daemon" => match worker_id {
       Some(worker_id) => {
         classify_worker_stderr_body(rules, worker_id, msg, false).map(|body| body.into_event(entry))
@@ -811,12 +801,6 @@ pub fn collect_incident_events(
     let Some(incident) = classify_incident_entry(rules, entry, worker_pids) else {
       continue;
     };
-    // The daemon writes the same lifecycle event both to the
-    // structured log (coding-agent.daemon) and to the worker stderr
-    // forward (coding-agent.daemon-supervisor); drop the second copy
-    // when it lands within 2s. A repeat from the SAME component is a
-    // real lifecycle transition — a worker restarted on its durable
-    // id within 2s — and is never a duplicate.
     if lifecycle_classes().contains(&incident.event_class) {
       let key = format!("{}|{}", incident.category.as_str(), incident.summary);
       let previous = last_seen.get(&key);

@@ -1,7 +1,3 @@
-//! The read arm (moved with its concern): the file-IO load surface - the
-//! streamed and windowed opens, the bounded header-only readers, and the
-//! file-layout helpers.
-
 use super::view::is_warning_shown_row;
 use super::{
   anyhow, fs, message_text, BufRead, Context, HashMap, Map, Path, Read, Result, SessionEntry,
@@ -35,8 +31,11 @@ pub const SESSION_LIST_HEADER_READ_MAX_BYTES: usize = 512;
 /// Parse one session file line as the `session` header (the TS
 /// `readSessionHeader` body): a JSON object tagged `session` that
 /// deserializes into the typed header.
-pub(crate) fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
-  let value: Value = serde_json::from_str(line.trim()).ok()?;
+fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
+  session_header_value(serde_json::from_str(line.trim()).ok()?)
+}
+
+pub(crate) fn session_header_value(value: Value) -> Option<SessionHeader> {
   if value.get("type").and_then(Value::as_str) != Some("session") {
     return None;
   }
@@ -79,9 +78,6 @@ pub(crate) fn read_first_line_bounded_from(
   file: &mut fs::File,
   max_bytes: usize,
 ) -> Option<Vec<u8>> {
-  // One byte over the cap separates "a line that fits the cap" (judgeable)
-  // from "an over-long line" (not): a newline at index `max_bytes` still
-  // bounds a complete `max_bytes`-byte line.
   let mut buf = vec![0u8; max_bytes + 1];
   let mut filled = 0;
   while filled < buf.len() {
@@ -154,10 +150,6 @@ impl SessionFile {
   /// header is missing or invalid; malformed entry lines are skipped,
   /// matching the TS loader.
   pub fn open(path: &Path) -> Result<Self> {
-    // Streamed line-by-line load: one line is resident at a time, so a
-    // grown session never holds the raw file bytes alongside the parsed
-    // entries (the whole-body String read was a transient copy the
-    // allocator kept resident long after `open` returned).
     let read_context = || format!("read session file {}", path.display());
     let file = fs::File::open(path).with_context(read_context)?;
     let mut lines = std::io::BufReader::new(file)
@@ -208,14 +200,8 @@ impl SessionFile {
         _ => None,
       })
       .ok_or_else(|| anyhow!("window has no session header"))?;
-    // The window's walk already hydrated the once-per-session-lifecycle
-    // warning gate from the whole active branch (the row may sit in the
-    // discarded prefix, far outside this store's retained rows).
     let mut file = Self::from_header(path, header);
     file.anthropic_warning_shown = window.anthropic_warning_shown();
-    // The raw rows are consumed in place: each line String drops as
-    // soon as its parsed entry joins the store, instead of keeping the
-    // raw copy resident for the whole build.
     let raw_count = window.raw_entries().len();
     for line in window
       .take_metadata_entries()
@@ -237,10 +223,6 @@ impl SessionFile {
         .filter(|text| !text.is_empty()),
       loaded_entries: file.entries.len(),
       boundary_model: window.boundary_model().cloned(),
-      // The retained rows joined the store verbatim above (any
-      // unparsable row fell back to the full reader), so their ids are
-      // exactly the trailing `raw_count` store ids — no third parse
-      // pass over the retained body.
       retained_ids: file.entries[file.entries.len() - raw_count..]
         .iter()
         .map(|entry| entry.id.clone())
@@ -271,10 +253,6 @@ impl SessionFile {
       }
     }
     full.leaf_id.clone_from(&self.leaf_id);
-    // The merged store's leaf is the window's leaf: re-derive the gate
-    // from the merged ACTIVE branch — the full open's own-leaf answer
-    // can disagree, a post-snapshot marker must hydrate, and an
-    // off-path one must not (the full scan never wins here).
     let warned = full.active_rows().any(is_warning_shown_row);
     full.anthropic_warning_shown = warned;
     *self = full;

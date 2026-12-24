@@ -1,7 +1,3 @@
-//! `eukhe provider caps|models` against a custom `llama-cpp` provider in an
-//! isolated agent dir, its server a local mock: `caps` sends nothing,
-//! `models` sends exactly one `GET /v1/models` to the configured base URL.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;

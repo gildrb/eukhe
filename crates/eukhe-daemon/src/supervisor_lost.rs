@@ -1,32 +1,3 @@
-//! The worker's exit when its supervisor is lost (port of the TS
-//! daemon-mode `startSupervisorMonitor` / `checkSupervisorAvailability` /
-//! `exitIfSupervisorOrphanedForTooLong`).
-//!
-//! A session worker can outlive its supervisor: the supervisor spawns it
-//! detached (in its own process group), so a supervisor that stops without
-//! a graceful stop (a crash, a SIGKILL) leaves the worker without a
-//! supervisor. The worker checks the supervisor socket every
-//! [`WORKER_SUPERVISOR_CHECK_MS`]. When the socket answers again (an
-//! attached client relaunches a lost supervisor), the absence timer resets
-//! and the registration link shows the worker to the new supervisor.
-//!
-//! When the socket stays unreachable for the lost-exit window (default
-//! [`crate::timeouts::Derived::worker_lost_exit_default_ms`];
-//! [`orphan_decision`], the compiled Bend model `bend/ffi_orphan.bend`,
-//! gives work in flight one more window), the worker exits. The exit never
-//! aborts work that can resume (the law `orphan_never_aborts_resumable`,
-//! `laws/orphan.bend`):
-//!
-//! - Without work ([`OrphanExit::Close`]), the worker closes its session
-//!   and records it idle.
-//! - With work ([`OrphanExit::Handover`]), the worker records its session
-//!   busy and exits without an abort and without a session close. Its
-//!   storage commits are already durable, so the next supervisor's boot
-//!   revival resumes the run from storage.
-//!
-//! The decision and the closed admission happen in one critical section
-//! of the session lock, so no new run starts after the decision.
-
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -88,9 +59,6 @@ pub(crate) fn start(worker: Arc<Worker>) {
 /// exit bounded: work that cannot settle without a supervisor would
 /// otherwise keep the worker alive forever.
 async fn monitor(worker: Arc<Worker>) {
-  // The Bend core's wire carries Nats up to NAT_MAX (about 3170 years of
-  // ms): a window past it is `None` and never expires (the law
-  // `orphan_capped_window_never_expires`); the absence saturates at it.
   let window_ms = Some(lost_exit_ms()).filter(|window| *window <= NAT_MAX);
   let check = Duration::from_millis(WORKER_SUPERVISOR_CHECK_MS);
   let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + check, check);

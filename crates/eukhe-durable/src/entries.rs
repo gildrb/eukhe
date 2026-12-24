@@ -1,5 +1,3 @@
-//! Typed entry kinds and the built-in entry tokens (`entries.ts`, spec §8.1).
-
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -219,9 +217,6 @@ pub static DROP_ENTRY: Entry = Entry::builtin("pi.drop");
 
 #[cfg(test)]
 mod tests {
-  //! Typed entry cases of `test/session-definitions.test.ts`; the
-  //! `@ts-expect-error` draft cases are `compile_fail` doctests in
-  //! `types::compile_checks`.
 
   use eukhe_chord::json::{to_json, JsonValue};
   use serde::{Deserialize, Serialize};

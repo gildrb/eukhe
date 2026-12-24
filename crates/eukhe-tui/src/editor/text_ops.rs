@@ -1,5 +1,3 @@
-//! Editor text operations: character/word/line deletion and kill-ring yank.
-
 use super::text_utils::{char_prefix, char_suffix, split_at_char};
 use super::{Editor, EditorEvent, LastAction};
 
@@ -7,9 +5,6 @@ impl Editor {
   pub(crate) fn handle_backspace(&mut self) {
     self.last_action = None;
     let line = self.lines[self.cursor_line].clone();
-    // The hidden bang prefix protects the line's head (TS
-    // `handleBackspace`): deleting at the prefix end clears the whole
-    // line (the bang prefix included) instead of joining lines.
     let line_start = self.line_start_col(self.cursor_line);
     if self.cursor_col > line_start {
       self.push_undo_snapshot();
@@ -42,9 +37,6 @@ impl Editor {
         .segment(&after_cursor)
         .first()
         .map_or(1, |g| g.segment.chars().count());
-      // Drop the first atomic segment after the cursor (TS
-      // `handleForwardDelete`: before + after with the segment
-      // removed -- an atomic marker goes whole).
       let (before, after) = split_at_char(&current_line, self.cursor_col);
       let after = char_suffix(&after, first_len);
       self.lines[self.cursor_line] = format!("{before}{after}");
@@ -192,10 +184,6 @@ impl Editor {
     if self.kill_ring.is_empty() {
       return;
     }
-    // A yank inserts at the cursor like typing: any active selection
-    // collapses first, or the stale anchor would cover different
-    // text than the highlight and the next keystroke would splice the
-    // wrong range.
     self.selection_anchor = None;
     self.push_undo_snapshot();
     self.insert_yanked_text();

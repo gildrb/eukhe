@@ -1,7 +1,3 @@
-//! eukhe additions of the `anthropic-messages` module: explicit
-//! prompt-cache breakpoints, provider stream-failure diagnostics, and the
-//! client version of subscription requests.
-
 mod anthropic_support;
 
 use anthropic_support::{

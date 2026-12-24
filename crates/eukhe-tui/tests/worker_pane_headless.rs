@@ -1,23 +1,15 @@
-//! Headless e2e for the worker pane (docs/interface.md, "Worker pane"):
-//! main's roster row lists a running worker, the client watch-attaches it
-//! on the same connection and shows its stream beside main's chat (the
-//! forwarded context row with the user's words, the streamed text, the
-//! running tool); Shift+Alt+W opens the full view and Esc returns; Esc Esc
-//! pauses the worker (`pause_workers`), the pane and the pinned block say
-//! `paused`; Alt+W hides the pane.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
@@ -28,7 +20,6 @@ fn worker_row(state: &str) -> Value {
   json!({ "activeSessionId": "w1", "sessionId": "w-sess", "name": "worker", "state": state })
 }
 
-/// Main's row (listing its worker in `state`), then the worker's own row.
 fn roster(state: &str) -> Value {
   json!([
       {
@@ -103,9 +94,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// The worker's live stream after the watch attach: a replayed frame the
-/// snapshot holds, the forwarded context row, the streamed text, the
-/// running tool.
 fn stream_worker(writer: &mut UnixStream) {
   let event = |sequence: u64, payload: Value| json!({ "type": "session_event", "activeSessionId": "w1", "event": payload, "meta": { "sequence": sequence } });
   let frames = [
@@ -160,8 +148,6 @@ fn stream_worker(writer: &mut UnixStream) {
   }
 }
 
-/// Serve one connection; answers what the client asked, in order, as
-/// `type` or `type:activeSessionId:clientKind`.
 fn serve(listener: &UnixListener) -> Vec<String> {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -241,8 +227,6 @@ fn wait(needle: &str) -> HeadlessStep {
   }
 }
 
-/// Run one headless plan against a mock supervisor and assert every render
-/// condition held. Shared by the tests so timeout checking has one owner.
 fn run_headless(dir: &tempfile::TempDir, plan: HeadlessPlan) -> (Vec<String>, Vec<String>) {
   let socket = dir.path().join("tui.sock");
   let listener = UnixListener::bind(&socket).expect("bind mock socket");
@@ -322,9 +306,6 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
   );
 }
 
-/// `/tty` keeps the chat visible, routes keys only while focused, expands to
-/// the full transcript and back, and F12 force-kills the child's process
-/// group and removes the pane.
 #[test]
 fn the_tty_pane_keeps_chat_visible_routes_keys_and_f12_kills() {
   std::env::remove_var("TMUX");
@@ -384,7 +365,6 @@ fn the_tty_pane_keeps_chat_visible_routes_keys_and_f12_kills() {
   );
 }
 
-/// `/tty close` and `/tty kill` both drop the pane and reap its process group.
 #[test]
 fn tty_close_and_kill_reap_the_child() {
   std::env::remove_var("TMUX");
@@ -433,8 +413,6 @@ fn tty_close_and_kill_reap_the_child() {
   }
 }
 
-/// A session rebind (`/new`) drops the previous session's TTY pane and
-/// reaps its child.
 #[test]
 fn rebind_clears_the_tty_pane_and_reaps_the_child() {
   std::env::remove_var("TMUX");

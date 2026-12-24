@@ -1,7 +1,3 @@
-//! `fromIni` of `@aws-sdk/credential-provider-ini`: `resolveProfileData`
-//! over the merged shared files (assume-role, static keys, web identity,
-//! `credential_process`, SSO, and `aws login` profiles).
-
 use futures::future::BoxFuture;
 use futures::FutureExt;
 

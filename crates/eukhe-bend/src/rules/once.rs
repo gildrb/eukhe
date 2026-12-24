@@ -1,32 +1,3 @@
-//! Exactly-once effects: the life of one effect across restarts and what
-//! a restart does with it. The model `bend/once.bend`, entry
-//! `bend/ffi_once.bend` (a stepper and a call), laws `laws/once.bend`,
-//! spec `spec/once/life.bend` (O1-O8, O13).
-//!
-//! An effect is anything the harness does to the world for a run: a tool
-//! call, a subagent spawn, a background job, a cron fire, a heartbeat, the
-//! delivery of a queued or steering message, a provider request, a file
-//! write. Its owner journals it durably ([`Record`]): intended before
-//! anything of it happens, started before each launch, then one end. At
-//! every restart of its run the owner reads the journal back into an
-//! [`Effect`], looks at the world when it can ([`Seen`]), asks
-//! [`Effect::restart`], and does what the [`Verdict`] says. The restart
-//! settles a started effect itself: the world's evidence first
-//! (`once_recover_evidence_first`), then a repeat only when it is safe
-//! (`once_recover_dark_repeats_safe`), else unknown
-//! (`once_recover_dark_unsafe_unknown`):
-//! treated as not run, listed once in its run's end-of-run report
-//! (`once_unknown_told_once`), and the run goes on
-//! (`once_unknown_moves_on`); nobody is asked. An effect whose
-//! repeat nothing drops is never launched twice
-//! (`once_never_launches_twice`); a finished one is never launched again
-//! (`once_ended_never_launches`); one reported done ran (`once_done_ran`).
-//! The answers are the spec's after every prefix of a journal
-//! (`once_step_is_spec`).
-//!
-//! [`key`] is the idempotency key every send of one effect carries: two
-//! effects never share one (`once_key_distinct`).
-
 use crate::wire::{reject_error, Reader, WireError, Writer};
 use crate::{call, expect_core, Entry, Stepper};
 

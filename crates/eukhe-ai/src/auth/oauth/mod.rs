@@ -1,6 +1,3 @@
-//! Built-in OAuth flows and their shared pieces (PKCE, loopback callback
-//! server, device-code polling). Port of `auth/oauth/*`.
-
 mod anthropic;
 mod callback_server;
 mod device_code;
@@ -90,6 +87,21 @@ pub(crate) fn parse_authorization_input(input: &str) -> AuthorizationInput {
   AuthorizationInput {
     code: Some(value.to_owned()),
     state: None,
+  }
+}
+
+/// Whether a pasted `state` names another login: present, non-empty and
+/// not the login's own (an absent or empty `state` carries no identity).
+pub(crate) fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
+  state.is_some_and(|state| !state.is_empty() && state != expected)
+}
+
+/// `": detail"` when `detail` is non-empty; empty otherwise.
+pub(crate) fn colon_suffix(detail: &str) -> String {
+  if detail.is_empty() {
+    String::new()
+  } else {
+    format!(": {detail}")
   }
 }
 

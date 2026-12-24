@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,16 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the dock's Subagents panel exit (the
-//! operator's 2026-09-26 ruling): entering the scoped agents view from
-//! the dock and leaving it with ESC/left reopens the scope root's chat
-//! with the dock focused on the SUBAGENTS item — the panel's own dock
-//! icon — not the prompt bar. Proven behaviorally: in the reopened chat
-//! a bare Enter re-opens the scoped view (an Enter on the empty prompt
-//! bar submits nothing), and the scoped view's outcome carries
-//! `scope_back` (the flag the agents-view flow wires into the reopened
-//! run's options).
 
 use std::path::{Path, PathBuf};
 
@@ -133,9 +113,6 @@ async fn scope_exit_keeps_the_subagents_item(exit_key: &'static str) {
     })
     .expect("append spawn edge");
 
-  // Run 1 — the attached parent's chat: Down focuses the dock (the
-  // ledger-seeded child makes the Subagents group the first selectable
-  // one) and Enter opens the scoped agents view (the panel).
   let options = session_options(
     &supervisor.0.socket,
     &session_dir,
@@ -179,10 +156,6 @@ async fn scope_exit_keeps_the_subagents_item(exit_key: &'static str) {
     .filter(|id| !id.is_empty())
     .expect("the scope names the parent's live session");
 
-  // Run 2 — the scoped agents view (the Subagents panel): the exit key
-  // hands the pane back to the scope root's chat, and the outcome
-  // carries `scope_back` (the flag the flow wires into the reopened
-  // run's options).
   let view_options = AgentsViewOptions {
     socket_path: supervisor.0.socket.clone(),
     cwd: PathBuf::from("/tmp"),
@@ -229,9 +202,6 @@ async fn scope_exit_keeps_the_subagents_item(exit_key: &'static str) {
     "the scoped panel's exit marks the reopen (the flag the flow passes on)"
   );
 
-  // Run 3 — the reopened chat: the scope-back flag rides the options
-  // (the flow's own wiring), so the dock starts focused on the
-  // Subagents item. The bare Enter re-opens the scoped view.
   let options = session_options(
     &supervisor.0.socket,
     &session_dir,

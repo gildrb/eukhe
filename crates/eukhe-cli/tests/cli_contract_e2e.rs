@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,12 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! The CLI's output contract, end to end against the real binary:
-//! exit-code classes (0 success, 1 operational, 2 usage), help discovery
-//! (`help` wins over version and validation), the `--json` shapes, the
-//! piped-table format (space-padded like on a terminal), and the quiet
-//! closed-stdout exit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -286,9 +270,6 @@ fn json_results_stay_compact_when_piped() {
 #[test]
 fn a_json_failure_is_one_stderr_document_and_no_stdout() {
   let fixture = Fixture::new("json-failure");
-  // No daemon on the fixture socket: the read fails as an operational
-  // error (exit 1), stdout stays empty, and `--json` moves the error
-  // into the one-line machine document on stderr.
   let output = run(&["list", "--json"], fixture.path());
   assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
   assert_eq!(stdout(&output), "", "a failed --json run prints no stdout");
@@ -411,12 +392,6 @@ fn a_closed_stdout_ends_a_read_quietly() {
 #[test]
 fn a_json_confirmation_refusal_is_one_stderr_document() {
   let fixture = Fixture::new("shutdown-json-consent");
-  // A state root with no daemons still reaches the confirmation plan
-  // only when daemons exist; with none, shutdown succeeds. Drive the
-  // refusal through a named socket that has a listener file but no
-  // daemon? The deterministic refusal path is the TTY-less run against
-  // a real daemon, covered by the daemon_discovery_e2e suite. Here we
-  // pin the empty-machine contract instead.
   let output = run(&["shutdown", "--json"], fixture.path());
   assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
   let parsed: serde_json::Value =

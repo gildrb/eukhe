@@ -1,9 +1,3 @@
-//! `get_worker_liveness`: the supervisor's process-level verdict on the
-//! worker that hosts one session. Liveness comes from the process (its pid
-//! and start identity, the lease's own owner rule), never from a request
-//! queue: a worker too busy to answer a route is still `Live`, so a parent
-//! never settles a slow child as gone because its polls failed.
-
 use eukhe_types::daemon::WorkerLiveness;
 
 use super::{json, response_success, DaemonResponse, Ordering, Supervisor};

@@ -1,15 +1,3 @@
-//! Line editor ported from `packages/tui/src/components/editor.ts`.
-//!
-//! Behavior parity points: multi-line state, grapheme-aware cursor movement,
-//! word wrap with atomic paste/image markers, prompt history, kill ring
-//! (ctrl+k / ctrl+u / ctrl+w / alt+d, yank ctrl+y / alt+y), undo with
-//! fish-style coalescing, jump mode, sticky vertical column, and bracketed
-//! paste with large-paste markers.
-//!
-//! The editor is split by concern: `wrap` (segmentation/word wrap), `kill_ring`,
-//! `text_ops` (deletion/yank), `motion` (cursor movement), `input` (key
-//! dispatch), `autocomplete`, and `layout` (rendering-facing layout).
-
 use crate::autocomplete::SlashCommandEntry;
 use crate::keybindings::KeybindingsManager;
 use crate::width::is_whitespace_char;
@@ -372,10 +360,6 @@ impl Editor {
   }
 
   fn expand_paste_markers(&self, text: &str) -> String {
-    // One scan with the shared marker shape (TS builds one regex per
-    // registered id): a marker expands only when its parsed id is
-    // registered, so a typed or edited look-alike stays literal, and
-    // `[paste #1` never swallows the head of `[paste #10]`.
     let mut result = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(idx) = rest.find("[paste #") {
@@ -502,9 +486,6 @@ impl Editor {
       return;
     }
     self.cancel_autocomplete();
-    // The injected text lands at the cursor: a stale selection anchor
-    // would make the NEXT keystroke splice a wrong range, so the
-    // selection collapses first.
     self.selection_anchor = None;
     self.push_undo_snapshot();
     self.last_action = None;
@@ -640,9 +621,6 @@ impl Editor {
 
   fn insert_character(&mut self, ch: &str) {
     self.history_index = -1;
-    // Typing over an active selection replaces it in one undo step:
-    // the snapshot below is taken with the selection still in place,
-    // so undo restores the original text in a single press.
     let replacing = self.has_selection();
     if replacing
       || ch.chars().any(is_whitespace_char)
@@ -738,27 +716,15 @@ impl Editor {
     self.history_index = -1;
     self.last_action = None;
 
-    // A tmux popup can re-encode control bytes inside the paste as
-    // CSI-u Ctrl+letter sequences; decode them before the per-char
-    // filter so newlines survive (TS handlePaste).
     let clean = normalize_text(&text_utils::decode_paste_ctrl_sequences(pasted_text));
     let mut filtered: String = clean
       .chars()
       .filter(|&c| c == '\n' || (c as u32) >= 32)
       .collect();
-    // A payload that filters to nothing (control-only bytes, empty
-    // bracketed paste) changes nothing: no undo step, no selection
-    // removal -- the editor stays exactly as it was.
     if filtered.is_empty() {
       return PasteDisposition::Inline;
     }
     self.push_undo_snapshot();
-    // Pasting over a selection replaces it (one undo step; undo of a
-    // paste-then-selection-paste restores the whole original text).
-    // The removal runs BEFORE the path-space check below: the check
-    // inspects the character before the INSERTION point, which after
-    // a selection replace is the selection's start, not the live
-    // cursor a forward selection leaves behind.
     self.remove_selection();
     // File paths get a leading space when following a word char.
     if filtered.starts_with(['/', '~', '.']) {
@@ -830,9 +796,6 @@ mod tests {
 
   #[test]
   fn paste_decodes_reencoded_ctrl_bytes() {
-    // A tmux csi-u paste re-encodes newlines as CSI-u Ctrl+J; the
-    // decode happens before the per-char filter, so the newline
-    // survives instead of leaking "[106;5u" into the editor.
     let mut e = ed();
     e.handle_paste("alpha\x1b[106;5ubeta");
     assert_eq!(e.get_text(), "alpha\nbeta");
@@ -880,10 +843,6 @@ mod tests {
 
   #[test]
   fn deleting_to_an_empty_prompt_clears_the_parked_request() {
-    // `./` + Tab parks a forced completion request (no menu until the
-    // queue drains). Deleting back to the empty prompt must cancel the
-    // parked request too, not just the open menu: otherwise the parked
-    // request materializes the whole-cwd dropdown on an empty prompt.
     let mut e = ed();
     e.handle_input(".");
     e.handle_input("/");
@@ -930,9 +889,6 @@ mod tests {
 
   #[test]
   fn picker_argument_context_requires_the_cursor_at_the_argument_end() {
-    // A cursor inside the argument would filter the picker on the head
-    // and drop the tail on accept, so the Tab interception only fires
-    // when the cursor sits at the argument's end.
     let mut e = ed();
     e.set_text("/model gp");
     assert_eq!(
@@ -977,9 +933,6 @@ mod tests {
 
   #[test]
   fn tab_on_an_empty_prompt_is_a_noop() {
-    // Tab on an empty prompt must not open a completion menu: the
-    // forced pass would list the whole cwd (junk entries like a
-    // `.claude` directory), with no anchor token to complete.
     let mut e = ed();
     e.handle_input("tab");
     e.materialize_autocomplete();
@@ -1234,9 +1187,6 @@ mod tests {
     assert_eq!(e.get_cursor(), (0, 0));
     e.handle_input("ctrl+down");
     assert_eq!(e.get_cursor(), (1, 11));
-    // Already at the paragraph's end: down goes to the next
-    // paragraph's end, up to the current paragraph's start, and a
-    // second up to the previous paragraph's start.
     e.handle_input("ctrl+down");
     assert_eq!(e.get_cursor(), (4, 11));
     e.handle_input("ctrl+up");

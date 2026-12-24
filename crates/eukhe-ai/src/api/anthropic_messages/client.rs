@@ -1,9 +1,3 @@
-//! The part of the `@anthropic-ai/sdk` client (v0.129.0) that
-//! `anthropic-messages.ts` relies on: header assembly (`buildHeaders`,
-//! `validateHeaders`), `beta.messages.create(params).asResponse()` for a
-//! streaming request, and the SDK error classes (`APIError.generate`,
-//! `APIConnectionError`, `APIConnectionTimeoutError`, `APIUserAbortError`).
-
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, LazyLock};
@@ -351,9 +345,6 @@ impl SdkClient {
           }),
       }
     };
-    // Timeout covers the fetch until headers arrive (TS `timedFetch`); a
-    // silent body after them is the stream-idle deadline's
-    // (`utils::stream_idle`, applied by `Models`).
     let timeout = Duration::from_secs_f64(timeout_ms.max(0.0) / 1000.0);
     let timed = async move {
       match tokio::time::timeout(timeout, call).await {

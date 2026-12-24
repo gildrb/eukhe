@@ -1,7 +1,3 @@
-//! The RPC handlers' reads of the live durable session: the main
-//! conversation's live and inbox documents, its fork-aware history, its
-//! context as wire `AgentMessage` JSON, and its resolved model.
-
 use crate::types::{message_role, MessageRole};
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};

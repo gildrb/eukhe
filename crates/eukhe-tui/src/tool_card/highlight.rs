@@ -1,15 +1,3 @@
-//! Python syntax highlighting for expanded python cells, a display-side
-//! port of the TS `highlightCode("python")` path (the highlight.js python
-//! grammar through cli-highlight's theme mapping). Cell-level scope coloring
-//! only: cli-highlight's parent-scope wrap is invisible once a child token
-//! colors the same cells, so the render needs one color per cell, matching
-//! the `theme.ts` mapping (keyword -> syntaxKeyword, `built_in/type` ->
-//! syntaxType, literal/number -> syntaxNumber, string -> syntaxString,
-//! comment -> syntaxComment, title -> syntaxFunction, params ->
-//! syntaxVariable, everything else default). F-string substitutions and
-//! backslash escapes keep the string color (cli-highlight renders those
-//! scopes with the identity function, leaving them in the parent wrap).
-
 use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};

@@ -1,16 +1,14 @@
-//! Memory updates replace the activity in the gauge without moving the turn.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use supervisor_wire::write_json;
 
-mod headless;
 mod settled;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
@@ -24,18 +22,12 @@ use serde_json::{json, Value};
 const PROMPT: &str = "probe the gauge";
 const ANSWER: &str = "gauge probed";
 
-/// The gauge the open-time `get_memory` seeds.
 const SEEDED_GAUGE: &str = "mem 87K/128K";
 
-/// The gauge after the turn's three summaries, the request still open:
-/// the newest view size and the compactor's working marker.
 const WORKING_GAUGE: &str = "mem 91K/128K fold 40+4";
 
-/// The gauge after the request's end: the size alone.
 const SETTLED_GAUGE: &str = "mem 91K/128K";
 
-/// The command the plan sends while the turn's answer stands and the
-/// request is still open; the mock ends the request on it.
 const RENAME: &str = "/name gauge probe";
 
 fn response(id: &str, command: &str, data: &Value) -> Value {
@@ -79,8 +71,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// One scripted turn up to its answer: a summary, a bash run, two more
-/// summaries, the answer. The request stays open (`end_turn`).
 fn stream_turn(writer: &mut UnixStream) {
   write_json(writer, &event(&json!({ "type": "agent_start" })));
   write_json(writer, &event(&json!({ "type": "turn_start" })));
@@ -149,7 +139,6 @@ fn stream_turn(writer: &mut UnixStream) {
   );
 }
 
-/// The request's end.
 fn end_turn(writer: &mut UnixStream) {
   write_json(writer, &event(&json!({ "type": "turn_end" })));
   write_json(
@@ -158,9 +147,6 @@ fn end_turn(writer: &mut UnixStream) {
   );
 }
 
-/// The mock supervisor: the hello, `attach`, `get_memory` (the seeding
-/// status), the turn up to its answer on `prompt`, the request's end on
-/// the rename that follows, and an empty success for everything else.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -224,8 +210,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The transcript rows of `frame` between the turn's prompt and its
-/// answer, trailing padding trimmed, blanks dropped.
 fn turn_rows(frame: &str) -> Vec<String> {
   let lines: Vec<&str> = frame.lines().map(str::trim_end).collect();
   let prompt = lines

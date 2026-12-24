@@ -1,11 +1,3 @@
-//! Role-based model selection (`pick` in bend/tiny.bend). A role names a chain of candidates: the role's primary
-//! model (`modelRoles.<role>`), then its fallback chain
-//! (`retry.fallbackChains.<role>`): an explicit list, where `[]` keeps the
-//! role on its primary only, or, when unset, the built-in priority (the
-//! catalog's local models for the role, then the session's provider model
-//! for a text role). A task uses the first available candidate; with none
-//! available it is [`Pick::Unavailable`], never a model outside the chain.
-
 use eukhe_bend::wire::WireError;
 use eukhe_bend::{decide, Entry};
 

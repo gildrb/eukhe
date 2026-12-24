@@ -1,6 +1,3 @@
-//! Listing, recency, and selector resolution over durable storages and
-//! legacy files. Also the session fixtures of the fork tests.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

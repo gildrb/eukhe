@@ -1,16 +1,3 @@
-//! Port of `test/cache-retention.test.ts`.
-//!
-//! The TS `beforeEach` deletes `PI_CACHE_RETENTION` from `process.env` and
-//! single cases set it to `"long"`. Here every request carries the scoped
-//! `env` option instead of mutating the process environment (concurrent
-//! tests share it): `PI_CACHE_RETENTION: "long"` where TS sets it, and
-//! `PI_CACHE_RETENTION: "short"` otherwise, which every API resolves exactly
-//! like an unset variable (only `"long"` opts in) and which shadows a value
-//! inherited from the process environment.
-//!
-//! As in TS, `onPayload` records the payload and throws "payload captured",
-//! so no request leaves the process.
-
 mod common;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -186,10 +173,6 @@ fn assert_absent(payload: &JsonValue, key: &str) {
   assert_eq!(payload.get(key), None, "{key} must be absent: {payload}");
 }
 
-// ---------------------------------------------------------------------------
-// Anthropic Provider
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 #[ignore = "needs ANTHROPIC_API_KEY; run with --ignored"]
 async fn anthropic_should_use_default_cache_ttl_no_ttl_field_when_pi_cache_retention_is_not_set() {
@@ -331,10 +314,6 @@ async fn anthropic_should_set_1h_cache_ttl_when_cache_retention_is_long() {
     json!({ "type": "ephemeral", "ttl": "1h" })
   );
 }
-
-// ---------------------------------------------------------------------------
-// OpenAI Responses Provider
-// ---------------------------------------------------------------------------
 
 #[test]
 fn openai_responses_does_not_enable_cache_warming_from_the_documented_ttl_alone() {
@@ -516,10 +495,6 @@ async fn openai_responses_should_use_the_supported_long_cache_field_for_gpt_6_lu
     .await;
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI Completions Provider
-// ---------------------------------------------------------------------------
-
 /// TS `createCompletionsModel(compat)`.
 fn create_completions_model(compat: Option<JsonValue>) -> Model {
   let mut value = json!({
@@ -644,9 +619,6 @@ async fn should_omit_strict_field_on_tools_for_cerebras(id: &str) {
                           "properties": { "x": { "type": "string" } },
                           "required": ["x"],
                       },
-                      // TS `{ type: "json_schema" }` (cast `as any`); the
-                      // typed config requires `strict`, and `"prefer"` is
-                      // the variant that does not demand strict support.
                       "constrainedSampling": { "type": "json_schema", "strict": "prefer" },
                   },
                   {

@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,11 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end print-runtime verification: the real binary, an isolated HOME,
-//! and the scripted faux provider (`EUKHE_FAUX_SCRIPT`) drive the complete
-//! pipeline — CLI parse, session assembly, agent loop, tool bridge seam, event
-//! emission, headless terminal selection — deterministically.
 
 #[path = "support/eukhe.rs"]
 mod eukhe;
@@ -324,10 +309,6 @@ fn print_mode_reports_provider_errors_as_exit_one() {
   assert_ne!(stderr, "");
 }
 
-// ---------------------------------------------------------------------------
-// Session persistence (headless print sessions must land on disk)
-// ---------------------------------------------------------------------------
-
 fn isolated_home() -> tempfile::TempDir {
   tempfile::TempDir::new().unwrap()
 }
@@ -411,9 +392,6 @@ fn print_mode_persists_a_session_file_by_default() {
   assert_eq!(files.len(), 1, "one session storage, got {files:?}");
   let transcript = read_transcript(&files[0]);
 
-  // The main conversation's agent: the run's model, thinking, and cwd
-  // (the isolated HOME, as the process sees it: canonical, so `/var`
-  // reads `/private/var` on macOS).
   assert_eq!(transcript.agent["model"]["provider"], "faux");
   assert!(transcript.agent["thinkingLevel"].is_string());
   let cwd = home.path().canonicalize().expect("canonical home");
@@ -621,10 +599,6 @@ fn print_mode_thinking_clamps_to_off_for_non_reasoning_models() {
   assert_eq!(files.len(), 1, "one session storage, got {files:?}");
   assert_eq!(read_transcript(&files[0]).agent["thinkingLevel"], "off");
 }
-
-// ---------------------------------------------------------------------------
-// Overflow compact-and-retry (TS `_checkCompaction` Case 1 in print mode)
-// ---------------------------------------------------------------------------
 
 /// Compaction settings into the isolated home's agent dir, resolved by the
 /// session engine at assembly time.
@@ -957,12 +931,6 @@ fn print_mode_stale_overflow_recovers_before_the_next_prompt_after_a_resume() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// The json event stream's parity surface (message_update deltas: the omp
-// `printableEvent` shape; threshold compaction: verified against the TS
-// binary's print json stream over the same scripted faux provider).
-// ---------------------------------------------------------------------------
-
 /// The streaming deltas: pi-durable commits the in-flight partial at most
 /// every 100 ms (TS `streamResponse`'s throttle), so between the
 /// assistant's `message_start` (the first committed partial) and its
@@ -1010,9 +978,6 @@ fn print_mode_json_streams_the_message_update_deltas() {
   // The deltas extend the start's partial toward the settled answer.
   let mut rebuilt = text(&events[start_at]);
   for update in &updates {
-    // The frame is the change alone, in the omp field order (`type`,
-    // `assistantMessageEvent`; the JSON map preserves insertion order,
-    // so this is the wire byte order).
     let keys: Vec<&str> = update
       .as_object()
       .unwrap()
@@ -1103,19 +1068,6 @@ fn print_mode_json_streams_the_threshold_compaction_pair() {
         "compaction": { "enabled": true, "reserveTokens": 10_000, "keepRecentTokens": 10 }
     }),
   );
-  // A small context window so the crossing turn crosses the blocking
-  // threshold while its own request stays inside the window: the
-  // blocking threshold is 24k window - 10k reserve = 14k tokens. The
-  // thresholds read the context the last turn reached, as the provider
-  // counted it (the faux provider counts the serialized context with
-  // o200k_base): the seed turn stays below it, the ~12k-token crossing
-  // message (one token per " history") takes the crossing turn past it
-  // without putting its request past the window (which would compact
-  // inside the crossing run), and the next run compacts before its
-  // first request. That window's summarizer input budget is its floor
-  // (3k tokens), so the summary runs one call per window: the seed turn,
-  // the crossing message alone (clamped to the budget), and the crossing
-  // reply.
   let script = serde_json::json!({
       "contextWindow": 24000,
       "responses": [

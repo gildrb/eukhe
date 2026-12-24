@@ -1,10 +1,3 @@
-//! The built-in tool task (`harness/tool.ts`, spec §7.3): resolves the called
-//! tool among its phase agent's tools, validates, runs `before_tool`, records
-//! intent, executes, runs `after_tool`, and settles the result. A
-//! model-issued call settles by appending its result entry; a nested call, one
-//! a running tool made through `execute_tool()`, by writing its result to its
-//! caller's [`NESTED_RESULT_DOC`].
-
 mod arguments;
 mod invocation;
 mod nested;
@@ -44,10 +37,8 @@ pub use self::result::{append_tool_result, harness_error, ToolResultMeta};
 use self::result::{from_slot, ToolEnding};
 use super::effects::{note_unknown, EffectKind, UnknownCause, UnknownEffect};
 use super::live::{
-  clear_progress, finish_slot, is_nested_slot, remove_nested_slots, tool_slot, SlotProgress,
-  LIVE_DOC,
+  clear_progress, finish_slot, remove_nested_slots, tool_slot, SlotProgress, LIVE_DOC,
 };
-use super::output::Truncation;
 use super::types::{
   OutputRetain, ToolCallParent, ToolControl, ToolExecutionResult, ToolHookCall, ToolHooks,
   ToolProbe, ToolRegistration, ToolReplay,
@@ -227,10 +218,6 @@ pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
 /// runs only when a committed entry holds it and its tool is offered.
 async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let input = task.input;
-  // A remote model's call arrives restored (the provider runtime maps
-  // its tokens back before the entry commits, `privacy.anonymizeRemote`):
-  // the arguments are the real strings already, and a second restore
-  // would rewrite a literal that reads as a token.
   let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
   let (call, tool) = match effect::enter(call, offered(tool)) {
     Enter::Run { call, tool } => (call, tool),
@@ -275,9 +262,6 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
     replay: tool.replay_of(),
     probe: None,
   };
-  // A nested slot shows the arguments the call runs with, which repair,
-  // hooks, and coercion may have changed. Compared with the input, which
-  // the slot got at admission: reading the draft would track every leaf.
   let changed = match &input {
     ToolTaskInput::Nested { call, .. } => (!json_equal(
       &PiJsonValue::Object(call.arguments.clone()),
@@ -315,9 +299,7 @@ async fn begin_call(
             Begin::Start => {
               slot.set("status", "running")?;
               if let Some(arguments) = changed {
-                if is_nested_slot(&slot)? {
-                  slot.set("arguments", arguments)?;
-                }
+                slot.set("arguments", arguments)?;
               }
             }
             Begin::Clear => clear_progress(&slot)?,
@@ -650,10 +632,9 @@ fn missing(input: &ToolTaskInput) -> SessionError {
 /// the default way, and an opted-out tool drops nothing, so its retention
 /// never shows.
 fn retain_of(tool: Option<&ToolRegistration>) -> OutputRetain {
-  match tool.map(|tool| tool.truncation) {
-    Some(Truncation::On(limits)) => limits.retain,
-    Some(Truncation::Off) | None => OutputRetain::Head,
-  }
+  tool
+    .and_then(|tool| tool.truncation.limits())
+    .map_or(OutputRetain::Head, |limits| limits.retain)
 }
 
 /// The call: from the input for a nested call, which hooks see with its
@@ -739,18 +720,24 @@ enum ToolArgumentError {
   NotAnObject { value: PiJsonValue },
 }
 
+/// The arguments an object value holds; any other value is not an object
+/// (TS casts the repaired value; validation then rejects a non-object).
+fn into_arguments(value: PiJsonValue) -> Result<PiJsonObject, ToolArgumentError> {
+  match value {
+    PiJsonValue::Object(args) => Ok(args),
+    value => Err(ToolArgumentError::NotAnObject { value }),
+  }
+}
+
 /// The call's arguments as repaired by the tool; a failing repair makes them
 /// invalid (the error is why).
 fn prepare(tool: &ToolRegistration, args: PiJsonObject) -> Result<PiJsonObject, ToolArgumentError> {
   let Some(prepare_arguments) = &tool.prepare_arguments else {
     return Ok(args);
   };
-  match prepare_arguments(PiJsonValue::Object(args)) {
-    Ok(PiJsonValue::Object(args)) => Ok(args),
-    // TS casts the repaired value; validation then rejects a non-object.
-    Ok(value) => Err(ToolArgumentError::NotAnObject { value }),
-    Err(source) => Err(ToolArgumentError::Prepare { source }),
-  }
+  let value = prepare_arguments(PiJsonValue::Object(args))
+    .map_err(|source| ToolArgumentError::Prepare { source })?;
+  into_arguments(value)
 }
 
 /// Arguments validated and coerced against the implementation's schema.
@@ -761,11 +748,9 @@ fn validate(
 ) -> Result<PiJsonObject, ToolArgumentError> {
   let mut probe = call.clone();
   probe.arguments = args;
-  match validate_tool_arguments(&tool.tool(), &probe) {
-    Ok(PiJsonValue::Object(args)) => Ok(args),
-    Ok(value) => Err(ToolArgumentError::NotAnObject { value }),
-    Err(source) => Err(ToolArgumentError::Validation { source }),
-  }
+  let value = validate_tool_arguments(&tool.tool(), &probe)
+    .map_err(|source| ToolArgumentError::Validation { source })?;
+  into_arguments(value)
 }
 
 fn invalid(error: &ToolArgumentError) -> ToolExecutionResult {
@@ -851,17 +836,14 @@ async fn before_tool(
 /// builds the field's JSON only when the slot is written.
 fn finish_call_slot(
   slot: Option<&Draft>,
-  nested: bool,
   field: &str,
   value: impl FnOnce() -> SessionResult<JsonValue>,
 ) -> SessionResult<()> {
   let Some(slot) = slot else {
     return Ok(());
   };
-  if is_nested_slot(slot)? == nested {
-    finish_slot(slot)?;
-    slot.set(field, value()?)?;
-  }
+  finish_slot(slot)?;
+  slot.set(field, value()?)?;
   Ok(())
 }
 
@@ -948,7 +930,7 @@ where
             let stored = NestedResultState { result: nested };
             tx.doc_member(&NESTED_RESULT_DOC, (*parent, &task_id.to_string()), &stored)
               .await?;
-            finish_call_slot(slot.as_ref(), true, "summary", || {
+            finish_call_slot(slot.as_ref(), "summary", || {
               let output = result.output.as_deref().unwrap_or_default();
               Ok(to_json(&summary_of(&stored.result, output))?)
             })?;
@@ -960,7 +942,7 @@ where
               duration_ms,
             };
             let entry = append_tool_result(&tx, conversation_id, &call, &result, meta).await?;
-            finish_call_slot(slot.as_ref(), false, "entry", || Ok(to_json(&entry.id)?))?;
+            finish_call_slot(slot.as_ref(), "entry", || Ok(to_json(&entry.id)?))?;
             let control = match ending {
               ToolEnding::Completed => result.control,
               ToolEnding::Aborted | ToolEnding::Failed { .. } => None,

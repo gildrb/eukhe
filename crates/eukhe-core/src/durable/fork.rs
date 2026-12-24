@@ -1,10 +1,3 @@
-//! Forking a session into a new storage: the source (a durable storage, or a
-//! legacy file imported on the way) is copied into a staging directory
-//! beside `new_dir`, its main conversation is forked there and recorded as
-//! the copy's main conversation, and the staging directory is made durable
-//! and renamed into place ([`super::staging`]), so `new_dir` holds the whole
-//! fork or does not exist. The source is only read.
-
 #[cfg(test)]
 mod tests;
 
@@ -201,17 +194,7 @@ async fn fork_into(
       main,
     }),
     Err(error) => {
-      if tokio::fs::try_exists(&staging).await.unwrap_or(true) {
-        let _ = tokio::fs::remove_dir_all(&staging)
-          .await
-          .inspect_err(|cleanup| {
-            tracing::warn!(
-                staging = %staging.display(),
-                error = %cleanup,
-                "failed to remove the staging directory of a failed fork"
-            );
-          });
-      }
+      super::staging::remove_failed_staging(&staging, "fork").await;
       Err(error)
     }
   }

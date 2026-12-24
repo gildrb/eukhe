@@ -1,7 +1,3 @@
-//! The glyphs of everything eukhe draws itself. ASCII only (0x20-0x7E):
-//! the CLI draws no Unicode symbols, box lines, or emoji. User, model,
-//! and file text is not changed.
-
 /// Spinner frames, one per tick.
 pub const SPINNER: [&str; 4] = ["|", "/", "-", "\\"];
 /// The working indicator frames, one per tick.

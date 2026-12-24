@@ -1,10 +1,3 @@
-//! Catalog-reported model metrics (`int`, `tps`).
-//!
-//! The table is keyed by exact `(provider, id)` identity: a metric belongs
-//! only to the catalog entry it was reported for. Models outside the table
-//! keep both metrics absent rather than inheriting a value from another
-//! provider.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::LazyLock;

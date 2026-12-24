@@ -1,7 +1,3 @@
-//! Test helpers for the `OpenAI` Responses API tests: a `fetch` mock that
-//! records requests and answers with canned SSE bodies (the TS tests'
-//! `vi.spyOn(globalThis, "fetch")`).
-
 #![allow(dead_code)] // Each test binary uses a subset.
 
 pub mod azure;

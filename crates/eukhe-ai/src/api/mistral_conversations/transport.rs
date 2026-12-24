@@ -1,7 +1,3 @@
-//! HTTP transport of the Mistral chat API: request headers, the streaming
-//! `POST /v1/chat/completions` call, and the SSE event reader. Section of the
-//! port of `api/mistral-conversations.ts`.
-
 use std::sync::LazyLock;
 
 use eukhe_bend::rules::ai_text;
@@ -49,9 +45,6 @@ pub(super) async fn request_mistral_stream(
 ) -> Result<MistralEventReader, MistralFailure> {
   let url = chat_completions_url(&model.base_url)?;
   let headers = build_mistral_headers(model, api_key, options)?;
-  // The timeout covers only the wait for response headers. Long streams (e.g. extended thinking)
-  // must not be cut off by a fixed deadline; a silent body is ended by the stream-idle deadline
-  // `Models` puts on every provider stream (`utils::stream_idle`).
   let timeout_ms = options
     .stream
     .request

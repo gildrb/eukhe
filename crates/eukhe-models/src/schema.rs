@@ -1,19 +1,3 @@
-//! The strict `catalog.v1` model catalog schema (`models.bundled.json`).
-//!
-//! Ported from `parseModelCatalog` + `CatalogModelSchema` in
-//! `packages/ai/src/model-catalog.ts`:
-//! - version gate first: `schemaVersion` must be exactly `1`; anything else
-//!   (including a future v3) rejects the payload, silently, forever;
-//! - strict entry deserialization (`deny_unknown_fields`) — an entry
-//!   carrying a `headers` key is invalid (request headers live in the
-//!   compiled transport templates, never in catalog data);
-//! - field constraints (lengths, control chars, ranges) checked after the
-//!   structural parse;
-//! - `compat` validated per `api` (`crate::compat`);
-//! - duplicates reject even in skip-invalid mode;
-//! - the lenient mode parses with skip-invalid semantics: bad entries drop,
-//!   the rest of the payload survives.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

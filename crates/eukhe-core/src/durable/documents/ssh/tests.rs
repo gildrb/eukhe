@@ -1,9 +1,3 @@
-//! `ssh://` reads against a fake `ssh`: a script that records its
-//! arguments and plays a host by name. The host `box` runs the remote
-//! command through `sh -c` in a temporary home, as a real remote shell
-//! does, so a path that holds shell syntax shows that the quoting keeps
-//! it one word.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

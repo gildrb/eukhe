@@ -1,13 +1,3 @@
-//! The readings of a run's final answer. The acceptance judge decides each
-//! one (one model request with no tools and no transcript), on the answer
-//! alone: whether it states work of its task left, whatever the reason
-//! (`JudgeQuestion::Report`, which the headless task rule
-//! `eukhe_bend::rules::headless::task` reads), and whether it leaves task
-//! work the worker itself can still do now, without the user
-//! (`JudgeQuestion::WorkLeft`, which the work-left Director
-//! `eukhe_bend::rules::work_left` and an autonomous run's passing claim
-//! read).
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::verify::Answer;

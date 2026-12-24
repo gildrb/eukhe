@@ -1,24 +1,3 @@
-//! The Herdr client-env contract (TS `DAEMON_CLIENT_ENV_KEYS` in
-//! `daemon-protocol.ts`): the allowlist of environment vars a client may
-//! forward to the daemon so a session can report for the pane it runs in.
-//!
-//! Herdr (<https://herdr.dev>) exports a pane's identity in the environment
-//! of processes inside it. A client (the TUI) sends these on the session
-//! `create` — the session it creates reports for THIS pane, whatever
-//! environment the daemon itself booted in — and the daemon re-filters on
-//! receipt (the socket peer is untrusted). Both sides share this one list
-//! because it is the wire contract.
-//!
-//! The trust model: the pane identity names the socket a session reports
-//! to, and a client picks it — but any client that can reach the
-//! user-scoped daemon socket can already read the full session through the
-//! daemon's own API, so the report surface (the session reference and the
-//! pane state) crosses no privilege boundary. The re-filter bounds what
-//! rides the wire: a forwarded map never carries more than these keys.
-//! The daemon-side reporter additionally FENCES the target itself: it
-//! connects only to a Unix socket the daemon's own uid owns (lstat, no
-//! symlink follow), so a redirected target cannot exfiltrate anywhere.
-
 use std::collections::BTreeMap;
 
 /// The allowlist of client env vars the Herdr connector consumes (TS

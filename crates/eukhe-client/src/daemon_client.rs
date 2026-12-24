@@ -1,11 +1,3 @@
-//! JSONL daemon client for Eukhe frontends.
-//!
-//! Connects to the supervisor's client socket, performs the `daemon_hello`
-//! handshake, sends `type: "command"` envelopes, and matches responses by
-//! envelope id. Frames that are not responses (session events, list progress,
-//! closing notices) are forwarded to the caller through an event channel, so
-//! the UI loop can render live session state while requests are in flight.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -615,11 +607,6 @@ impl DaemonClient {
     let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
     let (event_tx, event_rx) = mpsc::unbounded_channel::<DaemonClientEvent>();
     let retained_event_tx = event_tx.clone();
-    // The supervisor reader's death signal: the retained event sender
-    // keeps the event channel open after the reader exits (direct
-    // reader pumps may still feed it), so a channel close can never
-    // observe a supervisor socket loss -- the watch is the observable
-    // signal the UI loop arms its reconnect driver on.
     let (reader_dead_tx, reader_dead_rx) = tokio::sync::watch::channel(false);
     let (hello_tx, hello_rx) = oneshot::channel::<std::result::Result<Value, ForeignGreeting>>();
     let shared = Arc::new(Shared::default());
@@ -652,10 +639,6 @@ impl DaemonClient {
       let _ = writer.shutdown().await;
     });
 
-    // Reader task: dispatch every inbound line. The handle is kept so
-    // the handshake-failure paths can abort it: a daemon that accepts
-    // the socket but never greets must not leave a blocked reader task
-    // (and its socket halves) behind per retry attempt.
     let reader_task = tokio::spawn(async move {
       let mut reader = BufReader::new(reader_half);
       let mut line = String::new();
@@ -708,9 +691,6 @@ impl DaemonClient {
       let _ = reader_dead_tx.send(true);
     });
 
-    // Hello handshake: the supervisor sends daemon_hello immediately on
-    // connect (TS `waitForHello`). Every failure path aborts the
-    // blocked reader task so a failed attempt leaks no socket halves.
     let (hello, protocol) = match greet(hello_rx, hello_timeout_ms, socket_path, keep_foreign).await
     {
       Ok(greeting) => greeting,

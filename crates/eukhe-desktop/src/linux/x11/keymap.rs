@@ -1,6 +1,3 @@
-//! Keysyms for chords and text, and the keycodes that type them (port of omp
-//! `crates/natives/src/desktop/linux/x11/keymap.rs` and `x11/text_mapping.rs`).
-
 use crate::keys::{Chord, Key, Modifier};
 
 /// An X keysym.
@@ -130,8 +127,9 @@ pub(super) enum Stroke {
     modifiers: Vec<Keycode>,
     key: Option<Keycode>,
   },
-  /// A character the layout lacks: borrow a spare keycode for `keysym`.
-  Borrowed { keysym: Keysym },
+  Borrowed {
+    keysym: Keysym,
+  },
 }
 
 /// Why keys could not be planned.

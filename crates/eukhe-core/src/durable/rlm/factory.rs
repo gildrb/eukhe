@@ -1,26 +1,3 @@
-//! The factory host bridge: the session seam that exposes the kernel's
-//! factory surface (`factory.graph/status/watch/run/stop/resume`) to the
-//! daemon and TUI, the `/factory` view's lane.
-//!
-//! The factory itself lives in the kernel (`rlm/factory.py`, the Rust port's
-//! Python kernel architecture — the executor owns the run registry in kernel
-//! memory), so this bridge is host->kernel: the session engine validates the
-//! request, prefights a `run` before any child spawns, and rides the
-//! out-of-band `factory_activity` kernel frame (the `bash_activity`
-//! precedent — a running cell never delays the live view).
-//!
-//! The module follows the `system_router_host` pattern from #3184: a config
-//! struct of session facts captured in `create_session` (the daemon model
-//! allowlist pin, the session model), a registry-backed model preflight
-//! (exact catalog match, TS short form, the stale-provider gate) that fails
-//! loudly before a run starts, and a unit battery in the child module. The
-//! direction differs by design: #3184 registers a kernel->host handler, while
-//! the factory bridge serves daemon/TUI->kernel requests through the
-//! durable factory activity (`kernel_factory_activity`); the executor's own
-//! children ride the
-//! existing `rlm.spawn` host path, where the daemon allowlist pin is
-//! enforced per spawn.
-
 use std::path::PathBuf;
 
 use anyhow::anyhow;
@@ -108,13 +85,6 @@ impl FactoryHost {
     let entry = spec_scope
       .stores(local.as_ref(), &global)
       .find_map(|store| store.entries.get(&RefinementKind::Factory)?.get(spec_id))?;
-    // JSON null is absent, the read every settled seam makes
-    // (`refinement::planner`'s dag/machine reads, the kernel's Python
-    // writers): a stored `"machine": null` beside a `dag` is the dag
-    // form. `Value::Null` is `Some` here without the filter, so the
-    // fall-through never reached the `dag` and the preflight read "no
-    // declared models" — exempting the dag's selectors from the
-    // allowlist and auth checks.
     let arguments = entry
       .arguments
       .get("machine")
@@ -132,30 +102,6 @@ impl FactoryHost {
       let model = if let Some(inline) = subagent.as_object() {
         inline.get("model").and_then(Value::as_str)
       } else {
-        // A harness subagent reference: the metadata carries the
-        // spawn settings (the kernel resolves the same way). An
-        // unreadable reference (a non-string value, or a name no
-        // harness entry carries) is the kernel's own `run()`
-        // error, not the preflight's (this read stays
-        // best-effort): skip the state, never the whole spec —
-        // one unresolved reference must not exempt the other
-        // states' declared models from the preflight. A scoped
-        // reference (`local:`/`global:`) resolves its own
-        // store's entry, exactly like the kernel's harness get.
-        //
-        // The match order is the kernel's own resolution, tier
-        // by tier: the id, then the title, within a tier before
-        // the next tier (its harness `get` answers the id before
-        // the title scan, and the local store is the
-        // unprefixed tier). A global id must not shadow a local
-        // title — the old id-first sweep matched the global id
-        // while the kernel spawned the local titled subagent,
-        // validating (and allowlisting) the wrong model. Among
-        // duplicate titles within a tier, the kernel's title
-        // scan reads `harness.list`, sorted by (kind, path,
-        // title, id), so it picks the (path, id)-least entry —
-        // the preflight must pick the same one, not whichever
-        // entry the store's map iteration happens to offer.
         let Some(reference) = subagent.as_str() else {
           continue;
         };

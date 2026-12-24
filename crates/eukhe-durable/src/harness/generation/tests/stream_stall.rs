@@ -1,9 +1,3 @@
-//! A provider stream that goes silent after its response headers: the
-//! stream-idle deadline fails the attempt as a retryable `stream_stalled`
-//! error, the generation retries the request (a noted retry, with twice
-//! the deadline), and the turn answers instead of holding the run until
-//! someone aborts it. Every wait of the test is bounded.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 

@@ -1,16 +1,3 @@
-//! The agent family in the inline transcript: the `you -> worker-1:` echo
-//! of an `@name message` the user sent to another agent, the dim
-//! `worker-1 -> you:` row of that agent's reply, and the `/agents`
-//! roster. All of it is client-side display only: never sent to a model,
-//! never logged into the chat.
-//!
-//! The family is the current session's roster subtree (the same
-//! descendants the activity dock counts). An agent is addressed the way
-//! the daemon's agent messaging resolves it: its session name when that
-//! is unique in the family, else one of its ids (active session id,
-//! session id, rlm child id, roster agent id), else the
-//! `parent/child` session-name path that tells duplicates apart.
-
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -150,9 +137,6 @@ pub(crate) fn family_members<'a>(
       children[parent].push(child);
     }
   }
-  // Depth-first from the direct children; a member whose parent is not
-  // in the family (or that sits on a parent cycle) hangs off the
-  // session.
   let mut ordered = Vec::with_capacity(found.len());
   let mut visited = vec![false; found.len()];
   let rooted = rooted_members(&parents);

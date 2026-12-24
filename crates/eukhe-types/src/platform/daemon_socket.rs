@@ -1,14 +1,3 @@
-//! Where the per-user daemon listens by default: `daemon.sock` in the run
-//! dir of the agent state dir (`<agent dir>/run`, default `~/.eukhe/run`),
-//! where no program's temp-dir grant reaches it. On Linux the endpoint is
-//! an abstract socket named by that path (`transport`); elsewhere it is a
-//! socket file there. Naming only: the daemon checks the dir before it
-//! binds there.
-//!
-//! Releases up to 0.10.73 listened in `eukhe-<uid>` under `$TMPDIR`
-//! ([`legacy_daemon_socket_path`]); a launcher stops a daemon still
-//! serving there.
-
 use std::path::PathBuf;
 
 use crate::platform::access::current_uid;

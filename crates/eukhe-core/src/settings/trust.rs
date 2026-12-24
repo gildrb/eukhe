@@ -1,13 +1,3 @@
-//! Project trust: a project's `<cwd>/.eukhe/settings.json` comes from
-//! whatever repository the user opened, so the keys that can run code,
-//! redirect credentials or data, move where code and kernel state load
-//! from, or raise a limit apply only when the global `trustedProjects`
-//! list covers the project directory; the compiled core decides which
-//! keys apply (`laws/config.bend` `untrusted_changes_nothing_guarded`,
-//! `trusted_project_applies`, the `trust_*` laws). `trustedProjects` is
-//! read from the global layer only (the global `settings.json`, then the
-//! global `config.cfg`), like `gateway` and `ssh`.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::config;
@@ -110,9 +100,6 @@ pub(super) fn apply_project_trust(
     // A missing directory trusts nothing (it cannot contain the cwd).
     trusted_roots.extend(path.canonicalize().ok());
   }
-  // Opened in the directory whose config dir is the agent dir (the home
-  // directory, by default): the project document IS the global document,
-  // so nothing in it comes from a project.
   let global_dir = storage
     .global_location()
     .and_then(Path::parent)
@@ -122,18 +109,21 @@ pub(super) fn apply_project_trust(
     .and_then(|dir| dir.join(CONFIG_DIR_NAME).canonicalize().ok())
     .is_some_and(|config_dir| Some(config_dir) == global_dir);
   let canonical_dir = storage.project_dir().map(Path::canonicalize);
-  let level = match &canonical_dir {
-    Some(Ok(dir))
-      if shares_global_document || trusted_roots.iter().any(|root| dir.starts_with(root)) =>
-    {
-      TrustLevel::Trusted
+  let (level, project_dir) = match canonical_dir {
+    Some(Ok(dir)) => {
+      let level =
+        if shares_global_document || trusted_roots.iter().any(|root| dir.starts_with(root)) {
+          TrustLevel::Trusted
+        } else {
+          TrustLevel::Untrusted
+        };
+      (level, Some(dir))
     }
-    Some(_) | None => TrustLevel::Untrusted,
-  };
-  let project_dir = match canonical_dir {
-    Some(Ok(dir)) => Some(dir),
-    Some(Err(_)) => storage.project_dir().map(Path::to_path_buf),
-    None => None,
+    Some(Err(_)) => (
+      TrustLevel::Untrusted,
+      storage.project_dir().map(Path::to_path_buf),
+    ),
+    None => (TrustLevel::Untrusted, None),
   };
   let (project, mut ignored_keys) = effective_project(project_document, level);
   if shares_global_document {

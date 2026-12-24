@@ -1,35 +1,3 @@
-//! The chat-request side of a task's budget (spec/README.md B1, B2, B3,
-//! B6, B7, B14): a request reserves its worst case in the agent's account before
-//! it goes out and settles what it spent when its stream ends.
-//!
-//! The gate rides INNERMOST, under provider admission and the provider
-//! runtime ([`super::rows`]): the reservation is made when the request is
-//! about to reach its provider, and every failover re-dispatch and retry
-//! passes it again.
-//!
-//! The input of a request is counted with the model's real tokenizer (the
-//! provider's own count up to its last usage, the local count after it),
-//! plus the chat template's framing of each locally counted message. A
-//! request offers its output caps in order (the wanted one, then halves
-//! down to [`MIN_CAP`]); the ledger clips each offer's time to what is left
-//! before the deadline, and the first offer that fits is sent, with that
-//! cap, and stopped at its granted time when the budget has a deadline.
-//! Work leaves the worst case of the agent's final answer free, its time
-//! in proportion to the time budget and to the agent's longest model
-//! request ([`final_time_ms`]). An agent
-//! turn that work no longer fits is sent as the final answer instead: the
-//! same context, the wrap-up notice as its last message, no tools; so is
-//! an agent turn stopped at its granted time. One stopped after it
-//! streamed content keeps what streamed in the agent's message (its open
-//! text closed, its tool calls never run) and the final answer's content
-//! follows it there. A request that is not an agent turn (a title,
-//! a classifier, a compaction, a memory or side question) is a side
-//! request: it leaves the reserve of the agent's last turn, holds and is
-//! charged no model request (it is no turn of the agent), and when it
-//! does not fit it is not sent and changes nothing else. A request that
-//! fits in no way is not sent: its stream ends with an error that carries
-//! the typed budget refusal, which no retry policy re-issues.
-
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -198,12 +166,8 @@ pub(super) fn offers(
 ) -> (BudgetAmounts, Vec<u64>, Vec<BudgetAmounts>) {
   let mut caps = vec![want_cap];
   let mut smallest = want_cap;
-  while smallest / 2 >= MIN_CAP {
-    smallest /= 2;
-    caps.push(smallest);
-  }
-  if smallest > MIN_CAP {
-    smallest = MIN_CAP;
+  while smallest > MIN_CAP {
+    smallest = (smallest / 2).max(MIN_CAP);
     caps.push(smallest);
   }
   let keep = facts.final_need(input, smallest);
@@ -922,9 +886,6 @@ impl<O: GatedOptions> Request<O> {
     let tokenizer = model_tokenizer(model);
     let input = prompt_tokens(&tokenizer, context.messages());
     let (own_keep, caps, mut offered) = offers(&facts, input, want_cap, deadline_ms);
-    // An agent turn leaves its own final answer free; any other request
-    // of the agent is a side request: it leaves the reserve of the
-    // agent's last turn and is no turn (it holds no model request).
     let agent_turn = declares_tools(&context);
     let mut finale = Finale {
       input,
@@ -1142,9 +1103,6 @@ impl<O: GatedOptions> Request<O> {
       .iter()
       .map(|cap| facts.amount(input, *cap, facts.final_ms))
       .collect();
-    // Cut to the time left, never below `FINAL_MIN_MS`: after a work
-    // turn stopped at its granted time, its settlement and this ask took
-    // a moment of the time its reserve kept.
     let asked_at = tokio::time::Instant::now();
     let answered = self
       .gate
@@ -1382,9 +1340,6 @@ impl<O: GatedOptions> Request<O> {
         if timed_out && !self.sink.is_closed() {
           held.settle(spend).await;
           return match turn {
-            // The turn is sent again as the final answer, from
-            // what the reserve kept, into the message the
-            // consumer holds.
             Turn::Work { finale, options } => {
               let opened = match started {
                 Some(partial) if content => {

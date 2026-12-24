@@ -1,14 +1,3 @@
-//! Chunked snapshot streaming on the client attach path.
-//!
-//! When a client advertises the `chunked_snapshot` capability, the attach
-//! response omits the transcript and the snapshot travels as
-//! `session_snapshot_begin` / `session_snapshot_chunk` /
-//! `session_snapshot_end` records. Each chunk record is a self-contained
-//! JSONL event whose `messages` array stays under a target byte budget; the
-//! client reassembles the arrays in index order. A snapshot that fails after
-//! the streamed response was produced surfaces as
-//! `session_snapshot_failed` keyed by the same snapshot id.
-
 use crate::types::{message_role, BlockKind, MessageRole};
 use anyhow::{anyhow, Result};
 use eukhe_types::daemon::SnapshotPurpose;
@@ -93,9 +82,6 @@ pub(crate) fn elide_snapshot_image_payloads(messages: &mut [Value]) {
     };
     for block in content.iter_mut() {
       let is_image = BlockKind::of(block) == BlockKind::Image;
-      // The immutable reads (payload length, the bounded-prefix
-      // dimension parse) end here; the marker writes below borrow
-      // the block mutably.
       let (payload_chars, dimensions) = match (
         is_image,
         block.get("data").and_then(Value::as_str),

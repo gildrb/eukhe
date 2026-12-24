@@ -1,25 +1,3 @@
-//! The agent-message ingestion surface (protocol breadth wave b7): the
-//! worker arms for `agent_messages_status`, `agent_messages_pause`,
-//! `agent_messages_resume`, and `agent_messages_clear` (TS daemon-mode
-//! `case "agent_messages_status"` ... `case "agent_messages_clear"`, over
-//! `getAgentMessageSafetyStatus` / the `agentMessagesPaused` flag /
-//! `clearQueuedAgentMessages`), plus the paused gate the delivery path
-//! answers ("Agent messaging is paused", TS `sendAgentSessionMessage`).
-//!
-//! A delivered agent message is two submissions on the main conversation
-//! (`worker_deliver_message`): the `agent_message` card as an `eukhe.custom`
-//! write (`agent-message:<id>:row`) and the prompt as an input
-//! (`agent-message:<id>`). The clear withdraws both while they wait in the
-//! Harness inbox; [`withdraw_queued`] is the shared inbox withdrawal the
-//! bash notices and the scheduled fires use too.
-//!
-//! Porting note (rate limiter): the TS worker also paces deliveries through
-//! a per-sender token bucket (`AgentSessionMessageRateLimiter`, capacity 3
-//! / refill 1s). The status arm reports the TS constants verbatim; this
-//! port does not refuse deliveries on the bucket (the daemon's queue
-//! capacity bound is the enforced limit), a documented deviation from the
-//! TS ingestion behavior.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

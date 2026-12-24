@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,36 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Real-pty e2e for the whole-terminal exit contract across EVERY route
-//! that returns the pane to the shell (the operator's kitty-mode leak:
-//! "every time I end the session, Control-Escape / Command-Escape / the
-//! up arrow echo `;1:1A;1:3A` / `17;5:1u` — the terminal is still in
-//! kitty keyboard mode at the shell prompt").
-//!
-//! The harness is a mock kitty terminal: it answers the child's keyboard
-//! capability query like kitty would and then tracks the child's whole
-//! byte stream, shadow-decoding the kitty-mode stack (every `CSI > flags
-//! u` push, every `CSI < u` pop — the terminal emulator's own bookkeeping).
-//! A route passes only when the child leaves the pane with the stack
-//! empty: the exit wrote the pop (`\x1b[<u`), the modifyOtherKeys reset
-//! (`\x1b[>4;0m`) and the bracketed-paste disable (`\x1b[?2004l`), the
-//! LAST kitty-mode write is a pop, and a synthetic up arrow at the shell
-//! layer — the form the shadow emulator would send for a mode-off
-//! terminal, the exact key the operator pulled history with — echoes back
-//! clean (no CSI-u/A-variant bytes: the cooked tty the shell sits on).
-//!
-//! Routes driven (each parameterized): `ctrl_d` / `slash_exit` /
-//! `ctrl_c_twice` (the session parity exits); `handoff_view_exit` (the
-//! dock-esc detach to the agents view, then the view's own escape exit -
-//! the in-process handoff routes); `config_selector` (the
-//! `eukhe config` surface's Esc close); `replay_auto` (the replay
-//! surface's natural end); `replay_panic` (a panic mid-surface - the
-//! unwind guard's restore); `suspend_resume` (the Ctrl+Z/SIGCONT cycle in
-//! the orphaned-group passthrough shape - see `drive_suspend_cycle`). The
-//! known-terminal axis (`KITTY_WINDOW_ID` set) re-runs every route with
-//! the probe skipped: the direct-push path a kitty/Ghostty operator
-//! rides, where the flags arm without any query.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -131,9 +91,6 @@ impl Route {
   /// their stage lists).
   fn exit_keys(self) -> &'static [u8] {
     match self {
-      // app.exit (ctrl+d) with the empty editor: the parity exit;
-      // the suspend/resume route exits through the same key once its
-      // stages have driven the cycle.
       Route::CtrlD | Route::SuspendResume => b"\x04",
       // The `/exit` command typed into the editor with Enter.
       Route::SlashExit => b"/exit\r",
@@ -192,12 +149,6 @@ fn every_exit_route_restores_the_kitty_mode() {
     Ok(guard) => guard,
     Err(poisoned) => poisoned.into_inner(),
   };
-  // The known-terminal axis is the contract's workhorse: the flags
-  // arm with no query at all (a terminal the capability table names
-  // directly — the direct-push shape a kitty/Ghostty operator rides),
-  // so every exit route's push/pop is deterministic. The short-lived
-  // surfaces (the replay surface and its panic unwind) also need it:
-  // their whole life can end inside the probe's query window.
   let only = std::env::var("EUKHE_KITTY_ONLY_ROUTE").ok();
   for route in [
     Route::CtrlD,
@@ -217,10 +168,6 @@ fn every_exit_route_restores_the_kitty_mode() {
     }
     run_route(route, true);
   }
-  // The probed axis covers the query->answer->push flow once through
-  // the parity exit (the harness answers like a kitty terminal), and
-  // the late-answer route pins the release standdown: the answer must
-  // land around the exit without ever pushing the flags back on.
   if only.is_none() {
     run_route(Route::CtrlD, false);
     run_route(Route::LateAnswer, false);
@@ -254,11 +201,6 @@ fn route_stages(route: Route, known_terminal: bool) -> Vec<Stage> {
     // The known-terminal axis: the flags arm with no query at all.
     vec![Stage::wait(KITTY_FLAGS_PUSH, "the kitty flags push")]
   } else {
-    // The probe takes an answer only inside its 250ms window, which
-    // an answer written after reading the query misses on a loaded
-    // box: the harness types it ahead once the raw bracket is on (no
-    // echo), and the reply waits in the tty, or parked in crossterm's
-    // reply queue, for the probe to find.
     vec![
       Stage::RawMode,
       Stage::Write(KITTY_ANSWER),
@@ -280,11 +222,6 @@ fn route_stages(route: Route, known_terminal: bool) -> Vec<Stage> {
       s
     }
     Route::LateAnswer => {
-      // No answer at the arm: the probe stays in flight through
-      // the whole session, and the answer lands only after the
-      // exit began — inside the release standdown window. The
-      // mode never armed (no push), so the route asserts the
-      // standdown instead of a pop: the answer must not push.
       vec![
         Stage::wait(KITTY_QUERY, "the kitty capability query"),
         Stage::wait(b"row 0", "the surface mounted"),
@@ -309,12 +246,6 @@ fn route_stages(route: Route, known_terminal: bool) -> Vec<Stage> {
       s.push(Stage::Write(b"\x04"));
       s
     }
-    // The suspend/resume cycle: Ctrl+Z hands the pane to the shell
-    // (the pop lands at the suspend), SIGCONT takes it back (the
-    // resume re-pushes the resolved flags), and the exit's pop must
-    // still leave the stack empty. The SIGTSTP/SIGCONT pair needs
-    // the harness to signal the child's process group — run_route
-    // drives it after the mount stage.
     Route::SuspendResume => {
       let mut s = mount(b"row 0");
       s.push(Stage::Write(b"\x04"));
@@ -340,11 +271,6 @@ fn run_route(route: Route, known_terminal: bool) {
       Stage::Wait(needle, what) => {
         harness.wait_from_start(needle, what);
         if route == Route::SuspendResume && index == 1 {
-          // The mount landed: drive the suspend cycle. Ctrl+Z
-          // stops the process group (the pane hands to the
-          // shell with the flags popped), SIGCONT resumes it
-          // (the resume re-pushes from the resolved
-          // capability), and the next stage's key exits.
           harness.drive_suspend_cycle();
         }
         let last = index == stages.len() - 1;
@@ -375,10 +301,6 @@ fn run_route(route: Route, known_terminal: bool) {
   harness.drain_until_quiet(10);
   let stream = harness.output();
 
-  // The late-answer route pins the standdown: the mode never armed,
-  // and the probe's answer — delivered around the exit — must not
-  // push the flags onto the shell (the release guard is the only
-  // thing standing between the answer and the parent shell).
   if route == Route::LateAnswer {
     assert!(
       !contains(&stream, KITTY_FLAGS_PUSH),
@@ -407,10 +329,6 @@ fn run_route(route: Route, known_terminal: bool) {
     let tail_len = stream.len().min(700);
     eprintln!("stream tail: {:?}", &stream[stream.len() - tail_len..]);
   }
-  // (1) The exit wrote the kitty pop — and the pop is the LAST
-  // kitty-mode write on the stream: no push can follow it (a probe
-  // answer landing around the exit re-arming CSI-u on the shell is
-  // the reported leak).
   let last_push = find_subsequence_last(&stream, KITTY_FLAGS_PUSH)
     .unwrap_or_else(|| panic!("{}: the flags push never landed", route.name()));
   let last_pop = find_subsequence_last(&stream, KITTY_FLAGS_POP).unwrap_or_else(|| {
@@ -444,10 +362,6 @@ fn run_route(route: Route, known_terminal: bool) {
         "{}: the terminal's kitty-mode stack is {depth} deep after the exit — the shell receives CSI-u keys",
         route.name(),
     );
-  // (1b) The exit-tail stale-level drain: the pair's pop plus the bare
-  // drain pops all land after the last push (clamped no-ops at spec
-  // depth zero on a real terminal; the repair for a relay that missed
-  // the pair's pop).
   let mut pops_after_push = 0usize;
   let mut at = last_push;
   while let Some(hit) = find_subsequence_from(&stream, at, KITTY_FLAGS_POP) {
@@ -475,15 +389,6 @@ fn run_route(route: Route, known_terminal: bool) {
     ),
   }
 
-  // (2) The synthetic up arrow at the shell layer: the shadow emulator
-  // (depth 0 asserted above) sends the legacy form, and the cooked
-  // tty the restore handed back echoes it verbatim — no CSI-u
-  // variants, the shell-history key working again. Write the form an
-  // armed terminal WOULD send too, so the echo assertion has teeth:
-  // those bytes must not be transformed into the stream by anything
-  // left running (the child is dead), and the legacy echo proves the
-  // pane is cooked.
-  // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
   #[cfg(target_os = "linux")]
   {
     let echo_mark = harness.mark();
@@ -500,9 +405,6 @@ fn run_route(route: Route, known_terminal: bool) {
       "{}: the cooked tty did not echo the up arrow — the pane handed to the shell is not cooked",
       route.name(),
     );
-    // The armed-form injection around the dead child: no writer
-    // remains (the child is gone), so the only bytes back are the
-    // echo itself.
     let arm_mark = harness.mark();
     harness.write(UP_PRESS_KITTY);
     harness.drain_until_quiet(6);
@@ -585,10 +487,6 @@ impl RouteHarness {
   fn wait_child_exit(&mut self, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
     loop {
-      // Keep the pty draining while the exit runs: a force-quit
-      // restore whose writes block on a full pty (the stall that
-      // armed the watchdog) can only complete as the master is
-      // read — the reads must never stop for the whole wait.
       let mut buffer = [0u8; 8192];
       match self.master.try_read(&mut buffer) {
         Ok(n) if n > 0 => self.master.output.extend_from_slice(&buffer[..n]),
@@ -624,10 +522,6 @@ impl RouteHarness {
   /// traffic either way; a real stop only stretches the time between
   /// the halves, the byte order is identical.
   fn drive_suspend_cycle(&mut self) {
-    // The orphaned-group passthrough (see the doc above) lands the
-    // suspend's pop and the resume's re-push back-to-back — a fresh
-    // mark taken after the pop would already sit past the re-push.
-    // Both halves are waited from the ONE mark taken before the key.
     let mark = self.mark();
     self.write(b"\x1a");
     self
@@ -670,9 +564,6 @@ fn kitty_stack_depth(stream: &[u8]) -> i32 {
         depth += 1;
       }
     } else if rest.starts_with(b"\x1b[<u") {
-      // Kitty pops a LEVEL; a pop against an empty stack is ignored
-      // (the pre-push stale-level clear and any defensive teardown
-      // pop both model this way).
       depth = (depth - 1).max(0);
     }
     at = hit + 1;
@@ -851,11 +742,6 @@ fn spawn_child(route: Route, socket: &Path, slave: &OwnedFd, known_terminal: boo
     .stdout(slave_as_stdio(slave))
     .stderr(slave_as_stdio(slave));
   if known_terminal {
-    // A terminal the capability table names directly: the flags arm
-    // with no query (the direct-push path). The transport-detection
-    // markers (an SSH hop this harness's own box carries) read as
-    // "cannot know" and would force the probe back on, so they go
-    // too — the harness's pty IS the terminal here.
     command
       .env("KITTY_WINDOW_ID", "42")
       .env("TERM", "xterm-256color")
@@ -870,10 +756,5 @@ fn spawn_child(route: Route, socket: &Path, slave: &OwnedFd, known_terminal: boo
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
   slave.try_clone().expect("clone pty slave").into()
 }
-// The child half of the self-exec harness (the child-side dispatcher
-// `child_run`, the replay fixture, the child surface options, the mock
-// supervisor, and the wire helpers) lives in the child module
-// (kitty_exit_routes_e2e::child); the #[test] self-exec entry stays
-// here and the child's pub(super) dispatcher serves its bare call.
 mod child;
 use child::{child_run, MockSupervisor};

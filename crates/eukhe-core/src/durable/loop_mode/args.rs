@@ -1,8 +1,3 @@
-//! `/loop` arguments and the lines a loop reports: `/loop [count|duration]
-//! [--while|--until '<command>'|<condition in words>] [prompt]`, plus two
-//! spellings that are not flags of a loop: `/loop --stop` (end the loop,
-//! never start one) and `/loop --status`.
-
 use std::borrow::Cow;
 
 use eukhe_bend::rules::loop_mode::{classify, ConditionText};

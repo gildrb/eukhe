@@ -1,5 +1,3 @@
-//! Port of `env/line-scan.ts`.
-
 use super::decode::{range_decoder, starts_with_bom, Utf8Decoder};
 use super::LineScan;
 

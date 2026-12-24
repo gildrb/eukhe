@@ -1,7 +1,3 @@
-//! The rules of this build's identity, as pure functions: `build.rs`
-//! includes this file (`#[path]`) and applies them to what it finds (the
-//! environment, git, the source files); the crate's tests check them.
-
 use eukhe_bend::rules::semver::{series, Series};
 
 /// Commit hashes are shortened to this many characters.

@@ -1,7 +1,3 @@
-//! Nested calls of the tool task (`harness/tool.ts`): the caller's index of
-//! its nested calls and their results, admission of a nested call, and the
-//! results and summaries a nested call settles with.
-
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_types::pi_ai::{

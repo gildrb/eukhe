@@ -1,6 +1,3 @@
-//! Codex error classes, retry classification, and the error-body parser.
-//! Section of the port of `api/openai-codex-responses.ts`.
-
 use eukhe_bend::rules::err_text::{self, Rule};
 use eukhe_types::pi_ai::{DiagnosticCode, JsonValue};
 use reqwest::header::HeaderMap;
@@ -135,10 +132,6 @@ pub(crate) fn extract_websocket_close_error(code: Option<u16>, reason: Option<&s
   websocket_close_error(js_trim(&message).to_owned(), code)
 }
 
-// ---------------------------------------------------------------------------
-// Retry helpers
-// ---------------------------------------------------------------------------
-
 /// TS `isTerminalRateLimitError` (the compiled core's
 /// [`Rule::CodexTerminal`]).
 fn is_terminal_rate_limit_error(error_text: &str) -> bool {
@@ -227,10 +220,6 @@ pub(crate) fn is_abort_error(error: &Thrown) -> bool {
   }
   error_name(error.as_ref()) == "AbortError" || error.to_string() == REQUEST_ABORTED
 }
-
-// ---------------------------------------------------------------------------
-// Error body
-// ---------------------------------------------------------------------------
 
 /// TS `parseErrorResponse` result.
 #[derive(Debug, Clone, PartialEq, Eq)]

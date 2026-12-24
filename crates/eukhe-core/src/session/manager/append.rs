@@ -1,7 +1,3 @@
-//! The append concern (moved with its concern): the in-memory append
-//! family - messages, changes, compactions, customs, attributions, session
-//! info/state - and the leaf/label mutators. Appends never touch the disk.
-
 use super::{
   format_iso_now, generate_id, AgentMessage, ChildUsageOrigin, EntryBase, FileEntry,
   SessionManager, SessionState, SessionStateStatus,
@@ -123,23 +119,24 @@ impl SessionManager {
     aggregate_usage: eukhe_types::ai::Usage,
     origin: Option<ChildUsageOrigin>,
   ) -> std::io::Result<String> {
-    let target_index = self.by_id.get(target_id).copied().filter(|&index| {
-      matches!(
-        self.file_entries[index],
-        FileEntry::Message {
-          message: AgentMessage::Assistant(_),
-          ..
-        }
-      )
-    });
-    let target_index = target_index.ok_or_else(|| {
+    let target = self
+      .by_id
+      .get(target_id)
+      .copied()
+      .and_then(|index| self.file_entries.get_mut(index));
+    let Some(FileEntry::Message {
+      message: AgentMessage::Assistant(assistant),
+      ..
+    }) = target
+    else {
       // TS `appendChildUsageAttribution` throws the same text; the
       // caller treats a failed append as recoverable bookkeeping.
-      std::io::Error::new(
+      return Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
         format!("Assistant message entry {target_id} not found"),
-      )
-    })?;
+      ));
+    };
+    assistant.usage = aggregate_usage;
     let base = self.next_base();
     let id = self.append_entry(FileEntry::ChildUsageAttributed {
       payload: eukhe_types::session::ChildUsageAttributionEntry {
@@ -150,13 +147,6 @@ impl SessionManager {
       },
       base,
     });
-    if let FileEntry::Message {
-      message: AgentMessage::Assistant(assistant),
-      ..
-    } = &mut self.file_entries[target_index]
-    {
-      assistant.usage = aggregate_usage;
-    }
     Ok(id)
   }
 

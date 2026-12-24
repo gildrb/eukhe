@@ -1,15 +1,3 @@
-//! End-to-end verifier for daemon-wide provider admission
-//! (`providerMaxInFlight`): two live subagent sessions, each in its own
-//! worker process, prompt one OpenAI-compatible mock whose provider is
-//! limited to one request in flight. The supervisor's admission registry
-//! must hold the second session's model request until the first one
-//! finished: the mock never sees two requests at once, and the waiting
-//! session's roster summary reads `admission: queued` while it waits, then
-//! `generating` once its request holds the slot.
-//!
-//! The two sessions are subagents of one idle root, so neither runs a chat
-//! memory of its own.
-
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -136,9 +124,6 @@ fn serve(mut stream: TcpStream, state: &(Mutex<MockState>, Condvar)) -> std::io:
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -173,9 +158,6 @@ fn serve(mut stream: TcpStream, state: &(Mutex<MockState>, Condvar)) -> std::io:
     while state.released < index {
       state = changed.wait(state).unwrap_or_else(PoisonError::into_inner);
     }
-    // Leaves the held set before the answer goes out: the client frees
-    // its slot only after reading the whole stream, so a next request
-    // that arrives while this one is still counted overlapped it.
     state.counts.in_flight -= 1;
     index
   };

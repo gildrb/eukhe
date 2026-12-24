@@ -258,9 +258,6 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
     drop(greet(&listener).await);
   });
   let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
-  // Observable readiness: wait for the reader's death watch before
-  // sending (the failure pass has run by then, so the request would
-  // register after it -- the exact race the refusal closes).
   let mut reader_dead = client.reader_dead();
   tokio::time::timeout(Duration::from_secs(5), async {
     while !*reader_dead.borrow_and_update() {
@@ -272,9 +269,6 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
   })
   .await
   .expect("the reader death watch fires when the socket closes");
-  // A request budget far beyond the refusal bound: without the
-  // refusal the send would ride it out and this await would outlive
-  // the one-second failure bound.
   let error = tokio::time::timeout(
     Duration::from_secs(1),
     client.request_with_timeout(list_command(), 30_000),
@@ -291,9 +285,6 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
   assert!(error
     .to_string()
     .contains(socket.display().to_string().as_str()));
-  // The refusal is a transport failure: transient for the submit
-  // path (the pane stays mounted for the reconnect driver), never
-  // a daemon rejection.
   assert!(is_daemon_unreachable(&error));
   assert!(!is_daemon_rejection(&error));
 }
@@ -345,9 +336,6 @@ fn session_event_parses_the_meta_sequence_for_the_handoff_tracker() {
     other => panic!("the frame must parse as a session event: {other:?}"),
   };
   assert_eq!(sequence(with_sequence), 41);
-  // The cursor's sequence is the fallback shape; a frame without
-  // either collapses to zero (the tracker's monotonic max ignores
-  // it - an unkeyed event never lowers the tracked sequence).
   let cursor_only = json!({
       "type": "session_event",
       "activeSessionId": "sess-1",
@@ -408,9 +396,6 @@ fn kernel_not_running_refusal_round_trips_the_wire() {
 
 #[test]
 fn fail_pending_resolves_a_transport_failure_not_a_refusal() {
-  // The reader task's dead-connection failure must stay on the
-  // transport half of the pending channel: a closed socket can never
-  // masquerade as a daemon refusal and keep the UI alive.
   let shared = Shared::default();
   let rx = shared.register("daemon_1".to_string());
   shared.fail_pending("daemon_", "the daemon connection closed");
@@ -1049,10 +1034,6 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
 
 #[tokio::test]
 async fn dead_connection_fails_pending_requests_immediately() {
-  // The supervisor dies after the handshake while a request is in
-  // flight: the reader task must fail the pending request at once
-  // (the exit-hang class: the abort was accepted, but the client
-  // then waited out the full request timeout on a dead socket).
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("d.sock");
   let listener = UnixListener::bind(&socket).unwrap();

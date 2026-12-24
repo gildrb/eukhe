@@ -1,6 +1,3 @@
-//! The Session's Storage behind its failure guard (TS `GuardedStorage` in
-//! `session/session.ts`).
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 

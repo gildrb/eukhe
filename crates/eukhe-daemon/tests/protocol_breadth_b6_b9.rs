@@ -1,8 +1,3 @@
-//! Supervisor wire-shape tests for the protocol-breadth waves b6-b9
-//! (roadmap item 7): every new command
-//! rides the real supervisor + worker over the socket and answers the
-//! exact TS wire shape (success and error paths), the same harness the
-//! supervisor e2e suite uses.
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -230,10 +225,6 @@ fn wave_b7_agent_messages_wire_shapes() {
     );
     let response = client.read_response("c1");
     assert_eq!(response["success"], true, "{response}");
-    // The delivered message already started its turn (the session was
-    // idle), so nothing is queued to clear - TS clears queued agent
-    // messages only (the removal itself is covered by the worker
-    // unit test with a busy lane).
     assert_eq!(response["data"], json!({ "steering": [], "followUp": [] }));
   }
 }
@@ -377,9 +368,6 @@ fn wave_b8_held_pause_gates_queued_input() {
     .expect("pause id")
     .to_string();
 
-  // Wait out the first turn (a paused queue never drains, so
-  // `wait_for_idle` would block by design), then check the queue still
-  // holds the item (the pause gates the admission).
   std::thread::sleep(Duration::from_millis(700));
   client.send_command(
     "q-1",
@@ -490,11 +478,6 @@ fn wave_b9_prompt_admission_wire_shapes() {
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
 
-  // A held scripted session: the first turn's request waits at a hold
-  // gate this test releases only after the cancel, so an admitted prompt
-  // queues behind it and stays queued however slow the box is (a clock
-  // window here lost the race under load: the slow turn ended first and
-  // the queued prompt ran before the cancel reached it).
   let gate = dir.path().join("hold.sock");
   let gate_listener = std::os::unix::net::UnixListener::bind(&gate).expect("bind the hold gate");
   let (_daemon, mut client, session_id, _socket) = scripted_session_with(
@@ -543,17 +526,10 @@ fn wave_b9_prompt_admission_wire_shapes() {
   let (held, _) = gate_listener
     .accept()
     .expect("the slow turn's request reaches the gate");
-  // prompt_and_wait keeps its admission open for the whole turn (the
-  // supervisor route deletes it when the route settles), so the queued
-  // admitted prompt is in its cancel window while the gate holds.
   client.send_command(
         "p-2",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "queued behind", "admissionId": "adm-1" }),
     );
-  // The cancel must not race the admission: this port registers it in
-  // the command's dispatch task (the TS single-loop daemon at parse
-  // time). The worker commits the admission before it queues the
-  // input, so the prompt in the queue proves the admission is owned.
   client.wait_until_queued(&session_id, "queued behind");
 
   // The queued prompt committed at admission: cancelOwned withdraws
@@ -562,10 +538,6 @@ fn wave_b9_prompt_admission_wire_shapes() {
         "c-1",
         &json!({ "type": "cancel_prompt_admission", "activeSessionId": session_id, "admissionId": "adm-1", "cancelOwned": true }),
     );
-  // The cancelled wait's failure response may land before the cancel's
-  // own response (both frames traverse the same worker pipe, and the
-  // dropped queue item settles the wait the moment the cancel removes
-  // it), so the read buffers instead of dropping it.
   let (response, mut lines) = client.read_response_and_lines("c-1");
   assert_eq!(response["success"], true, "{response}");
   assert_eq!(response["data"], json!({ "status": "owned" }));

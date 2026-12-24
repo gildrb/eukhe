@@ -1,13 +1,3 @@
-//! The guard that keeps the template's data types in step with the
-//! exporters: one session holding every entry kind and message role,
-//! exported by each producer (the legacy file, the durable storage it
-//! imports into, and the daemon's live export, which adds the system prompt
-//! and tools), is written to `assets/export-html/fixtures.ts` as
-//! `SessionExportData` values. `make embedded-js-check` type-checks that file
-//! against `session-data.d.ts`, and the template's tests render it; this
-//! test fails when the committed file differs from what the exporters write
-//! now. `EUKHE_UPDATE_EXPORT_FIXTURES=1` rewrites it.
-
 use std::collections::HashMap;
 use std::path::Path;
 

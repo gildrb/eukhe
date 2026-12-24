@@ -1,6 +1,3 @@
-//! Auth storage backends: locked JSON file (0o600, atomic writes) and
-//! in-memory (tests, embedded hosts). Port of the auth-storage backends.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -287,9 +284,6 @@ impl AuthStorageBackend for FileAuthStorageBackend {
   /// past the retry budget does not fail a miss: it serves and caches
   /// the document as it stands when that is a whole document.
   fn read(&self) -> Result<Option<String>> {
-    // A read can arrive before the document's initializer created it:
-    // `document` creates it, so the identity below pairs with the
-    // document as it now stands.
     let real = self.document()?;
     let _process_guard = process_lock(&real);
     let now_identity = fs::metadata(&real)
@@ -312,16 +306,6 @@ impl AuthStorageBackend for FileAuthStorageBackend {
         drop(guard);
         content
       }
-      // A writer holds the lock past the retry budget. Every writer of
-      // the protocol replaces the document by atomic rename, so the
-      // file as it stands is the last whole document: serve it, so
-      // a read is answered while a writer holds the lock (as under a
-      // WAL, the read sees the last commit and never waits for
-      // the writer). It is cached like a locked read, so the reads
-      // after it (one per provider at a session's create) hit the
-      // cache instead of each waiting out the retry budget. Content
-      // that is not a whole document (a foreign writer rewriting in
-      // place) reports the held lock instead.
       Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
         let content = self.read_current()?;
         let whole = content
@@ -359,12 +343,6 @@ impl AuthStorageBackend for FileAuthStorageBackend {
     let current = self.read_current()?;
     let ((), next) = update(current)?;
     if let Some(next) = next {
-      // The replace lands on the symlink's target (TS
-      // `realpathIfPresentSync`), the file the lock is on: an
-      // auth.json linked to a shared document stays linked, and the
-      // shared file is updated. Credentials are a durable class: the
-      // temp is synced before the rename and the parent directory
-      // after it.
       super::super::settings::storage::atomic_write_with(
         &real,
         &next,
@@ -501,9 +479,6 @@ mod tests {
 
   #[test]
   fn the_backends_over_one_document_share_its_refresh_flights() {
-    // `AuthStorage::create` builds a backend per call: the callers
-    // still share one flight per provider only when every backend
-    // over the document answers the same flights.
     let dir = tempfile::tempdir().unwrap();
     let first = FileAuthStorageBackend::new(dir.path().join("auth.json"));
     let second = FileAuthStorageBackend::new(dir.path().join("auth.json"));
@@ -542,9 +517,6 @@ mod tests {
 
   #[test]
   fn a_linked_auth_file_locks_the_real_file() {
-    // TS proper-lockfile locks `realpath(auth.json).lock` (TS #11655):
-    // the lock of a backend over a link is the shared file's, so a
-    // process holding the shared file's lock blocks it.
     let Linked { _dirs, real, links } = linked_document();
     let link = &links[0];
     let backend = FileAuthStorageBackend::new(link);
@@ -587,9 +559,6 @@ mod tests {
 
   #[test]
   fn auth_files_linked_to_one_document_take_turns_in_one_process() {
-    // One in-process lock per document: a writer through the second
-    // link waits for the first one's section (held past the file lock's
-    // whole 10x20ms retry budget), then runs, never beside it.
     let Linked { _dirs, links, .. } = linked_document();
     let [first, second] = links.map(FileAuthStorageBackend::new);
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -676,9 +645,6 @@ mod tests {
   fn read_creates_the_document_like_with_lock() {
     let dir = tempfile::tempdir().unwrap();
     let backend = FileAuthStorageBackend::new(dir.path().join("auth.json"));
-    // A fresh agent dir: the miss path runs the full protocol, so the
-    // exclusive-create initializer writes exactly "{}" exactly as
-    // `with_lock` would.
     assert_eq!(backend.read().unwrap().as_deref(), Some("{}"));
     assert!(dir.path().join("auth.json").is_file());
   }
@@ -689,9 +655,6 @@ mod tests {
     let path = dir.path().join("auth.json");
     let backend = FileAuthStorageBackend::new(&path);
     backend.read().unwrap();
-    // A second instance on the same path: the first read populated the
-    // process-wide cache, so this read is a hit and serves the cached
-    // copy without touching the lock protocol.
     let backend2 = FileAuthStorageBackend::new(&path);
     assert_eq!(backend2.read().unwrap().as_deref(), Some("{}"));
     assert!(
@@ -706,9 +669,6 @@ mod tests {
     let path = dir.path().join("auth.json");
     let backend = FileAuthStorageBackend::new(&path);
     backend.read().unwrap();
-    // An external atomic write (the protocol every writer uses): the
-    // temp file renames over the document, changing the inode, so the
-    // next read must miss and return the new content.
     let temp = dir.path().join("external.tmp");
     fs::write(&temp, r#"{ "written": "externally" }"#).unwrap();
     fs::rename(&temp, &path).unwrap();
@@ -739,10 +699,6 @@ mod tests {
     let path = dir.path().join("auth.json");
     let backend = FileAuthStorageBackend::new(&path);
     assert_eq!(backend.read().unwrap().as_deref(), Some("{}"));
-    // A foreign lock directory (another process mid-write) would make
-    // `with_lock` retry 10x and fail; a validated hit serves the
-    // cached copy — the document has not changed, so locking for a
-    // pure read serves nothing the TS session's in-memory read would.
     fs::create_dir(crate::platform::lock_dir::LockDir::path_for(&path)).unwrap();
     assert_eq!(backend.read().unwrap().as_deref(), Some("{}"));
     fs::remove_dir(crate::platform::lock_dir::LockDir::path_for(&path)).unwrap();
@@ -750,11 +706,6 @@ mod tests {
 
   #[test]
   fn a_read_miss_under_a_held_lock_serves_the_whole_document() {
-    // Another process holds the lock past the whole retry budget when a
-    // fresh process first reads (a worker resolving its models at
-    // session create): the read serves the document as it stands. A
-    // document that is not whole (a writer rewriting it in place)
-    // reports the held lock by its path instead.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("auth.json");
     let document = r#"{ "anthropic": { "type": "api_key", "key": "sk" } }"#;
@@ -784,9 +735,6 @@ mod tests {
     let path = dir.path().join("auth.json");
     let backend = FileAuthStorageBackend::new(&path);
     backend.read().unwrap();
-    // A write through the unchanged `with_lock` protocol, then a read:
-    // the atomic rename changes the inode, so the read misses and
-    // serves what was written.
     backend
       .with_lock(&mut |current| {
         assert_eq!(current.as_deref(), Some("{}"));

@@ -1,22 +1,3 @@
-//! A child's budget (spec/README.md B4). A child spawned without a budget
-//! draws from its parent's account as a shared member: it joins the
-//! account when its session opens (`BudgetGate::open`), nothing moves at
-//! the spawn, and the account's total and the reserves of the agents above
-//! it bound it. A spawn that names a `budget` carves that allotment out of
-//! the parent's account for the child (a parent without a budget gives the
-//! child an account of exactly that budget).
-//!
-//! The ledger and its decisions are `eukhe-budget`'s and the compiled
-//! core's; this module says when: a spawn batch's named budgets are carved
-//! all or none in the commit that admits it ([`allot`]), a child prompted
-//! again after its last task ended joins the account again before the
-//! prompt goes out ([`relend`]), a child task that ends gives its budget
-//! back ([`give_back`]: a carved allotment is reclaimed, a shared member is
-//! released), and a parent that opens gives back what a child no task
-//! serves still holds ([`reconcile`]: a crash between a carve and its spawn
-//! commit, or between a child's end and its give-back). A parent with no
-//! budget passes through: one file lookup, no ledger appears.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

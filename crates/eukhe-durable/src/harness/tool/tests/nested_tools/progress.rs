@@ -1,5 +1,3 @@
-//! Nested calls in `pi.live.nestedTools` and in tool events.
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_chord::json::JsonValue;

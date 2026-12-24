@@ -1,9 +1,3 @@
-//! Process-wide session resource cleanup hooks. Port of `session-resources.ts`.
-//!
-//! API modules that hold per-session resources (for example cached WebSocket
-//! connections) register a cleanup here; the app calls
-//! [`cleanup_session_resources`] when a session ends.
-
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use crate::utils::diagnostics::Thrown;

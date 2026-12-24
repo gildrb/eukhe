@@ -1,7 +1,3 @@
-//! The runtime socket ([`TungsteniteWebSocket`]) against a local WebSocket
-//! server: the Rust counterpart of the runtime `WebSocket` the TS tests
-//! replace with mocks.
-
 use eukhe_types::pi_ai::{IndexMap, JsonObject, StopReason, Transport};
 use futures::{SinkExt, StreamExt};
 use serde_json::json;

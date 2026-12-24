@@ -1,11 +1,3 @@
-//! The cause of a failed provider stream and the message a user reads for
-//! it (`bend/stream_failure.bend`, entry `bend/ffi_stream_failure.bend`;
-//! `laws/stream_failure.bend`): the cause from the provider's error type
-//! (searched lowered by `bend/text_pat.bend`) and the HTTP status, the
-//! message that names the cause, the type, the status, the provider's
-//! short message and the request id, and the failures of streams that
-//! ended without their terminal marker, went silent or repeated.
-
 use eukhe_types::pi_ai::StreamFailureKind;
 
 use crate::wire::{read_optional_string, read_string, Reader, WireError, Writer, NAT_MAX};

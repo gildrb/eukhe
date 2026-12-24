@@ -1,8 +1,3 @@
-//! The supervisor side: the registered headless parents, their roster
-//! rows, the `send_message` route to them, and the end of a registration
-//! (the connection closed: the parent left, so its resident children
-//! close like a dead parent worker's).
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};

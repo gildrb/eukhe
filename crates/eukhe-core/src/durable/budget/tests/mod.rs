@@ -1,8 +1,3 @@
-//! The budget gate over a faux provider and a ledger in a temp dir: what
-//! is sent, with which cap, what the ledger holds while it runs and after,
-//! what a failed request is charged, when a request is stopped, what the
-//! agent is told, and which tool calls run.
-
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -42,29 +37,20 @@ use super::notices::{self, Notice, NoticeKind};
 use super::tools::ToolOutcome;
 use super::{wrap_models_with_budget, BudgetGate, FIRST_TURN};
 
-/// The ledger clock of the clocked fixtures: a fixed epoch ms, so a
-/// deadline's granted time is exact.
 const NOW_MS: u64 = 1_800_000_000_000;
 
 fn fixed_clock() -> u64 {
   NOW_MS
 }
 
-/// The ledger clock of the moving fixtures: [`NOW_MS`] until a test moves
-/// it. One process-wide clock (a ledger's clock is a plain `fn`), so a test
-/// that sets and moves it holds [`MOVING_CLOCK_OWNER`] while it runs.
 static MOVING_MS: AtomicU64 = AtomicU64::new(NOW_MS);
 
-/// Held by the test that owns [`MOVING_MS`]: `cargo test` runs tests in
-/// one process, and two tests moving the clock at once read each other's
-/// moves.
 static MOVING_CLOCK_OWNER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn moving_clock() -> u64 {
   MOVING_MS.load(Ordering::SeqCst)
 }
 
-/// What the provider received with one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Received {
   max_tokens: Option<u64>,
@@ -73,8 +59,6 @@ struct Received {
   last: Option<String>,
 }
 
-/// A session's gate over a temp agent dir, and a model collection whose
-/// one faux provider sits behind it.
 struct Fixture {
   dir: TempDir,
   gate: Arc<BudgetGate>,
@@ -84,7 +68,6 @@ struct Fixture {
   notices: Arc<Mutex<Vec<Notice>>>,
 }
 
-/// How a fixture's provider answers.
 enum Answer {
   /// The faux provider's scripted responses.
   Faux,
@@ -94,7 +77,6 @@ enum Answer {
   Deferred(StreamSimpleFn, FetchDeferredFn),
 }
 
-/// Which clock the fixture's ledger reads.
 #[derive(Clone, Copy)]
 enum Clock {
   Real,
@@ -112,8 +94,6 @@ impl Fixture {
     Self::with_provider(answer, clock, RegisterFauxProviderOptions::default())
   }
 
-  /// A fixture whose faux model has these prices, its largest output
-  /// 16384 tokens.
   fn priced(cost: ModelCost) -> Self {
     Self::with_provider(
       Answer::Faux,
@@ -185,9 +165,6 @@ impl Fixture {
     self.dir.path().join("agent")
   }
 
-  /// Send `context` through the gated collection; the faux provider,
-  /// when the request reaches it, records what it received and answers
-  /// `done`.
   async fn request(&self, context: PiContext) -> AssistantMessage {
     let received = Arc::clone(&self.received);
     self.faux.set_responses(vec![FauxResponseStep::factory(
@@ -215,9 +192,6 @@ impl Fixture {
     self.send(context).await
   }
 
-  /// Send `context` through the gated collection as it stands; an agent
-  /// turn is first told the notices due, as the budget's extension writes
-  /// them before the request reads its context.
   async fn send(&self, context: PiContext) -> AssistantMessage {
     if context.tools.is_some() {
       self.deliver_due();
@@ -232,15 +206,11 @@ impl Fixture {
       .await
   }
 
-  /// Tell the notices due before the agent's next request.
   fn deliver_due(&self) {
     let due = self.gate.due();
     self.notices.lock().unwrap().extend(due);
   }
 
-  /// The input tokens a request of `context` reserves, counted here with
-  /// the model's real tokenizer: every message is counted locally, so
-  /// each carries the framing.
   fn input_tokens(&self, context: &PiContext) -> u64 {
     let normalized = normalize_context(context.clone());
     let tokenizer = model_tokenizer(&self.faux.get_model());
@@ -252,7 +222,6 @@ impl Fixture {
     self.received.lock().unwrap().clone()
   }
 
-  /// The kind and request id of every notice the gate gave.
   fn told(&self) -> Vec<(NoticeKind, String)> {
     self
       .notices
@@ -371,8 +340,6 @@ fn tokens(tokens: u64) -> BudgetLimits {
   }
 }
 
-/// The report of the fixture session's own account: an interactive run
-/// whose `limits` the principal set.
 fn report(limits: BudgetLimits) -> BudgetReport {
   BudgetReport {
     session_id: "session".to_owned(),
@@ -389,13 +356,10 @@ fn report(limits: BudgetLimits) -> BudgetReport {
   }
 }
 
-/// A side request whose input alone (over 10k tokens) is more than a
-/// budget of 9000 tokens holds.
 fn long_chat() -> PiContext {
   chat(&"summarize ".repeat(10_000))
 }
 
-/// A side request: no tools.
 fn chat(text: &str) -> PiContext {
   PiContext {
     system_prompt: Some("You help.".to_owned()),
@@ -407,7 +371,6 @@ fn chat(text: &str) -> PiContext {
   }
 }
 
-/// An agent turn: the context declares a tool.
 fn agent(text: &str) -> PiContext {
   PiContext {
     tools: Some(vec![Tool {
@@ -421,7 +384,6 @@ fn agent(text: &str) -> PiContext {
   }
 }
 
-/// A provider message with `usage`.
 fn message(text: &str, usage: Usage) -> AssistantMessage {
   AssistantMessage {
     usage,
@@ -429,7 +391,6 @@ fn message(text: &str, usage: Usage) -> AssistantMessage {
   }
 }
 
-/// A row that answers each request with `events` (built per request).
 fn scripted(
   events: impl Fn() -> Vec<AssistantMessageEvent> + Send + Sync + 'static,
 ) -> StreamSimpleFn {
@@ -443,8 +404,6 @@ fn scripted(
   })
 }
 
-/// The events of a stream that started, streamed `text`, and failed with
-/// `reported` usage on its error.
 fn started_then_failed(text: &str, reported: Usage) -> Vec<AssistantMessageEvent> {
   let partial = Partial::new(message(text, Usage::default()));
   vec![
@@ -467,15 +426,6 @@ fn started_then_failed(text: &str, reported: Usage) -> Vec<AssistantMessageEvent
   ]
 }
 
-// Token budgets below: a work request under the output cap `c` fits when
-// `2 * input + c + 7168` tokens are free (its worst case `input + c`, and
-// the final-answer reserve after the smallest cap: `input + 1024 + 4096 +
-// 2048`). The inputs of these contexts are below 300 tokens; the faux
-// model's largest output is 16384 tokens, so the caps offered are 16384,
-// 8192, 4096, 2048, 1024.
-
-/// B1, B6: a side request whose worst case does not fit is not sent,
-/// nothing is spent, and it changes nothing else: the agent still works.
 #[tokio::test]
 async fn a_request_that_does_not_fit_is_not_sent_and_spends_nothing() {
   let fixture = Fixture::new();
@@ -502,11 +452,6 @@ async fn a_request_that_does_not_fit_is_not_sent_and_spends_nothing() {
   assert_eq!(fixture.gate.phase(), Some(BudgetPhase::Working));
 }
 
-/// B6: a side request (a title, a classifier, a compaction: no tools) is
-/// no turn of the agent. It holds and spends no model request, so the
-/// agent's work and its final answer keep theirs: under a budget of two
-/// requests, a title before the first turn leaves that turn its work
-/// request, and the next turn is the final answer.
 #[tokio::test]
 async fn a_side_request_is_no_turn_of_the_agent() {
   let fixture = Fixture::new();
@@ -544,7 +489,6 @@ async fn a_side_request_is_no_turn_of_the_agent() {
   );
 }
 
-/// B2: a request that fits only with a reduced cap is sent with that cap.
 #[tokio::test]
 async fn a_request_that_fits_with_a_reduced_cap_is_sent_with_that_cap() {
   let fixture = Fixture::new();
@@ -562,9 +506,6 @@ async fn a_request_that_fits_with_a_reduced_cap_is_sent_with_that_cap() {
   );
 }
 
-/// B1, real tokenizer: while a request is in flight the ledger holds its
-/// input counted with the model's real tokenizer, plus the framing of each
-/// locally counted message, plus its output cap; nothing more.
 #[tokio::test]
 async fn a_request_holds_its_real_token_input_its_framing_and_its_cap() {
   let (release, released) = tokio::sync::watch::channel(false);
@@ -626,8 +567,6 @@ async fn a_request_holds_its_real_token_input_its_framing_and_its_cap() {
   );
 }
 
-/// B3: after a response the ledger's spend is the response's usage, and
-/// nothing stays held.
 #[tokio::test]
 async fn a_response_settles_at_its_usage_and_frees_the_rest() {
   let fixture = Fixture::new();
@@ -655,9 +594,6 @@ async fn a_response_settles_at_its_usage_and_frees_the_rest() {
   );
 }
 
-/// Failure charging: a request whose provider never started answering
-/// (no `Start`: an error status, a refused connection) is charged nothing
-/// but its one request; a side request, which holds none, nothing at all.
 #[tokio::test]
 async fn a_request_that_never_started_is_charged_only_its_request() {
   let fixture = Fixture::build(
@@ -704,8 +640,6 @@ async fn a_request_that_never_started_is_charged_only_its_request() {
   );
 }
 
-/// Failure charging: a stream that started and then failed is charged
-/// what the provider reported on its error.
 #[tokio::test]
 async fn a_started_request_that_failed_is_charged_what_was_reported() {
   let reported = Usage {
@@ -738,8 +672,6 @@ async fn a_started_request_that_failed_is_charged_what_was_reported() {
   );
 }
 
-/// Failure charging: a stream that started and failed without the
-/// provider reporting anything is charged its whole reservation.
 #[tokio::test]
 async fn a_started_request_that_reported_nothing_is_charged_in_full() {
   let fixture = Fixture::build(
@@ -769,9 +701,6 @@ async fn a_started_request_that_reported_nothing_is_charged_in_full() {
   );
 }
 
-/// Time: a budget with a deadline stops a request at its granted time (the
-/// time left before the deadline): the provider sees the abort exactly
-/// then, and the request ends with the budget's typed error.
 #[tokio::test(start_paused = true)]
 async fn a_request_is_stopped_at_its_granted_time() {
   let aborted_at = Arc::new(Mutex::new(None));
@@ -830,11 +759,6 @@ async fn a_request_is_stopped_at_its_granted_time() {
   );
 }
 
-/// Time: an agent's work turn leaves its final answer's time free (180 s
-/// budget, 45 s kept: B14), so it is stopped at 135 s; stopped before it
-/// streamed content, it goes on as the final answer on the same stream,
-/// with no tools and the wrap-up notice. Before, it ended with the budget's
-/// error and the run had no answer.
 #[tokio::test(start_paused = true)]
 async fn a_work_turn_stopped_at_its_granted_time_gives_the_final_answer() {
   let calls = Arc::new(AtomicUsize::new(0));
@@ -931,10 +855,6 @@ async fn a_work_turn_stopped_at_its_granted_time_gives_the_final_answer() {
   );
 }
 
-/// What a budget of `budget_ms` keeps for the final answer at the agent's
-/// first work request, which answers after `first_ms`, and at its next,
-/// which never answers, and when that one is stopped: the ledger's clock
-/// stands still, so at the budget less what it keeps.
 async fn kept_for_the_final_answer(
   budget_ms: u64,
   first_ms: u64,
@@ -999,18 +919,6 @@ async fn kept_for_the_final_answer(
   (first, next, stopped)
 }
 
-/// B14: the final answer's time reserve is proportionate. A 3-minute
-/// budget keeps a quarter of it (45 s) at first and, once a request took
-/// 10 s, twice that but at least 20 s, so the next work request is
-/// stopped at 160 s; a 10-minute budget keeps 120 s at most, and after a
-/// 70 s request still 120 s; a 1-minute budget keeps 20 s from the start
-/// (a quarter is less). (A 10-minute budget's stalled request meets the
-/// stream's idle deadline first: only its reserves are compared.) Before,
-/// every budget kept 120 s: a 3-minute budget wrapped up after a minute
-/// of work; then, before any request ended, a quarter of the budget: a
-/// 1-minute budget kept 15 s. (Half the budget caps the reserve only
-/// below 40 s, under the floor of one request a limit is refused at,
-/// B17.)
 #[tokio::test(start_paused = true)]
 async fn the_final_answers_time_follows_the_budget_and_the_longest_request() {
   let reserves = |(first, next, _): (u64, u64, Option<std::time::Duration>)| (first, next);
@@ -1030,12 +938,6 @@ async fn the_final_answers_time_follows_the_budget_and_the_longest_request() {
   );
 }
 
-/// The answer, the budget's report after it and the final answer's
-/// notice when an agent's work turn of a `budget_ms` time budget is
-/// stopped at its granted time (3 minutes: 135 s, 45 s kept; 1 minute:
-/// 40 s, 20 s kept), on a ledger clock the stop moves, and `late_ms` more
-/// (what settling the stop takes on a real disk): `streamed`, after it
-/// streamed text; else before any content.
 async fn stopped_at_the_deadline(
   streamed: bool,
   late_ms: u64,
@@ -1124,12 +1026,6 @@ async fn stopped_at_the_deadline(
   (reply.content, fixture.gate.report(), notice)
 }
 
-/// B6, B10: a work turn stopped at the granted time the deadline cut has
-/// used up the time for work: before its final answer the agent is in
-/// `WrapUp`, short of time, as when work is refused for time, whether the
-/// turn streamed or not; the final answer is told so. The run counts both
-/// model requests, its requests unlimited (B15). Before, the agent stayed
-/// Working and the run did not end budget-limited.
 #[tokio::test(start_paused = true)]
 async fn a_work_turn_stopped_at_the_deadline_leaves_the_agent_wrapping_up() {
   let limits = BudgetLimits {
@@ -1171,15 +1067,6 @@ async fn a_work_turn_stopped_at_the_deadline_leaves_the_agent_wrapping_up() {
   );
 }
 
-/// B6, B10, B14: a work turn stopped at its granted time gives its final
-/// answer when the ledger's clock has moved on a little past the stop
-/// (settling it takes a moment of the reserve's time): the final answer
-/// runs for what is left of the reserve. Before, a reserve of at most a
-/// request's floor (30 s; here 20 s of a 1-minute budget) was asked
-/// whole, which no longer fit: it was refused for time, the agent was
-/// exhausted and the run had no final answer (the bench's
-/// `budget_time_model`, a model request stopped at 160 s of 180 s with 20 s
-/// kept, its final answer refused with 19.95 s left).
 #[tokio::test(start_paused = true)]
 async fn a_final_answer_after_a_late_stop_runs_for_what_is_left_of_the_reserve() {
   let (content, report, _) = stopped_at_the_deadline(false, 50, 60_000).await;
@@ -1195,7 +1082,6 @@ async fn a_final_answer_after_a_late_stop_runs_for_what_is_left_of_the_reserve()
   );
 }
 
-/// The block an event of a stream is about.
 fn block_of(event: &AssistantMessageEvent) -> Option<usize> {
   match event {
     AssistantMessageEvent::TextStart { content_index, .. }
@@ -1214,13 +1100,6 @@ fn block_of(event: &AssistantMessageEvent) -> Option<usize> {
   }
 }
 
-/// Time: a work turn stopped at its granted time after it streamed content
-/// (thinking, a whole tool call, open text) gives the final answer in the
-/// same message: what streamed stays and its open text is closed, the
-/// final answer's blocks follow it, and the agent's message, which its
-/// tools run from, holds no tool call of the cut turn. The final answer is
-/// sent with the turn's context, no tools and the wrap-up notice. Before,
-/// the turn ended with the budget's error and the run had no answer.
 #[tokio::test(start_paused = true)]
 async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it() {
   let calls = Arc::new(AtomicUsize::new(0));
@@ -1422,9 +1301,6 @@ async fn a_work_turn_stopped_after_it_streamed_gives_the_final_answer_after_it()
   );
 }
 
-/// A refused request carries the typed budget refusal: no retry policy
-/// treats it as transient and no overflow recovery compacts and resends
-/// it, whatever its text.
 #[tokio::test]
 async fn a_refused_request_is_typed_and_never_retried() {
   let fixture = Fixture::new();
@@ -1452,9 +1328,6 @@ async fn a_refused_request_is_typed_and_never_retried() {
   );
 }
 
-/// B4: a child drawing from its parent's account cannot take the reserve
-/// its parent keeps for its own final answer: a request that fits what is
-/// free, but not what is free past that reserve, is refused.
 #[tokio::test]
 async fn a_shared_child_cannot_take_its_parents_final_answer_reserve() {
   let fixture = Fixture::new();
@@ -1515,8 +1388,6 @@ async fn a_shared_child_cannot_take_its_parents_final_answer_reserve() {
   );
 }
 
-/// A deferred response keeps its reservation open until its fetch: the
-/// fetch settles it at the response's usage.
 #[tokio::test]
 async fn a_deferred_response_settles_when_its_fetch_ends() {
   let handle = DeferredHandle {
@@ -1599,8 +1470,6 @@ async fn a_deferred_response_settles_when_its_fetch_ends() {
   );
 }
 
-/// A provider registered on a gated collection after the gate was
-/// installed passes the gate too.
 #[tokio::test]
 async fn a_provider_registered_after_the_wrap_is_gated() {
   let fixture = Fixture::new();
@@ -1627,13 +1496,6 @@ async fn a_provider_registered_after_the_wrap_is_gated() {
   );
 }
 
-/// B17, B19: the run's first work turn goes out under a roomy budget (a
-/// run whose first request does not fit its limits sends nothing), the
-/// run spends 90k tokens more, then the principal sets the run's token
-/// limit so that exactly `free` tokens are free beside what the run spent
-/// (a limit above the floor of one request, B17). What the provider
-/// received and the notices given so far are forgotten. The run's new
-/// token limit.
 async fn worked_then_left(fixture: &Fixture, free: u64) -> u64 {
   fixture.gate.set(tokens(100_000)).unwrap();
   fixture.request(agent("look around")).await;
@@ -1664,8 +1526,6 @@ async fn worked_then_left(fixture: &Fixture, free: u64) -> u64 {
   limit
 }
 
-/// B6: an agent turn that work no longer fits is sent as the final answer:
-/// no tools, the wrap-up notice as its last message, the phase `WrapUp`.
 #[tokio::test]
 async fn an_agent_turn_refused_as_work_is_sent_as_the_final_answer() {
   let fixture = Fixture::new();
@@ -1704,9 +1564,6 @@ async fn an_agent_turn_refused_as_work_is_sent_as_the_final_answer() {
     );
 }
 
-/// The gate knows whether the agent's last delivered reply is its final
-/// answer from the reserve (print mode's exit reads it): set by the final
-/// answer, cleared by a work turn after added budget.
 #[tokio::test]
 async fn the_gate_knows_the_final_answer_was_the_last_reply() {
   let fixture = Fixture::new();
@@ -1728,8 +1585,6 @@ async fn the_gate_knows_the_final_answer_was_the_last_reply() {
   );
 }
 
-/// B6: when the final answer does not fit either, nothing is sent; added
-/// budget admits the same request as work again.
 #[tokio::test]
 async fn an_exhausted_budget_sends_nothing_until_budget_is_added() {
   let fixture = Fixture::new();
@@ -1771,10 +1626,6 @@ async fn an_exhausted_budget_sends_nothing_until_budget_is_added() {
   );
 }
 
-/// B7: a grant that holds whatever is free (the largest output cap that
-/// fits) is no sign that the budget runs low: the agent is told its budget
-/// and not that it runs low while two steps of what it actually spent fit
-/// many times over.
 #[tokio::test]
 async fn a_hold_that_fills_what_is_free_does_not_make_the_budget_run_low() {
   let fixture = Fixture::new();
@@ -1802,11 +1653,6 @@ async fn a_hold_that_fills_what_is_free_does_not_make_the_budget_run_low() {
   );
 }
 
-/// B7: the agent learns that its budget runs low, once, when two steps of
-/// the largest it actually spent (3250 tokens) and its final-answer
-/// reserve no longer fit what is left, in its request after the grant that
-/// found it; the notice shows what it can still spend and what its final
-/// answer keeps of it.
 #[tokio::test]
 async fn the_budget_runs_low_once_two_steps_of_the_largest_spend_no_longer_fit() {
   let row = scripted(|| {
@@ -1863,11 +1709,6 @@ async fn the_budget_runs_low_once_two_steps_of_the_largest_spend_no_longer_fit()
   );
 }
 
-/// B7: the agent is told its budget runs low before its work is refused,
-/// also when what it actually spends (300 tokens a step) is far below the
-/// smallest hold its work can be granted: a step is the larger of the two.
-/// Before, low was judged by the actual steps alone, and the turn that was
-/// refused came with no Low notice before it.
 #[tokio::test]
 async fn the_budget_runs_low_before_work_is_refused_when_a_hold_is_larger_than_a_step() {
   let row = scripted(|| {
@@ -1902,9 +1743,6 @@ async fn the_budget_runs_low_before_work_is_refused_when_a_hold_is_larger_than_a
   assert_eq!(low_before_refusal, Some(true));
 }
 
-/// The prices of a model with a long-context tier above 100k input
-/// tokens: $0.1/M input and $0.5/M output below it, five times that
-/// above.
 fn tiered_cost() -> ModelCost {
   ModelCost {
     input: 0.1,
@@ -1921,12 +1759,6 @@ fn tiered_cost() -> ModelCost {
   }
 }
 
-/// B1, B2: a small cost budget funds work. A turn of about 10k input
-/// tokens cannot reach the long-context tier, so its worst case and its
-/// final-answer reserve are priced below the tier: $0.02 holds the
-/// largest cap and leaves the reserve (about $0.0102 and $0.0041),
-/// where pricing the tier made the reserve alone pass the budget and
-/// sent the turn as the final answer.
 #[tokio::test]
 async fn a_small_cost_budget_funds_work_below_the_long_context_tier() {
   let fixture = Fixture::priced(tiered_cost());
@@ -1950,8 +1782,6 @@ async fn a_small_cost_budget_funds_work_below_the_long_context_tier() {
   );
 }
 
-/// A session without a ledger sends its requests and runs its tool calls
-/// untouched.
 #[tokio::test]
 async fn a_session_without_a_budget_passes_requests_and_tool_calls_through() {
   let fixture = Fixture::new();
@@ -1984,8 +1814,6 @@ async fn a_session_without_a_budget_passes_requests_and_tool_calls_through() {
   );
 }
 
-/// L4, tool calls: a budget whose tool calls are spent funds no further
-/// turn, though the agent still works (a model request still fits).
 #[tokio::test]
 async fn a_budget_with_no_tool_call_left_funds_no_further_turn() {
   let fixture = Fixture::new();
@@ -2010,8 +1838,6 @@ async fn a_budget_with_no_tool_call_left_funds_no_further_turn() {
   );
 }
 
-/// L4, model requests: once the request left is the final answer's, no
-/// further turn is funded, though the agent still works.
 #[tokio::test]
 async fn a_budget_with_only_the_final_answer_request_left_funds_no_further_turn() {
   let fixture = Fixture::new();
@@ -2030,9 +1856,6 @@ async fn a_budget_with_only_the_final_answer_request_left_funds_no_further_turn(
   );
 }
 
-/// L4, tokens: a turn that fit only at its smallest cap leaves too little
-/// for the next turn's smallest offer and its final-answer reserve: no
-/// further turn is funded, though the agent still works.
 #[tokio::test]
 async fn a_budget_without_tokens_for_the_next_turn_funds_no_further_turn() {
   let fixture = Fixture::new();
@@ -2061,8 +1884,6 @@ async fn a_budget_without_tokens_for_the_next_turn_funds_no_further_turn() {
   );
 }
 
-/// L4, time: 20 s before the deadline is less than the shortest request
-/// may run, so no turn is funded; added time funds one again.
 #[tokio::test]
 async fn a_budget_without_time_for_a_request_funds_no_turn() {
   let _clock = MOVING_CLOCK_OWNER.lock().await;
@@ -2090,10 +1911,6 @@ async fn a_budget_without_time_for_a_request_funds_no_turn() {
   );
 }
 
-/// Time: a budget with a deadline cancels a tool call at its granted time
-/// (the time left before the deadline, 20 s of a minute's budget): the
-/// call's context is cancelled exactly then, and the model reads the
-/// budget's tool error.
 #[tokio::test(start_paused = true)]
 async fn a_tool_call_is_stopped_at_its_granted_time() {
   let _clock = MOVING_CLOCK_OWNER.lock().await;
@@ -2133,13 +1950,6 @@ async fn a_tool_call_is_stopped_at_its_granted_time() {
   );
 }
 
-/// B10, B8: only the deadline stops a tool call. A call that blocks past
-/// the tool blocking budget by its own contract (an explicit wait such as
-/// `jobs.wait` blocks up to 30 minutes) runs to its end while the time
-/// budget leaves it room. Before, a call asked only the blocking budget's
-/// time (30 s) and was stopped 5 s past it with "Budget exhausted (time)"
-/// though 114 s of 180 s were left (the bench's `budget_time_tool`): the
-/// model took the budget for spent and gave up its wait.
 #[tokio::test(start_paused = true)]
 async fn a_tool_call_past_the_blocking_budget_runs_while_the_deadline_leaves_it_time() {
   let fixture = Fixture::build(Answer::Faux, Clock::Fixed);
@@ -2164,8 +1974,6 @@ async fn a_tool_call_past_the_blocking_budget_runs_while_the_deadline_leaves_it_
   assert_eq!(outcome, ToolOutcome::Ran("waited"));
 }
 
-/// B4, B1: a tool call within the tool-call limit runs and settles one
-/// call; a call past the limit does not run and answers the budget error.
 #[tokio::test]
 async fn a_tool_call_past_the_limit_does_not_run() {
   let fixture = Fixture::new();
@@ -2219,222 +2027,4 @@ async fn a_tool_call_past_the_limit_does_not_run() {
   );
 }
 
-/// The offers of a work request: the caps halve down to the floor, each
-/// at the request's deadline (the ledger clips it), each one request and
-/// its own worst case; the reserve is the final answer's worst case after
-/// the smallest cap.
-#[test]
-fn every_offer_is_its_requests_worst_case() {
-  let cost = ModelCost {
-    input: 3.0,
-    output: 15.0,
-    cache_read: 0.3,
-    cache_write: 3.75,
-    tiers: Some(vec![ModelCostTier {
-      input: 6.0,
-      output: 22.5,
-      cache_read: 0.6,
-      cache_write: 7.5,
-      input_tokens_above: 200_000,
-    }]),
-  };
-  let facts = CostFacts {
-    cost: &cost,
-    price_multiplier: 2.0,
-    output_extra: 8_000,
-    max_output: 64_000,
-    final_ms: 120_000,
-  };
-  let input = 150_000;
-  let ladder = vec![16_384, 8_192, 4_096, 2_048, 1_024];
-  assert_eq!(
-    offers(&facts, input, 16_384, 600_000),
-    (
-      facts.final_need(input, 1_024),
-      ladder.clone(),
-      ladder
-        .iter()
-        .map(|cap| facts.amount(input, *cap, 600_000))
-        .collect::<Vec<_>>()
-    )
-  );
-  assert_eq!(
-    (
-      facts.amount(input, 1_024, 600_000),
-      offers(&facts, input, 1_500, 20_000).1,
-      offers(&facts, input, 500, 20_000).1
-    ),
-    (
-      BudgetAmounts {
-        cost_micros: facts.amount(input, 1_024, 600_000).cost_micros,
-        tokens: input + 1_024 + 8_000,
-        time_ms: 600_000,
-        tool_calls: 0,
-        requests: 1,
-      },
-      vec![1_500, 1_024],
-      vec![500]
-    )
-  );
-}
-
-/// B8: what is left shows in the units a person reads, only for the
-/// dimensions the budget limits.
-#[test]
-fn a_notice_shows_what_is_left_in_each_limited_dimension() {
-  let report = BudgetReport {
-    session_id: "session".to_owned(),
-    agent_session_id: "session".to_owned(),
-    limits: BudgetLimits {
-      cost_micros: Some(5_000_000),
-      tokens: Some(100_000),
-      time_ms: Some(600_000),
-      tool_calls: Some(10),
-      requests: Some(20),
-    },
-    free: BudgetAmounts {
-      cost_micros: 12_345,
-      tokens: 12_345,
-      time_ms: 80_999,
-      tool_calls: 7,
-      requests: 3,
-    },
-    deadline_ms: Some(NOW_MS),
-    ..BudgetReport::default()
-  };
-  let roomy = BudgetReport {
-    limits: BudgetLimits {
-      time_ms: None,
-      ..report.limits
-    },
-    free: BudgetAmounts {
-      cost_micros: 2_509_999,
-      tokens: 2_340_000,
-      time_ms: 0,
-      tool_calls: 1,
-      requests: 1,
-    },
-    held: BudgetAmounts {
-      cost_micros: 500_000,
-      tokens: 10_000,
-      ..BudgetAmounts::default()
-    },
-    deadline_ms: None,
-    ..report.clone()
-  };
-  let keep = BudgetAmounts {
-    cost_micros: 4_200,
-    tokens: 7_400,
-    time_ms: 120_000,
-    tool_calls: 0,
-    requests: 1,
-  };
-  assert_eq!(
-        (
-            notices::set_text(&report),
-            notices::low_text(&roomy, keep),
-            notices::remaining(&BudgetReport::default())
-        ),
-        (
-            "[budget] This task has a budget: $0.0123, 12.3k tokens, 1m 20s, 7 tool calls, 3 requests. Every model request and tool call reserves its worst case before it runs: plan your work to fit. In the Python kernel (the python tool) `await budget.status()` returns what is left.".to_owned(),
-            "[budget] Low: $3.00, 2.3M tokens, 1 tool call, 1 request left, of which the final answer keeps $0.0042, 7.4k tokens, 0 tool calls, 1 request. Two more steps of the largest size so far would not fit. Finish what matters most; when the work budget is used up you get one final answer without tools.".to_owned(),
-            "no limit".to_owned()
-        )
-    );
-}
-
-/// B21: what the budget says at a reached limit (the wrap-up and plan
-/// notices, the refused and stopped request and tool call, the floor
-/// errors) asks nothing and sends nobody to add budget: the run ends with
-/// its report, never waiting on the principal.
-#[test]
-fn a_reached_limit_says_what_ended_the_work_and_asks_nothing() {
-  let report = BudgetReport {
-    limits: tokens(100_000),
-    free: BudgetAmounts {
-      tokens: 3_000,
-      ..BudgetAmounts::default()
-    },
-    ..BudgetReport::default()
-  };
-  let plan = eukhe_types::budget::PlanShare {
-    reserve_percent: 20,
-    windows: vec![eukhe_types::quota::QuotaWindow {
-      label: "5h".to_owned(),
-      window_minutes: Some(300),
-      used_permille: 810,
-      resets_at_ms: None,
-    }],
-    wrapped_by: 0,
-  };
-  let least = |dimension| BudgetAmounts::default().with(dimension, 1);
-  let texts = [
-    notices::wrap_up_text("tokens", &report, 2_048),
-    notices::plan_wrap_text(&plan, 2_048),
-    notices::request_refused("tokens"),
-    notices::tool_refused("tool calls"),
-    notices::REQUEST_STOPPED.to_owned(),
-    notices::TOOL_STOPPED.to_owned(),
-    notices::floor_text(
-      BudgetDimension::Tokens,
-      &tokens(9_000),
-      least(BudgetDimension::Tokens),
-      least(BudgetDimension::Tokens),
-    ),
-    super::BelowFloor {
-      dimension: BudgetDimension::Requests,
-      limit: 1,
-      source: LimitSource::Set,
-      request: 1,
-      keep: 1,
-    }
-    .to_string(),
-  ];
-  let asking: Vec<&String> = texts
-    .iter()
-    .filter(|text| {
-      let lower = text.to_lowercase();
-      ["?", "add budget", "/budget", "raise", "continue"]
-        .iter()
-        .any(|word| lower.contains(word))
-    })
-    .collect();
-  assert_eq!(asking, Vec::<&String>::new());
-  assert!(texts[0].contains("what is done, what is left, and that the tokens limit ended the work"));
-  assert!(
-    texts[1].contains("what is done, what is left, and that the plan's 5h window ended the work")
-  );
-}
-
-/// B22: a call of `bash` or `python` runs a program and the run counts it
-/// (a lower bound: a program another tool starts is not counted); any
-/// other tool call is no program run.
-#[tokio::test]
-async fn a_run_counts_the_tool_calls_that_run_a_program() {
-  let fixture = Fixture::new();
-  fixture.gate.set(tokens(100_000)).unwrap();
-  let mut outcomes = Vec::new();
-  for name in ["bash", "read", "python"] {
-    outcomes.push(
-      fixture
-        .gate
-        .gated_call(
-          super::tools::tool_label(name),
-          BACKGROUND_CONTEXT.clone(),
-          |_cx| async { "ran" },
-        )
-        .await,
-    );
-  }
-  assert_eq!(
-    (outcomes, fixture.gate.report().unwrap().program_runs),
-    (
-      vec![
-        ToolOutcome::Ran("ran"),
-        ToolOutcome::Ran("ran"),
-        ToolOutcome::Ran("ran")
-      ],
-      2
-    )
-  );
-}
+mod offers;

@@ -416,10 +416,26 @@ impl AdmissionController {
   pub fn snapshot(&self) -> AdmissionSnapshot {
     let state = self.lock();
     AdmissionSnapshot {
-      active: count(state.live.count(AdmissionPriority::Interactive, true)),
-      waiting: count(state.live.count(AdmissionPriority::Interactive, false)),
-      background_active: count(state.live.count(AdmissionPriority::Background, true)),
-      background_waiting: count(state.live.count(AdmissionPriority::Background, false)),
+      active: count(
+        state
+          .live
+          .count(AdmissionPriority::Interactive, live::TicketCount::Holding),
+      ),
+      waiting: count(
+        state
+          .live
+          .count(AdmissionPriority::Interactive, live::TicketCount::Waiting),
+      ),
+      background_active: count(
+        state
+          .live
+          .count(AdmissionPriority::Background, live::TicketCount::Holding),
+      ),
+      background_waiting: count(
+        state
+          .live
+          .count(AdmissionPriority::Background, live::TicketCount::Waiting),
+      ),
     }
   }
 }

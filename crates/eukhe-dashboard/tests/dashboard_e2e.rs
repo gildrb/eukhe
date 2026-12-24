@@ -1,14 +1,3 @@
-//! The dashboard end to end against a scripted daemon socket: the server
-//! answers the app's files and its WebSocket only to loopback (or allowed)
-//! hosts and to its own origin (or the public origin a forwarder such as
-//! porthmeus declares); a tab's socket pairs with the current token (else it
-//! hears `unpaired` and nothing runs), greets with `hello`, opens
-//! the newest root session (create + attach), resumes from a cursor, sends
-//! a message whose reply streams back as session events with cursors,
-//! runs daemon commands for the bound session, hears the end-of-run
-//! message and resyncs, words the replies of `/effects`, `/undo` and
-//! `/diff`, reads the memory tree, and keeps events flowing while a
-//! request waits.
 #![cfg(unix)]
 
 use std::future::Future;
@@ -741,9 +730,6 @@ async fn a_tab_chats_and_browses_the_memory_through_the_daemon() {
     })
   );
 
-  // A message with an image and the tab's admission id: accepted, and
-  // its reply streams as events with their cursors (the answer and the
-  // events travel independently, so either may come first).
   send(
     &mut socket,
     &json!({

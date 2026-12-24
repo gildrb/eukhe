@@ -1,15 +1,3 @@
-//! The remote service provider and per-consumer endpoints (port of
-//! `services/provider.ts`).
-//!
-//! # Threads
-//!
-//! Provider bookkeeping lives behind one mutex that is never held while
-//! application code (subscription listeners, implementations) runs. An
-//! update is queued for every subscriber under the lock; each subscriber's
-//! FIFO is then drained by at most one caller at a time.
-//!
-//! 1.98.1's clippy asks `#[must_use]` on `invoke` (`must_use_candidate`);
-//! 1.100's `double_must_use` rejects it once `MethodFuture` is already `must_use`.
 #![allow(clippy::double_must_use)]
 
 use std::cmp::Ordering;

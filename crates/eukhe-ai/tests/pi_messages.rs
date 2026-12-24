@@ -1,5 +1,3 @@
-//! Port of `test/pi-messages.test.ts`, against a local HTTP server.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};

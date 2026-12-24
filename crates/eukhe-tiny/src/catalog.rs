@@ -1,8 +1,3 @@
-//! The pinned catalog of local models. Each file names its Hugging Face
-//! repository, the commit it is pinned to, its size and its sha256; the
-//! download verifies both before it installs the file. Nothing here
-//! fetches: `eukhe tiny-models download` is the only path that downloads.
-
 use std::path::Path;
 
 use crate::paths::TinyHome;

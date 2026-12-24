@@ -1,12 +1,3 @@
-//! Port of `test/anthropic-auth-token.test.ts`: the cases that check what
-//! the `anthropic-messages` module builds and sends (the provider auth
-//! resolution cases live in `anthropic_auth_token.rs`).
-//!
-//! The TS fake SDK's constructor options (`apiKey`, `authToken`,
-//! `defaultHeaders`) become assertions on the captured request headers
-//! (`x-api-key`, `Authorization`, `User-Agent`); its `create` params become
-//! the `onPayload` params (which still carry `betas`).
-
 mod anthropic_support;
 
 use std::collections::HashMap;

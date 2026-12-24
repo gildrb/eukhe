@@ -1,14 +1,3 @@
-//! A family agent's answer to the user's `@name` message. The prompt names
-//! the session the user typed it in (`replyTo`); the answering agent
-//! commits an owed-reply bookkeeping row before the input, and every run
-//! end looks at its latest owed reply: once the run the input started has
-//! a final answer, the answer goes to the user's session over the
-//! supervisor (`agent_reply`). That session commits it as one
-//! `agent_reply` row keyed by the owed reply's id, so a redelivery (a
-//! restarted agent re-sending) never lands twice; the row shows
-//! `name -> you`, logs to chat memory as `[name] answer`, and never starts
-//! a turn.
-
 use crate::types::{message_role, MessageRole};
 use std::collections::HashSet;
 use std::path::PathBuf;

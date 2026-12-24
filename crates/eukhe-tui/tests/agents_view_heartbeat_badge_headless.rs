@@ -1,10 +1,3 @@
-//! The heartbeat badge, headless against a mock supervisor: the open
-//! fetch lands an empty catalog, the daemon's `heartbeats_changed`
-//! broadcast re-reads the catalog, and the landed answer (promoted past
-//! the armed render barrier, the generation gate applied) repaints the
-//! row with its `@ N` badge: the badge can only come from the
-//! event-driven refetch, so the plan proves the whole wiring.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -114,10 +107,6 @@ impl MockSupervisor {
           }
         }
         "roster_unsubscribe" => {
-          // The view's teardown fires the unsubscribe
-          // fire-and-forget; the answer ends the mock's one
-          // connection so the test's join never rides out the
-          // quiet cap.
           let _ = respond(&mut writer, id, "roster_unsubscribe", &Value::Null);
           return;
         }
@@ -283,9 +272,6 @@ async fn the_row_renders_its_heartbeat_count_after_a_heartbeats_changed() {
     outcome.frames.last()
   );
 
-  // Yield to the runtime so the teardown's fire-and-forget
-  // roster_unsubscribe runs: the mock answers it and ends, so the
-  // join never rides out its quiet cap.
   tokio::time::sleep(Duration::from_millis(250)).await;
   let _ = server.join();
 }

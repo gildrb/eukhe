@@ -1,24 +1,3 @@
-//! Autonomous mode: a run the principal set to go on without a human. At
-//! each final answer the compiled core decides what the run does
-//! (`eukhe_bend::rules::autonomous`, `laws/autonomous.bend`): with checks
-//! the answer is a claim the checks judge (a refuted or broken claim goes
-//! back with its evidence, an ended claim stops the run with its label);
-//! without checks the run is continued with its continuation prompt; a
-//! budget that admits no more work stops it, and so do continuations that
-//! make no progress (no tool call with a new result: steered once to
-//! another approach at `directors.stallSteps` in a row, ended not done at
-//! twice that). The run has no limit of its own: the run's budget
-//! (`crate::durable::budget`) is its only one, and the checks
-//! (`crate::durable::acceptance`) its only way to end done.
-//!
-//! The configuration keeps the fields of the removed own limits and gates
-//! (`maxTurns`, `maxTokens`, `timeoutMs`, `maxContinuations`, `gates`) so
-//! old clients and commands keep working: each maps onto the budget or the
-//! checks ([`AgentAutonomousConfig::limits`],
-//! [`AgentAutonomousConfig::gate_checks`],
-//! [`AgentAutonomousConfig::max_returns`]), with a note naming the
-//! replacement ([`AgentAutonomousConfig::deprecation_note`]).
-
 mod runner;
 
 pub(crate) use runner::run_gate_command;

@@ -1,6 +1,3 @@
-//! AT-SPI accessibility over the accessibility bus: element reads, actions,
-//! text and value writes (port of omp `crates/natives/src/desktop/linux/ax.rs`).
-
 mod ffi;
 mod menus;
 mod text;

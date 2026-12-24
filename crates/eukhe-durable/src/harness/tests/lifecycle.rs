@@ -1,13 +1,3 @@
-//! Port of `test/harness-lifecycle.test.ts`.
-//!
-//! JS-only mechanism replaced: the TS test "leaves no subscription behind a
-//! watch acquisition cancelled on the line" monkey-patches
-//! `harness.subscribeCommits` to count document observers' commit
-//! subscriptions. Rust document observers attach to the loaded tracker and
-//! never call `subscribe_commits`, and the Session exposes no observer count;
-//! the port keeps the cancelled acquisitions and their rejections, and keeps
-//! the view-mount half (no observer kept the mount), which is observable.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -724,9 +714,6 @@ async fn leaves_no_subscription_behind_a_watch_acquisition_cancelled_on_the_line
     )
     .await
     .unwrap();
-  // Count commit subscriptions of document observers: not observable in
-  // Rust (see the module docs); the cancelled acquisitions below must
-  // reject, and the view mount must not be kept.
 
   // Cancel a document watch while its acquisition loads the document on the line.
   harness.unload_documents().await.unwrap();

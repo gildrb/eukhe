@@ -1,8 +1,3 @@
-//! Golden-fixture test: `DeepSeekV3` vs reference HF tokenizers encode
-//! (`add_special_tokens=False`) over cache/deepseek-v4.tokenizer.json.
-//! Base BPE is identical V3..V4 (verified upstream: same vocab + merges
-//! hash), so one encoding covers the whole family.
-
 use crate::utok::Encoding;
 
 #[test]
@@ -30,9 +25,6 @@ fn deepseek_matches_reference() {
       .encode(text)
       .expect("deepseek is a BPE family");
     assert_eq!(got, want, "encode mismatch on {text:?}");
-    // Merge-unreachable sentinels (ids 0..2) are blanked in the packed
-    // table; encode_ordinary must never emit them — including for the
-    // fixture cases spelling them out verbatim.
     assert!(
       got.iter().all(|&id| id > 2),
       "sentinel id emitted on {text:?}"

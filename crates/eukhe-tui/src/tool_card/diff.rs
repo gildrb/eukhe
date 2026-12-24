@@ -1,10 +1,3 @@
-//! The `edit` card's diff: the numbered diff an edit result carries per
-//! file (`details.files[].diff`, rows `-N|old`, `+N|new` and ` N|context`,
-//! `-` and context rows numbered in the old text, `+` rows in the new),
-//! drawn below the summary row as `  12 - old` / `  12 + new` rows banded
-//! in the diff backgrounds, unchanged rows plain, and a
-//! `... N unchanged lines` row where the line numbers jump.
-
 use serde_json::Value;
 
 use crate::chat::pad_to;

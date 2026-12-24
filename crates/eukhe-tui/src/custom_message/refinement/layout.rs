@@ -1,13 +1,10 @@
-//! Refinement-outcome rendering traversal.
 use super::{
   line_diff, spacer, str_width, text_rows, truncate_line, wrap_text, ColorMode, Detail, DiffOp,
   Line, RefinementEditRow, RefinementOutcomeRow, Span, Theme, ThemeBg, ThemeColor,
 };
 
-/// The painted rows of one refinement outcome.
 struct Output(Vec<Line>);
 
-/// Style `parts` into one line: each run in its color, or unstyled.
 fn styled_line<'a>(
   parts: impl IntoIterator<Item = (&'a str, Option<ThemeColor>)>,
   theme: &Theme,
@@ -31,11 +28,6 @@ impl Output {
     self.0.extend(text_rows(&styled_line(parts, theme), width));
   }
 
-  /// One expanded-content row set on the branch grammar: the first row
-  /// carries the dim branch (`BRANCH`) gutter hanging off the event's
-  /// header, every continuation row the three-space indent -- both after
-  /// the one-column chat margin (the same geometry the expanded python
-  /// cell code and the agent-message body use).
   fn branch_text<'a>(
     &mut self,
     parts: impl IntoIterator<Item = (&'a str, Option<ThemeColor>)>,
@@ -48,10 +40,6 @@ impl Output {
       .extend(crate::branch::branch_block(&line, theme, width));
   }
 
-  /// One continuation row set on the branch depth: every row starts
-  /// four plain spaces (the chat margin plus the gutter's width) and
-  /// wraps at the branch content width -- the expanded block's non-head
-  /// rows (the meta annotation, the edit-section interiors).
   fn continuation_text<'a>(
     &mut self,
     parts: impl IntoIterator<Item = (&'a str, Option<ThemeColor>)>,
@@ -98,9 +86,6 @@ pub(crate) fn render_refinement_outcome(
   if detail.tool_output_expanded() {
     out.branch_text([(summary, Some(color))], theme, width);
     out.blank();
-    // The expanded block hangs on the branch (the continuation
-    // indent): the meta row, every edit section, and their field rows
-    // all read as content of this one refinement event.
     out.continuation_text([(row.meta.as_str(), Some(ThemeColor::Dim))], theme, width);
     for edit in &row.edits {
       out.blank();
@@ -116,12 +101,6 @@ pub(crate) fn render_refinement_outcome(
   out.0
 }
 
-/// The summary row set: collapsed (TS `EventSummary`) keeps the TS shape --
-/// whitespace-collapsed, wrapped at `width - 1` with the one-column inset
-/// (the inset space colored inside the summary span), clamped to two
-/// lines. Expanded hangs the raw summary on the branch grammar instead
-/// (the product improvement beyond TS): first row branch (`BRANCH`), continuation rows
-/// the matching indent.
 fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usize) -> Vec<Line> {
   let text = summary.split_whitespace().collect::<Vec<_>>().join(" ");
   let content_width = width.saturating_sub(1).max(1);
@@ -132,9 +111,6 @@ fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usiz
     lines[1] = truncate_line(&lines[1], content_width, crate::glyphs::ELLIPSIS);
   }
   for line in &mut lines {
-    // TS `EventSummary` colors the inset space with the summary
-    // color (`theme.fg(color, \` ${line}\`)`), so the first span
-    // carries the leading space.
     if let Some(first) = line.first_mut() {
       first.content.insert(0, ' ');
     }
@@ -145,10 +121,6 @@ fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usiz
   lines
 }
 
-/// One edit section (TS `RefinementEditSection`): the label row hangs off
-/// the event's branch (branch (`BRANCH`) head), then one muted field-label row per
-/// field with plain value rows or -/+ change rows on the continuation
-/// indent.
 fn edit_section_rows(edit: &RefinementEditRow, theme: &Theme, width: usize, out: &mut Output) {
   out.branch_text(
     edit
@@ -167,9 +139,6 @@ fn edit_section_rows(edit: &RefinementEditRow, theme: &Theme, width: usize, out:
     match &field.change {
       None => out.continuation_text([(field.value.join("\n").as_str(), None)], theme, width),
       Some((removed, added)) => {
-        // The diff block keeps its own row width at the branch
-        // depth: the four-column continuation prefix plus the
-        // block's internal width make the full width.
         rich_change_rows(removed, added, theme, width, out);
       }
     }
@@ -186,13 +155,6 @@ fn edit_section_rows(edit: &RefinementEditRow, theme: &Theme, width: usize, out:
   }
 }
 
-/// Full-context line diff rows in the rich-diff row shape (TS
-/// `buildRichDiffLine` over `generateDiffString` with infinite context):
-/// a ` <num> <prefix> ` gutter on the diff backgrounds, wrapped content in
-/// `mdCodeBlock`, continuation rows keep a blank gutter. The whole block
-/// sits on the branch continuation indent: the four-column prefix plus
-/// the block's internal width make the caller's full `width`, and at tiny
-/// widths the prefixed row is clipped to the viewport before paint.
 fn rich_change_rows(
   removed: &[String],
   added: &[String],
@@ -207,9 +169,6 @@ fn rich_change_rows(
   for op in line_diff(removed, added) {
     let (prefix, num, line, gutter_color, background) = match op {
       DiffOp::Context(line) => {
-        // TS `generateDiffString` advances both counters on
-        // context lines, so added rows after a change keep the
-        // new-file numbering.
         let num = old_num;
         old_num += 1;
         new_num += 1;
@@ -272,15 +231,8 @@ fn rich_change_rows(
           theme.fg_style(content_color).patch(theme.bg_style(bg)),
         ));
       }
-      // TS `theme.bg` covers the row's trailing padding too: the
-      // background block reaches the row's full internal width; the
-      // branch continuation prefix (chat margin + gutter depth)
-      // carries the whole block at the branch depth.
       let mut inset = vec![Span::raw(crate::branch::BRANCH_INDENT)];
       inset.extend(crate::chat::pad_to(row, block_width, theme.bg_style(bg)));
-      // At tiny widths the branch prefix alone outgrows the
-      // viewport, so clip before paint: `pad_to` only pads, never
-      // truncates.
       let inset = crate::width::truncate_line(&inset, width, "");
       out.0.push(inset);
     }
@@ -312,9 +264,6 @@ mod tests {
           .to_string()
       })
       .collect();
-    // Gutter ` <num> <prefix> ` (TS `buildRichDiffLine`) on the branch
-    // continuation indent, removed rows on the removed background,
-    // added rows on the added one.
     assert_eq!(
       text,
       vec![
@@ -324,9 +273,6 @@ mod tests {
       ],
       "{text:?}"
     );
-    // The row layout is [branch indent, diff gutter, content, ...]:
-    // the gutter spans carry the diff foregrounds on the diff
-    // backgrounds.
     assert_eq!(
       rows[1][1].style,
       theme
@@ -341,8 +287,6 @@ mod tests {
     );
   }
 
-  /// The four-column branch prefix alone outgrows viewports of a few
-  /// columns: every painted row stays inside the width.
   #[test]
   fn change_rows_never_overflow_tiny_viewports() {
     let theme = Theme::builtin("forge", ColorMode::TrueColor);

@@ -418,17 +418,16 @@ pub(super) async fn admit_spawns(
     .commit(
       move |tx| async move {
         let state = tx_children(&tx, conversation_id).await?;
-        let mut batch_names: Vec<&str> = Vec::new();
+        let mut taken_names: Vec<&str> =
+          state.live().map(|row| row.session_name.as_str()).collect();
         for name in specs.iter().filter_map(|spec| spec.kwargs.name.as_deref()) {
-          let taken =
-            batch_names.contains(&name) || state.live().any(|row| row.session_name == name);
-          if taken {
+          if taken_names.contains(&name) {
             return Err(SessionError::error(spawn_name_unavailable(
               name,
               child_depth,
             )));
           }
-          batch_names.push(name);
+          taken_names.push(name);
         }
         let named = specs.first().and_then(|spec| spec.kwargs.budget);
         let previous = tree::tx_local(&tx, conversation_id).await?;
@@ -543,9 +542,6 @@ pub(super) async fn admit_spawns(
       return Err(anyhow!("{error}"));
     }
   };
-  // Every task is admitted; each child is waited for, so a failure names
-  // every child that did not start and every one that did (it stays
-  // admitted and listed), never a success with fewer children.
   let mut handles = Vec::with_capacity(task_ids.len());
   let mut failures = Vec::new();
   for task_id in &task_ids {
@@ -564,12 +560,6 @@ pub(super) async fn admit_spawns(
   }
   let failed = failures.join("; ");
   if handles.is_empty() {
-    // No child started: the admission never happened. Roll it back —
-    // the rows to tombstones, the crown to its pre-admission state,
-    // the carves back to this session — or a split whose children all
-    // failed would hold the node split forever: never splittable
-    // again, its node bound spent on ghosts, its carves never
-    // returned.
     rollback_admission(
       &harness,
       children,
@@ -602,9 +592,6 @@ async fn rollback_admission(
   previous: Option<Local>,
 ) {
   let rollback = commit(harness, conversation_id, move |tx| async move {
-    // The crown first: it is what the next split reads. A row may
-    // already be gone (the spawn failure removed it); its tombstone
-    // is best effort and never fails the crown's restore.
     match previous {
       Some(local) => tree::tx_put_local(&tx, conversation_id, &local).await?,
       None => {
@@ -643,10 +630,6 @@ async fn return_carves(children: &Children, carved: &Mutex<Vec<String>>, reason:
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// rlm.run / rlm.split
-// ---------------------------------------------------------------------------
 
 /// `rlm.spawn`: a read-only help leaf of this session's node, or (with
 /// `node`) a node of a crown the caller keeps.
@@ -859,11 +842,10 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
   let harness = children.harness.require()?;
   let local = session_local(&children, &harness, conversation_of(&call)).await?;
   let facts = local.facts();
-  let free = match (facts.free, local.dimension) {
-    (Lim::Value(amount), Some(dimension)) => {
-      json!({ "budget": budget_kwarg(dimension, amount) })
-    }
-    (Lim::Value(_) | Lim::Unlimited, _) => Value::Null,
+  let free = if let (Lim::Value(amount), Some(dimension)) = (facts.free, local.dimension) {
+    json!({ "budget": budget_kwarg(dimension, amount) })
+  } else {
+    Value::Null
   };
   Ok(json!({
       "writeScope": facts.write_scope,
@@ -931,15 +913,8 @@ fn spawn_check(index: usize, item: &Value, operation: &str) -> anyhow::Result<Ch
   }
   let check = CheckSpec::deserialize(&*fields)
     .map_err(|error| anyhow!("{what} is not a {kind} check: {error}"))?;
-  let blank = match &check {
-    CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => {
-      command.trim().is_empty().then_some("a command")
-    }
-    CheckSpec::Judge { condition, .. } => condition.trim().is_empty().then_some("a condition"),
-    CheckSpec::Intent { .. } => None,
-  };
-  if let Some(missing) = blank {
-    bail!("{what} needs {missing}");
+  if let Some(missing) = crate::durable::acceptance::missing_requirement(&check) {
+    bail!("{what} needs {}", missing.missing);
   }
   Ok(check)
 }
@@ -1042,10 +1017,6 @@ pub(super) async fn wait_for_admission(
   }
   outcome
 }
-
-// ---------------------------------------------------------------------------
-// kwargs helpers
-// ---------------------------------------------------------------------------
 
 /// Present-but-non-string kwargs fail like the TS normalizers do.
 fn optional_string_kwarg<'a>(

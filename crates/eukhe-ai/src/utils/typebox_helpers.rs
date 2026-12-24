@@ -1,5 +1,3 @@
-//! Port of `src/utils/typebox-helpers.ts`.
-
 use eukhe_types::pi_ai::JsonObject;
 use serde_json::json;
 

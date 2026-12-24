@@ -1,26 +1,3 @@
-//! A task's budget (spec/README.md B1-B9): money, tokens, model requests,
-//! tool calls and a wall-clock deadline the task tree may spend, as a hard
-//! limit.
-//!
-//! The budget is an account in a ledger file ([`eukhe_budget::Ledger`],
-//! `<agent dir>/budgets/<owner session>.jsonl`): its owner's session, every
-//! child that draws from it as a shared member (a link file), and every
-//! child carved an allotment of its own (its own file). A session that
-//! belongs to no account passes every request and tool call through
-//! untouched. In one that does, every provider request ([`rows`]:
-//! [`wrap_models_with_budget`]) and every tool call
-//! (`BudgetGate::wrap_tool`, `tools`) reserves its worst case before it
-//! runs and settles what it spent after; a reservation a crash left open is
-//! charged at what it held when the session opens again
-//! ([`BudgetGate::open`]). A provider request that belongs to no task
-//! passes the daemon's account ([`BudgetGate::daemon`]). What the agent
-//! and the user are told, and the extension that writes the notices a
-//! request is due before it reads its context, is in `notices`.
-//!
-//! Every ledger operation is blocking file IO of a few milliseconds: the
-//! public methods of [`BudgetGate`] run it on the calling thread, so async
-//! code calls them inside `tokio::task::spawn_blocking`.
-
 mod gate;
 mod notices;
 mod prefix;

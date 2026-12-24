@@ -1,16 +1,3 @@
-//! AI Gateway transport over the Workers AI binding (port of
-//! `src/api/cloudflare-ai-binding.ts`).
-//!
-//! A Worker talks to an AI Gateway through the AI binding's `fetch`
-//! passthrough (`env.AI.fetch()`), which serves the gateway's provider
-//! passthrough at
-//! `https://workers-binding.ai/ai-gateway/gateways/{gateway}/{provider}/{endpoint...}`.
-//! Binding calls are pre-authenticated in-account and return the provider's
-//! native wire format, so API implementations behave identically over the
-//! binding and over HTTPS. A model whose `baseUrl` names that route needs no
-//! translation: pass [`create_ai_binding_fetch`] as the request `fetch`.
-//! Nothing is rewritten, buffered or re-encoded.
-
 use std::sync::Arc;
 
 use crate::types::FetchFunction;

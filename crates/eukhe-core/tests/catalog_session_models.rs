@@ -1,12 +1,3 @@
-//! Every model `eukhe model list` lists resolves as `--provider <p>
-//! --model <id>` in a session, the bundled snapshot's models the compiled
-//! catalog lacks included: one model registry serves both the model
-//! list and `--model` resolution.
-//!
-//! Its own test binary: the process-wide built-in catalog reads the
-//! install's package directory (`EUKHE_PACKAGE_DIR`) once, so the variable
-//! is set before anything reads the catalog.
-
 use std::collections::HashSet;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -69,10 +60,6 @@ async fn every_listed_model_resolves_in_a_session() {
     );
   }
 
-  // Every listed model is a model of the session: `--model` resolves
-  // against the session's whole catalog (`resolve_session_model`), and
-  // whether a provider runs with the stored key is its own auth's call
-  // (Cloudflare needs its account, Codex a ChatGPT token).
   let session = create_models(agent.path());
   let catalog: HashSet<(String, String)> = session
     .models
@@ -93,9 +80,6 @@ async fn every_listed_model_resolves_in_a_session() {
     missing.join("\n")
   );
 
-  // Every listed model resolves to itself as `--provider <p> --model
-  // <id>`, but an id that starts with its own provider (`openrouter/auto`):
-  // an explicit provider's prefix is stripped from the selector.
   let session_models: Vec<eukhe_types::ai::Model> = session
     .models
     .get_models(None)

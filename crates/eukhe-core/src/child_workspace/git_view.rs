@@ -1,17 +1,3 @@
-//! The child's git view of its own work: a repository of its own in its
-//! copy, made when the child first runs git there. Its index and its one
-//! commit are `base/`, the copy as the child found it, so `git status`
-//! and `git diff` show the child's changes since its start, whatever it
-//! changed before its first git. The repository starts empty (no
-//! template, no hooks) and takes nothing from the parent's: no history,
-//! branch, remote or object store. Its objects are the base's files,
-//! compressed once.
-//!
-//! The base commit is written as an object: `git status` compares the
-//! index with `HEAD`, and without a commit every path reads as a new
-//! staged file. Its author and committer are fixed text with time 0; no
-//! identity is read from or set in the environment or the configuration.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -63,6 +49,7 @@ impl<E: Into<anyhow::Error>> From<E> for BuildError {
 /// repository cannot be renamed into place.
 #[tracing::instrument(level = "debug")]
 pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Result<GitView> {
+  let tree = tokio::fs::canonicalize(tree).await?;
   let target = tree.join(".git");
   if tokio::fs::symlink_metadata(&target).await.is_ok() {
     return Ok(GitView::Present);
@@ -70,7 +57,9 @@ pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Resul
   let staging = root.join(format!("git.staging-{}", uuid::Uuid::new_v4().simple()));
   let view = match build(&staging, base).await {
     Ok(git_dir) => match tokio::fs::rename(&git_dir, &target).await {
-      Ok(()) => Ok(GitView::Made),
+      Ok(()) => configure_excludes(&target, &tree)
+        .await
+        .map(|()| GitView::Made),
       // Another git step of the child made it first.
       Err(_) if tokio::fs::symlink_metadata(&target).await.is_ok() => Ok(GitView::Present),
       Err(error) => Err(error.into()),
@@ -82,6 +71,30 @@ pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Resul
     tracing::warn!(%error, staging = %staging.display(), "cannot remove a git staging dir");
   }
   view
+}
+
+/// Keep the child's `.jj` workspace metadata out of its git view even
+/// when a script rewrites `.git/info/exclude`: the view reads its own
+/// excludes file inside the git directory.
+async fn configure_excludes(target: &Path, tree: &Path) -> anyhow::Result<()> {
+  let exclude = target.join("eukhe-exclude");
+  let exclude_arg = exclude
+    .to_str()
+    .with_context(|| format!("{} is not UTF-8", exclude.display()))?;
+  let at = format!("--git-dir={}", target.display());
+  match git(
+    &[at.as_str(), "config", "core.excludesFile", exclude_arg],
+    tree,
+  )
+  .await
+  {
+    Ok(_) => Ok(()),
+    Err(BuildError::Failed(error)) => Err(error),
+    Err(BuildError::NoGit) => Err(anyhow::anyhow!(
+      "git did not run to configure the git view in {}",
+      tree.display()
+    )),
+  }
 }
 
 /// Build the repository in `staging`: an empty one, the base added to
@@ -100,12 +113,25 @@ async fn build(staging: &Path, base: &Path) -> Result<PathBuf, BuildError> {
     format!("--work-tree={}", base_arg?),
   );
   git(&["init", "--quiet", "--template=", staging_arg?], base).await?;
-  git(&[&at, &work_tree, "add", "--all"], base).await?;
-  let tree_id = git(&[&at, "write-tree"], base).await?;
+  // The seed is a jj workspace: its `.jj` is metadata, never part of the
+  // child's base.
+  let info = git_dir.join("info");
+  tokio::fs::create_dir_all(&info).await?;
+  tokio::fs::write(info.join("exclude"), ".jj/\n").await?;
+  tokio::fs::write(git_dir.join("eukhe-exclude"), ".jj/\n").await?;
+  git(&[at.as_str(), work_tree.as_str(), "add", "--all"], base).await?;
+  let tree_id = git(&[at.as_str(), "write-tree"], base).await?;
   tokio::fs::write(&commit, format!("tree {tree_id}\n{BASE_COMMIT}")).await?;
-  let hash = [&at, "hash-object", "-t", "commit", "-w", commit_arg?];
+  let hash = [
+    at.as_str(),
+    "hash-object",
+    "-t",
+    "commit",
+    "-w",
+    commit_arg?,
+  ];
   let commit_id = git(&hash, base).await?;
-  git(&[&at, "update-ref", "HEAD", &commit_id], base).await?;
+  git(&[at.as_str(), "update-ref", "HEAD", &commit_id], base).await?;
   Ok(git_dir)
 }
 

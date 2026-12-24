@@ -1,28 +1,21 @@
-//! Headless e2e for the `/model` hub: the roles list with each role's
-//! value and source, a memory pick that saves `memory` through the
-//! settings seam (never the session), a chat pick that switches the live
-//! session through `set_model`, a cleared role that falls back, and the
-//! all-roles model: `/model --all` switches with `allRoles`, every LLM
-//! role runs on it, and the note names what a project still sets.
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 // - the mock daemon and the plan are flat tables (one arm per command,
 //   one step per key); splitting them would add indirection.
 #![allow(clippy::too_many_lines)]
 
+mod headless;
+mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::collections::HashMap;
 mod commands;
-mod supervisor_wire;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use supervisor_wire::write_json;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::client_settings::{AllRolesOverride, ModelRoleSource, ModelRoleValue};
-mod headless;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -61,10 +54,6 @@ fn respond(writer: &mut UnixStream, id: &str, command: &str, data: &Value) {
   );
 }
 
-/// The mock daemon: one empty session; every command it gets is recorded.
-/// A `set_model` with `allRoles` saves the all-roles model and clears each
-/// LLM role's own global setting like the daemon (in the settings seam's
-/// store); a project's setting stays.
 fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSettings) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -118,8 +107,6 @@ fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSe
   }
 }
 
-/// The settings seam over an in-memory role table (global and project
-/// settings) and all-roles model; every write is logged.
 #[derive(Default)]
 struct HubSettings {
   roles: Mutex<HashMap<&'static str, String>>,
@@ -134,13 +121,9 @@ impl HubSettings {
   }
 }
 
-/// The project file the stub's project settings live in.
 const PROJECT_CFG: &str = "/p/config.cfg";
 
 impl eukhe_tui::client_settings::ClientSettings for HubSettings {
-  /// A role's own setting (the project's, then the global one), else the
-  /// all-roles model (every role but speech and dictation), else its
-  /// fallback.
   fn model_role(&self, role: ModelRole, _session_model: &str) -> Option<ModelRoleValue> {
     let project = self
       .project
@@ -394,7 +377,6 @@ fn wait_for(needle: &str) -> HeadlessStep {
   }
 }
 
-/// The first frame that contains `needle`.
 fn first_frame_with<'a>(frames: &'a [String], needle: &str) -> &'a str {
   frames
     .iter()
@@ -464,9 +446,6 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
   handle.join().expect("mock daemon finished");
   let frames = outcome.frames;
 
-  // Every role shows (the list scrolls: 13 roles and the all-roles row
-  // need more rows than the viewport), the chat row with the session's
-  // model, an unset role with its fallback.
   for role in ModelRole::ALL {
     assert!(
       frames
@@ -520,12 +499,6 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
   assert!(memory.starts_with("set memory=prov/"));
 }
 
-/// `/model --all prov/alpha` switches the session with `allRoles`: every
-/// LLM role runs on it (a role's own global model is cleared), and the
-/// note names only what the project still sets, with the edit that clears
-/// it (never speech or dictation); the hub then shows the all-roles row
-/// and each role's source; clearing the all-roles row clears it through
-/// the settings seam.
 #[test]
 fn the_all_roles_model_switches_and_shows_each_roles_source() {
   std::env::remove_var("TMUX");
@@ -607,9 +580,6 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
     assert!(!outcome_frame.contains(gone), "{gone} in {outcome_frame}");
   }
 
-  // The rows of the hub before the clear: the first roles frame (the
-  // top of the list) and the frame on the all-roles row (its bottom).
-  // A row is `<marker> <label>  <source> - <value>`.
   let shown: Vec<&str> = [
     first_frame_with(&frames, "Model roles"),
     first_frame_with(&frames, "> All roles"),

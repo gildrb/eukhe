@@ -1,10 +1,3 @@
-//! The chat's saved state beside its logs: `view.json`, the live view as
-//! `[l, i]` pairs (§3.2: a cache of the fold of the logs, saved on every
-//! change), and `images/<i>.json`, the images message `i` carried (§5:
-//! `zoom(id, 1)` gives a message whole, with its images). Each
-//! file is replaced atomically: written to a temporary file, fsynced,
-//! renamed over the old one, and the directory fsynced.
-
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;

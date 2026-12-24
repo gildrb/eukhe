@@ -1,16 +1,3 @@
-//! Durable transcript entries -> the wire `AgentMessage` objects the TUI
-//! reads (attach `messages`, `get_messages`, `message_start`/`message_end`).
-//!
-//! Each shown entry kind maps to the role the old session file projected:
-//! `pi.user`/`pi.assistant`/`pi.tool-result` pass their model message
-//! through, the eukhe kinds rebuild their old roles (`custom`,
-//! `bashExecution`, `branchSummary`), and a `pi.compaction` summary becomes a
-//! `compactionSummary`. A `pi.user` entry the engine wrote for itself (an
-//! autonomous or Director continuation (or an old session's goal one), a quota or compaction
-//! resume: [`HiddenInput`]) maps to a `display: false` custom message, so
-//! no client shows it as the user's words. Kinds the transcript never
-//! showed (`pi.system`, `pi.reset`, custom state) map to nothing.
-
 use eukhe_core::durable::compaction::compaction_summary_text;
 use eukhe_core::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
 use eukhe_core::durable::{

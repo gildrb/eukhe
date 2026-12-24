@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,18 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Verifier integration tests: spawn a real `python -m rlm.repl` kernel
-//! (the same JSON-lines protocol v3 runtime the TS product ships) through
-//! `ReplKernelManager`, and check the persistence/revival semantics against
-//! the TS product's behavior contract:
-//!
-//! - state persists across cells and turns;
-//! - kill -9 the kernel, restart a fresh manager on the same snapshot, and
-//!   the namespace revives: serializable variables return, unserializable
-//!   objects are dropped and reported;
-//! - the RLM surface (rlm, bash, harness) injected by the bootstrap exists
-//!   and host requests round-trip to the registered handler.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -149,10 +134,6 @@ async fn kernel_state_persists_across_cells_and_turns() {
 
 #[tokio::test]
 async fn project_modules_in_cwd_never_shadow_the_runtime_or_stdlib() {
-  // Regression: `python -m rlm.repl` prepended the working directory to
-  // `sys.path`, so a project's own `rlm/` or `json.py` ran at kernel boot.
-  // Cells must still import project-only modules from the cwd, which the
-  // runtime appends at the END of `sys.path`.
   let mut options = test_options(None);
   let project = tempfile::tempdir().expect("tempdir");
   let marker = project.path().join("shadow-imported");
@@ -413,10 +394,6 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
     "restored: {:?}",
     restore.restored
   );
-  // TS semantics (state-snapshot.ts): `failed` names are entries present in
-  // the snapshot that failed to revive. `conn` was skipped at snapshot time,
-  // so it is absent from the payload and cannot appear here; its
-  // drop-and-report already happened in `snapshot.skipped` above.
 
   // The revived values match the pre-kill values.
   let check = execute(&revived, "answer").await;
@@ -453,10 +430,6 @@ async fn background_bash_settlement_fires_the_callback_once() {
   let mut options = test_options(None);
   let settled = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
   let counter = std::sync::Arc::clone(&settled);
-  // The callback itself is the observable event: the test awaits its
-  // notice (a stored permit wakes the wait even if the callback fired
-  // first, and the counter stays the witness for the exactly-once
-  // assertions).
   let settled_notify = std::sync::Arc::new(tokio::sync::Notify::new());
   let notify = std::sync::Arc::clone(&settled_notify);
   options.on_background_work_settled = Some(std::sync::Arc::new(move || {
@@ -550,9 +523,6 @@ async fn kernel_teardown_with_live_handles_settles_the_callback_once() {
   assert!(manager.has_background_work());
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-  // TS #2053's teardown shape: kill() tears the handles down with the
-  // kernel, and the settlement fires once for the whole track —
-  // synchronously with the teardown, so the state is assertable here.
   manager.kill();
   assert!(!manager.has_background_work());
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 1);

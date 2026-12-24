@@ -1,10 +1,3 @@
-//! The quirks rulebook (`bend/infer.bend` section 1, entry
-//! `bend/ffi_quirks.bend`; `laws/quirks.bend`): the compiler's verdict on
-//! each rule, and the lookup of a directive for a query. A rulebook is
-//! numbers: each layer's targets, the directives and the values are ids the
-//! caller gives. [`Book::open`] compiles one in the core's stepper, which
-//! keeps it, so a lookup ships only the query.
-
 use crate::wire::{Reader, WireError};
 use crate::{Entry, Error, Stepper};
 

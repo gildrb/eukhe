@@ -1,5 +1,3 @@
-//! Default auth context. Port of `auth/context.ts`.
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

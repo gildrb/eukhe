@@ -1,7 +1,3 @@
-//! Port of `test/openai-decisions.test.ts` and the custom-fetch half of
-//! "routes `OpenAI` GPT-6 Luna through the Decisions API with images" from
-//! `test/classifier-models.test.ts`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 

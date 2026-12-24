@@ -1,6 +1,3 @@
-//! `rlm.*` reply shapes (strict `snake_case`, parsed by the Python `rlm`
-//! module).
-
 /// `rlm.spawn` handle returned once the child task is admitted.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RlmSpawnHandle {

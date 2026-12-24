@@ -1,17 +1,3 @@
-//! Port of `test/provider-error-body-passthrough.test.ts`.
-//!
-//! When an endpoint behind a proxy / gateway returns a non-2xx response with
-//! a body, the provider must surface both the status and the body reason
-//! instead of the opaque SDK message.
-//!
-//! TS replaces the `openai` SDK (`vi.mock("openai")`) with a client whose
-//! request rejects with an `APIError` (status 403, parsed body
-//! `{ error: "blocked by gateway WAF" }`, message
-//! `"403 status code (no body)"`). Here the failure is produced one layer
-//! down, where the SDK builds that error: the `fetch` option answers the
-//! request with HTTP 403 and the JSON body `{ "error": "blocked by gateway
-//! WAF" }`, which the SDK port parses into the same status and parsed body.
-
 use std::sync::Arc;
 
 use eukhe_ai::models::CreateModelsOptions;

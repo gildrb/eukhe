@@ -1,7 +1,3 @@
-//! The host's service slots and its process-local keyed service registry
-//! (the `HostServiceSlots` and `LocalKeyedServiceRegistry` classes of
-//! `facets/host.ts`).
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

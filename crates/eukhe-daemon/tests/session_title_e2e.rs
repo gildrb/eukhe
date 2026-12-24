@@ -1,13 +1,3 @@
-//! The generated session title (the `tiny` role)
-//! through the real daemon: the first prompt of a new top-level session
-//! starts the worker's background title (`worker/title.rs`), the title
-//! lands as the session name (`session_info_changed`, the `list`
-//! summary), and `titles.generate: false` produces none. The supervisor
-//! runs on a temp socket and agent dir; the session's provider is the
-//! scripted OpenAI-compatible mock. No tiny model is installed in the temp
-//! agent dir, so the role's chain ends on the session's provider model,
-//! the mock.
-
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -175,9 +165,6 @@ fn the_first_prompt_titles_the_session() {
 fn titles_generate_false_titles_nothing() {
   let mut session = Session::start(&json!({ "titles": { "generate": false } }));
   session.first_prompt();
-  // A title that is never made has no event to wait for. The title task
-  // starts when the prompt arrives and reads `titles.generate` before
-  // any request; these checks run after the whole turn settled.
   assert_eq!(
     (
       session.renames(),

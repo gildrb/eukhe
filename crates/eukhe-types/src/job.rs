@@ -1,9 +1,3 @@
-//! The one job primitive (ADR 0010): work a session started that settles
-//! after the call that started it stopped blocking the turn. A detached
-//! `python` cell (its call outlived the runtime's blocking budget) and a
-//! background kernel `bash()` handle are both jobs; each settles through one
-//! [`JobSettled`] row, which wakes an idle session or steers a busy one.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

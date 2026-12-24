@@ -1,7 +1,3 @@
-//! `TypeSafe`'s native System One protocol (port of
-//! `src/api/typesafe-system-one.ts`). `OpenRouter` serves the same protocol,
-//! so both providers use this API with different base URLs.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{ClassifierModel, JsonObject, JsonValue};

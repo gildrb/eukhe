@@ -1,7 +1,3 @@
-//! Port of `test/xai-oauth.test.ts` (plus the xAI case of
-//! `test/oauth-auth.test.ts`). Fake timers become tokio paused time; the
-//! wall-clock `expires` is checked against a window.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{AbortController, AbortSignal};

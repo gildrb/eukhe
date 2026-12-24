@@ -1,10 +1,3 @@
-//! The tool-call side of a task's budget (spec/README.md B1, B4, B10): a
-//! tool call reserves one call and its time before it runs, and settles
-//! the one call after. A call that does not fit does not run: the model
-//! reads a tool error that tells it to give its final answer. A budget
-//! with a deadline stops a call at its granted time, where the deadline
-//! (with the final-answer reserves) cuts it.
-
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;

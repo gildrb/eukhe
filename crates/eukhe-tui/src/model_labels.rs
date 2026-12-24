@@ -1,8 +1,3 @@
-//! The text a model row shows (the `/model` picker, `/scoped-models`): the
-//! model's name, with its id when another model of the same provider
-//! carries the same name, cut to its column so that the listed rows still
-//! differ on screen.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 

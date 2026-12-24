@@ -1,18 +1,3 @@
-//! The stranded-worker registration heal e2e: a session worker whose
-//! supervisor destroyed its durable identity (its descriptor is gone) is
-//! the live-box incident's leftover holder — alive, holding its runtime
-//! session lease, and invisible to every roster: its registration is
-//! refused with the TS unknown-worker error, nothing on the daemon can
-//! adopt or route to it, and the orphan-exit monitor never fires because
-//! the (new) supervisor socket answers. The refused-registration
-//! self-heal retires the worker — the graceful close a routed `shutdown`
-//! runs — so the lease releases and the session file resumes; the
-//! per-session stop retires the descriptor only after a confirmed
-//! process death (the same contract the shutdown pass enforces), so a
-//! stop that misses its worker escalates instead of stranding it.
-// The suite's liveness and child-discovery helpers read Linux procfs;
-// on macOS they cannot observe processes, and the waits would pass
-// vacuously — skip the suite there instead of reporting a false green.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -31,11 +16,6 @@ use process::Daemon;
 // The timeout panic path cannot wait on the child; the test process exits
 // immediately afterwards, reaping it.
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
-  // Ready means serving, not bound: the supervisor binds its socket
-  // before the boot reap, which SIGTERMs every same-socket worker no
-  // descriptor backs, and greets a connection only from the accept loop
-  // that runs after it. A worker spawned on a bare connect races the
-  // reap.
   let daemon = Daemon::spawn_listening(
     supervisor_command(socket, agent_dir).env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
@@ -193,10 +173,6 @@ fn a_refused_registration_retires_the_worker() {
   std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
   let _daemon = spawn_daemon(&socket, &agent_dir);
 
-  // A bare worker with an identity no descriptor backs: the supervisor
-  // can only refuse it. The scripted engine keeps the worker's runtime
-  // self-contained (no model resolution, no kernel) so the retire path
-  // under test is the registration close alone.
   let script_path = write_script(dir.path(), &["unused"]);
   let mut worker = daemon_command()
     .arg("worker")
@@ -244,9 +220,6 @@ fn a_refused_registration_retires_the_worker() {
     .expect("spawn worker");
   let worker_pid = worker.id();
 
-  // The refusal lands in the daemon's rotating log (the operator-facing
-  // trace the incident lacked) — and the worker exits instead of
-  // retrying forever.
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let deadline = Instant::now() + Duration::from_secs(15);
   loop {
@@ -306,10 +279,6 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
   let session_file = session_file_of(&mut client, &worker_id, "s1");
   let worker_process_id = the_one_worker_of(daemon_pid);
 
-  // The supervisor dies hard; the detached worker survives it, holding
-  // its session lease. Its descriptor is then destroyed — the stranded
-  // state the incident left on disk (and the state a raced terminal
-  // stop produced before the confirm-then-delete contract).
   drop(client);
   daemon.kill_supervisor();
   assert!(
@@ -333,11 +302,6 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
     .expect("the worker's descriptor is on disk");
   std::fs::remove_file(&descriptor).expect("destroy the descriptor");
 
-  // The next daemon cycle: the leftover worker's re-registration is
-  // refused (no descriptor), so it retires (or, where the boot reap can
-  // enumerate processes, the reap clears it — the end state is the
-  // same); the lease releases and the session file resumes through a
-  // fresh registered worker.
   let daemon2 = spawn_daemon(&socket, &agent_dir);
   if !wait_gone(worker_process_id, Instant::now() + Duration::from_secs(20)) {
     force_kill(worker_process_id);
@@ -416,19 +380,12 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
   let session_file = session_file_of(&mut client, &worker_id, "s1");
   let worker_process_id = the_one_worker_of(daemon_pid);
 
-  // The worker freezes mid-flight: it cannot process the routed
-  // shutdown (the route times out), it survives SIGTERM (the signal
-  // stays pending while it is stopped), and only SIGKILL ends it.
   let stop = Command::new("kill")
     .arg("-STOP")
     .arg(worker_process_id.to_string())
     .status()
     .expect("SIGSTOP the worker");
   assert!(stop.success(), "SIGSTOP the session worker");
-  // `kill` returns once SIGSTOP is queued, not once it took hold: the
-  // kernel stops a multi-threaded process when the thread it picked for
-  // the signal next runs, and until then the other threads keep serving
-  // the worker's socket (the routed shutdown could still be answered).
   let deadline = Instant::now() + Duration::from_secs(30);
   while !std::fs::read_dir(format!("/proc/{worker_process_id}/task"))
     .expect("the worker's threads")
@@ -448,19 +405,10 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
     std::thread::sleep(Duration::from_millis(5));
   }
 
-  // The owner stops its session: the stop must confirm the worker's
-  // process death (escalating to SIGKILL) before retiring its
-  // descriptor. The response waits out the whole stop.
   client.send_command(
     "k1",
     &json!({ "type": "complete_owned_session", "activeSessionId": worker_id }),
   );
-  // The stop's durable intent is observable on disk BEFORE the worker
-  // is told: the routed shutdown waits out its route budget against the
-  // frozen worker, and in that window the descriptor must already carry
-  // its stop tombstone — a supervisor that died mid-stop would adopt
-  // the tombstone (finishing the stop) instead of the worker (a later
-  // boot must never re-adopt a stopped worker as healthy).
   let descriptor_path =
     eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket).join(format!("{worker_id}.json"));
   let deadline = Instant::now() + Duration::from_secs(10);

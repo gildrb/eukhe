@@ -1,5 +1,3 @@
-//! The generator of the random tests' scenarios (`grep::bridge`).
-
 /// A small xorshift generator: the scenarios are the same on every run.
 pub struct Rng(pub u64);
 

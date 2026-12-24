@@ -1,10 +1,3 @@
-//! End-to-end verifier for the runs the supervisor interrupts itself: a
-//! worker that stopped answering (stopped by a signal mid-turn) is killed
-//! and restarted, and a worker that crashes past the restart budget is
-//! relaunched once more by itself. Either way the reopen stops the run the
-//! storage holds, writes the notice row that says why, and continues the
-//! turn with no client prompting it.
-
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

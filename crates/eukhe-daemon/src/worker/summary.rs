@@ -1,8 +1,3 @@
-//! The worker's client-visible surface: summaries, connection state, the
-//! queue projection, the roster push, and the event emission family. Every
-//! read comes from the shown conversation's event mirror on the core, so a
-//! summary never waits on the Harness.
-
 use std::time::Duration;
 
 use super::durable_host::bridge::{QueuedMode, ShownView};

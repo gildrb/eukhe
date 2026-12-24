@@ -1,12 +1,3 @@
-//! Errors raised, rethrown, and reported by Chord services, replicated state,
-//! and facets.
-//!
-//! TS throws `Error`, `TypeError`, `AggregateError`, and
-//! `RemoteServiceError` values and rethrows application errors unchanged.
-//! [`ChordError`] has one variant per TS error class plus
-//! [`ChordError::External`] for application errors passed through. Messages
-//! are the TS messages verbatim.
-
 use std::error::Error as StdError;
 use std::fmt;
 use std::sync::Arc;

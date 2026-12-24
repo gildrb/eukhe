@@ -1,7 +1,3 @@
-//! Port of pi-durable `codemode/describe.ts`: the code mode tool's
-//! description and the `codemode` system prompt section listing the tools
-//! scripts can call.
-
 use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;

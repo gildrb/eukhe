@@ -1,6 +1,3 @@
-//! Extensions and what they bundle (TS `Extension`, `PromptSection`,
-//! `PromptInput`, `HookRegistration`, `Wrap`).
-
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;

@@ -1,13 +1,3 @@
-//! The release-version rule (`bend/semver.bend`, entry `bend/ffi_semver.bend`;
-//! `laws/semver.bend`): the release of a commit from its workspace version
-//! and the repository's tags, and whether a release version names a version
-//! of the workspace's series. Each function encodes its texts, calls
-//! [`Entry::Semver`] and decodes the reply.
-//!
-//! The model reads numbers in unary, so the entry refuses (a
-//! [`crate::WireError::Rejected`] reply) a request whose read texts hold
-//! more than 6 digits in a row: no eukhe version comes near it.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

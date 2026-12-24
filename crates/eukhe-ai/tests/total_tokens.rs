@@ -1,21 +1,3 @@
-//! Port of `test/total-tokens.test.ts`: `totalTokens` across all providers.
-//!
-//! totalTokens represents the total number of tokens processed by the LLM,
-//! including input (with cache) and output (with thinking). This is the
-//! base for calculating context size for the next request.
-//!
-//! - `OpenAI` Completions: Uses native `total_tokens` field
-//! - `OpenAI` Responses: Uses native `total_tokens` field
-//! - Google: Uses native `totalTokenCount` field
-//! - Anthropic: Computed as input + output + cacheRead + cacheWrite
-//! - Other `OpenAI`-compatible providers: Uses native `total_tokens` field
-//!
-//! Every case talks to a live provider and is `#[ignore]`d with the
-//! credentials it needs. TS `describe.skipIf(!process.env.X)` becomes a check
-//! that fails with a clear message when `X` is missing. OAuth tokens that TS
-//! resolves with `test/oauth.ts` are read from `PI_TEST_<PROVIDER>_TOKEN`.
-//! TS `{ retry: 3 }` runs the case up to three times.
-
 mod common;
 
 use std::any::Any;

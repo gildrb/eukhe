@@ -1,7 +1,3 @@
-//! A theme file decoded ([`RawTheme`]) and the complete [`Palette`] the
-//! theme rules ([`ThemeRules`]) give it: every token defined, the color
-//! each token paints, light or dark.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

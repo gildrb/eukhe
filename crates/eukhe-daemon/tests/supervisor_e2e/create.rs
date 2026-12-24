@@ -1,7 +1,3 @@
-//! The create-command contract at the daemon wire: provider/model flags
-//! riding the config, the duplicate-name refusal, and the continue-recent
-//! refusal.
-
 use super::*;
 
 /// B-1 parity: explicit `--provider`/`--model` flags ride the create config
@@ -108,11 +104,6 @@ fn create_path_duplicate_name_fails_with_current_ts_string() {
   let created = client.read_response("c1");
   assert_eq!(created["success"], true, "first create failed: {created}");
 
-  // Second create with the same name fails with the current TS string
-  // (`formatAgentSessionNameUnavailable`, agent-messages.ts): the CLI's
-  // auto-rename retry keys off the `Agent name "..." is unavailable`
-  // prefix, so the old `Session name ... is unavailable for depth 0`
-  // phrasing broke both parity and that fallback.
   client.send_command(
     "c2",
     &serde_json::json!({
@@ -174,9 +165,6 @@ fn create_with_continue_recent_is_refused() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // A saved session for the cwd exists, so a blind continue-recent would
-  // have a candidate: the refusal is the contract, not the empty-dir
-  // error it replaces ("No recent session found for <cwd>").
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("sessions dir");
   let cwd = dir.path().display().to_string();

@@ -1,14 +1,3 @@
-//! Autonomous mode on the Harness: the run state lives in the
-//! `eukhe.autonomous` conversation document, and each final answer asks
-//! the compiled core ([`decide`], `eukhe_bend::rules::autonomous`) what
-//! the run does, from the checks' outcome at that answer, the session's
-//! budget and, for a claim that passed, the final-answer judge's reading
-//! of the answer (a passing check does not end a run whose answer states
-//! work left). Turning a run on sets its checks
-//! (`crate::durable::acceptance`): the intent check when it has none, and
-//! the commands of the removed gates; the removed own limits become the
-//! session's budget limits.
-
 use std::path::Path;
 use std::sync::Arc;
 

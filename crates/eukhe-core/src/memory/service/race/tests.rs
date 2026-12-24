@@ -1,8 +1,3 @@
-//! The race's host: a oneshot event, tokio's timer and an abort signal
-//! wake it, and it ends on the core's answer (the answers themselves are
-//! pinned by `laws/wait.bend` for every order of polls). On tokio's
-//! paused clock the deadline fires exactly at its instant.
-
 use std::time::Duration;
 
 use eukhe_chord::context::AbortController;

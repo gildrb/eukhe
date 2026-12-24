@@ -1,7 +1,5 @@
 use std::path::Path;
 
-/// A durable session's stored text: every file of its storage directory
-/// (the store's commit log and its document/entry sidecars), concatenated.
 pub(super) fn storage_text(dir: &Path) -> String {
   let mut text = String::new();
   let mut pending = vec![dir.to_path_buf()];

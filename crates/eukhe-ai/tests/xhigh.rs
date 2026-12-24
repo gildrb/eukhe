@@ -1,6 +1,3 @@
-//! Port of `test/xhigh.test.ts`: real `OpenAI` endpoint cases (TS
-//! `describe.skipIf(!process.env.OPENAI_API_KEY)`).
-
 mod common;
 
 use eukhe_ai::providers::all::get_builtin_model;

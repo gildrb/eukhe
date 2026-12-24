@@ -1,7 +1,3 @@
-//! Fixture-repo tests for workspace snapshots: real `git` in tempdirs (the
-//! crate's established pattern for worktree-touching tests) plus pure
-//! parser, manifest, and verification cases.
-
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -33,11 +29,6 @@ fn init_repo(dir: &Path) {
   git(dir, &["init", "-q"]);
   git(dir, &["config", "user.email", "t@example.com"]);
   git(dir, &["config", "user.name", "t"]);
-  // The snapshot's own git calls read the host's global config: a
-  // global excludes file (often listing `.env`) would hide fixture files
-  // from `git status`, and `commit.gpgsign` would sign through an agent
-  // the clean test env cannot reach. The repo-local values override
-  // both.
   git(dir, &["config", "core.excludesFile", "/dev/null"]);
   git(dir, &["config", "commit.gpgsign", "false"]);
 }
@@ -175,11 +166,6 @@ async fn a_sha256_repository_snapshots_and_verifies() {
     Some(64),
     "a SHA-256 repository publishes a 64-character head commit"
   );
-  // The whole worktree is clean, so the HEAD-tree baseline carries it
-  // and the delta is empty: the baseline entry landing at all is the
-  // SHA-256 proof — the object-id cross-check passed, and a SHA-1 hash
-  // of the same content could never match the repository's
-  // 64-character tree ids.
   assert_eq!(manifest.captured.len(), 0);
   let Baseline::HeadTree { entries, .. } = manifest.baseline.as_ref().unwrap() else {
     panic!("the HEAD-tree baseline");
@@ -200,9 +186,6 @@ async fn a_sha256_repository_snapshots_and_verifies() {
 
 #[tokio::test]
 async fn snapshot_collapses_a_path_git_lists_twice() {
-  // `git rm --cached` leaves a staged deletion and an untracked row
-  // for the same path in one `git status` run; the manifest carries
-  // the path once, and its own verify accepts the result.
   let repo = tempfile::tempdir().unwrap();
   let root = repo.path();
   init_repo(root);
@@ -403,9 +386,6 @@ async fn snapshot_never_reads_behind_symlinked_ancestors() {
   write(root, "sub/file.txt", "tracked\n");
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
-  // Replace the tracked directory with a symlink to a directory outside
-  // the worktree that carries a file with the same name: a naive
-  // `root.join(path)` read would stage the victim's content.
   let victim = tempfile::tempdir().unwrap();
   std::fs::write(victim.path().join("file.txt"), "VICTIM-SECRET\n").unwrap();
   std::fs::remove_dir_all(root.join("sub")).unwrap();
@@ -414,9 +394,6 @@ async fn snapshot_never_reads_behind_symlinked_ancestors() {
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
     .await
     .unwrap();
-  // The tracked path behind the symlink is excluded unread; the
-  // symlink itself is excluded for its escaping target. The HEAD tree
-  // only holds sub/file.txt, which the delta already covers.
   assert_eq!(
     snapshot.manifest,
     repo_manifest(
@@ -474,9 +451,6 @@ async fn a_directory_replaced_by_a_file_deletes_its_tracked_paths() {
     )
   );
   assert!(verify_workspace_snapshot(staging.path()).is_ok());
-  // The replaced directory read as a baseline path after the status
-  // run: HEAD still records dir/x, but the standing file is not a
-  // path to it, so the baseline can no longer be the stated commit.
   let staging = tempfile::tempdir().unwrap();
   let error = build_manifest(
     root,
@@ -633,10 +607,6 @@ async fn head_tree_baseline_ships_head_content_and_full_coverage() {
   git(root, &["commit", "-q", "-m", "one"]);
   write(root, "a.txt", "two\n");
   git(root, &["commit", "-q", "-am", "two"]);
-  // A dirty delta on top of history that exists nowhere but here: the
-  // unpushed-worktree case the baseline exists for. a.txt changes, so
-  // the delta carries it; unmodified b.txt is what the HEAD-tree
-  // baseline stages.
   write(root, "a.txt", "working\n");
   let staging = tempfile::tempdir().unwrap();
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
@@ -657,9 +627,6 @@ async fn head_tree_baseline_ships_head_content_and_full_coverage() {
     snapshot.manifest.captured,
     vec![file_entry("a.txt", ".M", "working\n")]
   );
-  // Proven with git itself: the staged baseline blob is exactly what
-  // `git show HEAD:b.txt` reports, and the object-id verification
-  // matches `git hash-object` byte for byte.
   assert_eq!(git_show(root, "HEAD:b.txt"), "bee\n");
   assert_eq!(read_blob(staging.path(), &digest(b"bee\n")), b"bee\n");
   let hash_object = git_command(&["hash-object", "--", "b.txt"], root)
@@ -725,10 +692,6 @@ async fn head_tree_pins_to_the_status_reported_commit() {
     .unwrap()
     .head_commit
     .unwrap();
-  // Another process commits between the status run and the tree
-  // enumeration: the enumeration must describe the status-reported
-  // commit, not the moved HEAD, or the manifest would publish the
-  // old head commit with the new HEAD's tree.
   write(root, "a.txt", "B\n");
   write(root, "b.txt", "new\n");
   git(root, &["add", "."]);
@@ -757,9 +720,6 @@ async fn head_tree_baseline_excludes_only_absent_skip_worktree_paths() {
   write(root, "sparse/x.txt", "x\n");
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
-  // A cone-mode sparse checkout keeps only root-level files: git
-  // status reports nothing for the absent path, but the index still
-  // marks it skip-worktree.
   git(root, &["sparse-checkout", "set", "--cone"]);
   let staging = tempfile::tempdir().unwrap();
   let snapshot = create_workspace_snapshot(root, staging.path(), BaselineMode::HeadTree, &limits())
@@ -781,9 +741,6 @@ async fn head_tree_baseline_excludes_only_absent_skip_worktree_paths() {
     )
   );
   assert!(verify_workspace_snapshot(staging.path()).is_ok());
-  // Without a sparse checkout, git keeps the bit on a present file
-  // (`update-index --skip-worktree`): the leaf is on disk and must
-  // stage.
   git(root, &["sparse-checkout", "disable"]);
   git(root, &["update-index", "--skip-worktree", "keep.txt"]);
   let staging = tempfile::tempdir().unwrap();
@@ -920,9 +877,6 @@ async fn unborn_repository_snapshot_is_self_contained() {
 
 #[tokio::test]
 async fn snapshot_drains_status_output_beyond_pipe_capacity() {
-  // Regression guard for the child-process drain: `git status` writing
-  // more than the OS pipe capacity must not deadlock the capture (the
-  // drain races with the wait, not after it).
   let repo = tempfile::tempdir().unwrap();
   let root = repo.path();
   init_repo(root);
@@ -1039,11 +993,6 @@ async fn snapshot_rejects_unusable_staging_directories() {
 
 #[tokio::test]
 async fn untracked_special_paths_never_block_the_leaf_open() {
-  // Regression guard: a plain read-only open of a FIFO (or a unix
-  // socket) blocks until a writer or client appears, which would hang
-  // the whole capture. git does not enumerate special files as
-  // untracked (probed), so this is defense in depth for the open
-  // itself: with O_NONBLOCK it must classify immediately instead.
   let repo = tempfile::tempdir().unwrap();
   let root = repo.path();
   nix::unistd::mkfifo(&root.join("pipe"), nix::sys::stat::Mode::S_IRWXU).unwrap();
@@ -1212,9 +1161,6 @@ async fn head_tree_baseline_restates_head_mode_under_core_filemode_false() {
   std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
   git(root, &["add", "."]);
   git(root, &["commit", "-q", "-m", "base"]);
-  // What a FAT mount reports for the bit: the mode is
-  // gone from the filesystem and git is told to ignore mode drift, so
-  // a clean worktree stays a clean worktree.
   git(root, &["config", "core.filemode", "false"]);
   std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o644)).unwrap();
   let staging = tempfile::tempdir().unwrap();
@@ -1240,10 +1186,6 @@ async fn head_tree_baseline_restates_head_mode_under_core_filemode_false() {
 
 #[test]
 fn git_selection_env_is_scrubbed_from_child_commands() {
-  // GIT_DIR/GIT_WORK_TREE inherited from the caller would point every
-  // git command at another repository; the child command drops the
-  // git-discovery variables so the capture always describes the root
-  // it was given.
   let command = git_command(&["status"], Path::new("/tmp"));
   let removed: Vec<String> = command
     .as_std()
@@ -1269,9 +1211,6 @@ fn git_selection_env_is_scrubbed_from_child_commands() {
 
 #[test]
 fn git_child_commands_speak_the_c_locale() {
-  // run_git tells "not a git worktree" from git's message; under a
-  // translated locale (LANG=de_DE.UTF-8) git words it in German and the
-  // worktree check would classify it as a plain git failure.
   let command = git_command(&["status"], Path::new("/tmp"));
   let lc_all = command
     .as_std()

@@ -1,9 +1,3 @@
-//! Texts the eukhe-ai providers read (`bend/ai_text.bend`, entry
-//! `bend/ffi_ai_text.bend`; `laws/ai_text.bend`): a Gemini id's major
-//! version, an API version in a URL path, a base64 data URL, and the event
-//! boundaries and lines of a server-sent event stream. Each is an explicit
-//! rule stated in plain words in the laws.
-
 use crate::wire::{read_bool, read_optional_string, read_string, Reader, Writer};
 use crate::Entry;
 

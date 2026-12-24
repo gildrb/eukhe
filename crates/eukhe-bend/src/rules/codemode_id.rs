@@ -1,8 +1,3 @@
-//! The identifiers of code mode (`bend/codemode_id.bend`, entry
-//! `bend/ffi_codemode_id.bend`; `laws/codemode_id.bend`): the identifier a
-//! script uses for a tool, and whether a text already is one. Each function
-//! encodes its text, calls [`Entry::CodemodeId`] and decodes the reply.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

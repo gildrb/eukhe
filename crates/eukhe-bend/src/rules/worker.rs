@@ -1,16 +1,3 @@
-//! The two pure decisions of the "main + worker" session shape: the model
-//! `bend/worker.bend`, entry `bend/ffi_worker.bend`, laws
-//! `laws/worker.bend`.
-//!
-//! The pause of the worker tree: the caller keeps the [`PauseState`] (in a
-//! durable doc) and sends it with each [`PauseEvent`]; the core answers the
-//! next state and the [`PauseVerdict`]. A pause cancels nothing: a tool
-//! call that started runs to its end; every boundary of a paused tree holds
-//! until a resume or a waking message.
-//!
-//! The forward pick: main hands its user's messages past a cursor to the
-//! worker, verbatim, with main's note.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 

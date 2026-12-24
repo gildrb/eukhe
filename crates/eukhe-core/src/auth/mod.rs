@@ -1,5 +1,3 @@
-//! Auth subsystem: credential storage, resolution priority, stale-marking.
-
 pub(crate) mod accounts;
 pub(crate) mod failure_text;
 pub(crate) mod flight;

@@ -1,12 +1,3 @@
-//! Text shapes: the explicit rules (`bend/shape.bend`) the tui asks of the
-//! compiled core where it used to run decision regexes. Each consumer names
-//! its shapes in an id enum over its own table (`bend/image_marker_shapes.bend`
-//! ids 100-109, `arg_token_shapes.bend` 110-119, `autolink_shapes.bend`
-//! 120-129, `preview_shapes.bend` 130-199; entry `bend/ffi_shape.bend`), and
-//! a shape answers the regex methods its callers used, one core call each:
-//! the core finds the spans and the captures (in chars), Rust only slices
-//! and splices.
-
 use eukhe_bend::rules::shape::{all, first, Fit};
 
 /// A shape of a tui table, named by its global id.

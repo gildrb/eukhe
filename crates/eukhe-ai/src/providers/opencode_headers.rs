@@ -1,6 +1,3 @@
-//! `OpenCode`'s per-conversation routing header. Port of
-//! `providers/opencode-headers.ts`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{Model, ProviderHeaders};

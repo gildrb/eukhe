@@ -1,26 +1,3 @@
-//! `rlm.query_batch` (the kernel's `rlm.query` and `rlm.query_batch`): the
-//! Recursive Language Model's sub-call. Each query is one model call with
-//! no tools, no session and no transcript entry; its answer goes back to
-//! the cell as a value and reaches the conversation only if the cell
-//! prints it.
-//!
-//! A batch is admitted whole by the compiled core (`eukhe_bend::rules::
-//! rlm_query::plan`, laws `laws/rlm_query.bend`): the session's
-//! `rlm.queryBudgetBytes` bounds the input bytes its queries send in all,
-//! and `rlm.queryConcurrency` bounds the queries in flight at once across
-//! every batch of the session. An admitted batch runs in the planned
-//! waves, one after another, each wave's calls at once. A refused batch
-//! runs nothing and its refusal text goes back as a value.
-//!
-//! The calls go through the session's model collection, so each takes an
-//! interactive provider slot like the turn it serves (the turn waits on the
-//! cell): the chat-memory compactor yields to them (H3.1), and the cap
-//! bounds how many slots one session's queries hold, so another session's
-//! request waits behind at most that many (H3.4). Each call's usage counts
-//! into the calling `python` call's usage, hence the session's. An answer
-//! cut by `max_bytes` is cut at a character boundary the core picks
-//! (`rlm_query::cut`).
-
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

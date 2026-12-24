@@ -1,9 +1,3 @@
-//! The `eukhe.workflow.runs` conversation document: one record per run
-//! (keyed by the task id of its `eukhe.workflow.run` task), with the run's
-//! meta, its limits, its agent rows by ordinal, its phases, its log tail,
-//! and whether its report was admitted. The `/workflows` view reads it
-//! through [`snapshots`].
-
 use std::collections::BTreeMap;
 
 use eukhe_chord::context::Context;

@@ -1,6 +1,3 @@
-//! Port of `test/anthropic-eager-tool-input-compat.test.ts`. The TS local
-//! HTTP server answering an empty SSE body becomes the `fetch` option.
-
 mod anthropic_support;
 
 use anthropic_support::{

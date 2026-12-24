@@ -1,11 +1,3 @@
-//! Namespaced `_meta` payloads for eukhe capabilities that ACP has no
-//! native concept for (cwd reporting, quiescence observation, correlation).
-//!
-//! ACP reserves `_meta` on capability objects, notifications, and content
-//! blocks so agents can carry non-standard data. Vanilla ACP clients ignore
-//! these keys; a eukhe-aware client reads them. Non-standard fields
-//! never appear at an ACP object root.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -288,9 +280,6 @@ mod tests {
 
   #[test]
   fn acp_stop_reason_keeps_cancel_and_run_limits_first() {
-    // The explicit cancel and a run the budget stopped stay ahead of
-    // the final assistant stop reason (the e2e covers the
-    // disabled-status and below-mapping cases).
     use super::super::types::AcpStopReason;
     use eukhe_core::autonomous::{AgentAutonomousStatus, AutonomousStop};
     use eukhe_types::ai::StopReason;

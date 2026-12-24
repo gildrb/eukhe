@@ -1,11 +1,3 @@
-//! Port of `testing/storage-conformance.ts`: runner-independent cases every
-//! [`Storage`] backend must pass.
-//!
-//! Records and queries are written as the TS object literals (JSON) and
-//! converted with `from_json`; results are compared through `to_json`, so a
-//! case reads like its TS original. `toEqual` is JSON equality, `toMatchObject`
-//! is [`assert_match_object`], and `rejects.toThrow(text)` is [`rejects`].
-
 mod documents;
 mod progress;
 mod records;

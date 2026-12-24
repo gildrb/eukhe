@@ -1,5 +1,3 @@
-//! Port of `test/oauth-callback-server.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{AbortController, AbortSignal};

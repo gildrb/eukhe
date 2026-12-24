@@ -1,12 +1,3 @@
-//! End-to-end verifier for the chat -> agents view -> chat round trip: a
-//! chat run that exits through the agents-back handoff, the agents view's
-//! Enter opens the same session, and the re-entry's chat run renders the
-//! same transcript rows. One daemon, one worker, one session.
-// Pedantic-gate dispositions for THIS test root (each tied to its own
-// sites): the two round-trip flows are intentionally linear harness
-// scripts (the fn-length gate is style, not correctness), and their
-// async test futures are stack-resident by shape - boxing a test
-// future for a lint tick is churn with no correctness gain.
 #![allow(clippy::large_futures, clippy::too_many_lines)]
 
 use std::path::{Path, PathBuf};
@@ -30,9 +21,6 @@ mod legacy_fixture;
 
 use legacy_fixture::write_fixture;
 
-/// The scripted faux provider's script file (the `interactive_daemon_e2e`
-/// pattern): one scripted reply drives a REAL turn through the worker, so
-/// the transcript grows during the chat run.
 fn write_faux_script(dir: &Path, replies: &[&str]) -> PathBuf {
   let responses: Vec<serde_json::Value> = replies
     .iter()
@@ -82,9 +70,6 @@ fn chat_options(socket: PathBuf, cwd: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The real round trip over one daemon: chat (agents-back handoff) ->
-/// agents view (Enter on the anchored session) -> the chat re-entry, which
-/// renders the same transcript rows.
 #[tokio::test]
 async fn the_roundtrip_reentry_renders_the_same_transcript() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -215,10 +200,6 @@ async fn the_roundtrip_reentry_renders_the_same_transcript() {
   );
 }
 
-/// A turn run DURING the chat run grows the transcript before the
-/// agents-back exit; the re-entry renders the turn's rows and the fixture
-/// rows. The turn is submitted through the settle barrier, so the exit
-/// leaves a settled session.
 #[tokio::test]
 async fn a_post_turn_reentry_renders_the_turn_rows() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -239,9 +220,6 @@ async fn a_post_turn_reentry_renders_the_turn_rows() {
   );
   let script_path = write_faux_script(dir.path(), &["the live turn reply"]);
 
-  // The first chat run opens the fixture, runs a REAL scripted turn (the
-  // worker's event sequence advances past this run's attach value), then
-  // exits through the agents-back LEFT handoff.
   let mut first = chat_options(supervisor.0.socket.clone(), dir.path().to_path_buf());
   first.session = SessionSelection::Resume(fixture.clone());
   first.script_path = Some(script_path.clone());
@@ -327,12 +305,6 @@ async fn a_post_turn_reentry_renders_the_turn_rows() {
     .selection
     .expect("Enter selected a session");
 
-  // The re-entry over the transcript-unchanged sojourn: the stash was
-  // keyed under the LATEST event sequence (the live tracker), so this
-  // attach — reporting the same post-turn value — adopts, and the
-  // re-entry's first draw serves the held packs instead of re-rendering
-  // the window (the post-turn class the stale attach-sequence key
-  // always missed).
   let mut reentry = chat_options(supervisor.0.socket.clone(), dir.path().to_path_buf());
   reentry.session = selection;
   reentry.script_path = Some(script_path);

@@ -1,13 +1,3 @@
-//! The `eukhe.undo` extension of a top-level session: the first request
-//! preparation of a run of the main conversation starts that turn's
-//! snapshot in the background, recording the root run it starts (the
-//! number the `eukhe.effects` ledger gives that run: the current one when
-//! the ledger numbered it already, else the next), so the request is not
-//! held; the run's later rounds are the same turn. Every model-issued tool
-//! call waits for it, so no tool of the turn runs before its snapshot. Its
-//! install also removes the snapshots of sessions older than
-//! `undo.keepDays`, on the blocking pool.
-
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -90,9 +80,6 @@ async fn turn_of(api: &HookApi, cx: &Context) -> SessionResult<Option<(TurnKey, 
   let ledger = read_doc(api, &EFFECTS_DOC, conversation, cx)
     .await?
     .unwrap_or_default();
-  // The ledger numbers a run once, keyed by its first input, possibly
-  // after this request is prepared; an effect of a run it has not
-  // numbered goes to the next number as well.
   let run = match (run_key(&live), ledger.run_key) {
     (Some(key), Some(numbered)) if key == numbered => ledger.run,
     (Some(_) | None, Some(_) | None) => ledger.run + 1,

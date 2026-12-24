@@ -1,5 +1,3 @@
-//! Port of `test/openai-responses-message-id.test.ts`.
-
 use std::collections::HashSet;
 
 use eukhe_ai::api::openai_responses_shared::{

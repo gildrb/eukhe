@@ -1,9 +1,3 @@
-//! The doc guard of Rust files: hashline edits that move a doc comment or
-//! attribute off its item, or drop the doc of an item they write again,
-//! are refused with nothing written. The fixtures are extracts of
-//! eukhe-tiny files three agents of one tree edited this way (election.rs,
-//! download.rs, worker.rs).
-
 mod common;
 
 use common::{DiskWriter, Workspace};

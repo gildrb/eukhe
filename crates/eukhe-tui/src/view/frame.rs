@@ -1,12 +1,3 @@
-//! The chat frame for the inline terminal: newly
-//! committed entries as history, then the live area -- unsettled
-//! entries, the transcript tail, toasts, and the dock or the open panel
-//! -- and the caret.
-//!
-//! Committed rows are never written again. A new width, theme, detail
-//! level, image setting, or code indent applies to the live area and to
-//! the rows committed after it; the scrollback keeps what it holds.
-
 use super::{ledger, AgentView};
 use crate::inline_term::LiveCursor;
 use crate::style::Modifier;
@@ -91,21 +82,23 @@ impl AgentView {
         && shape.show_images == self.show_images
         && shape.code_block_indent == self.code_block_indent
     };
+    let held = self
+      .fullscreen_shape
+      .as_ref()
+      .filter(|shape| layout_holds(shape));
     // The theme compares by generation first: an unchanged theme costs
     // one integer compare, a re-resolved one its tables.
-    let start = match &self.fullscreen_shape {
-      None => FrameStart::First,
-      Some(shape) if self.viewport.stale || !layout_holds(shape) || shape.theme != self.theme => {
-        FrameStart::Reshaped
+    let start = match (&self.fullscreen_shape, held) {
+      (None, _) => FrameStart::First,
+      (Some(_), Some(shape)) if !self.viewport.stale && shape.theme == self.theme => {
+        FrameStart::Continue
       }
-      Some(_) => FrameStart::Continue,
+      (Some(_), _) => FrameStart::Reshaped,
     };
     self.viewport.stale = false;
     // The shape is rebuilt only when something in it changed.
-    let current = self.fullscreen_shape.as_ref().is_some_and(|shape| {
-      layout_holds(shape) && shape.theme.generation() == self.theme.generation()
-    });
-    if !current {
+    let rebuild = held.is_none_or(|shape| shape.theme.generation() != self.theme.generation());
+    if rebuild {
       self.fullscreen_shape = Some(RenderShape {
         width,
         detail: self.detail,
@@ -192,12 +185,6 @@ impl AgentView {
   fn compose_live(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<LiveCursor>) {
     let (dock, editor_focused) = self.compose_dock(width);
     let budget = height.saturating_sub(dock.len());
-    // Bottom-up: the toasts, the worker pane's strip (the inline
-    // terminal commits rows at full width, so the pane never splits
-    // here), the transcript tail, then the unsettled entries newest
-    // first until the budget fills -- entries wholly above the live
-    // area never render, and a streaming message copies only the
-    // rows that show.
     let mut children: Vec<Vec<Line>> = Vec::new();
     let mut filled: usize = 0;
     let toasts = self.toast_rows(width);
@@ -313,9 +300,6 @@ impl AgentView {
     } else {
       None
     };
-    // The tree and fork selectors mount in the editor container (TS
-    // `showSelector`): an auto-height pane in the dock's place with the
-    // transcript above it.
     let selector_dock: Option<Vec<Line>> = if let Some(selector) = self.tree_selector.as_ref() {
       Some(selector.render(&self.theme, width, kb))
     } else if let Some(selector) = self.fork_selector.as_ref() {

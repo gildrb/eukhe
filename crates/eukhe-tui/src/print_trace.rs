@@ -1,9 +1,3 @@
-//! The `eukhe -p` progress trace: a print run's session events as the
-//! transcript's own rows at the `overview` level, one plain line each (no
-//! colour, no cursor movement), for the CLI to write to a terminal's
-//! stderr. The rows come from the producers the TUI draws with, so the
-//! two read the same.
-
 use std::time::Instant;
 
 use eukhe_types::ai::AssistantContentBlock;

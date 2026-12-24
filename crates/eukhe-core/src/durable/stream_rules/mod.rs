@@ -1,5 +1,3 @@
-//! Complaint-derived corrections, discovered afresh for each generation.
-
 mod ast;
 mod candidate;
 mod generate;

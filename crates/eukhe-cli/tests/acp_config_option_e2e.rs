@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,20 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! ACP picker e2e (the TS #2455 port): `session/new` advertises the
-//! standard `model` and `thought_level` select options, and
-//! `session/set_config_option` applies selections — the effort select
-//! offers the session model's supported levels, invalid values are
-//! `-32602` invalid params, and real selections publish the
-//! `config_option_update` notification. Model switches are observable:
-//! the faux worker resolves a switched selection through the registry
-//! (a models.json faux-api model streams through the same scripted
-//! provider), so the pickers follow the switch.
-//!
-//! The daemon-attached transport covers the surface: the pickers ride
-//! the worker's own wire commands, with a models.json fixture in the
-//! agent dir for discovery.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
@@ -177,9 +153,6 @@ fn faux_models_fixture() -> serde_json::Value {
                       "maxTokens": 4_096,
                   },
                   {
-                      // #2858's `gpt-5.3-chat-latest` shape: the coarse
-                      // `reasoning` flag is false, but the map addresses
-                      // `xhigh` — the map is the capability signal.
                       "id": "map-model",
                       "name": "Map Model",
                       "api": "faux",
@@ -282,10 +255,6 @@ fn acp_daemon_attached_config_option_pickers() {
   );
   let session_id = result["sessionId"].as_str().unwrap().to_string();
 
-  // Both pickers advertised off the worker's connection state: the
-  // model select (current model always selectable, the discovered
-  // fixture model listed) and the effort select on the reasoning
-  // model's supported levels.
   let options = &result["configOptions"];
   assert_eq!(options.as_array().map(Vec::len), Some(2), "{options}");
   let model_option = &options[0];
@@ -367,9 +336,6 @@ fn acp_daemon_attached_config_option_pickers() {
     response["error"],
     json!({ "code": -32002, "message": "Resource not found", "data": { "sessionId": "missing-session" } })
   );
-  // A real model switch: the plain model drops the effort picker (its
-  // supported levels are `off` only) and the effort selection now
-  // refuses.
   let plain = r#"["faux","plain-model"]"#;
   let select = client.request(
     "session/set_config_option",
@@ -430,10 +396,6 @@ fn acp_daemon_attached_config_option_pickers() {
     reasoner
   );
 
-  // #2858's map-driven capability: the map model (`reasoning: false`
-  // with an addressable `xhigh`) serves its effort picker and accepts
-  // the mapped level — the coarse flag must not veto what the map
-  // addresses.
   let map = r#"["faux","map-model"]"#;
   let select = client.request(
     "session/set_config_option",

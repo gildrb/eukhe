@@ -1,7 +1,3 @@
-//! Port of the `openai-responses-shared` cases of
-//! `test/constrained-sampling.test.ts` (`convertResponsesTools`,
-//! `convertResponsesMessages`, `processResponsesStream`).
-
 use eukhe_ai::api::openai_responses_shared::{
   convert_responses_messages, convert_responses_tools, process_responses_stream,
   ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, GrammarToolInputProperties,
@@ -386,9 +382,6 @@ async fn starts_custom_responses_tool_calls_with_their_initial_input() {
     }),
   ];
 
-  // TS `captureToolCallEvents`: argument snapshots at `toolcall_start` and
-  // the `toolcall_delta` deltas. The partial is live, so the provider's
-  // later input waits until the consumer has read the start.
   let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
   let mut started_tx = Some(started_tx);
   let mut events = events.into_iter();

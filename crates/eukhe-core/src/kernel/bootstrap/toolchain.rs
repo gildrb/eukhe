@@ -1,17 +1,3 @@
-//! The kernel's pinned toolchain, in Eukhe's own directory
-//! (`~/.eukhe/kernel`): one uv release, one standalone `CPython`, and the
-//! kernel env made from it. `rlm/kernel-toolchain.json` is the one
-//! place that pins them (versions, download urls, sha256 of every archive);
-//! it is embedded in the binary. Every kernel on every machine runs on that
-//! `CPython`: no interpreter of the system or of `PATH` is ever looked at.
-//!
-//! [`ensure`] sets up what is absent, in the order the compiled Bend core
-//! plans ([`super::setup`]): the uv archive is downloaded and checked
-//! against its pinned sha256 before it is unpacked; uv installs the
-//! interpreter from the pinned download list, checking the archive against
-//! its pinned sha256; uv makes the env offline. A machine that has all
-//! three makes no network request.
-
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;

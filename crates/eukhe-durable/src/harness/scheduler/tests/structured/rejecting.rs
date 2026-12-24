@@ -1,6 +1,3 @@
-//! TS `class Failing extends ControlledStorage`: fails, once, the commit
-//! that finalizes the armed task.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;

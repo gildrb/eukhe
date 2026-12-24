@@ -1,25 +1,15 @@
-//! Headless e2e for the startup chat-view block (`OptChat` spec §10: "On start,
-//! print the view, so you see what the agent sees"): opening a session
-//! shows the chat memory's view as one collapsed summary row that Ctrl+O
-//! expands to the full `<chat>` text — and the first paint never waits
-//! for it.
-//!
-//! The mock supervisor advertises the `chat_view` lane, serves the attach
-//! snapshot at once, and answers `get_chat_view` only after a delay: the
-//! transcript's content frame must paint before the view lands.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 mod settled;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
@@ -30,18 +20,12 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// How late the mock answers `get_chat_view`: far past the content
-/// frame's paint, so a first paint that waited on the view would show it.
 const CHAT_VIEW_DELAY_MS: u64 = 500;
 
-/// The view the mock serves: two parts over three messages.
 const VIEW_TEXT: &str = "<chat>\n0+2|user: hi | bot: hello\n2+1|plan the release\n</chat>";
 
 const SUMMARY: &str = "Chat view: 2 lines, 3 messages, 0.1 KB";
 
-/// Serve one connection: the hello (with the `chat_view` lane), the
-/// attach snapshot of a settled exchange, the delayed `get_chat_view`,
-/// and an empty success for everything else.
 fn serve(listener: &UnixListener) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -111,12 +95,6 @@ fn ctrl_o() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)
 }
 
-/// The session opens into its transcript at once; the chat view lands
-/// later as one collapsed summary row (never the `<chat>` text). The row
-/// is committed to scrollback, so Ctrl+O -- cycled to the expanded level
-/// -- does not write it again (committed rows are
-/// written once; a detail level applies to the live area and to the rows
-/// committed after it).
 #[test]
 fn the_chat_view_lands_after_first_paint_and_its_row_stays_as_written() {
   std::env::remove_var("TMUX");

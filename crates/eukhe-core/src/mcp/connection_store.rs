@@ -1,20 +1,5 @@
-//! Durable MCP connection records (port of
-//! `packages/coding-agent/src/core/mcp/connection-store.ts`, the record
-//! core): the verified connection state per connectionId — the stable alias
-//! the kernel dispatches through — plus the catalog serviceId it connects
-//! and the endpoint the verification ran against. Tokens never live here.
-//!
-//! The record endpoint is the ENDPOINT PIN: an installed connection keeps
-//! its approved endpoint for dispatch and management even if the catalog
-//! later changes the service URL, and the resolver pins vanished sources
-//! from it. Writes are locked read-modify-write (the auth-storage pattern:
-//! lockfile + atomic temp-file rename at mode 0600); the compiled core
-//! decides what a write writes (`laws/config.bend`: a broken file is never
-//! written, every other record stays).
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::rules::config;
 use serde::{Deserialize, Serialize};
@@ -89,12 +74,6 @@ enum DiskRead {
   Parsed(HashMap<String, McpConnectionRecord>),
   /// The file exists but this build cannot use it. Nothing may write it.
   Broken(String),
-}
-
-fn now_ms() -> u64 {
-  SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or_default(|since| since.as_millis() as u64)
 }
 
 /// A structurally valid record (matching the TS `sanitizeRecord` checks).
@@ -208,10 +187,10 @@ impl McpConnectionStore {
     let connection_id = record.connection_id.clone();
     let mut committed = false;
     self.with_disk_state(|records| {
-      let commit = match records.get(&connection_id) {
-        None => still_current,
-        Some(existing) => existing.attempt_id.is_none() && still_current,
-      };
+      let commit = still_current
+        && records
+          .get(&connection_id)
+          .is_none_or(|existing| existing.attempt_id.is_none());
       committed = commit;
       commit.then(|| config::Edit::Set(connection_id, record.clone()))
     })?;
@@ -341,7 +320,7 @@ pub fn new_pending_record(
   label: &str,
   endpoint: &str,
 ) -> McpConnectionRecord {
-  let now = now_ms();
+  let now = super::now_ms();
   McpConnectionRecord {
     connection_id: connection_id.to_string(),
     service_id: service_id.to_string(),

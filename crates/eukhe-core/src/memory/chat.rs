@@ -1,11 +1,3 @@
-//! The in-memory chat: the message index, the built nodes and the view
-//! the agent reads. Which lines the view and the compaction view hold,
-//! which batch a message runs and which nodes the compactor starts is the
-//! planner's, a stepper of the compiled core
-//! (`eukhe_bend::rules::optchat`, model `bend/optchat/`): the chat tells
-//! it each event, asks it each question, and does what it answers. The
-//! owner (`service`) performs every read and write.
-
 #[cfg(test)]
 mod tests;
 

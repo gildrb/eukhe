@@ -1,19 +1,3 @@
-//! Whether a worker holds work, and the gate that keeps it from starting
-//! new work while a supervisor replacement decides. The decisions (a run
-//! start at the gate, a quiesce, the commit of an idle shutdown) run as
-//! the compiled Bend core (`bend/ffi_launcher.bend`, the model
-//! `bend/launcher.bend`; laws `launcher_ffi_answers` and
-//! `idle_shutdown_never_aborts` in `laws/launcher.bend`), as does the
-//! orphan exit (`bend/ffi_orphan.bend`).
-//!
-//! An idle shutdown is two-phase. The supervisor asks every worker to
-//! quiesce. A worker answers under its session lock: with work it answers
-//! [`QuiesceAnswer::Busy`]; without work it closes its gate and answers
-//! [`QuiesceAnswer::Quiesced`]. A closed gate refuses every new run, so a
-//! quiesced worker stays idle. The supervisor stops the workers only when
-//! every answer is `Quiesced`; otherwise it opens the gates again and
-//! refuses the shutdown as busy. The client never decides.
-
 use eukhe_bend::wire::{read_bool, Writer};
 use eukhe_bend::Entry;
 

@@ -1,11 +1,3 @@
-//! The theme rules (`bend/theme/`, entry `bend/ffi_theme.bend`;
-//! `laws/theme.bend`): a theme file read and completed into a palette, or
-//! why it is invalid; one load (every file the sources reach read, the
-//! theme a name picks, the clashes that warn, the picked file's palette);
-//! the colors a shipped theme paints. The caller reads the files and
-//! decodes their JSON; a token is its index in `eukhe-theme`'s
-//! `Token::ALL`, a color its `[red, green, blue]` channels.
-
 use crate::rules::color::get_rgb;
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry};

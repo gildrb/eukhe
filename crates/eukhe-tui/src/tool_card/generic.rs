@@ -1,11 +1,3 @@
-//! The generic tool card (`read`, `edit`, `write`, `grep`, `glob`, and any
-//! other native tool): one summary row at the default detail, for example
-//! `ok read  src/media.ts:44-52 - 12 lines - 3ms` or
-//! `ok edit  src/media.ts - +6 -2`. A failed call shows the head and the
-//! tail of its output below the row; an edit shows its diff from the
-//! `details` level on; at the expanded detail, the call's arguments hang
-//! below as `key: value` rows, then its output (an edit's whole diff).
-
 use serde_json::Value;
 
 use super::diff::EditDiff;

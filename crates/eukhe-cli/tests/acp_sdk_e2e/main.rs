@@ -1,12 +1,3 @@
-//! The acceptance test of `eukhe acp` as the embedding surface: the real
-//! `@agentclientprotocol/sdk` client (2.9.1, pinned with ajv by
-//! `package-lock.json` here and installed by `npm ci` into the target
-//! dir) drives the real binary over stdio on the faux provider, and ajv
-//! checks every `_eukhe/` payload against
-//! `crates/eukhe-sdk/acp.schema.json`. `client.mjs` holds the scenarios;
-//! this file builds each one's sandbox (home, git workspace, daemon
-//! socket, faux scripts) and runs it. Needs `node` and `npm` on PATH.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -214,9 +205,6 @@ fn the_sdk_client_runs_the_embedding_flow_and_resumes_in_a_fresh_process() {
   // line never contains them.
   let stream = "printf 'streamed-%s\\n' one; read -r _ < gate.fifo; printf 'hello\\n' > note.txt; printf 'streamed-%s\\n' two";
   let push = "git push origin HEAD:refs/heads/main";
-  // The resumed prompt's answer is its own text, whichever worker
-  // serves it: the first process's (its script's last entry) or a
-  // fresh one (the resume script's first).
   let script = sandbox.script(
     "first-script.json",
     &json!([

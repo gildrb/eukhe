@@ -1,23 +1,3 @@
-//! The judgment of a path under the session's [`PathPolicy`]
-//! (`laws/path_policy/policy.bend`): `judge` in `bend/path_policy.bend`,
-//! run as the compiled Bend core, one call per path the shell or a
-//! document tool touches. The caller resolves the path ([`resolve`], IO)
-//! and judges the [`RealPath`] it acts on; a second resolution would lose
-//! a loop. Every path component crosses as an id (equal names, equal ids).
-//!
-//! - The class: Secret under a secret entry; else Protected when a rule
-//!   covers it (a Tree rule's path or anything under it, a Dir rule's
-//!   directory or an entry directly in it, a Named rule's name as a
-//!   component below the path's deepest workspace root) or it is an
-//!   ancestor of a rule's entry or of a secret; else Inside under a
-//!   workspace root unless its links looped; else Outside.
-//! - It holds a secret: it is under a secret entry, or an ancestor of one.
-//!
-//! A write is refused when it reaches an own path ([`own_write`], spec
-//! I3; `bend/path_own.bend` as the compiled core): eukhe's own config and
-//! credentials, the session record, a protected file of a check under
-//! acceptance.
-
 use std::path::Path;
 
 use eukhe_bend::rules::path_own::{self, Access, Class};

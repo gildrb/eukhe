@@ -1,7 +1,3 @@
-//! One execution of a tool: its [`ToolExecutionApi`], the throttled progress
-//! publications of what it reports to the live observers (never to
-//! storage), its nested calls, and the settled result.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -26,9 +22,7 @@ use super::{
 use crate::env::{ExecutionEnv, ShellOutputSkip, ShellOutputWindow};
 use crate::harness::effects::EffectKind;
 use crate::harness::live::SlotProgress;
-use crate::harness::output::{
-  OutputBuffer, OutputLimits, Progress, Truncation, PROGRESS_BYTES_PER_SECOND,
-};
+use crate::harness::output::{OutputBuffer, Progress, Truncation, PROGRESS_BYTES_PER_SECOND};
 use crate::harness::types::{
   Agent, ConversationHandle, ExecuteToolOptions, InvocationTaskOptions, NestedToolExecutionResult,
   OutputRetain, RegistrySnapshot, RetainedOutput, ToolCommitChange, ToolDiagnostic,
@@ -500,23 +494,15 @@ fn reporting_for(
     }),
     call_id: call.id.clone(),
   });
-  let output_window = match truncation {
-    Truncation::On(OutputLimits {
-      max_bytes,
-      max_lines,
-      retain: OutputRetain::Tail,
-    }) => Some(ShellOutputWindow {
-      max_bytes: max_bytes as u64,
-      max_lines: max_lines as u64,
+  let output_window = truncation
+    .limits()
+    .filter(|limits| limits.retain == OutputRetain::Tail)
+    .map(|limits| ShellOutputWindow {
+      max_bytes: limits.max_bytes as u64,
+      max_lines: limits.max_lines as u64,
       min_interval_ms: runtime.settings().progress.output_interval_ms,
       bytes_per_second: PROGRESS_BYTES_PER_SECOND,
-    }),
-    Truncation::On(OutputLimits {
-      retain: OutputRetain::Head,
-      ..
-    })
-    | Truncation::Off => None,
-  };
+    });
   (reporting, output_window)
 }
 

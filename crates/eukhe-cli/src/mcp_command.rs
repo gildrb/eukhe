@@ -1,7 +1,3 @@
-//! User MCP server management, ported from `core/mcp/mcp-command.ts`. The
-//! global `mcpServers` setting is read and written through the settings
-//! manager.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -366,11 +362,6 @@ fn validate_env_name(value: &str, option: &str) -> Result<String> {
 }
 
 fn validate_http_url(value: &str) -> Result<String> {
-  // WHATWG-style checks matching `new URL(value)` in the TS product:
-  // - no scheme, or an empty host after skipping extra slashes, fails to parse
-  //   ("Invalid MCP URL: <value>");
-  // - a parsed URL with a non-http(s) protocol, no hostname, or embedded
-  //   credentials is rejected by the http(s) requirement instead.
   let Some((scheme, rest)) = split_scheme(value) else {
     bail!("Invalid MCP URL: {value}");
   };

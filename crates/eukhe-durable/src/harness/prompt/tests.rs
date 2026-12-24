@@ -1,5 +1,3 @@
-//! Port of `test/harness-prompt.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::utils::transcript::{get_current_tools, to_tool_declaration};

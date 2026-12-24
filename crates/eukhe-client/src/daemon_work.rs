@@ -1,12 +1,3 @@
-//! The work in flight an older daemon shows, read through its `list` of
-//! resident sessions. A client that replaces an older daemon reads it to
-//! decide whether a refused idle shutdown means work: a 0.10.78 supervisor
-//! counts a worker that does not answer its quiesce in time (a hung child
-//! worker whose parent is gone) as busy, while its `list` shows every
-//! session idle. The rows are read as plain JSON, field by field, so the
-//! reading holds across schema revisions (0.10.78's rows included); a
-//! field a row lacks shows no work.
-
 use anyhow::{anyhow, Result};
 use eukhe_types::daemon::agent_roster::listed_session_work;
 use eukhe_types::daemon::DaemonCommand;

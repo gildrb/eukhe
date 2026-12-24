@@ -1,6 +1,3 @@
-//! Initial message composition for non-interactive runs, ported from
-//! `cli/initial-message.ts`.
-
 /// The combined initial prompt for a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InitialMessageResult {
@@ -15,10 +12,6 @@ pub fn build_initial_message(
   file_text: Option<&str>,
   stdin_content: Option<&str>,
 ) -> InitialMessageResult {
-  // The parts, in order: stdin as given, the @file text when non-empty,
-  // and the first message. Presence rides on the types for both texts;
-  // the message list gives at most its first element, counted once here
-  // so an empty list drains nothing (drain(..1) would panic on it).
   let message_count = messages.len().min(1);
   let parts: Vec<String> = stdin_content
     .into_iter()

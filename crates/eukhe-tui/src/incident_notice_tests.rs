@@ -1,7 +1,3 @@
-//! Incident notice tests (the TS
-//! `agents-view-incident-notice.test.ts` pure suites: derivation,
-//! dismissal horizons, and rotation-safe incremental reads).
-
 use super::*;
 
 const DAEMON_SOCKET: &str = "/tmp/eukhe-501/daemon.sock";
@@ -142,9 +138,6 @@ fn derives_an_update_restart_only_from_repeated_successful_starts() {
     )
   );
 
-  // A first-ever start is routine; a failed startup (lock held) never
-  // counts toward a replacement, or two failed spawns on one socket
-  // would read as an update restart.
   assert_eq!(
     derive_incident_notices(&[supervisor_start_line(BASE_MS, 60, "e14de15c")], BASE_MS).len(),
     0
@@ -230,9 +223,6 @@ fn re_shows_a_dismissed_timeout_burst_when_a_later_timeout_extends_it() {
     &mut state, &log_path, BASE_MS
   ));
   assert!(dismiss_incident_notice_state(&mut state));
-  // A later timeout extends the burst past the dismissed horizon: the
-  // notice reappears instead of staying hidden until the first timeout
-  // ages out.
   append_log(&log_path, &[line(5)]);
   assert!(refresh_incident_notice_state(
     &mut state, &log_path, BASE_MS
@@ -300,9 +290,6 @@ fn skips_the_old_bridge_when_a_rotation_makes_it_the_live_logs_own_generation() 
   })
   .to_string();
   write_log(&log_path, &[start]);
-  // A rename rotation landed between the live read and the .old read:
-  // the .old path names the very file the live read consumed, and
-  // bridging it would double the supervisor start.
   std::fs::hard_link(&log_path, logs.join("agent.jsonl.old")).expect("hard link");
   let mut state = IncidentNoticeState::new();
   refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
@@ -325,9 +312,6 @@ fn completes_the_un_consumed_tail_of_a_generation_that_rotates_out_mid_session()
   let mut state = IncidentNoticeState::new();
   refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
   append_log(&log_path, &[crash("9f2c7a44b021", 30)]);
-  // The log rotates out from under the consumed offset: the un-consumed
-  // tail (the newer crash) must still surface through the offset
-  // continuation from .old.
   std::fs::rename(&log_path, logs.join("agent.jsonl.old")).expect("rotate log");
   std::fs::write(&log_path, "").expect("fresh log");
   refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
@@ -351,10 +335,6 @@ fn a_missing_log_keeps_the_offsets_and_ages_the_notice_out() {
     &mut state, &log_path, BASE_MS
   ));
   let (offset, file_id) = (state.log_offset, state.log_file_id.clone());
-  // The log disappears (an unreadable log): the poll keeps the consumed
-  // offset and file id -- a re-tail would fabricate a second supervisor
-  // start -- and still re-derives, so the notice ages out with its
-  // window.
   std::fs::remove_file(&log_path).expect("remove log");
   assert!(!refresh_incident_notice_state(
     &mut state, &log_path, BASE_MS
@@ -380,9 +360,6 @@ fn the_initial_read_drops_a_torn_leading_line_but_keeps_a_boundary_line() {
     })
     .to_string()
   };
-  // A log larger than the tail bound: the bounded tail starts mid-line
-  // (the cut splits a filler record -- the torn leading fragment drops)
-  // and the newest record, the crash, still surfaces.
   let filler = serde_json::json!({
       "ts": ts_ago(BASE_MS, 600 * 60_000),
       "component": "coding-agent.daemon-supervisor",

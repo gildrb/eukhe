@@ -1,15 +1,3 @@
-//! The agent family from the main prompt: `@name message` talks to one
-//! agent of this session's family instead of the main model, `/agents`
-//! prints the family inline, an agent's reply lands as a dim row, and the
-//! prompt's `@` completions offer the family's names.
-//!
-//! `@` at prompt start is shared with the file mentions. The prompt routes
-//! to an agent only when its first word is `@<token>` (unquoted) and the
-//! token names an agent of the family (see [`crate::swarm_block`] for the
-//! name forms). An `@token` that names no agent but an existing path is
-//! a file mention and goes to the model as before; anything else is an
-//! unknown agent: an error row, and the text stays in the editor.
-
 use eukhe_types::daemon::StreamingBehavior;
 
 use super::{AgentView, ChatEntry, SessionUi, SubmitBehavior};

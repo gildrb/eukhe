@@ -1,5 +1,3 @@
-//! Port of `test/mistral-reasoning-mode.test.ts`.
-
 mod mistral_support;
 
 use eukhe_ai::api::mistral_conversations::stream_simple;

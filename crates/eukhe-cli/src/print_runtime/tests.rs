@@ -12,9 +12,6 @@ use super::*;
 use crate::headless_terminal::HeadlessPrimary;
 use crate::mode::{RuntimeConfig, SessionOptions};
 
-/// A session on the scripted faux provider (the print harness's
-/// `EUKHE_FAUX_SCRIPT` models without the environment), hosted as print
-/// mode hosts it.
 async fn faux_session(
   dir: &Path,
   script: &serde_json::Value,
@@ -67,8 +64,6 @@ fn run_options(dir: &Path, prompts: &[&str]) -> RunOptions {
   }
 }
 
-/// Run the prompt loop on a faux session, select the terminal result, and
-/// close the session as print mode does.
 async fn run_in(
   dir: &Path,
   storage: SessionStorage,
@@ -121,7 +116,6 @@ async fn run_in(
   (failure, result, provider)
 }
 
-/// [`run_in`] on a memory session in a fresh directory.
 async fn run(
   script: &serde_json::Value,
   prompts: &[&str],
@@ -146,12 +140,6 @@ async fn every_prompt_answers_in_order_and_the_last_answer_is_the_result() {
   assert_eq!(final_answer(&result).as_deref(), Some("second answer"));
 }
 
-/// A print run sends nothing after its final answer, even when its turn
-/// compacted: the compact-trigger review would start at the idle right
-/// before the exit, which cancels its request after its prompt was paid
-/// for (bench longmem: one main-model review per compaction, every one
-/// cancelled). The overflow error compacts the turn, the summary and the
-/// retried answer are the run's last scripted requests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_print_run_sends_no_request_after_its_final_answer() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -192,11 +180,6 @@ async fn a_print_run_sends_no_request_after_its_final_answer() {
   assert_eq!(provider.call_count(), 4);
 }
 
-/// A reply that hit the output limit with room left in the window is the
-/// run's answer (the stop Directors keep such a turn):
-/// the truncated answer is the primary, the warning row that trails it is
-/// reported with it and never taken for the result, and the run sends no
-/// second request.
 #[tokio::test]
 async fn a_truncated_answer_is_the_result_and_its_warning_trails_it() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -227,11 +210,6 @@ async fn a_truncated_answer_is_the_result_and_its_warning_trails_it() {
   );
 }
 
-/// A reply that hit the output limit with text in a window that is
-/// unknown (0, which counts as run out) and no compaction to make is
-/// dropped: the turn leaves the model's context and the run ends with no
-/// notice, so print mode prints no result. The run has no primary, no
-/// warning and no failure, and sends no second request.
 #[tokio::test]
 async fn a_dropped_truncated_reply_is_no_result_and_has_no_warning() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -430,7 +408,6 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
   close(opened).await;
 }
 
-/// Close the session of a finished test run.
 async fn close(opened: HeadlessSession) {
   let Ok(session) = Arc::try_unwrap(opened.session) else {
     panic!("the test holds the only session handle");
@@ -438,14 +415,6 @@ async fn close(opened: HeadlessSession) {
   session.close(&BACKGROUND_CONTEXT).await.expect("close");
 }
 
-/// A run whose final answer from the budget's reserve was delivered, with
-/// a job still running when the wait ends at the time budget's deadline,
-/// exits 0 as budget-limited: the budget ended it, after its answer.
-/// Before, the wait's end at the deadline was a give-up: exit 1. The
-/// budget of two requests, the session's standing limit as the
-/// `--budget-*` flags set it, holds the first turn's work and a final
-/// answer: the second turn no longer fits as work and is sent as the final
-/// answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_final_answer_with_a_job_running_at_the_budget_deadline_exits_zero() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -560,9 +529,6 @@ async fn an_unscripted_request_fails_the_run_with_its_error() {
   assert_ne!(stderr, "");
 }
 
-/// A quota failure whose provider wait (5 d 5 h) is past the bounded
-/// wait: the provider stream failure's `rate_limit` kind with its
-/// `retryAfterMs`.
 fn quota_step(reset_ms: u64) -> eukhe_ai::providers::faux::FauxResponseStep {
   eukhe_ai::providers::faux::FauxResponseStep::factory(move |_, _, _, _| {
     let mut details = eukhe_types::pi_ai::JsonObject::new();
@@ -583,10 +549,6 @@ fn quota_step(reset_ms: u64) -> eukhe_ai::providers::faux::FauxResponseStep {
   })
 }
 
-/// A `-p` run the provider's usage limit parks exits 1 (`headless_exit`:
-/// an unanswered run is a failure), and its stderr line leads with the
-/// park: until when, that no scheduler wakes it here, and the command that
-/// continues the saved session.
 #[tokio::test]
 async fn a_parked_run_exits_one_and_says_until_when() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -675,8 +637,6 @@ async fn a_failed_session_command_stops_the_prompt_loop() {
   );
 }
 
-/// An incomplete task prints why, then what remains: the items the judge
-/// read in the final answer.
 #[test]
 fn an_incomplete_task_says_what_remains() {
   let text = |reading: &AnswerReading| incomplete_text(&remaining_items(Some(reading)));
@@ -763,15 +723,6 @@ fn image_prompts_carry_the_text_then_the_images() {
 
 // --- print-mode MCP wiring (TS `createAgentSessionServices` parity) ---
 
-/// The print session's MCP manager serves a settings-declared server
-/// through the `mcp.config` host request the kernel dispatches
-/// (`rlm/mcp.py` resolution), and resolves its settings LIVE: a
-/// settings rewrite reaches the next `refresh()` -- the re-resolver
-/// the remote-catalog change subscription drives mid-session. The
-/// `mcp.config` handler itself keeps the registration-time
-/// integrations (the eukhe-core handler design, shared with the daemon
-/// worker), so the pre-refresh handler still answers the old roster --
-/// asserted here so the test states the real production behavior.
 #[tokio::test]
 async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
   let home = tempfile::TempDir::new().unwrap();
@@ -860,11 +811,6 @@ async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
   );
 }
 
-/// Local service-catalog sources (`mcpCatalogSources`) reach the print
-/// manager's catalog resolution (TS `getCatalogSources`): the declared
-/// file's entry surfaces as a local descriptor, and dropping the
-/// declaration withdraws it on the next resolve -- the same live
-/// settings read as the user-server closure.
 #[test]
 fn print_mode_mcp_manager_resolves_declared_catalog_sources() {
   let home = tempfile::TempDir::new().unwrap();
@@ -922,9 +868,6 @@ fn print_mode_mcp_manager_resolves_declared_catalog_sources() {
   );
 }
 
-/// Runtime shutdown cancels the task blocking a pending writer; the print
-/// lease must stay held until that blocking writer finishes, on the
-/// success, error, and unwinding paths alike.
 #[test]
 fn print_lease_outlives_runtime_writers_on_every_return_path() {
   #[derive(Clone, Copy)]
@@ -1029,8 +972,6 @@ fn line(event: &SessionEvent) -> serde_json::Value {
   serde_json::from_str(&json_line(event).expect("serializes")).expect("one JSON line")
 }
 
-/// A json-mode `message_update` is its change alone (omp `printableEvent`):
-/// the accumulated partial never rides it, whatever its size.
 #[test]
 fn json_message_update_carries_only_the_change() {
   let partial = summary_message(&"x".repeat(64 * 1024));
@@ -1091,9 +1032,6 @@ fn json_message_update_carries_only_the_change() {
   }
 }
 
-/// A whole-message replacement's change is the message itself, so it keeps
-/// it; every other frame (the settled `message_end` included) is the
-/// session event's own form.
 #[test]
 fn json_message_replacement_and_end_carry_the_message() {
   let message = summary_message("replaced");

@@ -1,16 +1,3 @@
-//! `/loop` wire state. The `loop_update` session event and the attach
-//! snapshot's `state.loop` field carry a [`LoopStatus`] to every attached
-//! surface (TUI, ACP, RPC, dashboard, an SDK client), so the shared
-//! vocabulary lives in eukhe-types. The decisions are the compiled core's
-//! (`bend/loop.bend`, called through `eukhe_bend::rules::loop_mode`); the
-//! runtime (the durable state, the condition check, the hooks) lives in
-//! eukhe-core.
-//!
-//! A client starts a loop by sending the prompt `/loop [count|duration]
-//! [--while|--until '<command>'|<condition in words>] [prompt]`, stops it
-//! with `/loop --stop` ([`LOOP_STOP_COMMAND`]) and watches it through
-//! `loop_update`.
-
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The prompt text that stops a session's loop and never starts one.

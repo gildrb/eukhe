@@ -1,8 +1,3 @@
-//! Environment-variable API key discovery for auth status and resolution,
-//! and the registry of the provider credentials ([`credential_env_vars`]),
-//! which no child of the host inherits (`bend/child_env.bend`, run as the
-//! compiled core by `eukhe-core`'s `child_env`). Port of `env-api-keys.ts`.
-
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -186,9 +181,6 @@ pub fn get_env_api_key(provider: &str, env: Option<&ProviderEnv>) -> Option<Stri
     }
   }
 
-  // Vertex AI supports either an explicit API key or Application Default
-  // Credentials. Auth is configured via
-  // `gcloud auth application-default login`.
   if provider == "google-vertex" {
     let has_credentials = has_vertex_adc_credentials(env);
     let has_project = get_provider_env_value("GOOGLE_CLOUD_PROJECT", env).is_some()
@@ -200,13 +192,6 @@ pub fn get_env_api_key(provider: &str, env: Option<&ProviderEnv>) -> Option<Stri
   }
 
   if provider == "amazon-bedrock" {
-    // Amazon Bedrock supports multiple credential sources:
-    // 1. AWS_PROFILE - named profile from ~/.aws/credentials
-    // 2. AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY - standard IAM keys
-    // 3. AWS_BEARER_TOKEN_BEDROCK - Bedrock bearer token
-    // 4. AWS_CONTAINER_CREDENTIALS_RELATIVE_URI - ECS task roles
-    // 5. AWS_CONTAINER_CREDENTIALS_FULL_URI - ECS task roles (full URI)
-    // 6. AWS_WEB_IDENTITY_TOKEN_FILE - IRSA (IAM Roles for Service Accounts)
     let has = |name: &str| get_provider_env_value(name, env).is_some();
     if has("AWS_PROFILE")
       || (has(AWS_ACCESS_KEY_ID_ENV) && has(AWS_SECRET_ACCESS_KEY_ENV))

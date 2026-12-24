@@ -1,5 +1,3 @@
-//! The [`Models`] collection: provider registry, model listing, and auth.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -304,9 +302,6 @@ impl Models {
         if signal.aborted() {
           return Ok(None);
         }
-        // A refresh that has started survives cancellation or a
-        // superseding model refresh, so a rotated refresh token is always
-        // persisted. A newer refresh then sees the fresh credential.
         return refresh_stored_oauth_credential(
           self.inner.credentials.as_ref(),
           &provider.id,

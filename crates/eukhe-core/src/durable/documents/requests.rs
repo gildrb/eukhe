@@ -1,12 +1,3 @@
-//! The documents functions behind both entry points: [`perform`] runs one
-//! decoded call on the session's documents (a `read` of an internal URL
-//! through [`super::urls`]), and the `fs.*` kernel host requests
-//! (`fs.read`, `fs.write`, `fs.edit`, `fs.grep`, `fs.glob`) repair the
-//! kernel's arguments by the function's contract, perform it, and reply
-//! `done` with the typed result and the repair warnings, or `rejected` with
-//! a reason and the model-facing message. Every reply carries the function
-//! revision (`read@1`, `edit@hl.1`).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

@@ -1,23 +1,3 @@
-//! The work a session did, as the stall checks measure it (rule H5 for a
-//! subagent's parent watch, `LAWS.bend`; the autonomous run's progress
-//! check): the number of distinct acts.
-//!
-//! An act is a tool call with its result (the tool's name and arguments,
-//! and the result's text, images and error flag), or an accepted progress
-//! note. Two acts are the same when the model sees the same thing: call
-//! ids, timestamps, usage, and the text and thinking around the call do
-//! not count. So a session that does new work grows its count, and a
-//! session that loops (the same calls with the same results, retries,
-//! answers that only say it waits) does not, however many events it
-//! streams.
-//!
-//! The ledger is the stepper of the compiled Bend core's `work` entry
-//! (`bend/ffi_work.bend`, model `next` in `bend/progress.bend`, laws
-//! `laws/work.bend`): it decides what each block of an entry adds, which
-//! acts are new, which entries it reads, and the count. This host only
-//! moves bytes: it hashes each block's bytes into a fingerprint, sends the
-//! transcript's entries, and keeps the core's last answer.
-
 use std::borrow::Borrow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 

@@ -1,11 +1,3 @@
-//! The roles on real models: a session title (role `tiny`) and a typed
-//! judgment through `Models::classify` (role `judge`, the `local`
-//! provider). Runs only with `EUKHE_TINY_SMOKE_AGENT_DIR` (an agent dir
-//! where `eukhe tiny-models download lfm2.5-230m` installed the model) and
-//! `EUKHE_TINY_SMOKE_WORKER` (the `eukhe` binary that serves the worker);
-//! the worker loads ONNX Runtime from `ORT_DYLIB_PATH`. Otherwise it prints
-//! why it skips: a normal test run has neither the model nor the runtime.
-
 use std::path::PathBuf;
 
 use eukhe_ai::models::ModelsClassifierOptions;

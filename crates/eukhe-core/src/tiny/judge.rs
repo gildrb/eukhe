@@ -1,14 +1,3 @@
-//! Local typed judgments (the `judge` role on a local model): the `local`
-//! provider of a session's model collection serves each installed text
-//! catalog model as a classifier model (`local/<id>`), so the existing
-//! `classify` path (`Models::classify`, the code-mode `models.classify()`)
-//! answers through the shared tiny worker. Each question is rendered as the
-//! llama.cpp classifier renders it (`render_question`: the state, the
-//! question, its answer labels), asked with `eukhe_tiny::judge_request`, and
-//! read back with `eukhe_tiny::parse_label`: the greedy label is the answer
-//! with probability 1. A classification that names no model takes the
-//! `judge` role's model ([`judge_classifier`]).
-
 #[cfg(test)]
 mod tests;
 

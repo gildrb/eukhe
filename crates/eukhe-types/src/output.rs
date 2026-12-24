@@ -1,6 +1,3 @@
-//! The vocabulary of a bounded output: the default bound, and what the one
-//! bound left out.
-
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};

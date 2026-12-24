@@ -1,12 +1,3 @@
-//! The status line's generation speed (`terminal.showSpeed`): the phase of
-//! the model request that streams now (prefill until the first token, then
-//! decode) and, after it, the rates of the last response.
-//!
-//! The live phase uses what the client sees: the turn start, the server's
-//! prompt progress (llama.cpp), and the streamed message. The summary uses
-//! what the provider reported: the usage and the stream marks
-//! (`ResponseTiming`) on the settled message.
-
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

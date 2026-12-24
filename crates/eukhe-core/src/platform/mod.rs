@@ -1,8 +1,3 @@
-//! eukhe-core platform wall: every OS-specific behavior behind small
-//! functions in dedicated modules (MISSION.md). Linux and macOS differences
-//! live behind the same signatures; call sites in the session engine never
-//! branch on `cfg` themselves.
-
 pub mod browser;
 pub mod dir_move;
 pub mod endpoint;

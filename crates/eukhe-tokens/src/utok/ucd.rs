@@ -1,21 +1,3 @@
-//! Unicode character data for the scanners and the Claude normalizer.
-//!
-//! The upstream tokenizer reads these from `xutf`, which needs a nightly
-//! compiler (`portable_simd`); eukhe builds on stable, so this module offers
-//! the same names over stable crates and the ported files change only their
-//! `use` lines:
-//!
-//! - General Category: `unicode-general-category` (UCD 16.0.0).
-//! - Script: `unicode-script`, pinned to its UCD 16.0.0 release.
-//! - NFC, its quick check and the canonical combining class:
-//!   `unicode-normalization`.
-//!
-//! GC and Script stay on UCD 16.0.0, the version upstream pins `xutf` to:
-//! the reference regex engines (`regex-syntax` under fancy-regex and
-//! tiktoken-rs) resolve `\p{..}` classes against 16.0.0, and the 4803
-//! scalars 17.0.0 added would re-split text and change token ids
-//! (`scan::tests::class_pin_tracks_ucd_generation` guards it).
-
 pub(crate) use unicode_general_category::GeneralCategory;
 use unicode_general_category::get_general_category;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
@@ -77,9 +59,6 @@ impl CategoryGroup for GeneralCategory {
       Self::SpaceSeparator | Self::LineSeparator | Self::ParagraphSeparator => {
         GeneralCategoryGroup::Separator
       }
-      // `C`: Control, Format, Surrogate, PrivateUse, Unassigned — and,
-      // `GeneralCategory` being `#[non_exhaustive]` upstream, whatever
-      // category a later release adds, which is unknown here.
       _ => GeneralCategoryGroup::Other,
     }
   }

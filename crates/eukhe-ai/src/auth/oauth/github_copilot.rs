@@ -1,5 +1,3 @@
-//! `GitHub` Copilot OAuth flow. Port of `auth/oauth/github-copilot.ts`.
-
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -297,9 +295,6 @@ async fn fetch_github_copilot_models(
   retry_policy: RetryPolicy,
 ) -> Result<ModelCatalog, Thrown> {
   let base_url = get_github_copilot_base_url(Some(copilot_token), enterprise_domain);
-  // Some Individual accounts return false for every picker flag despite explicit enabled
-  // policies. Limit the fallback to that endpoint so other account types keep strict
-  // picker semantics.
   let allow_policy_fallback = base_url == INDIVIDUAL_BASE_URL;
   let request = copilot_request(
     FetchRequest::get(format!("{base_url}/models"))

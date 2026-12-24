@@ -1,16 +1,3 @@
-//! The editor's say on an irreversible effect (spec I12): the session's
-//! `editor_permission` sink. A root session asks its attached editors (the
-//! clients that attached with the `editor_permission` capability, which
-//! only ACP attaches advertise) with one `editor_permission` frame; the
-//! first `answer_editor_permission` for its request id decides. Allow
-//! runs the effect and reject refuses it; `unsupported` (the editor has
-//! no permission method) runs it, and nothing is asked again in this
-//! session. With no editor attached, or when the last one detaches before
-//! it answers, the effect runs. A subagent session asks no one itself: it
-//! hands the question to its parent (`relay_editor_permission` over the
-//! supervisor), naming itself as the subagent, and the question climbs to
-//! the root.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

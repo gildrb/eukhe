@@ -1,11 +1,3 @@
-//! The RLM child-management surface: the worker arms for
-//! `get_rlm_children`, `cancel_rlm_child`, `delete_rlm_subagent`,
-//! `set_rlm_max_depth`, and `get_rlm_max_depth_status` (TS daemon-mode
-//! cases). The roster is the main conversation's durable children document
-//! (`eukhe.rlm.children`, kept by the `eukhe.rlm.child` tasks); the runtime
-//! depth bound is its `eukhe.rlm.max-depth` document. Each handler answers
-//! the exact TS wire shape.
-
 use std::sync::Arc;
 
 use crate::rlm_children::{durable_child_identities, ParentIdentity, SupervisorChildSessions};
@@ -116,10 +108,6 @@ impl Worker {
           hosted.deps().settings.manager().cvars().family().to_vec()
         })
       }));
-      // The family view's durable children: the main conversation's
-      // children document (a restarted parent's passivated children
-      // included), which the durable path keeps instead of the
-      // registry.
       let session = self.session.clone();
       host.set_durable_children_source(Arc::new(move || {
         let hosted = session.get();

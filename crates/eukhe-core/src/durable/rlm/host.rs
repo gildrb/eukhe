@@ -1,7 +1,3 @@
-//! The RLM host requests that do not touch the turn boundary: the
-//! session-internal heartbeats (`rlm_heartbeat.*`), the kernel's generic MCP
-//! bridge (`mcp.*`), and `model.info`.
-
 use std::future::Future;
 use std::sync::{Arc, Weak};
 

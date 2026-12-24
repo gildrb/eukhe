@@ -1,24 +1,3 @@
-//! The bounder of a tool's output (`bend/bound.bend`, entry
-//! `bend/ffi_bound.bend`; `laws/bound.bend`): which
-//! bytes of an output a cap keeps (whole lines from the start or the end,
-//! else the first line cut at a character boundary), what it counts as
-//! dropped, what a streaming output stores, and the truncation notice.
-//! Rust reads the text into what the core decides on (each line's bytes,
-//! whether the text ends inside a line, and the character boundaries at
-//! the cap's byte limit) and moves the bytes the reply names.
-//!
-//! The opt-out (no cap) keeps every byte: nothing here runs for it.
-//!
-//! The stream counts the whole output in the core (its bytes and its
-//! newlines, which the reply names as dropped), a sum over every text and
-//! skip: past the runtime's bound on a Nat (2^48 - 1) the core would stop
-//! the process. [`Stream`] keeps the same counts and refuses a text or a
-//! skip that would take either past [`NAT_MAX`] with
-//! [`StreamError::TooLarge`], before the core is asked. Every other number
-//! the core adds is a text Rust holds in memory (a body's lines, the
-//! stored bytes), below [`NAT_MAX`] (100 TB). This is a trusted boundary:
-//! the laws reason about unbounded numbers and cannot see the runtime's.
-
 use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 

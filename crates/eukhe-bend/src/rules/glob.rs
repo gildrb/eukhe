@@ -1,11 +1,3 @@
-//! Glob patterns (`bend/glob/`, entry `bend/ffi_glob.bend`;
-//! `laws/glob.bend`): the patterns of the `globset` crate 0.4.20 as eukhe
-//! used it (`\` escapes, `{a,b}` alternates, `[..]` classes, `**`
-//! segments; `empty_alternates` and `allow_unclosed_class` off), matched
-//! against the UTF-8 bytes of the whole text. The compiled core parses
-//! each pattern (or refuses it with globset's error), and decides every
-//! match; Rust sends the patterns and texts and reads the answers.
-
 use std::fmt;
 
 use crate::wire::{Reader, WireError, Writer};

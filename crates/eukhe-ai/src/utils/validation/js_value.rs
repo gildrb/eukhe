@@ -1,12 +1,3 @@
-//! The JS value model the validation port runs on.
-//!
-//! validation.ts and `TypeBox` operate on JS values, not JSON: numbers are
-//! doubles, objects enumerate array-index keys first, and property reads see
-//! `Object.prototype` members (`value.toString` is a function, `"valueOf" in {}`
-//! is true). Tool arguments and schemas enter as JSON and are converted once;
-//! results leave through [`JsValue::to_json`], which drops function-valued
-//! properties exactly as `JSON.stringify` does.
-
 use std::borrow::Cow;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};

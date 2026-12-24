@@ -1,7 +1,3 @@
-//! The roster passivation + snapshot family: the
-//! stop-path passivation (the anchored-child preservation, the live-field
-//! stripping, the family pruning), the rewrite/diff-baseline snapshots, and
-//! the registration-mark + re-registration rules.
 use super::*;
 use crate::supervisor_roster_seed::tests::{
   append_family_edge, drain_pending_seeds_for_tests, live_child_summary, register_root_worker,
@@ -233,9 +229,6 @@ async fn stop_carries_the_deleted_childs_spend_to_its_parent() {
     .unwrap()
     .remove("parentSessionPath");
   supervisor.write_roster_summary(&parent_summary, Some("w-root"));
-  // The deleted child's real transcript location: under the agent
-  // dir's session-artifacts tree (the file exists - the shape the
-  // RLM delete leaves behind).
   let child_artifact = agent_dir
     .join("session-artifacts")
     .join("root-1")
@@ -243,9 +236,6 @@ async fn stop_carries_the_deleted_childs_spend_to_its_parent() {
     .join("sub-9.jsonl");
   std::fs::create_dir_all(child_artifact.parent().expect("artifact dir")).unwrap();
   write_display_file(&child_artifact, "/the/deleted/cwd");
-  // The flushed transcript carries the child's final own spend
-  // ($0.30): the kill route was the flush barrier, so the
-  // passivation fold reads this row.
   {
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
@@ -284,9 +274,6 @@ async fn stop_carries_the_deleted_childs_spend_to_its_parent() {
     &root_file,
     &child_artifact,
   );
-  // The RLM delete's tombstone carries no usage yet (the capture
-  // amendment lands after the stop); the passivation fold bills
-  // the flushed transcript.
   let ledger = crate::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
   ledger
     .append_delete(
@@ -360,9 +347,6 @@ async fn a_saved_delete_without_a_roster_row_bills_the_parent() {
     .unwrap()
     .remove("parentSessionPath");
   supervisor.write_roster_summary(&parent_summary, Some("w-root"));
-  // The child: a transcript under the session-artifacts tree whose
-  // header links it to the parent (the capture's child shape), with
-  // one billed assistant row ($0.30), plus its spawn edge.
   let child_artifact = agent_dir
     .join("session-artifacts")
     .join("root-1")
@@ -530,14 +514,6 @@ async fn stop_removes_unanchored_children_and_passivates_the_top_level_row() {
     "an unanchored row dies: {pushes:?}"
   );
 
-  // A top-level row PASSIVATES with the stop (TS
-  // `flipWorkerRosterEntriesInactive` keeps every stopped
-  // non-ephemeral row visible; the operator's rows-disappear
-  // report): the push carries the passivated entry - `lifecycle`
-  // stays "live", the live-only fields drop - and the roster keeps
-  // the row, so the agents view's Inactive section keeps the
-  // stopped session instead of losing it until the next catalog
-  // scan.
   let mut top_summary = live_child_summary(&root_file, &child_file);
   top_summary["runtimeKind"] = json!("top-level");
   top_summary["sessionId"] = json!("root-persisted");
@@ -612,12 +588,6 @@ async fn stop_removes_unanchored_children_and_passivates_the_top_level_row() {
     .iter()
     .all(|entry| entry.summary.get("rlmChildId").and_then(Value::as_str) != Some("sub-queued")));
 
-  // A LATER stop's unowned sweep never revisits the passivated
-  // top-level row (the sweep's business is the dead seeded
-  // families, not the stopped sessions' visible rows): the queued
-  // arm above was one stop pass since the row passivated, and this
-  // one is a second - the row survives both sweeps. The lock drops
-  // before the test's end; no await runs under it.
   supervisor.passivate_roster_worker("w-none", false).await;
   let roster = supervisor.roster.lock().unwrap();
   assert!(

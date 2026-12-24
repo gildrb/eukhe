@@ -1,11 +1,3 @@
-//! The writer's choices (`bend/doc_commit.bend`, section "The writer's
-//! choices"), run as the compiled Bend core (`bend/ffi_doc_commit.bend`):
-//! whether an edit goes on after its check, what one publish did, the
-//! reply of an edit, whether the write tool may replace a file, the seen
-//! versions, the temporary files' prefix and which of them a sweep
-//! removes. Rust locks, reads, compares bytes, hashes (the digests are
-//! Rust's), publishes and removes; it asks here at each step.
-
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{decide, expect_core, Entry, Error};
 

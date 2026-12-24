@@ -1,5 +1,3 @@
-//! `/dynamic-workflow [--size small|medium|large] <request>` arguments.
-
 use eukhe_types::workflow::WorkflowSize;
 
 /// Why `/dynamic-workflow` arguments did not parse.

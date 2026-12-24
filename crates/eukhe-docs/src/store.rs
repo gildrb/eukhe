@@ -1,5 +1,3 @@
-//! Session-scoped snapshots, clipboard registers, and no-op loop state.
-
 use std::{
   collections::{BTreeSet, HashMap},
   hash::{DefaultHasher, Hash, Hasher},

@@ -1,7 +1,3 @@
-//! The session-store unit battery (moved with its concern): the store
-//! lifecycle, the bounded header readers, the attribution folds, the wire
-//! shapes, and the resumable scan.
-
 use super::*;
 use serde_json::json;
 
@@ -98,11 +94,6 @@ fn bounded_header_treats_an_empty_file_as_headerless() {
 #[test]
 fn open_folds_captured_child_usage_attributions() {
   let store = SessionFile::open(&captured_attribution_fixture()).unwrap();
-  // The raw file row: input 2690 / totalTokens 23032 / cost $0. The
-  // last attribution's cumulative aggregate replaces it (TS
-  // `applyChildUsageAttributions`): input 52898 / totalTokens 23032
-  // (unchanged — the aggregate keeps the row's context size) / cost
-  // $0.0089957. Six entries fold once, never sum.
   let assistant = store.entry("4f61089a").expect("captured target row");
   let usage = &assistant.fields["message"]["usage"];
   assert_eq!(usage["input"], json!(52898));
@@ -137,9 +128,6 @@ fn append_entry_folds_a_live_child_usage_attribution() {
                                    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.01}},
             }),
         );
-  // The live seam folds without a reopen (TS
-  // `SessionManager.append_child_usage_attribution` folds after the
-  // durable append).
   let row = store.entry(&assistant).unwrap();
   assert_eq!(row.fields["message"]["usage"]["input"], json!(15));
   assert_eq!(row.fields["message"]["usage"]["output"], json!(3));
@@ -161,9 +149,6 @@ fn a_malformed_aggregate_does_not_zero_the_target_row() {
                 "totalTokens": 12,
                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
   }));
-  // A malformed aggregate (null / a scalar) must not overwrite the
-  // row's valid usage with nothing — the fold skips it, exactly like
-  // the typed session reader rejects invalid attribution payloads.
   store.append_entry(
     "child_usage_attributed",
     json!({"targetId": assistant, "origin": "spawn_task", "aggregateUsage": null}),
@@ -216,9 +201,6 @@ fn the_depth_two_chain_reports_the_folded_aggregate() {
                     "usage": assistant_usage,
                 }),
             ),
-            // The grandchild's attribution into the child's spawning row: the
-            // cumulative aggregate (raw + grandchild spend) that the fold
-            // installs at load.
             json!({
                 "type": "child_usage_attributed", "id": "attr1", "parentId": "a1",
                 "timestamp": "2026-09-24T00:00:01.000Z",
@@ -711,10 +693,6 @@ fn transcript_search_text_caps_at_the_ts_limit() {
 
 #[test]
 fn search_text_char_counter_stays_in_lockstep_with_the_corpus() {
-  // The O(1) running counter must equal `chars().count()` of the
-  // corpus at every fold step - including multibyte text, the cap
-  // cut mid-message, and post-cap appends - or the cap guard drifts
-  // from the TS corpus it bounds.
   let mut acc = SessionScanAccumulator::default();
   let texts = [
     "fix the login bug".to_string(),
@@ -777,15 +755,6 @@ fn search_text_char_counter_matches_the_legacy_append() {
 
 #[test]
 fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
-  // Every path that can mutate the capped corpus, at the accumulator
-  // level. Any other path is read-only (build_info derives, the wire
-  // serializes); eviction drops the whole state (counter and corpus
-  // together, so it cannot desync) and store_state keeps it whole.
-  // The paths: (1) a fresh fold's appends, (2) the resume copy a
-  // grown file folds into (clone_for_resume travels the counter),
-  // (3) the torn-tail SNAPSHOT fold (build_info folds the tail into
-  // a clone, the durable accumulator untouched), and (4) a rewritten
-  // file (generation mismatch re-folds from a fresh accumulator).
   let header_line = session_header_line(&SessionHeader {
     version: None,
     id: "s1".into(),
@@ -834,9 +803,6 @@ fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
     SESSION_LIST_SEARCH_TEXT_MAX_CHARS
   );
 
-  // (2) the resume copy: the grown file's next appends fold into
-  // clone_for_resume's accumulator - the counter travels with the
-  // corpus and stays in lockstep for post-cap appends.
   let mut resumed = state.clone_for_resume();
   assert_eq!(
     resumed.acc.search_text_chars,
@@ -852,10 +818,6 @@ fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
     SESSION_LIST_SEARCH_TEXT_MAX_CHARS
   );
 
-  // (3) the torn-tail snapshot: build_info folds the torn final
-  // line into a CLONE, so the durable accumulator's counter stays
-  // untouched; an uncapped snapshot's row gains the tail's text,
-  // the capped one cannot (the tail arm is under the same cap).
   let durable_before = state.acc.clone();
   let capped_info = state
             .build_info(
@@ -1037,9 +999,6 @@ fn durable_compaction_row_serializes_in_the_ts_key_order() {
       "usage",
     ]
   );
-  // The details block is the TS `readFiles`-first literal order, and
-  // usage keeps the TS field order (input, output, cacheRead,
-  // cacheWrite, totalTokens, cost).
   let details = serde_json::to_string(parsed["details"].as_object().unwrap()).unwrap();
   assert_eq!(
     details,

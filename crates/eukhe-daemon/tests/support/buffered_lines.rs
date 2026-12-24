@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 impl Client {
-  /// Keep events emitted before the command reply.
   #[allow(dead_code)] // Some protocol suites only select live frames.
   pub(super) fn read_response_and_lines(&mut self, id: &str) -> (Value, VecDeque<Value>) {
     let mut lines = VecDeque::new();
@@ -12,9 +11,6 @@ impl Client {
     (response, lines)
   }
 
-  /// The first buffered-or-live outbound line of `line_type`. Buffered
-  /// lines of other types stay buffered; live lines of other types are
-  /// skipped, like a filtering read loop.
   pub(super) fn next_line_of_type(
     &mut self,
     lines: &mut VecDeque<Value>,
@@ -33,7 +29,6 @@ impl Client {
     }
   }
 
-  /// The first buffered-or-live `session_event` of `event_type`.
   #[allow(dead_code)] // Restart tests select raw lines only.
   pub(super) fn take_session_event(
     &mut self,

@@ -1,5 +1,3 @@
-//! Scan order and cursors of the built-in storage backends (`storage/scan.ts`).
-
 use eukhe_bend::rules::scan;
 use eukhe_bend::{expect_core, Entry};
 use eukhe_chord::json::{JsonNumber, JsonObject, JsonValue};

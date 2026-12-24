@@ -1,7 +1,3 @@
-//! Pure action planners for the discovery commands (TS `planReap` /
-//! `planShutdownAll` / `planShutdownConfirmation`): no side effects, unit-
-//! tested in isolation from the executors.
-
 use std::collections::HashMap;
 
 use super::{DaemonInfo, DaemonStatus};
@@ -54,9 +50,6 @@ pub(crate) fn plan_reap(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'
   daemons
     .iter()
     .map(|daemon| {
-      // An orphan socket file has no owning process, so removing it is
-      // safe even on the default path (a stale daemon.sock left by a
-      // crash) -- decided before the default guard.
       if daemon.status == DaemonStatus::OrphanFile {
         return ReapAction::new(daemon, ReapActionKind::RemoveFile);
       }

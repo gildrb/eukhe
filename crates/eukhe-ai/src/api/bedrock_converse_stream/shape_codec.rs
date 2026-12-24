@@ -1,14 +1,3 @@
-//! Schema-driven JSON shaping of `ConverseStream` bodies, as the AWS SDK's
-//! `awsRestJson1` codec does it (`JsonShapeSerializer2` for the request body,
-//! `JsonShapeDeserializer2` for event payloads): structure members in schema
-//! order, absent and `null` members dropped, unknown members dropped (kept
-//! only behind a string `__type`), unknown union members as `$unknown`.
-//!
-//! Blobs are carried as base64 strings on both sides (the SDK's wire form);
-//! TS hands `Uint8Array`s to `onPayload` and `onProviderStreamEvent`, which
-//! JSON cannot represent. Received blobs are still validated like the SDK's
-//! `fromBase64`.
-
 // Blob validation failures are the thrown JS `TypeError`s (`ErrorObject`);
 // cold path.
 #![allow(clippy::result_large_err)]
@@ -177,21 +166,16 @@ fn deserialize(shape: &Shape, value: &JsonValue) -> Result<JsonValue, ErrorObjec
         .map(|(key, item)| Ok((key.clone(), deserialize(value_shape, item)?)))
         .collect::<Result<_, ErrorObject>>()?,
     ),
-    (Shape::Blob, JsonValue::String(text)) => {
-      // `fromBase64`: the length check (UTF-16 code units), then the
-      // SDK's `BASE64_REGEX` `/^[A-Za-z0-9+/]*={0,2}$/` (the compiled
-      // core's `aws_text::base64`).
-      match aws_text::base64(text) {
-        Base64::Valid => value.clone(),
-        Base64::BadPadding => {
-          return Err(ErrorObject::named(
-            "TypeError",
-            "Incorrect padding on base64 string.",
-          ))
-        }
-        Base64::Invalid => return Err(ErrorObject::named("TypeError", "Invalid base64 string.")),
+    (Shape::Blob, JsonValue::String(text)) => match aws_text::base64(text) {
+      Base64::Valid => value.clone(),
+      Base64::BadPadding => {
+        return Err(ErrorObject::named(
+          "TypeError",
+          "Incorrect padding on base64 string.",
+        ))
       }
-    }
+      Base64::Invalid => return Err(ErrorObject::named("TypeError", "Invalid base64 string.")),
+    },
     _ => value.clone(),
   })
 }

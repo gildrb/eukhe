@@ -26,10 +26,6 @@ fn js_tenth(value: f64) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// /context (TS formatContextTree)
-// ---------------------------------------------------------------------------
-
 /// The spend-relevant usage of one tree node (TS `Usage`, the fields the
 /// display reads).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -386,11 +382,6 @@ pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) ->
   let mut rows = flatten_tree(&root);
   let agent_count = rows.len();
 
-  // The collapse (a deliberate TS delta: TS renders every row): a tree
-  // over the row budget keeps its highest-usage rows -- spend decides
-  // which agents matter -- and folds the rest into the summary row
-  // under the table. Ties keep tree order (the sort is stable); the
-  // summary and the grand totals still cover the whole tree.
   let mut summary: Option<HiddenAgents> = None;
   if scope == ContextTreeScope::Collapsed && rows.len() > CONTEXT_ROW_BUDGET {
     rows.sort_by(|left, right| {
@@ -443,11 +434,6 @@ pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) ->
     .chain(summary.iter().map(|hidden| hidden.cost.len()))
     .max()
     .unwrap_or_default();
-  // The per-row model column -- a deliberate TS delta (TS shows only the
-  // root's `Model:` line): the model decides the cost, so every agent
-  // row carries its bare model id, "-" when the node carries no model.
-  // The column appears only when at least one node has a model; a tree
-  // without model identity renders exactly the TS layout.
   let model_width = rows
     .iter()
     .filter_map(|row| row.node.model)
@@ -536,9 +522,6 @@ pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) ->
   }
 
   if let Some(hidden) = summary {
-    // The summary row (the hidden agents' folded spend, so the
-    // visible rows plus the summary still add up to the totals) and
-    // the expand affordance: the whole tree stays one command away.
     let label_space = label_width.saturating_sub(2).max(1);
     let label = truncate_plain(&hidden.label, label_space);
     let mut spans = spend_row(
@@ -594,11 +577,6 @@ pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) ->
       dim("Total:"),
       raw_span(format!(" ${}", js_to_fixed(totals.cost_total, 4))),
     ]);
-    // The per-model breakdown (the model mix decides the cost): the
-    // whole tree's per-model buckets, most expensive model first.
-    // Rendered only when the daemon sent buckets and the tree used
-    // more than one model -- a single-model tree already names its
-    // model in the `Model:` line and renders exactly TS.
     let by_model = tree_own_usage_by_model(&root);
     if let Some(mut by_model) = by_model.filter(|by_model| by_model.len() > 1) {
       by_model.sort_by(|a, b| {

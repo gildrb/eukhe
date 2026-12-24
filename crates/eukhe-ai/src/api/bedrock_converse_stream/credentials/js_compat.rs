@@ -1,8 +1,3 @@
-//! JavaScript built-in semantics the AWS SDK credential providers rely on:
-//! `parseInt`, `Date.now()`, `new Date(string)`, `Date.prototype.toISOString`,
-//! `String(error)`, property reads on parsed JSON, Node `path.join`, and the
-//! Node `fs` error messages.
-
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 

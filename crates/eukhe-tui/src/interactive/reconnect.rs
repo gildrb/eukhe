@@ -1,7 +1,3 @@
-//! The reconnect machinery (moved with its concern): the unexpected-loss
-//! hiccup loop and the announced shutdown's bounded recovery - the loop
-//! drivers, the session-plane re-attach, and the arming seam.
-
 use super::{mpsc, AgentView, DaemonClient, DaemonClientEvent, Duration, RecoveryKind, SessionUi};
 use anyhow::Context as _;
 
@@ -173,11 +169,6 @@ pub(super) async fn retry_session_attach(
   if tokio::time::Instant::now() <= state.deadline {
     return Some(state.next_attempt());
   }
-  // TS terminal close: the window expired, the last error surfaces as
-  // the closed event's error row, and the UI stays mounted. The next
-  // submit tries the re-attach once more: the supervisor reopens the
-  // session from storage once it can (a disk that filled up has room
-  // again), so a session outlasting the window is not lost to this view.
   session.error_row(&format!("Daemon reconnection failed: {error}"), view);
   session.reconnection_failed = Some(error);
   session.dirty = true;
@@ -192,9 +183,6 @@ pub(super) fn close_expired_recovery(
 ) {
   match kind {
     RecoveryKind::Shutdown => {
-      // TS #2458: the daemon never came back within the reconnect
-      // timeout -- the saved-transcript close (the session file
-      // survives on disk).
       session.note(
                 "The Eukhe daemon shut down while this window was attached. The session transcript remains saved; restart Eukhe and reopen it from Agents View.",
                 view,
@@ -294,10 +282,6 @@ pub(super) fn arm_shutdown_recovery(
     crate::chat::StatusKind::Warning,
     view,
   );
-  // TS #2458's yield rule: the shutdown recovery owns the run -- a
-  // session-plane retry armed by an earlier direct-link loss would race
-  // it through a dying supervisor, and its expiry would block submits
-  // after a later reconnect lands.
   *session_reconnect = None;
   *reconnect = Some(ReconnectLoop::start_shutdown());
   session.dirty = true;

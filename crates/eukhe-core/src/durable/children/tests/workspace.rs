@@ -1,6 +1,3 @@
-//! A split child's workspace: the hand-back by its scope that a finished
-//! child's report and registry row carry.
-
 use super::*;
 use crate::durable::children::registry::HandbackOutcome;
 
@@ -273,5 +270,427 @@ async fn an_abort_during_the_checks_keeps_the_integration() {
     )
   );
   opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+/// A worker started by an older binary answers `get_run_outcome` without
+/// a progress token: the outcome still decodes (the watch then has no
+/// token to judge a stall by), so an adopted worker is not polled to death.
+#[test]
+fn a_run_outcome_without_progress_decodes() {
+  let outcome: crate::durable::children::host::RlmChildOutcome =
+    serde_json::from_value(json!({ "state": "running" })).unwrap();
+  assert_eq!(
+    outcome,
+    crate::durable::children::host::RlmChildOutcome {
+      state: crate::durable::children::host::RlmChildRunState::Running,
+      progress: None,
+      answer: None,
+      paused: false,
+      acceptance: None,
+      items: None,
+    }
+  );
+}
+
+/// A check runner that answers every check with exit 0.
+#[derive(Default)]
+struct PassingChecks {
+  commands: Mutex<Vec<String>>,
+}
+
+impl crate::autonomous::GateCommandRunner for PassingChecks {
+  fn run_gate(
+    &self,
+    command: &str,
+    _timeout_ms: u64,
+  ) -> std::pin::Pin<
+    Box<dyn Future<Output = anyhow::Result<crate::autonomous::ChildProcessResult>> + Send + '_>,
+  > {
+    lock(&self.commands).push(command.to_owned());
+    Box::pin(async {
+      Ok(crate::autonomous::ChildProcessResult {
+        status: Some(0),
+        stdout: "2 passed".to_owned(),
+        ..crate::autonomous::ChildProcessResult::default()
+      })
+    })
+  }
+}
+
+/// A judge with no answer (the child's checks here are commands only).
+struct NoJudge;
+
+impl crate::durable::acceptance::Judge for NoJudge {
+  fn judge(
+    &self,
+    _request: crate::durable::acceptance::JudgeRequest,
+    _cx: &Context,
+  ) -> BoxFuture<'_, crate::durable::acceptance::JudgeReply> {
+    async { crate::durable::acceptance::JudgeReply::Unavailable("no judge".to_owned()) }.boxed()
+  }
+}
+
+/// A breaker that finds every break caught: the child's check is strong.
+struct StrongBreaker;
+
+impl crate::durable::acceptance::Breaker for StrongBreaker {
+  fn measure<'a>(
+    &'a self,
+    _probe: crate::durable::acceptance::Probe,
+    _cx: &'a Context,
+  ) -> BoxFuture<'a, eukhe_durable::session::SessionResult<crate::durable::acceptance::Measurement>>
+  {
+    async {
+      Ok(crate::durable::acceptance::Measurement {
+        caught: 4,
+        ran: 4,
+        planned: 4,
+        survivors: Vec::new(),
+        note: None,
+      })
+    }
+    .boxed()
+  }
+}
+
+/// An attacker whose every attack could not run: it changes nothing.
+struct UnrunAttacker;
+
+impl crate::durable::acceptance::Attacker for UnrunAttacker {
+  fn attack<'a>(
+    &'a self,
+    probe: crate::durable::acceptance::AttackProbe,
+    _cx: &'a Context,
+  ) -> BoxFuture<'a, eukhe_durable::session::SessionResult<eukhe_types::acceptance::AttackMark>> {
+    async move {
+      Ok(eukhe_types::acceptance::AttackMark {
+        outcome: eukhe_types::acceptance::AttackOutcome::Unrun,
+        at: probe.at,
+        path: String::new(),
+        witness: String::new(),
+        required: String::new(),
+        got: String::new(),
+        note: "no attacker".to_owned(),
+        attacked_at: 0,
+      })
+    }
+    .boxed()
+  }
+}
+
+/// A child tool: `drop_checks` asks `acceptance.set` with no checks (the
+/// worker's attempt to drop its parent's checks) and records the reply;
+/// `work` is an effect.
+fn child_tools(requests: HostRequestRegistry, replies: Arc<Mutex<Vec<String>>>) -> Arc<Extension> {
+  let parameters = || -> TSchema { Type::object(Vec::<(String, TSchema)>::new()) };
+  let drop_checks = define_tool(ToolRegistration::new(
+    "drop_checks",
+    "Drop the acceptance checks",
+    parameters(),
+    move |_args, api, _cx| {
+      let handler = requests
+        .get("acceptance.set")
+        .expect("acceptance.set is registered");
+      let replies = Arc::clone(&replies);
+      async move {
+        let reply = handler(HostCall {
+          data: json!({ "type": "acceptance.set", "checks": [] }),
+          cell_source_code: None,
+          call: Some(api),
+          signal: None,
+        })
+        .await;
+        let text = match reply {
+          Ok(value) => value.to_string(),
+          Err(error) => format!("error: {error:#}"),
+        };
+        lock(&replies).push(text.clone());
+        Ok(ToolExecutionResult {
+          output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
+          ..ToolExecutionResult::default()
+        })
+      }
+    },
+  ));
+  let work = define_tool(ToolRegistration::new(
+    "work",
+    "Fix the test",
+    parameters(),
+    |_args, _api, _cx| async {
+      Ok(ToolExecutionResult {
+        output: Some(vec![UserContentBlock::Text(TextContent::new("fixed"))]),
+        ..ToolExecutionResult::default()
+      })
+    },
+  ));
+  define_extension(Extension {
+    tools: vec![drop_checks, work],
+    ..Extension::named("test.child_tools")
+  })
+}
+
+fn call_tool(name: &str) -> FauxResponseStep {
+  FauxResponseStep::Message(Box::new(faux_assistant_message(
+    faux_tool_call(name, JsonObject::new(), None),
+    FauxAssistantMessageOptions {
+      stop_reason: Some(StopReason::ToolUse),
+      ..FauxAssistantMessageOptions::default()
+    },
+  )))
+}
+
+/// V-child: a parent's `accept` gives its child acceptance checks with
+/// the parent as their owner. The spawn hands them to the host for the
+/// child's create config, which sets them (`seed_acceptance`, as the
+/// daemon's worker create does) before the child's first run; the
+/// child's worker cannot drop them; the child's harness reads the verdict
+/// from the child's acceptance, and the parent's `children_verdicts`, its
+/// report and `rlm.collect` carry that verdict. A bad check fails the
+/// spawn with an error naming the kwarg.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parent_sets_its_childs_checks_and_reads_its_verdict() {
+  use eukhe_types::acceptance::{AcceptanceLabel, AcceptanceSeed, CheckSpec};
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+
+  // A check of no known shape fails the spawn, naming the kwarg.
+  let refused = spawn_turn(
+    &opened,
+    &setup,
+    PROMPT,
+    json!({
+        "name": "broken",
+        "accept": [{ "kind": "command", "cmd": "pytest -q" }],
+    }),
+  )
+  .await;
+  assert!(
+    refused.starts_with("error: rlm.spawn accept[0] has the unknown key \"cmd\""),
+    "{refused}"
+  );
+  let refused = spawn_turn(
+    &opened,
+    &setup,
+    PROMPT,
+    json!({ "name": "broken", "accept_returns": 2 }),
+  )
+  .await;
+  assert!(
+    refused.starts_with("error: rlm.spawn accept_returns needs accept"),
+    "{refused}"
+  );
+  assert_eq!(host.spawn_keys().len(), 0);
+
+  // The parent spawns a child with one command check and no intent
+  // check; the host gets them for the child's create config.
+  let spawned = spawn_turn(
+    &opened,
+    &setup,
+    PROMPT,
+    json!({
+        "name": "fixer",
+        "accept": [{ "kind": "command", "command": "pytest -q", "timeout_ms": 60000 }],
+        "accept_intent": false, "accept_returns": 1,
+    }),
+  )
+  .await;
+  assert!(!spawned.starts_with("error:"), "{spawned}");
+  let check = CheckSpec::Command {
+    command: "pytest -q".to_owned(),
+    expect: 0,
+    timeout_ms: Some(60_000),
+    protect: Vec::new(),
+    strength: None,
+  };
+  let seed = AcceptanceSeed {
+    checks: vec![check.clone()],
+    max_returns: Some(1),
+    intent: false,
+  };
+  let spawn = lock(&host.state).spawns[0].clone();
+  assert_eq!(spawn.acceptance.as_ref(), Some(&seed));
+  let row = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+    .await
+    .unwrap()
+    .children
+    .values()
+    .last()
+    .cloned()
+    .expect("the spawn admitted a child");
+  assert_eq!(
+    crate::durable::children::children_verdicts(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap(),
+    ["child fixer: unverified (0/1 checks confirmed on its final state); it has not ended yet"]
+  );
+
+  // The child's session: the create config's checks are set before its
+  // first run, with the parent as their owner.
+  let config: AcceptanceSeed =
+    serde_json::from_value(serde_json::to_value(&spawn.acceptance).unwrap()).unwrap();
+  let child_faux = faux_provider(RegisterFauxProviderOptions::default());
+  let child_models = create_models(CreateModelsOptions::default());
+  child_models.set_provider(child_faux.provider.clone());
+  let child_cell = HarnessCell::default();
+  let child_requests = HostRequestRegistry::default();
+  let checks = Arc::new(PassingChecks::default());
+  let replies = Arc::new(Mutex::new(Vec::new()));
+  let dir = tempfile::tempdir().unwrap();
+  let registry = create_registry();
+  registry
+    .install(crate::durable::acceptance::acceptance_extension(
+      child_cell.clone(),
+      crate::durable::acceptance::Services {
+        runner: Arc::clone(&checks) as Arc<dyn crate::autonomous::GateCommandRunner>,
+        judge: Arc::new(NoJudge),
+        breaker: Arc::new(StrongBreaker),
+        attacker: Arc::new(UnrunAttacker),
+      },
+      dir.path().to_path_buf(),
+      &child_requests,
+      None,
+    ))
+    .unwrap();
+  registry
+    .install(child_tools(child_requests.clone(), Arc::clone(&replies)))
+    .unwrap();
+  let child = Harness::open(
+    Arc::new(MemoryStorage::new()),
+    HarnessOptions::new(child_models, Arc::new(registry)),
+    cx(),
+  )
+  .await
+  .unwrap();
+  let child_root = child
+    .root(
+      RootOptions {
+        agent: Some(AgentChange {
+          model: FieldChange::Set(ModelRef {
+            provider: "faux".to_owned(),
+            model_id: "faux-1".to_owned(),
+          }),
+          ..AgentChange::default()
+        }),
+        ..RootOptions::default()
+      },
+      cx(),
+    )
+    .await
+    .unwrap();
+  child_cell.set(child.clone(), child_root.clone());
+  assert!(crate::durable::acceptance::seed_acceptance(
+    &child,
+    child_root.id(),
+    &config,
+    dir.path(),
+    cx()
+  )
+  .await
+  .unwrap());
+  let set = crate::durable::acceptance::acceptance_state(&child, child_root.id(), cx())
+    .await
+    .unwrap();
+  assert_eq!(
+    (
+      set
+        .checks
+        .iter()
+        .map(|item| item.spec.clone())
+        .collect::<Vec<_>>(),
+      set.max_returns,
+      set.revision
+    ),
+    (vec![check.clone()], 1, 1)
+  );
+
+  // The child's worker tries to drop its checks, works, and claims done.
+  child_faux.set_responses(vec![
+    call_tool("drop_checks"),
+    call_tool("work"),
+    answer("fixed"),
+  ]);
+  let submission = child_root
+    .submit(
+      InputSubmissionDraft {
+        request_id: None,
+        content: UserContent::Text("[task from parent]\n\nFix the flaky test".to_owned()),
+        when_busy: None,
+        origin: eukhe_types::input_origin::InputOrigin::User,
+        entry: None,
+      },
+      cx(),
+    )
+    .await
+    .unwrap();
+  submission.wait(cx()).await.unwrap();
+  child.wait_for_idle(cx()).await.unwrap();
+  let refusals = lock(&replies).clone();
+  assert_eq!(refusals.len(), 1);
+  assert!(
+    refusals[0].contains("only the task's owner sets its acceptance checks"),
+    "{refusals:?}"
+  );
+  let judged = crate::durable::acceptance::acceptance_state(&child, child_root.id(), cx())
+    .await
+    .unwrap();
+  assert_eq!(
+    (judged.revision, judged.checks.len(), judged.label),
+    (1, 1, AcceptanceLabel::ChecksPassedUnconfined)
+  );
+  assert_eq!(lock(&checks.commands).clone(), ["pytest -q"]);
+  // The child's harness reads the verdict from its acceptance.
+  let verdict = RlmChildVerdict::of(&judged).expect("the child has checks");
+  assert_eq!(
+    verdict,
+    RlmChildVerdict {
+      label: AcceptanceLabel::ChecksPassedUnconfined,
+      confirmed: 1,
+      checks: 1,
+      open: Vec::new(),
+    }
+  );
+  child.close(cx()).await.unwrap();
+
+  // The child settles with that verdict: the parent reads it.
+  lock(&host.state)
+    .verdicts
+    .insert(row.session_id.clone(), verdict);
+  setup.faux.append_responses(vec![answer("noted")]);
+  host.settle(
+    &row.session_id,
+    RlmChildRunState::Answered {
+      answer_preview: Some("fixed".to_owned()),
+    },
+    None,
+  );
+  let task_id = row.task_id;
+  eventually(|| async {
+    row_of(&opened.harness, task_id)
+      .await
+      .is_some_and(|row| row.settled)
+  })
+  .await;
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  assert_eq!(
+    crate::durable::children::children_verdicts(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap(),
+    ["child fixer: checks passed, unconfined (1/1 checks confirmed on its final state)"]
+  );
+  let reports = user_texts(&opened.root, "[child-exited: no-reply child:fixer]").await;
+  assert_eq!(reports.len(), 1, "{reports:?}");
+  assert!(
+        reports[0].ends_with(
+            "Last assistant text: fixed\n\nAcceptance, checked by the harness on the child's final state: checks passed, unconfined (1/1 checks confirmed on its final state)"
+        ),
+        "{reports:?}"
+    );
+  let collected = handle(&opened, "rlm.collect", json!({})).await.unwrap();
+  assert_eq!(
+    collected["results"][0]["acceptance"],
+    json!("checks passed, unconfined (1/1 checks confirmed on its final state)")
+  );
   opened.harness.close(cx()).await.unwrap();
 }

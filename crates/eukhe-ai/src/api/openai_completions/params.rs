@@ -1,5 +1,3 @@
-//! Request body construction (TS `buildParams` and its helpers).
-
 use crate::types::IndexMap;
 use crate::utils::js::js_truthy;
 use serde_json::json;
@@ -201,11 +199,6 @@ pub(crate) fn build_params(
     }
   }
 
-  // eukhe addition: a provider with a service tier table entry for this
-  // wire API (the quirks rulebook) gets the
-  // top-level service_tier when it honors the tier. Other
-  // OpenAI-compatible gateways may reject unknown fields, so they never
-  // receive it.
   if let Some(service_tier) = stream_options.service_tier {
     let honored = crate::quirks::service_tiers(model.into());
     let requested_honored = honored

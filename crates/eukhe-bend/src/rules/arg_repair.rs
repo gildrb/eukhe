@@ -1,13 +1,3 @@
-//! Charitable argument repair (omp ADR 0020; `bend/arg_repair.bend`, entry
-//! `bend/ffi_arg_repair.bend`; `laws/arg_repair.bend`, spec
-//! `spec/harness/arguments.bend`): strict on a tool's contract, charitable
-//! on the model's dialect. The caller decodes the JSON and reads each sent
-//! argument (its key's JSON string decoding, a string's f64 and container
-//! readings); the core decides every key and every value and records each
-//! change, or refuses the call. Containers never cross the wire: this
-//! module keeps every sent value and reading and builds the repaired
-//! arguments from the core's answer.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::wire::{Reader, WireError, Writer};

@@ -1,7 +1,3 @@
-//! Live test of the macOS backend against a fixture app this test builds
-//! and launches (`tests/fixtures/macos_fixture.m`), and no other app: every
-//! step goes to the fixture window in the background, under
-//! `Takeover::Refuse`.
 #![cfg(target_os = "macos")]
 
 use std::fs;

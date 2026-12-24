@@ -1,7 +1,3 @@
-//! Model context derivation (`harness/context.ts`, spec §2.1): the active
-//! transcript range of one conversation, its edits, and the messages the next
-//! provider request sends.
-
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

@@ -1,7 +1,3 @@
-//! The `zai` provider. Port of `providers/zai.ts`. GLM rides Z.AI's
-//! Anthropic endpoint (`https://api.z.ai/api/anthropic`); GLM-5.3-Flash and
-//! the high-speed lanes ride its `OpenAI`-compatible coding endpoint.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::zai_models::ZAI_MODELS;

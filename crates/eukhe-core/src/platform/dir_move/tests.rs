@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 
-/// One entry of a tree: a file's bytes, a symlink's target, a directory;
-/// with its mode (a symlink's is the platform's).
 #[derive(Debug, PartialEq, Eq)]
 enum Entry {
   File(Vec<u8>, u32),
@@ -14,7 +12,6 @@ enum Entry {
   Dir(u32),
 }
 
-/// Every entry under `root`, by its path relative to `root`.
 fn listing(root: &Path) -> BTreeMap<PathBuf, Entry> {
   let mut entries = BTreeMap::new();
   let mut pending = vec![root.to_path_buf()];
@@ -38,8 +35,6 @@ fn listing(root: &Path) -> BTreeMap<PathBuf, Entry> {
   entries
 }
 
-/// A child workspace's shape: a private file, a nested directory, a
-/// symlink out of the tree, and a read-only directory with a file in it.
 fn tree(root: &Path) {
   fs::create_dir_all(root.join("tree/src")).unwrap();
   fs::write(root.join("manifest.json"), "{}").unwrap();
@@ -55,7 +50,6 @@ fn tree(root: &Path) {
   fs::set_permissions(root.join("sealed"), fs::Permissions::from_mode(0o500)).unwrap();
 }
 
-/// The names in `dir`: a move leaves no staged copy or mark there.
 fn names(dir: &Path) -> Vec<String> {
   let mut names: Vec<String> = fs::read_dir(dir)
     .unwrap()
@@ -65,7 +59,6 @@ fn names(dir: &Path) -> Vec<String> {
   names
 }
 
-/// Restore write access, so the temp dir's removal can descend.
 fn unseal(root: &Path) {
   let sealed = root.join("sealed");
   if sealed.is_dir() {
@@ -109,8 +102,6 @@ fn nothing_at_from_moves_nothing() {
   assert_eq!(names(dir.path()), ["link"]);
 }
 
-/// A crash after a copying move's rename, before `from` went: the next
-/// move removes `from` and the mark, and keeps the copy.
 #[test]
 fn a_move_cut_after_its_copy_ends_by_removing_the_source() {
   let dir = tempfile::tempdir().unwrap();
@@ -128,9 +119,6 @@ fn a_move_cut_after_its_copy_ends_by_removing_the_source() {
   unseal(&to);
 }
 
-/// A crash inside a copy (no mark), or after a whole copy before its
-/// rename (a mark, no `to`): the next move drops the staged copy and moves
-/// `from` again.
 #[test]
 fn a_move_cut_before_its_rename_starts_again() {
   for marked in [false, true] {
@@ -151,7 +139,6 @@ fn a_move_cut_before_its_rename_starts_again() {
   }
 }
 
-/// Two directories, neither made by a move: both stay, and the move fails.
 #[test]
 fn a_move_onto_another_directory_removes_nothing() {
   let dir = tempfile::tempdir().unwrap();

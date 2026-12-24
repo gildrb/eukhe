@@ -1,14 +1,3 @@
-//! The user's own keys and clicks in the apps a session works in (port of
-//! omp `crates/natives/src/desktop/control/intervention.rs`).
-//!
-//! Input aimed at an app the user has used since the session last read it
-//! waits for them to pause, then fails without sending, so the agent reads
-//! the window again; input under way stops at the user's first key or
-//! click. A takeover first waits until the user has paused in every app.
-//!
-//! Shared state, and why: the platform monitor's thread records the user's
-//! input into [`UserInputs`] while the session worker reads it.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

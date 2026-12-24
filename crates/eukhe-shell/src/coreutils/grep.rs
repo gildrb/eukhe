@@ -1,7 +1,3 @@
-//! `grep` on ripgrep's engine (`grep-regex`, `grep-searcher`), with
-//! `-i -v -n -c -l -q -s -r -R -F -E -w -x -h -H` and `-e PATTERN`.
-//! Without `-E` or `-F` the pattern is a basic regular expression.
-
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::Write as _;

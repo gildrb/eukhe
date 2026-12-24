@@ -1,13 +1,4 @@
-//! The in-app interactive terminal pane: a real PTY child rendered inside
-//! the terminal UI so interactive commands (for example `nh os switch`) run
-//! without leaving the session. The chat and thread stay visible around the
-//! pane, and F12 force-kills the child's process group and closes the pane.
-//!
-//! The PTY itself lives in the TUI process. `eukhe` re-executes itself as
-//! the child helper ([`HELPER_ARG`]) so the child can become a session
-//! leader and claim its PTY slave as the controlling terminal through safe
-//! `nix`/`rustix` calls; no `unsafe` is needed in eukhe code.
-
+use std::convert::Infallible;
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -382,10 +373,6 @@ fn spawn_child(
       .arg(cwd.as_os_str())
       .arg(shell)
       .args(shell_args)
-      // The helper calls setsid to create its own process group; making
-      // it a group leader first would make setsid fail with EPERM.
-      // Stderr stays inherited so helper setup errors are visible; the
-      // helper dup2s it onto the PTY slave before exec.
       .stdin(Stdio::null())
       .stdout(Stdio::null())
       .stderr(Stdio::inherit())
@@ -467,55 +454,56 @@ pub fn run_helper_if_requested(args: &[String]) -> Option<i32> {
 /// returns.
 #[must_use]
 pub fn run_pty_helper(args: &[String]) -> i32 {
+  match helper_setup(args) {
+    Ok(never) => match never {},
+    Err(message) => helper_error(&message),
+  }
+}
+
+/// Prepare the PTY child helper and exec the requested shell. A setup
+/// failure is returned as its message; the `Ok` variant is uninhabited
+/// because a successful `execvp` does not return.
+fn helper_setup(args: &[String]) -> Result<Infallible, String> {
   let Some((slave_path, rest)) = args.split_first() else {
-    return helper_error("missing pty slave path");
+    return Err("missing pty slave path".to_string());
   };
   let Some((cwd, rest)) = rest.split_first() else {
-    return helper_error("missing working directory");
+    return Err("missing working directory".to_string());
   };
   let Some((program, program_args)) = rest.split_first() else {
-    return helper_error("missing program");
+    return Err("missing program".to_string());
   };
-  if let Err(error) = setsid() {
-    return helper_error(&format!("setsid: {error}"));
-  }
-  let slave = match OpenOptions::new().read(true).write(true).open(slave_path) {
-    Ok(slave) => slave,
-    Err(error) => return helper_error(&format!("open pty slave: {error}")),
-  };
-  if let Err(error) = rustix::process::ioctl_tiocsctty(&slave) {
-    return helper_error(&format!("claim controlling terminal: {error}"));
-  }
+  setsid().map_err(|error| format!("setsid: {error}"))?;
+  let slave = OpenOptions::new()
+    .read(true)
+    .write(true)
+    .open(slave_path)
+    .map_err(|error| format!("open pty slave: {error}"))?;
+  rustix::process::ioctl_tiocsctty(&slave)
+    .map_err(|error| format!("claim controlling terminal: {error}"))?;
   let _ = tcsetpgrp(&slave, getpid());
   let fd = slave.as_raw_fd();
-  for target in 0..=2 {
-    if let Err(error) = dup2(fd, target) {
-      return helper_error(&format!("dup2 to fd {target}: {error}"));
-    }
-  }
+  (0..=2).try_for_each(|target| {
+    dup2(fd, target)
+      .map(drop)
+      .map_err(|error| format!("dup2 to fd {target}: {error}"))
+  })?;
   if fd > 2 {
     drop(slave);
   } else {
     std::mem::forget(slave);
   }
-  if let Err(error) = std::env::set_current_dir(cwd) {
-    return helper_error(&format!("chdir {cwd}: {error}"));
-  }
+  std::env::set_current_dir(cwd).map_err(|error| format!("chdir {cwd}: {error}"))?;
   let Ok(program) = CString::new(program.as_str()) else {
-    return helper_error("program contains a nul byte");
+    return Err("program contains a nul byte".to_string());
   };
   let mut command_args = Vec::with_capacity(program_args.len() + 1);
   command_args.push(program.clone());
   for arg in program_args {
-    match CString::new(arg.as_str()) {
-      Ok(arg) => command_args.push(arg),
-      Err(_) => return helper_error("argument contains a nul byte"),
-    }
+    command_args
+      .push(CString::new(arg.as_str()).map_err(|_| "argument contains a nul byte".to_string())?);
   }
-  match execvp(&program, &command_args) {
-    Ok(never) => match never {},
-    Err(error) => helper_error(&format!("exec {program:?}: {error}")),
-  }
+  execvp(&program, &command_args).map_err(|error| format!("exec {program:?}: {error}"))
 }
 
 /// Report a helper setup failure on stderr and return its exit code.

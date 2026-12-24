@@ -1,17 +1,3 @@
-//! Durable records, scans, writes, and the [`Storage`] contract (`types.ts`,
-//! spec §2, §3, §10).
-//!
-//! Every record serializes to the JSON the TS package writes: camelCase keys
-//! in the TS construction order, optional fields omitted when absent, IDs as
-//! plain numbers. Open JSON is [`eukhe_chord::json::JsonValue`]; JSON objects
-//! a record shares with the Session (document values, memos, cursors) are
-//! `Arc<JsonObject>` so they are never copied.
-//!
-//! The Session-facing interfaces of `types.ts` (`Tx`, `Session`, watches)
-//! live with the Session; `DocumentReader` and `DocumentObserver` are
-//! object-safe traits (`types/readers.rs`); task definitions and runtimes live in
-//! [`crate::tasks`].
-
 #[cfg(doctest)]
 pub mod compile_checks;
 mod documents;

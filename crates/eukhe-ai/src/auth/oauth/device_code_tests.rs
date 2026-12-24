@@ -1,6 +1,3 @@
-//! Port of `test/oauth-device-code.test.ts`. Fake timers become tokio paused
-//! time; poll times are recorded as milliseconds since the flow started.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{AbortController, AbortSignal};

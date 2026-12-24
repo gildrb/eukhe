@@ -1,7 +1,3 @@
-//! The selection under search edits: every query change lands on the
-//! top-ranked hit, and clearing the query returns to the session the
-//! selection sat on before the search began.
-
 use super::*;
 
 /// Six idle top-level sessions, newest first; three of them match

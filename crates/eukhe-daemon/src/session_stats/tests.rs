@@ -1,6 +1,3 @@
-//! The session-stats unit battery: the counts, the kept-region
-//! messages, the context usage, and the cost.
-
 use eukhe_tokens::{Encoding, Tokenizer};
 
 use super::*;
@@ -334,11 +331,6 @@ fn compaction_boundary_serves_the_windowed_reader() {
   let dir = tempfile::TempDir::new().unwrap();
   let path = dir.path().join("windowed-boundary.jsonl");
   let usage = |input: u64, output: u64, cache_read: u64, total: u64, cost: f64| {
-    // The full `UsageCost` shape: the typed `FileEntry::Compaction`
-    // payload parses `usage` (the fixture's rows must deserialize
-    // in the window walk), and the cost struct requires every
-    // field — a bare `{ "total": ... }` fails the payload parse and
-    // the boundary never forms.
     json!({
         "input": input, "output": output, "cacheRead": cache_read,
         "cacheWrite": 0, "totalTokens": total,
@@ -377,9 +369,6 @@ fn compaction_boundary_serves_the_windowed_reader() {
         assistant("a1", Some("u1"), usage(1000, 200, 5000, 6200, 0.75)),
         user("u2", Some("a1")),
         assistant("a2", Some("u2"), usage(800, 150, 3000, 3950, 1.25)),
-        // The kept region starts at u3 (firstKeptEntryId); the kept
-        // rows precede the compaction entry in file order, as in a
-        // real compacted file.
         user("u3", Some("a2")),
         assistant("a3", Some("u3"), usage(600, 120, 2000, 2720, 0.25)),
         json!({
@@ -522,9 +511,6 @@ fn compaction_boundary_drops_the_pre_cut_ancestry() {
         assistant("a1", Some("u1"), 0.125),
         user("u2", Some("a1")),
         assistant("a2", Some("u2"), 0.25),
-        // The kept region starts at u3 (firstKeptEntryId); the kept
-        // rows precede the compaction entry in file order, as in a
-        // real compacted file.
         user("u3", Some("a2")),
         assistant("a3", Some("u3"), 0.25),
         json!({
@@ -550,9 +536,6 @@ fn compaction_boundary_drops_the_pre_cut_ancestry() {
   std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
   let full = SessionFile::open(&path).unwrap();
   let windowed = SessionFile::open_windowed(&path).unwrap();
-  // The ghost parent dangles the windowed reader's chain-following,
-  // so it falls back to the full reader: both stores must still
-  // serve the same kept-region numbers.
   assert!(windowed.window.is_none());
   let expected = json!({
       "sessionFile": path.display().to_string(),
@@ -610,9 +593,6 @@ fn an_abandoned_branchs_compaction_never_bounds_the_active_list() {
         assistant("a1", Some("u1"), 0.25),
         user("u2", Some("a1")),
         assistant("a2", Some("u2"), 0.25),
-        // An abandoned fork off u2: its rows AND its compaction sit in
-        // the file AFTER the fork point but BEFORE the active line
-        // continues.
         user("x1", Some("a2")),
         assistant("x2", Some("x1"), 0.25),
         json!({
@@ -641,9 +621,6 @@ fn an_abandoned_branchs_compaction_never_bounds_the_active_list() {
   .unwrap();
   let store = SessionFile::open(&path).unwrap();
   let stats = session_stats(&store, None);
-  // The active branch keeps its own full history — the abandoned
-  // fork's compaction does not bound it (a file-order walk would
-  // drop u1..a2 from the "kept region" and count the fork's rows).
   assert_eq!(stats["userMessages"], json!(3));
   assert_eq!(stats["assistantMessages"], json!(3));
   assert_eq!(stats["totalMessages"], json!(6));

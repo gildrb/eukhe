@@ -1,12 +1,5 @@
 use super::*;
 
-/// The pre-fix overlong-word break loop, verbatim from origin/rust
-/// (the quadratic re-measure version): the output oracle for
-/// [`wrap_spans_into`]'s arithmetic-tracked rewrite. Every corpus below
-/// must wrap to byte- and style-identical `Line`s on both algorithms --
-/// the rewrite is a complexity fix, never a layout change. The oracle
-/// stays quadratic, so differential corpora are bounded (~4KiB
-/// tokens); the linear rewrite gets its own unbounded stress test.
 fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<'_>) {
   if width == 0 {
     for span in spans {
@@ -25,10 +18,6 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
     out.finish_row(/*trim*/ false);
     return;
   }
-  // tokens: (text, style); alternating words and whitespace-run gaps. TS
-  // `splitIntoTokensWithAnsi` keeps each whitespace RUN whole (a run at a
-  // span boundary joins the previous gap token), never collapsing it to a
-  // single space.
   let mut tokens: Vec<(String, Style)> = Vec::new();
   for span in spans {
     let mut word = String::new();
@@ -56,9 +45,6 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
     let (text, style) = &tokens[i];
     let w = str_width(text);
     if col + w > width && out.has_content {
-      // A wrapped row never carries its trailing gap: TS
-      // wrapTextWithAnsi drops the boundary space, so the styled
-      // content ends at the last word and the plain padding follows.
       out.finish_row(/*trim*/ true);
       col = 0;
       // drop leading whitespace at the new line start
@@ -109,8 +95,6 @@ fn legacy_wrap_spans(spans: &[Span], width: usize, out: &mut Vec<Line>) {
   legacy_wrap_spans_into(spans, width, &mut geometry::WrapOutput::render(out));
 }
 
-/// Full-structure parity: every span's content AND style must equal the
-/// rendered rows on both the legacy oracle and the rewrite.
 fn assert_wrap_parity(spans: &[Span], widths: &[usize]) {
   for &width in widths {
     let mut legacy: Vec<Line> = Vec::new();
@@ -141,9 +125,6 @@ fn wrap_parity_ascii_monowords_bounded() {
 
 #[test]
 fn wrap_parity_zwj_family_and_affixes() {
-  // the reviewer's cluster-split repro class (retracted underflow
-  // concern; the tentative-exit true measure resyncs the arithmetic):
-  // the exact token plus prefixes/suffixes across widths
   let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
   for token in [
     format!("aa{family}aaa"),
@@ -162,10 +143,6 @@ fn wrap_parity_zwj_family_and_affixes() {
 
 #[test]
 fn wrap_parity_mixed_unicode_escapes_tabs() {
-  // ZWJ + skin tone, regional flags, combining and prepending
-  // marks, tabs (char_width expands to 3 like str_width), malformed
-  // ANSI (a lone ESC, an unterminated CSI), a well-formed OSC 8
-  // hyperlink, and multispan styling at span boundaries.
   let bodies = [
     format!("{}  ", "\u{1F468}\u{1F3FD}\u{200D}\u{1F33E}".repeat(64)),
     format!("{} ", "\u{1F1FA}\u{1F1F8}\u{1F1EB}\u{1F1F7}".repeat(64)),
@@ -209,13 +186,6 @@ fn wrap_parity_fits_exactly_and_edges() {
 
 #[test]
 fn wrap_stress_megabyte_monoword_candidate_only() {
-  // The rewrite must wrap a 1MiB unbroken token in one linear pass:
-  // content round-trips exactly (hard breaks never trim) and the
-  // ASCII row count is exact. This test finishes only because the
-  // rewrite is linear -- the legacy loop needed ~30s for this input
-  // (the first-frame transcript blow-up) -- but the speed evidence
-  // belongs to the recorded benchmark pair, not a wall-clock assert
-  // in a deterministic unit test.
   let token = "x".repeat(1 << 20);
   let spans = vec![Span::styled(token.clone(), Style::default())];
   let width = 80usize;
@@ -269,9 +239,6 @@ fn heading_link_wraps_keeps_the_affordance_and_counts() {
     .map(|s| crate::hyperlinks::strip_osc8_content(&s.content))
     .collect();
   assert_eq!(visible, "docs [https://x.dev/a]");
-  // A narrow heading wraps like any row: the bracket -- closing `]`
-  // included -- lands on its own row instead of clipping, and the
-  // count==paint row math holds at every width.
   let rows = render_markdown("# [docs](https://x.dev/a)", 20, &style);
   assert_eq!(rows.len(), 2, "rows: {rows:?}");
   let visible: Vec<String> = rows
@@ -299,10 +266,6 @@ fn heading_link_wraps_keeps_the_affordance_and_counts() {
 
 #[test]
 fn heading_tapers_code_and_body_that_merely_match_the_link_url_style() {
-  // A theme can collide `mdCode`/`mdBody` onto the same color as
-  // `mdLinkUrl`; the taper reads the bracket slots by origin, not by
-  // style equality, so such spans take the heading color and only a
-  // genuine link's bracket keeps the `link_url` slot.
   let mut style = MarkdownStyle::default();
   style.code = style.link_url;
   style.body = style.link_url;
@@ -322,12 +285,6 @@ fn heading_tapers_code_and_body_that_merely_match_the_link_url_style() {
 
 #[test]
 fn paragraph_keeps_final_line_trailing_whitespace() {
-  // The TS lexer's paragraph token carries the block's trailing
-  // whitespace (probe vs the TS binary: the expanded compaction
-  // summary's last row ends "stream. " with the space inside the
-  // styled span). Soft line breaks render one row per line
-  // (`applyTextWithNewlines` + the width pass breaks there), so the
-  // trailing whitespace rides on the block's LAST rendered row.
   let style = MarkdownStyle::default();
   let rows = render_markdown("the story\ntail end ", 40, &style);
   let flat: Vec<String> = rows
@@ -363,10 +320,6 @@ fn consecutive_blank_lines_render_one_space_row() {
 
 #[test]
 fn soft_breaks_render_one_row_per_line() {
-  // TS ground truth (marked + `applyTextWithNewlines`): the soft
-  // newlines survive into the paragraph's rendered string and the
-  // width pass breaks there -- "one\ntwo" is one paragraph, two rows
-  // (verified against the TS product's `?` quick-shortcut guide).
   let style = MarkdownStyle::default();
   let lines = render_markdown("one\ntwo", 40, &style);
   assert_eq!(lines.len(), 2);
@@ -413,10 +366,6 @@ fn code_block_indented_no_borders() {
 
 #[test]
 fn python_fence_renders_the_ts_token_colors() {
-  // The TS markdown theme highlights ```python fences through
-  // cli-highlight (the same highlight.js pass the expanded ipython
-  // cell uses); the fence line's spans carry the syntax palette
-  // colors, the indent stays outside them.
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
   let style = MarkdownStyle::from_theme(&theme);
   let keyword = theme.fg_style(crate::theme::ThemeColor::SyntaxKeyword);
@@ -441,9 +390,6 @@ fn python_fence_renders_the_ts_token_colors() {
 #[test]
 fn python_fence_lang_matches_the_hljs_aliases() {
   let style = MarkdownStyle::default();
-  // `getLanguage` lowercases; python registers py/gyp/ipython, and
-  // marked passes the whole trimmed info string, so an info string
-  // with attributes stays uniform.
   for fence in ["py", "PYTHON", "ipython"] {
     let lines = render_markdown(&format!("```{fence}\nx = 'y'\n```"), 40, &style);
     assert!(
@@ -472,9 +418,6 @@ fn quiet_style_renders_python_fences_uniform() {
   assert_eq!(lines[0][1].style, style.code_block);
 }
 
-/// The TS-parity cacheability rule: a streaming frame caches the
-/// SETTLED blocks (every block but the final one) and never the
-/// changing final block.
 #[test]
 fn streaming_frames_cache_only_settled_blocks() {
   let style = MarkdownStyle::default();
@@ -486,12 +429,6 @@ fn streaming_frames_cache_only_settled_blocks() {
   assert_eq!(cached, vec![render_markdown("alpha", 40, &style)]);
 }
 
-/// The key must cover every `render_block` input: list `ordered`/
-/// `start` (the markers are stripped from `block.lines`), the code
-/// fence lang, and the following block's trailing-blank decision --
-/// a hole would replay one doc's rows under another. One shared
-/// cache across all docs, so a collision can actually serve, and
-/// each cached render compared against the uncached one.
 #[test]
 fn block_cache_key_covers_every_render_input() {
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
@@ -611,9 +548,6 @@ fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
   let style = MarkdownStyle::default();
   let spans = render_inline("see [docs](https://x.dev/a)", &style);
   let joined: String = spans.iter().map(|s| s.content.as_str()).collect();
-  // The OSC 8 region wraps the label (the escape bytes intact, the
-  // label underlined); the URL bracket shows after the region,
-  // outside it, in the dim `link_url` slot.
   assert_eq!(
     joined,
     format!(
@@ -635,10 +569,6 @@ fn osc8_gated_link_row_wraps_the_label_in_a_hyperlink_and_shows_the_url() {
 
 #[test]
 fn balanced_parens_in_a_link_destination_stay_intact() {
-  // CommonMark link destinations keep balanced parentheses (TS
-  // marked's lexer): the destination ends at its own closing `)`, so
-  // a Wikipedia-style url renders whole in the bracket and the OSC 8
-  // target, with no stray `)` leaking into the text.
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let url = "https://en.wikipedia.org/wiki/Function_(mathematics)";
@@ -672,10 +602,6 @@ fn balanced_parens_in_a_link_destination_stay_intact() {
 
 #[test]
 fn escaped_parens_never_open_or_close_the_link_destination() {
-  // A backslash-escaped paren rides through the destination verbatim
-  // without counting toward the paren balance (CommonMark): `\(` does
-  // not swallow the real closer, and `\)` alone never closes --
-  // `[a](b\)` is plain text, exactly like the reference parser.
   crate::hyperlinks::set_hyperlinks_override(Some(false));
   let style = MarkdownStyle::default();
   let spans = render_inline("[a](b\\(c)", &style);
@@ -694,20 +620,12 @@ fn escaped_parens_never_open_or_close_the_link_destination() {
 
 #[test]
 fn the_url_bracket_scrubs_terminal_control_bytes() {
-  // The bracket renders the destination as visible text; a raw escape
-  // byte smuggled into an attacker-chosen url must never re-enter the
-  // terminal as a live OSC/CSI sequence. The bracket percent-encodes
-  // control bytes, the same hardening the OSC 8 target gets through
-  // `resolve_link_href`.
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
   let url = "https://x.dev/\u{1b}]52;c;base64";
   let spans = render_inline(&format!("[a]({url})"), &style);
   let bracket = spans.last().expect("bracket span");
   assert_eq!(bracket.content, " [https://x.dev/%1B]52;c;base64]");
-  // The bare-url autolink form hardens the same way: the regex tail
-  // only excludes whitespace, so the escape byte rides the token's
-  // href (the www form's href gains its scheme, so the bracket shows).
   let www = render_inline("www.x.dev/\u{1b}]52;c=base64", &style);
   let bracket = www.last().expect("bracket span");
   assert_eq!(bracket.content, " [http://www.x.dev/%1B]52;c=base64]");
@@ -759,9 +677,6 @@ fn long_link_url_wraps_without_breaking_the_clickable_region() {
     let joined: String = row.iter().map(|s| s.content.as_str()).collect();
     assert!(str_width(&joined) <= 12, "row over the width: {joined:?}");
   }
-  // The clickable region survives the wrap intact: exactly the label
-  // cells link (the escape bytes never split mid-sequence; the
-  // bracket part rides outside the region).
   let ranges = crate::hyperlinks::frame_link_ranges(&rows);
   assert_eq!(ranges.len(), 1, "one clickable region: {ranges:?}");
   assert_eq!(ranges[0].row, 0);
@@ -774,9 +689,6 @@ fn long_link_url_wraps_without_breaking_the_clickable_region() {
     .flat_map(|l| l.iter())
     .map(|s| crate::hyperlinks::strip_osc8_content(&s.content))
     .collect();
-  // The wrap drops the boundary gap (a wrapped row never carries its
-  // leading/trailing space), so the bracket word begins at the row
-  // start: `docs` then the bracketed URL across the rows.
   assert_eq!(visible, format!("docs[{url}]"));
   crate::hyperlinks::set_hyperlinks_override(None);
 }
@@ -969,13 +881,6 @@ fn bare_url_is_not_autolinked_inside_a_link_label() {
 
 #[test]
 fn angle_autolink_inside_link_label_yields_the_terminal_ranges() {
-  // marked tokenizes angle autolinks even inside an explicit link
-  // label (only the gfm bare rule is inLink-guarded), so the TS byte
-  // stream carries the outer wrap around a label that itself embeds
-  // an inner OSC 8 pair. Terminals keep no region stack: the inner
-  // close ends the active region, so the outer label's tail after
-  // it is NOT linked - exactly the ranges the frame scan produces
-  // (the outer range closes at the inner open, and never resumes).
   crate::hyperlinks::set_hyperlinks_override(Some(true));
   let style = MarkdownStyle::default();
   let spans = render_inline("[pre <https://inner.dev> post](https://outer.dev)", &style);
@@ -1029,11 +934,6 @@ fn styled_span_boundaries_keep_their_spaces() {
   let lines = render_markdown("**Hello.** I can render", 80, &style);
   let joined: String = lines[0].iter().map(|s| s.content.as_str()).collect();
   assert_eq!(joined, "Hello. I can render");
-  // Whitespace runs keep their length across spans: TS
-  // `splitIntoTokensWithAnsi` holds each run as ONE token and a
-  // fitting line passes through unchanged (wrapSingleLine's
-  // visibleLength early return) -- verified against the TS dist
-  // (wrapTextWithAnsi renders "a b   c ...").
   let spans = render_inline("a **b**   c", &style);
   let wrapped = wrap_spans_to_text(&spans, 40);
   assert_eq!(wrapped, "a b   c");

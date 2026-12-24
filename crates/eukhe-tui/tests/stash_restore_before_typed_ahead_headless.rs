@@ -1,49 +1,27 @@
-//! Headless e2e for the opening phase's stash ordering (the pre-bar
-//! review's finding: the stash restore must precede typed-ahead
-//! acceptance AND exit-arm evaluation on a session-reopen launch).
-//!
-//! The two-run shape reproduces the operator's exact reopen flow: the
-//! first run opens the session, types a draft, and leaves for the agents
-//! view (the draft auto-stashes as the session's restore-on-open head);
-//! the second run reopens the SAME session against a supervisor whose
-//! attach stalls, and presses Ctrl+D — the `app.exit` key — while the
-//! open is still in flight.
-//!
-//! The contract: base restores the stashed draft BEFORE consuming any
-//! input, so Ctrl+D lands on a NONEMPTY editor (a delete-forward, not an
-//! exit) and the typed-ahead dispatches after the restore. An opening
-//! loop that evaluates the exit arm against the pre-restore EMPTY
-//! editor exits the session silently instead — the run ends with no
-//! restore, no draft, no frames.
 #![allow(clippy::too_many_lines, clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use empty_session::snapshot::Snapshot;
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
-/// How long the reopen's attach stalls: far past the plan's first step,
-/// so the Ctrl+D provably lands while the open is still in flight.
 const REOPEN_ATTACH_STALL_MS: u64 = 1_500;
 
-/// Ctrl+D (the default `app.exit` key).
 fn ctrl_d() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
 }
 
-/// Ctrl+Q (user-bound to `app.session.resume` for the first run's way
-/// out to the agents view — the action that fires with a draft in the
-/// editor, unlike agents-back's empty-editor gate).
 fn ctrl_q() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)
 }
@@ -59,9 +37,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve the two connections of the flow: the first open (fast
-  /// attach) then the reopen (stalled attach). Each connection is
-  /// served to EOF, so the runs sequence naturally.
   fn serve(self) {
     let (first, _) = self.listener.accept().expect("accept first");
     serve_connection(first, false);
@@ -143,7 +118,6 @@ fn serve_connection(stream: UnixStream, stall_attach: bool) {
   }
 }
 
-/// The attach result: one live session with an empty transcript.
 fn attach_data(id: &str) -> Value {
   empty_session::attach_data(
     id,
@@ -165,14 +139,6 @@ fn options(
   }
 }
 
-/// The stashed-draft reopen flow: the draft typed in the first run
-/// returns in the second run's editor BEFORE the reopen's queued Ctrl+D
-/// is evaluated — so the exit key is a delete-forward on the restored
-/// draft, never a silent session exit.
-///
-/// Red on the pre-wave head: the opening loop evaluated `app.exit`
-/// against the pre-restore empty editor and exited the run during the
-/// stalled attach (no restore, no draft, empty frames).
 #[test]
 fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
   std::env::remove_var("TMUX");
@@ -241,9 +207,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
     frames.contains("Restored stashed prompt"),
     "the restore notice must land with the restored draft; frames:\n{frames}"
   );
-  // The run itself must NOT be the Ctrl+D exit: the exit path returns
-  // the outcome with no frames at all, so non-empty frames prove the
-  // exit key was consumed as the editor's delete-forward instead.
   assert!(
     !second_outcome.frames.is_empty(),
     "the run exited during the stalled reopen instead of restoring the draft"
@@ -257,9 +220,6 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
   );
 }
 
-/// `app.session.resume` user-bound to Ctrl+Q: the one agents-view way
-/// out that fires with a draft in the editor (agents-back's
-/// empty-editor gate would turn the exit key into a cursor motion).
 fn agents_view_exit_bindings() -> eukhe_tui::keybindings::KeybindingsManager {
   use std::collections::BTreeMap;
   let config = [("app.session.resume".to_string(), vec!["ctrl+q".to_string()])]

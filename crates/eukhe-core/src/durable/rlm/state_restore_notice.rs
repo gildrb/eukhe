@@ -1,29 +1,3 @@
-//! The resumed-session kernel-state notice (`ipython_state_restored`).
-//!
-//! A resumed session, or a kernel killed to stop a cell, spawns a fresh
-//! Python kernel. The kernel's namespace snapshot (the dill payload in the
-//! session's artifact dir) revives the earlier names, and the
-//! provisioner's `on_restore` seam reports the outcome here. A full revival
-//! changes nothing the model relies on, so it owes no notice; only lost
-//! state (a fresh kernel, or names that failed to revive) is told, BEFORE
-//! the first turn, so the model re-creates it instead of discovering the
-//! gap a turn later.
-//!
-//! Relationship to the compaction notice (`ipython_state`, #230): two
-//! separate surfaces, one shared snapshot machinery. `ipython_state` fires
-//! after a compaction on a kernel that SURVIVED the compaction (same
-//! process, live namespace, pruning disclosure); `ipython_state_restored`
-//! fires when a NEW kernel booted and revived the namespace from disk (a
-//! resume, or a fresh session opened over a snapshot-carrying artifact
-//! dir). Both read the same per-session snapshot dir and the same
-//! `snapshot`/`list_names` kernel requests, but the compaction notice
-//! never restores (the kernel never died) and the restore notice never
-//! prunes (the fresh kernel owns nothing to prune).
-//!
-//! TS reference: `agent-session.ts` `_onIpythonStateRestored` (the
-//! `onRestore` callback of `IpythonKernelProvisioner`), delivered through
-//! `sendCustomMessage(..., { deliverAs: "nextTurn" })`.
-
 use crate::kernel::state_snapshot::RestoreResult;
 
 /// The notice's `customType` (TS `IPYTHON_STATE_RESTORED_CUSTOM_TYPE`).

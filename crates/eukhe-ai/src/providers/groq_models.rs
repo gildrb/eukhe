@@ -1,6 +1,3 @@
-//! Generated catalog of the `groq` provider. Port of
-//! `providers/groq.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,29 +1,3 @@
-//! Injected-prompt rows (TS `InjectedPromptMessageComponent`): the kind's
-//! header line, plus the guttered markdown body in the expanded view.
-//! Decode maps each custom type to its kind (TS `isInjectedPromptMessage`);
-//! the render ports each header shape and the expand contract.
-//!
-//! The RLM child status notices left this class (the operator's 2026-10-01
-//! directive: "the factory child status notices should be like subagent
-//! messages not user messages" -- a spawned child's exit status is
-//! child-originated mail, so those rows render in the `agent_message`
-//! class now, superseding the 2026-09-23 diamond-row divergence): the
-//! kinds here are the engine-injected turn prompts only -- the heartbeat
-//! prompt, the goal context, the kernel-state restore, the
-//! skills-unavailable report, and the engine continuations.
-//!
-//! The engine continuations (the Director's reminders, autonomous
-//! continuations, the quota and compaction resumes) arrive as hidden
-//! custom messages; each shows as one dim `[<label>] <first line>` row at
-//! the step column, the whole body at `all`. Goal prompts and engine
-//! bookkeeping (`harness_digest`, refine results) stay hidden.
-//!
-//! Second divergence (operator directive 2026-09-23): the heartbeat prompt
-//! row renders the `o` clock glyph -- the unified activity dock's
-//! Heartbeats group icon (`chrome.rs::render_activity_dock`) -- where the
-//! TS binary still renders a heart. The TS side is expected to
-//! adopt the same glyph.
-
 use super::custom_content_text;
 use super::render::{card_rows, markdown_card, truncate_text};
 use crate::chat::Detail;
@@ -96,27 +70,27 @@ pub enum RuleInjectionReason {
   Warning,
 }
 
+struct RuleParts {
+  opening: &'static str,
+  closing: &'static str,
+  label: &'static str,
+}
+
 impl RuleInjectionReason {
   const ALL: [Self; 2] = [Self::Interrupted, Self::Warning];
 
-  const fn opening(self) -> &'static str {
+  const fn parts(self) -> RuleParts {
     match self {
-      Self::Interrupted => "<system-interrupt",
-      Self::Warning => "<system-reminder",
-    }
-  }
-
-  const fn closing(self) -> &'static str {
-    match self {
-      Self::Interrupted => "</system-interrupt>",
-      Self::Warning => "</system-reminder>",
-    }
-  }
-
-  const fn label(self) -> &'static str {
-    match self {
-      Self::Interrupted => "interrupted",
-      Self::Warning => "warning",
+      Self::Interrupted => RuleParts {
+        opening: "<system-interrupt",
+        closing: "</system-interrupt>",
+        label: "interrupted",
+      },
+      Self::Warning => RuleParts {
+        opening: "<system-reminder",
+        closing: "</system-reminder>",
+        label: "warning",
+      },
     }
   }
 }
@@ -256,14 +230,14 @@ fn parse_rule_blocks(text: &str) -> Vec<RuleInjection> {
   let mut rules = Vec::new();
   let mut rest = text;
   while let Some((start, reason)) = find_rule_open(rest) {
-    let tag_len = reason.opening().len();
+    let tag_len = reason.parts().opening.len();
     let after_name = &rest[start + tag_len..];
     let Some(open_end) = open_tag_end(after_name) else {
       break;
     };
     let attrs = parse_attrs(&after_name[..open_end]);
     let after_open = &after_name[open_end + 1..];
-    let closing = reason.closing();
+    let closing = reason.parts().closing;
     let (body, next) = match after_open.find(closing) {
       Some(close) => (&after_open[..close], &after_open[close + closing.len()..]),
       None => (after_open, ""),
@@ -288,7 +262,7 @@ fn find_rule_open(text: &str) -> Option<(usize, RuleInjectionReason)> {
   RuleInjectionReason::ALL
     .into_iter()
     .filter_map(|reason| {
-      let opening = reason.opening();
+      let opening = reason.parts().opening;
       let index = text.find(opening)?;
       let after = &text[index + opening.len()..];
       after
@@ -388,9 +362,6 @@ pub(crate) fn render_injected_prompt(
   let muted = theme.fg_style(ThemeColor::Muted);
   let dim = theme.fg_style(ThemeColor::Dim);
   let accent = theme.fg_style(ThemeColor::Accent);
-  // TS `InjectedPromptMessageComponent.updateDisplay`: the header always
-  // renders; the expanded form adds the markdown body below it (the
-  // kernel-state row stays header-only).
   let header: Line = match &row.kind {
     InjectedPromptKind::Heartbeat { schedule } => vec![
       // The o clock (the dock's Heartbeats icon), not the TS heart:
@@ -506,7 +477,7 @@ fn rule_header(rule: &RuleInjection) -> String {
     parts.push(rule.rule.clone());
   }
   if let Some(reason) = rule.reason {
-    parts.push(reason.label().to_string());
+    parts.push(reason.parts().label.to_string());
   }
   if let Some(location) = &rule.location {
     parts.push(format!("where: {location}"));
@@ -694,11 +665,6 @@ mod tests {
       let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 60, true);
       assert_eq!(flat(&rows[1]).trim_end(), format!(" {label}"));
     }
-    // A long objective truncates to the TS budget with the default
-    // `...` ellipsis, after whitespace collapsing. TS `metaText`
-    // truncates only the objective (70 columns); the rendered row
-    // adds the 1-column inset plus the 20-column
-    // `Goal continuation - ` prefix for a 91-wide line.
     let objective = format!("{} tail", "word ".repeat(15));
     let row = InjectedPromptRow {
       kind: InjectedPromptKind::Goal {

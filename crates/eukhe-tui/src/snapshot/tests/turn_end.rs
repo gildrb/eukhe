@@ -1,7 +1,3 @@
-//! The rebuild side of `LAWS.bend` section `turn_visibility`: a reopened chat folds
-//! the row each ended turn left live (R4, R5, R7) and collapses a retry
-//! episode to its one line (R6), whatever order its rows were stored in.
-
 use super::*;
 
 fn user(text: &str) -> Value {

@@ -1,12 +1,3 @@
-//! Applier, clipboard, block, and recovery cases ported from omp
-//! `tests/hashline_apply.rs`.
-//!
-//! Not ported, because they need tree-sitter (Phase 5): sparing a deleted
-//! closing line, dropping an attribute echo, and the syntax helpers. eukhe
-//! has no block resolver, so omp's block resolution, lowering, and inward
-//! landing cases do not apply; every block locator is rejected. The
-//! empty-paste drop case covers omp's streaming preview, which is not ported.
-
 use std::{collections::HashMap, path::Path};
 
 use super::super::{

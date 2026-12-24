@@ -1,6 +1,3 @@
-//! Cloudflare endpoint placeholder materialization. Port of
-//! `providers/cloudflare-stream.ts`.
-
 use std::sync::Arc;
 
 use crate::api::{ProviderClassifier, ProviderStreams};

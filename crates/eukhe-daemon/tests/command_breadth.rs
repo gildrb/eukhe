@@ -1,13 +1,3 @@
-//! Daemon command-type breadth coverage (roadmap item 7, wave 1).
-//!
-//! The TS `DAEMON_COMMAND_TYPES` list (daemon-supervisor.ts) is the accept
-//! contract: the pinned constant below is the TS list verbatim, in TS
-//! declaration order. The verifier: every TS command type (plus the
-//! Rust-native supervisor/worker frames) must parse through the envelope
-//! gate, keep its exact wire `type` through the router table, and report the
-//! right session selector; unknown types keep failing with the TS wire
-//! error string.
-
 use eukhe_daemon::protocol::parse_supervisor_command_line;
 use eukhe_daemon::protocol::KNOWN_COMMAND_TYPES;
 

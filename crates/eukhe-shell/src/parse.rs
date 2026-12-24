@@ -1,8 +1,3 @@
-//! The grammar the interpreter runs: lists of `&&`/`||` chains of
-//! pipelines of simple commands (assignments, words, redirections). Any
-//! other syntax is [`Unsupported`]: the script then runs whole in the
-//! external shell.
-
 /// Syntax outside the grammar, named for the reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unsupported(pub &'static str);

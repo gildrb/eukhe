@@ -1,5 +1,3 @@
-//! `describe("boundaries")`: background and terminal owners.
-
 use super::{
   create, in_conversation, open_memory_nodes, outcome_of, owned_conversation, running, status,
   until, wait_on, Behavior, Opened, Script, BACKGROUND,

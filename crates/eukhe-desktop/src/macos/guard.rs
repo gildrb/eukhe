@@ -1,9 +1,3 @@
-//! The background focus guard: background input never leaves its target in
-//! front of the user. An app that comes forward during the input, or within
-//! the settle after it, without the user picking it, is sent back behind
-//! the user's app, whose key window is restored (port of
-//! `with_background_watch` in omp `crates/natives/src/desktop/macos/skylight.rs`).
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};

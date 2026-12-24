@@ -1,6 +1,3 @@
-//! Document lifecycle, history, copy, and indexing cases, then the
-//! cross-table identity, ID namespace, and close cases.
-
 use eukhe_chord::json::JsonValue;
 use serde_json::json;
 

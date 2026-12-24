@@ -1,6 +1,3 @@
-//! The live agent tree: a running tree renders nested under its root
-//! with tree guides, and the arrows walk it in display order.
-
 use super::*;
 
 /// A running root, its two children (spawned in that order), and a

@@ -1,6 +1,3 @@
-//! Listen-only event taps on their own run-loop threads (port of the tap
-//! plumbing of omp `crates/natives/src/desktop/control/macos.rs`).
-
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{self, NonNull};
@@ -115,9 +112,6 @@ fn run<F: FnMut(&TapEvent)>(
     port: None,
   };
   let context: *mut Context<F> = ptr::from_mut(&mut storage);
-  // SAFETY: `callback::<F>` matches `CGEventTapCallBack`; `storage` lives
-  // on this thread's stack until the port is invalidated below, and the
-  // callback runs only inside this thread's run loop.
   let port = unsafe {
     CGEvent::tap_create(
       CGEventTapLocation::AnnotatedSessionEventTap,

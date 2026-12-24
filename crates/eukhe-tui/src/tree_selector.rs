@@ -1,7 +1,3 @@
-//! The `/tree` selector surface: the bordered pane over the tree list, with
-//! its label-edit input and the post-selection "Summarize branch?" choice
-//! (TS `TreeSelectorComponent` + interactive-mode's navigate flow).
-
 use crate::config_selector::{selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
 use crate::search_input::SearchInput;
@@ -161,9 +157,6 @@ impl TreeSelector {
         }
         TreeListAction::Cancel => TreeSelectorAction::Cancel,
         TreeListAction::EditLabel(entry_id) => {
-          // TS `LabelInput` seeds the input with the current label
-          // (`setValue`, which leaves the caret at 0); the port's
-          // prefill puts it at the end.
           let current = self.list.label_of(&entry_id).unwrap_or_default();
           let mut input = SearchInput::new();
           input.prefill(&current);
@@ -262,19 +255,6 @@ impl TreeSelector {
     // TS `new Text("  Session Tree", 1, 0)`: the text plus its margin
     // indent render as three leading spaces.
     lines.push(vec![crate::Span::raw("   Session Tree")]);
-    // TS composes the hints from `keyText` lookups: every key part is
-    // capitalized (`Shift+L`, `Ctrl+D`), and `TruncatedText` appends
-    // `...` when the line exceeds the pane width. The label, filter,
-    // cycle, and time keys render from the effective bindings, so a
-    // user `keybindings.json` override moves the hint with the
-    // handler; the move/page/fold arrows stay the literal glyphs TS
-    // renders (`^<-/^-> or Alt+<-/Alt+->`).
-    // Each derived cell keeps only its bound keys' labels (a
-    // multi-key binding names its first key, the crate's one-line
-    // grammar), an override that empties a binding drops that key,
-    // and a part whose every binding is empty drops its whole
-    // segment -- the hint never shows a blank slot or an unlabelled
-    // action.
     let first = |id: &str| kb.first_label(id);
     let bound = |ids: &[&str]| {
       let keys: Vec<String> = ids.iter().filter_map(|id| first(id)).collect();
@@ -611,10 +591,6 @@ mod tests {
       text.contains("ab "),
       "ctrl+w deletes the trailing word: {text}"
     );
-    // The cleared draft saves as the label's removal (TS
-    // `onSubmit`'s empty-label arm -- the frame's hint rows would
-    // swallow a plain substring check, so the action carries the
-    // proof).
     sel.handle_key(&kb, "ctrl+u");
     let action = sel.handle_key(&kb, "enter");
     assert_eq!(
@@ -672,11 +648,6 @@ mod tests {
         custom_instructions: Some("sum".to_string()),
       }
     );
-    // The cancel arm keeps its ladder: escape returns to the choice,
-    // and Enter on the choice re-opens the editor with an empty draft
-    // (TS's cancelled editor loops back to the choice -- the frame's
-    // hint rows would swallow a plain substring check, so the
-    // submitted instructions carry the proof).
     let mut sel = selector();
     sel.handle_key(&kb, "enter");
     sel.handle_key(&kb, "down");
@@ -847,9 +818,6 @@ mod tests {
 
   #[test]
   fn deep_wire_chain_opens_and_renders() {
-    // The operator's crash input: a linear session tens of thousands
-    // of entries deep. Build, walk, and render all stay off the call
-    // stack, and the leaf stays selected through the whole depth.
     let data = wire_chain(30_000);
     let selector =
       TreeSelector::new(&data, 24, false, FilterMode::Default).expect("deep chain opens");
@@ -894,10 +862,6 @@ mod tests {
 
   #[test]
   fn parent_cycles_terminate() {
-    // A cycle with no root yields an empty tree (the caller's empty
-    // note); with a clean root present the pane opens, and a leaf
-    // inside the cycle ends the parent-chain walks instead of
-    // spinning.
     let cycle_only = json!({
         "flatNodes": [
             {

@@ -1,5 +1,3 @@
-//! The `github-copilot` provider. Port of `providers/github-copilot.ts`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{IndexMap, JsonValue, Model};

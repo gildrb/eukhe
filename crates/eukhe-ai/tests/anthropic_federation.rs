@@ -1,13 +1,3 @@
-//! Port of `test/anthropic-federation.test.ts`
-//! (<https://github.com/earendil-works/pi/issues/10177>).
-//!
-//! The TS cases mock the SDK constructor and assert its `apiKey`, `authToken`,
-//! `config`, and `defaultHeaders`. Here the SDK's federation is part of the
-//! module, so those become assertions on the captured traffic: a
-//! `/v1/oauth/token` exchange whose JSON body carries the `config` fields,
-//! then a `/v1/messages` request with `Authorization: Bearer <federated
-//! token>` and no `x-api-key`.
-
 mod anthropic_support;
 
 use std::collections::HashMap;

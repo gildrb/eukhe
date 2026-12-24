@@ -1,12 +1,3 @@
-//! The `mistral-conversations` wire API: streaming responses from the native
-//! Mistral Chat Completions endpoint. Port of `api/mistral-conversations.ts`.
-//!
-//! API-specific options (TS `MistralOptions`) arrive in
-//! [`ProviderStreamOptions::extra`]: `toolChoice` (`"auto" | "none" | "any" |
-//! "required" | { type: "function", function: { name } }`), `promptMode`
-//! (`"reasoning"`), and `reasoningEffort` (`"none" | "low" | "medium" |
-//! "high" | "max"`).
-
 mod consume;
 mod payload;
 mod transport;
@@ -166,15 +157,15 @@ fn provider_error(
 /// TS `deriveMistralToolCallId`.
 fn derive_mistral_tool_call_id(id: &str, attempt: u32) -> String {
   let normalized: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
-  if attempt == 0 && normalized.len() == MISTRAL_TOOL_CALL_ID_LENGTH {
-    return normalized;
-  }
   let seed_base = if normalized.is_empty() {
     id
   } else {
     &normalized
   };
   let seed = if attempt == 0 {
+    if normalized.len() == MISTRAL_TOOL_CALL_ID_LENGTH {
+      return normalized;
+    }
     seed_base.to_owned()
   } else {
     format!("{seed_base}:{attempt}")

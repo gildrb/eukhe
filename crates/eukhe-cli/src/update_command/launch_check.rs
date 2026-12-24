@@ -1,13 +1,3 @@
-//! The update check of an interactive launch. It runs on a thread of its
-//! own, so the first frame never waits for it: it reads the newest release
-//! as `eukhe update` does and, when that is newer than this build,
-//! downloads, checks and unpacks it beside the install, leaving the
-//! launcher on the running payload (`stage_release`). `/restart` switches
-//! to it. A launch checks only an install of the release installer that
-//! this user can write, outside CI and offline mode, with
-//! `update.autoDownload` on; every other launch skips the check without a
-//! word.
-
 use std::sync::Arc;
 
 use eukhe_client::restart::SharedRestarter;

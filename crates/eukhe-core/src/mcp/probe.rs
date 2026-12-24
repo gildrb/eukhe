@@ -1,12 +1,3 @@
-//! MCP connection verification: a real streamable-HTTP handshake
-//! (initialize -> tools/list) against the connection's endpoint (port of
-//! `packages/coding-agent/src/core/mcp/connection-probe.ts`).
-//!
-//! Health check only — the Python generic runtime performs all real
-//! execution. Error reporting uses fixed, safe categories: the endpoint
-//! URL, response bodies, and server-controlled text are untrusted and never
-//! appear in results.
-
 use std::time::Duration;
 
 /// Fixed failure categories; safe to persist and show.

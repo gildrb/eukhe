@@ -1,5 +1,3 @@
-//! `ModelsError`: the error the `Models` collection and its helpers throw.
-
 use std::error::Error;
 use std::fmt;
 

@@ -1,8 +1,3 @@
-//! Agent messaging and observation host requests: validation helpers, message
-//! ids and prompts, controller traits, and kernel host-handler registration.
-//! Port of core/agent-messages.ts (validation/prompt half) and
-//! core/agent-observe.ts.
-
 use std::future::Future;
 
 use eukhe_types::daemon::AgentMessageAudience;
@@ -630,15 +625,8 @@ fn normalized_message_field(data: &Value, command: &str) -> anyhow::Result<Strin
   normalize_agent_session_message(message)
 }
 
-// ---------------------------------------------------------------------------
-// Agent observation
-// ---------------------------------------------------------------------------
-
 /// The family lifecycle status every observation row carries (TS #2493
 /// `AgentFamilyStatus`, the roster's `AgentRosterStatus`): `running` while
-// The observe half (TS agent-observe.ts) lives in the child module
-// (agent_messaging::observe); the pub use re-exports keep every external
-// agent_messaging:: path stable (the eukhe-daemon importers).
 mod observe;
 pub use observe::{
   create_agent_observe_message_preview, normalize_observe_limit, normalize_observe_max_chars,

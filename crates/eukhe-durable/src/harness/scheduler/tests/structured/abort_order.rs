@@ -1,5 +1,3 @@
-//! `describe("abort order")`.
-
 use std::sync::Arc;
 
 use super::{

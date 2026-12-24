@@ -1,11 +1,3 @@
-//! The text an SDK-shaped API error carries (TS `APIError.makeMessage`).
-//!
-//! Both SDK-shaped dialects build the same message from a status, an error
-//! body and a caller message: the body's `message` when it is truthy (a
-//! string as written, any other value stringified), else the whole body when
-//! truthy, else the caller's message; a status prefixes it unless the message
-//! already is the whole text. JavaScript's falsy `0` counts as no status.
-
 use eukhe_types::pi_ai::JsonValue;
 
 use crate::utils::js::{js_truthy, json_stringify};

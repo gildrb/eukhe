@@ -1,17 +1,4 @@
-//! End-to-end RLM child machinery against the real `eukhe-daemon` supervisor:
-//! supervisor-backed child sessions spawn through the supervisor link, run
-//! in their own worker processes, appear in the supervisor roster, settle
-//! with an answer, and die on delete (the durable `RlmSubagentHost`
-//! primitives: spawn / prompt / `wait_settled` / delete).
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -267,12 +254,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
     .join("parent-session-uuid")
     .join(CHILD_ID);
   assert_eq!(child.session_dir, expected_dir.to_string_lossy());
-  // TS child-session layout: the child persists inside its per-child
-  // directory under the parent's session-artifacts tree, alongside the
-  // per-child display file the passive roster reads for hydration. On
-  // the durable harness the session is its storage directory
-  // (`<child-dir>/<session-id>/`, holding the store's `main.jsonl`)
-  // instead of one `<session-id>.jsonl` file.
   let child_sessions: Vec<PathBuf> = std::fs::read_dir(&expected_dir)
     .expect("child session dir")
     .filter_map(std::result::Result::ok)
@@ -303,9 +284,6 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
   });
   assert_eq!(roster_summary["rlmDepth"], 1);
   assert_eq!(roster_summary["sessionName"], "worker-a");
-  // The child records the recursion identity (TS parity: parentSession
-  // + rlmDepth on child sessions; the durable storage has no header
-  // line, so the child's summary carries them).
   assert_eq!(
     roster_summary["parentSessionPath"],
     agent_dir.join("parent.jsonl").to_string_lossy().to_string()
@@ -442,12 +420,6 @@ async fn parallel_same_name_subagent_creates_admit_exactly_one() {
     })
   };
 
-  // Four parallel same-name creates of the same parent scope: commands
-  // on one connection are dispatched concurrently, so their responses
-  // arrive out of order (the losers fail at the reservation in
-  // milliseconds, the winner answers after its worker launch) - drain
-  // the connection until every id is answered instead of reading ids
-  // in sequence.
   let ids = ["c1", "c2", "c3", "c4"];
   for id in ids {
     client.send_command(id, &subagent_create(&format!("sub-{id}")));

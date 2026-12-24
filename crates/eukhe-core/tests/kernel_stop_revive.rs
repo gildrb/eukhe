@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,19 +6,7 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// The whole target drives /bin/sh interpreter wrappers and unix-only
-// file permissions, so it stays off the windows cross-check (the same
-// gate the sibling kernel targets carry).
 #![cfg(unix)]
-
-//! Verifier integration tests for the revivable kernel stop (TS #2483's
-//! `stopKernel`): a snapshot-flushing stop that keeps the provisioner
-//! usable, so a settled child's kernel releases without ending the
-//! session — the next `ensure()` boots a fresh kernel that serves the
-//! flushed namespace (the port's `stop_kernel`, the TS inline arm).
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -184,9 +169,6 @@ async fn revival_waits_for_in_flight_stop_before_booting() {
   })
   .await
   .expect("stop claimed the prior manager");
-  // Records, at the revival's first boot stage, whether the held host
-  // request had been released yet; `waiting` fires once the revival is
-  // parked on the predecessor-stop gate.
   let boot_saw_release = Arc::new(Mutex::new(None::<bool>));
   let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
   let (waiting_tx, waiting_rx) = tokio::sync::oneshot::channel();
@@ -273,9 +255,6 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
       ..Default::default()
     },
   );
-  // Boot one, and observe it mid-flight through its first progress
-  // stage (the memo is armed; the stage precedes the interpreter spawn,
-  // and the handshake runs for seconds after it).
   let (stage_tx, stage_rx) = tokio::sync::oneshot::channel();
   let stage_tx = Arc::new(Mutex::new(Some(stage_tx)));
   let progress: eukhe_core::kernel::bootstrap::KernelBootstrapProgressHandler =
@@ -295,9 +274,6 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
     .await
     .expect("the first boot reached its first stage")
     .expect("stage signal");
-  // The first stop arms its gate for that boot (nothing to join yet);
-  // one scheduler poll runs the stop task to its first await, past the
-  // arm.
   let first_stop = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.stop_kernel(None).await }
@@ -329,13 +305,6 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
     settled.is_err(),
     "a boot doomed by kill() must settle as a failure"
   );
-  // THE ORACLE: the first stop must settle too. On the cycle shape its
-  // take-loser waits the currently-installed gate - the second stop's
-  // gate - which waits the revival's boot, which waits the FIRST
-  // stop's gate: the await below times out. On the chained-gate shape
-  // the loser waits only the gate its own arm replaced (none here), its
-  // gate opens, the revival parks, the second stop settles, all within
-  // the bound.
   tokio::time::timeout(Duration::from_secs(30), first_stop)
     .await
     .expect("the first stop settled (no wait cycle)")
@@ -349,9 +318,6 @@ async fn superseding_stop_after_kill_cannot_deadlock_the_revival_gate() {
     .expect("the revival settled")
     .unwrap()
     .unwrap();
-  // The second stop took and shut down the revived kernel (it stopped
-  // the NEW boot); the provisioner must be fully revivable after the
-  // cycle: a fresh ensure boots a third interpreter and serves.
   assert!(provisioner.manager().is_none());
   assert!(!provisioner.has_running_kernel());
   let fresh = tokio::time::timeout(Duration::from_secs(30), provisioner.ensure(None, None))

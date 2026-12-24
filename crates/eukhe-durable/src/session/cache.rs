@@ -1,11 +1,3 @@
-//! The Session's loaded document cache, bounded by use (TS `SessionImpl`
-//! `#documents`, `#idleDocuments`, `#attachedDocuments`, `#documentSweep`).
-//!
-//! A document with no watch or document state attached leaves the cache once
-//! it was not read or written for the retention period; the next access loads
-//! it from Storage. The Session evicts only on its mutation line, so no
-//! transaction ever holds a tracker that leaves.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -131,10 +123,6 @@ impl DocumentCache {
     if self.attached.contains_key(&cached.record.id) {
       return false;
     }
-    // A hot document moves to the back at most once per granule, a tenth
-    // of the retention up to 1 s: it may then leave up to a granule early,
-    // which costs a reload, while a commit-heavy workload skips the
-    // reordering.
     if let Some(previous) = self.idle.get(address_id) {
       let since = self.idle_order.get(previous).map(|idle| idle.since);
       if since.is_some_and(|since| now - since < f64::min(1_000.0, retention / 10.0)) {

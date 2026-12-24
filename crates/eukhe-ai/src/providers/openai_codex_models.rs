@@ -1,6 +1,3 @@
-//! Generated catalog of the `openai-codex` provider. Port of
-//! `providers/openai-codex.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

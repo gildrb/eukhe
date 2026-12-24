@@ -1,8 +1,3 @@
-//! The `/scoped-models` concern: open the selector over the signed-in
-//! providers' models and the session's scope, apply each change to the
-//! session (`set_scoped_models`, the list the model-cycle keys step
-//! through), and save the scope to the `enabledModels` setting on the
-//! save key.
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -14,7 +9,6 @@ use crate::scoped_models::{Scope, ScopedModelsAction, ScopedModelsSelector};
 use eukhe_types::ai::{CatalogModel, Model};
 use serde_json::{json, Value};
 
-/// The models of the signed-in providers, in catalog order.
 fn available_models(
   catalog: &[CatalogModel],
   configured: &std::collections::HashSet<String>,
@@ -26,8 +20,6 @@ fn available_models(
     .collect()
 }
 
-/// The session's scope from its connection state: the `provider/id` keys
-/// in order and the thinking level an entry pins.
 fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
   let entries: Vec<(String, Option<String>)> = state
     .and_then(|state| state.get("scopedModels"))
@@ -63,8 +55,6 @@ fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
   (scope, levels)
 }
 
-/// The `set_scoped_models` entries of `keys`: each `{ model: { provider,
-/// id }, thinkingLevel? }`.
 fn scoped_entries(keys: &[String], levels: &HashMap<String, String>) -> Vec<Value> {
   keys
     .iter()
@@ -79,8 +69,6 @@ fn scoped_entries(keys: &[String], levels: &HashMap<String, String>) -> Vec<Valu
     .collect()
 }
 
-/// The `enabledModels` patterns of `scope`: none for no scope, else each
-/// key with the level it pins (`provider/id:level`).
 fn setting_patterns(scope: &Scope, levels: &HashMap<String, String>) -> Vec<String> {
   match scope {
     Scope::All => Vec::new(),
@@ -95,18 +83,12 @@ fn setting_patterns(scope: &Scope, levels: &HashMap<String, String>) -> Vec<Stri
 }
 
 impl SessionUi {
-  /// Open `/scoped-models` on the session's scope. A stale catalog
-  /// refreshes from the daemon in the background and lands in the open
-  /// selector. The future is boxed here, like the key handler's: the
-  /// slash dispatch and key handler that await it keep one pointer in
-  /// their stack frames, which a 2 MiB thread stack holds in a debug
-  /// build.
   pub(super) fn open_scoped_models<'a>(
     &'a mut self,
     view: &'a mut AgentView,
   ) -> Pin<Box<impl Future<Output = ()> + 'a>> {
     Box::pin(async move {
-      if self.model_refresh_due(false) {
+      if self.model_refresh_due() {
         self.spawn_model_catalog_refresh();
       }
       let state = self.connection_state(view).await;
@@ -121,7 +103,6 @@ impl SessionUi {
     })
   }
 
-  /// A landed catalog refresh reaches an open selector.
   pub(super) fn update_scoped_models_catalog(&self, view: &mut AgentView) {
     if let Some(selector) = view.scoped_models.as_mut() {
       selector.update_models(available_models(
@@ -131,8 +112,6 @@ impl SessionUi {
     }
   }
 
-  /// One key press while `/scoped-models` is open (boxed like
-  /// [`Self::open_scoped_models`]).
   pub(super) fn apply_scoped_models_action<'a>(
     &'a mut self,
     action: ScopedModelsAction,
@@ -149,7 +128,6 @@ impl SessionUi {
     })
   }
 
-  /// Apply `scope` to the session: the cycle keys step through it now.
   async fn apply_scope(&mut self, scope: &Scope, view: &mut AgentView) {
     let Some(entries) = view
       .scoped_models
@@ -174,7 +152,6 @@ impl SessionUi {
     }
   }
 
-  /// Save `scope` to the `enabledModels` setting.
   fn save_scope(&mut self, scope: &Scope, view: &mut AgentView) {
     let Some(settings) = self.client_settings.clone() else {
       self.error_row("Settings are not available in this client", view);
@@ -203,9 +180,6 @@ impl SessionUi {
 mod tests {
   use super::*;
 
-  /// The session state's scoped list reads as the scope and its pinned
-  /// levels; the entries and the setting patterns carry the levels
-  /// back.
   #[test]
   fn scope_round_trips_with_levels() {
     let state = json!({ "scopedModels": [

@@ -1,41 +1,3 @@
-//! Replacement-flow kernel lifecycle e2e (TS parity ruling per flow).
-//!
-//! TS ground truth (`AgentSessionRuntime`): the whole-runtime replacement
-//! flows - `newSession` / `switchSession` / `importFromJsonl` / `fork` -
-//! all run `teardownForReplacement` -> `teardownCurrent` ->
-//! `session.disposeAsync()`: the old session's kernel disposes (a final
-//! namespace snapshot flush, then the `python -m rlm.repl` process exits)
-//! and a FRESH runtime builds onto the replacement file, whose kernel
-//! starts cold at its first python call (the namespace is empty unless
-//! the moved-to session carries its own snapshot). The tree moves
-//! (`navigateTree`) are NOT replacements: TS rebuilds the branch context
-//! in place on the live session and the kernel stays warm.
-//!
-//! Verified per flow against a live kernel process:
-//!
-//! 1. `new_session`: the old kernel process dies, a new one boots (the
-//!    replacement session's first python call), and the new session's
-//!    namespace is COLD (a variable set before the replacement is gone).
-//! 2. `switch_session`: same dispose+cold ruling on a prepared target -
-//!    and a MISSING target never tears the live session down (the
-//!    prepare precedes the teardown; the kernel survives the failed
-//!    switch, exactly like the TS `releaseUncommittedLease` fallthrough).
-//! 3. `fork`: same dispose+cold ruling (TS `createBranchedSession` copies
-//!    no kernel state; the fork's kernel is a fresh process).
-//! 4. `navigate_tree`: the SAME kernel process stays alive and its
-//!    namespace is WARM (the variable set before the move is still
-//!    there) - the kernel must not be torn down on a tree move.
-//! 5. `switch_session` onto a session file with another recorded cwd:
-//!    the rebuilt runtime's kernel-resident tools run in the TARGET
-//!    session's cwd (TS `createRuntime({ cwd:
-//!    sessionManager.getCwd() })`) - the post-switch kernel's
-//!    `os.getcwd()` is the switched-to session's directory.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`). The process-table scans count
-//! only the kernels running under the test's own supervisor, so ambient
-//! kernels (other agent sessions and concurrent test runs on the same box)
-//! never interfere.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -540,10 +502,6 @@ fn switch_session_rebinds_the_kernel_cwd_onto_the_target_session() {
     "switch_session failed: {switched}"
   );
 
-  // The post-switch turn runs the cell on the rebuilt session's kernel:
-  // the cwd the tools see is the target session's recorded cwd, as
-  // `os.getcwd()` resolves it (macOS temp dirs sit behind `/var` ->
-  // `/private/var`).
   run_turn(&mut client, &session_id, "print the cwd", "t1");
   let observed = await_receipt_text(&receipt);
   assert_eq!(

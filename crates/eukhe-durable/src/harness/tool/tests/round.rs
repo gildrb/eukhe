@@ -1,5 +1,3 @@
-//! Port of `test/harness-tools.test.ts` `describe("tool round")`.
-
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -458,9 +456,6 @@ async fn trace(setup: &ChatSetup, meet: bool) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_a_round_in_parallel_by_default_and_sequentially_when_configured_or_required_by_a_tool(
 ) {
-  // Both start before either ends (each waits for the other's start);
-  // on a multi-thread runtime the two parallel tool tasks may start in
-  // either order (JS runs them in creation order).
   let mut started = trace(&setup(), true).await[..2].to_vec();
   started.sort();
   assert_eq!(started, ["start a", "start b"]);

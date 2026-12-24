@@ -1,5 +1,3 @@
-//! Abort helpers for public APIs whose signal is optional.
-
 use std::future::Future;
 
 use eukhe_chord::context::{AbortController, AbortSignal};

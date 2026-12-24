@@ -1,41 +1,3 @@
-//! Daemon discovery: find every product daemon in this state root and probe
-//! it for identity and session count (TS `cli/daemon-ps.ts`).
-//!
-//! Discovery merges two sources by socket path: the OS census of listening
-//! unix sockets owned by a product process (the only reliable socket->pid
-//! mapping when daemons run on arbitrary `--daemon-socket` paths), and a sweep
-//! of the default socket dir, which also catches orphaned socket files left
-//! by daemons that are no longer running. Worker sockets (tracked by the
-//! supervisor's worker descriptors) add their supervisor's socket to the set
-//! so a supervisor whose own listener vanished is still reachable for
-//! `shutdown --force`.
-//!
-//! Scope: one *state root*, narrowed by what the invocation names. A
-//! command scoped to a socket (`--daemon-socket`, else `EUKHE_DAEMON_SOCKET`)
-//! discovers and acts on the daemon on that socket only; one scoped to an
-//! agent dir (`EUKHE_CODING_AGENT_DIR`) on the daemons whose sockets sit
-//! inside that agent dir only. Only an unscoped invocation sweeps this
-//! user's default scope: the per-user default socket dir, the default agent
-//! dir, and the default socket. A daemon outside the scope is another
-//! root's business (an isolated test daemon, or the user's own daemon seen
-//! from an isolated invocation); stopping it from here would kill unrelated
-//! live sessions. Reaching any other daemon takes naming its socket. (TS
-//! keeps custom socket paths in scope through its supervisor-ownership
-//! registry; that registry is not ported.)
-//!
-//! Containment: every scan, probe, and stop is scoped to an explicit
-//! [`DaemonStateRoot`] handed in by the caller -- the CLI passes the
-//! env-resolved current root, tests pass only fixture directories they
-//! created. A daemon outside the root an invocation was given is invisible
-//! to it, always. Unit tests additionally refuse the never-touch dirs (see
-//! `NEVER_TOUCH_SOCKET_DIRS`); integration tests pin their whole state root
-//! (agent dir, TMPDIR, daemon socket) inside fixtures instead.
-//!
-//! Pids come from the listener census (by process name) and, for a socket
-//! whose holder the census missed (a renamed or older build), from the
-//! socket's own holder ([`owner`]), verified as this user's eukhe-family
-//! supervisor before anything may signal it.
-
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -526,10 +488,6 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
         .flat_map(|dir| scan_socket_dir(dir).filter(|path| !is_worker_socket_path(path))),
     );
   }
-  // The invocation's own socket is always a candidate: a custom
-  // `--daemon-socket`/`EUKHE_DAEMON_SOCKET` path outside the socket
-  // dir is otherwise found only by the listener census (never as an
-  // orphan file, and not at all where the census tools are missing).
   let own = eukhe_types::platform::endpoints::endpoint_exists(&root.default_socket_path)
     .then_some(&root.default_socket_path);
   // Keep source order: equivalent paths can have different spellings.
@@ -740,11 +698,6 @@ mod tests {
 
   #[test]
   fn a_scan_rooted_on_a_never_touch_dir_surfaces_no_listeners() {
-    // The ambient mission daemon's workers listen under these dirs and
-    // are owned by real `eukhe` processes: root matching alone
-    // would find them, the containment guard must not. The loop covers
-    // every guarded dir -- the uid-1000 mission paths on a devbox and
-    // their uid-0 twins on a root-user Linux box.
     for dir in NEVER_TOUCH_SOCKET_DIRS {
       let dir = *dir;
       let root = DaemonStateRoot {
@@ -764,9 +717,6 @@ mod tests {
 
   #[test]
   fn a_probe_never_connects_to_a_never_touch_path() {
-    // When the guard works, this never opens a connection. A regression
-    // (guard removed) would probe the live mission daemon once and fail
-    // the assertion -- never kill it.
     let probe = probe_daemon(Path::new("/tmp/mission-daemon/daemon.sock"));
     assert!(!probe.reachable);
   }

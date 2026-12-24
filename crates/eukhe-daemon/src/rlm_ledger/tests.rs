@@ -1,5 +1,3 @@
-//! The RLM ledger test battery (moved with its concern): grammar,
-//! replay, tombstone, seed, display, and usage-bucket families.
 use super::*;
 use crate::session_usage::SessionUsageSummary;
 
@@ -154,9 +152,6 @@ fn edge_is_live_reflects_tombstones_and_files() {
   assert!(!ledger.edge_is_live("sub-1", &child_path));
   fs::write(&parent, "{}").unwrap();
   assert!(ledger.edge_is_live("sub-1", &child_path));
-  // A completed delete tombstones the edge: no resurrection, and
-  // a different edge sharing the child id (a different child
-  // path) cannot keep the deleted edge live.
   let other_child = dir.join("other.jsonl");
   fs::write(&other_child, "{}").unwrap();
   let other_path = other_child.to_string_lossy().into_owned();
@@ -684,9 +679,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
   spawn("gc1", &child_1, &grandchild_1, 2);
   spawn("c2", &parent, &child_2, 1);
   spawn("gc2", &child_2, &grandchild_2, 2);
-  // The deleted child's own spend is 0.40 even though its file also
-  // carries the deleted grandchild's attribution (total 0.50): the
-  // capture reads own, never the aggregate.
   ledger
     .append_delete_with_usage(
       "c1",
@@ -703,9 +695,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
       &usage_summary(0.10),
     )
     .unwrap();
-  // The tombstoned children's transcripts are gone (a transcript
-  // directly in the sessions dir keeps its catalog row and the bucket
-  // skips it).
   fs::remove_file(&child_1).unwrap();
   fs::remove_file(&grandchild_1).unwrap();
   // The live child subtree never enters the bucket.
@@ -724,9 +713,6 @@ fn bucket_folds_own_snapshots_post_order_without_double_counting() {
     "own 0.40 + deleted grandchild 0.10 = 0.50, got {}",
     deleted.cost
   );
-  // TS `usageByParent` also keys the tombstoned intermediate parent
-  // (its grandchild's fold) - inert: no row exists at a tombstoned
-  // child's path to consume it. Live descendants never enter.
   assert!(
     (bucket.get(&child_key).map_or(0.0, |d| d.cost) - 0.10).abs() < 1e-9,
     "the tombstoned intermediate keeps its inert TS key"
@@ -786,10 +772,6 @@ fn bucket_legacy_tombstones_fall_back_then_gap_to_zero() {
   let parent_key = crate::lease::canonical_session_path(&parent)
     .to_string_lossy()
     .to_string();
-  // A tombstoned transcript directly in the sessions dir keeps its
-  // catalog row (the rollup sums the row AND the parent bucket, so
-  // billing both would double the spend): the bucket skips it,
-  // legacy tombstone or not.
   let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
   assert!(
     !bucket.contains_key(&parent_key),
@@ -836,10 +818,6 @@ fn bucket_bills_tombstoned_children_without_catalog_rows() {
     fs::create_dir_all(child.parent().unwrap()).unwrap();
   }
   fs::write(&snapshot_child, assistant_usage_row("m1", 0.30)).unwrap();
-  // The legacy child's transcript predates the capture: its own fold
-  // is the only record of its spend. Its rows carry the persisted
-  // shape - the top-level timestamp every real entry has, which the
-  // resumable scan's fold reads.
   let mut legacy = String::from(
         "{\"type\":\"session\",\"version\":3,\"id\":\"sub-2\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n",
     );
@@ -928,9 +906,6 @@ fn bucket_claims_each_tombstoned_path_once() {
     fs::write(path, "{}").unwrap();
   }
   fs::write(&child, assistant_usage_row("m1", 0.15)).unwrap();
-  // A corrupt raced ledger: two edges for one child path under two
-  // parents, both tombstoned. Hand-written records — the append API
-  // refuses the live duplicate path.
   let lines = [
     json!({
         "v": 1, "op": "spawn", "at": "2026-01-01T00:00:00Z",
@@ -940,10 +915,6 @@ fn bucket_claims_each_tombstoned_path_once() {
     json!({
         "v": 1, "op": "delete", "at": "2026-01-01T00:00:01Z",
         "childId": "x1", "child": child.to_string_lossy(), "reason": "user",
-        // The captured snapshot rides the tombstone (the
-        // post-settlement amendment): a claim with real spend is
-        // observable in the bucket, so the first-writer-wins
-        // claim pins the parent by VALUE, not just by presence.
         "usage": {"inputTokens": 1000, "outputTokens": 100, "cost": 0.15},
     }),
     json!({

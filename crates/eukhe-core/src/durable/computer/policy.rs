@@ -1,8 +1,3 @@
-//! What the user's settings allow the computer tools, read at each call:
-//! the apps whose windows they reach (`computer.apps`), the takeover policy
-//! (`computer.takeover`), and the consequential actions a step may run
-//! (`computer.consequential`). The model never sets any of them.
-
 use eukhe_desktop::{Takeover, Window};
 
 use super::args::ActStep;

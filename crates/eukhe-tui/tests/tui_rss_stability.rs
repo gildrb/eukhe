@@ -1,58 +1,28 @@
-//! TUI RSS stability regression: a long scripted session streamed through the
-//! real interactive loop (headless renderer) must not grow memory
-//! monotonically. The owner-facing watchdog report is TUI processes at 8GB+
-//! RSS during long sessions; the classes under test are transcript/ChatEntry
-//! retention per frame, event-buffer retention in the daemon client, and
-//! snapshot replay copies.
-//!
-//! Method: an in-process mock supervisor speaks the same JSONL wire protocol
-//! (`daemon_hello`, response envelopes, streamed session events) and serves
-//! one long session: many turns, each with streamed assistant deltas, tool
-//! calls with large results, and turn completion. A background sampler
-//! reads `/proc/self/statm` while the interactive loop runs; the assertion
-//! is a plateau: resident memory in the last quarter of the run must sit
-//! within a bounded delta of the warm-up state.
-//!
-//! Linux-only by construction (`/proc/self/statm`): the whole file compiles
-//! to nothing on macOS.
 #![cfg(target_os = "linux")]
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::UnixStream;
 mod mock_supervisor;
 use mock_supervisor::MockSupervisor;
 use std::time::Duration;
-use supervisor_wire::write_json;
 
-mod headless;
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use serde_json::{json, Value};
 
-/// Resident memory of this process in bytes.
 fn resident_bytes() -> u64 {
   let statm = std::fs::read_to_string("/proc/self/statm").expect("read statm");
   let pages: u64 = statm
@@ -64,13 +34,9 @@ fn resident_bytes() -> u64 {
   pages * 4096
 }
 
-/// The plateau allowance: transient allocator growth plus the headless
-/// harness's own retained frames (one small text per distinct frame).
 const PLATEAU_BYTES: u64 = 256 * 1024 * 1024;
 
 impl MockSupervisor {
-  /// Serve one connection to completion: the interactive loop's requests
-  /// plus the scripted event stream.
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -154,7 +120,6 @@ impl MockSupervisor {
   }
 }
 
-/// The slim attach snapshot shape (`createAttachResult`).
 fn attach_data() -> Value {
   json!({
       "type": "response",
@@ -187,19 +152,8 @@ fn attach_data() -> Value {
   })
 }
 
-/// The per-turn pacing floor: the mock streams turns as fast as the loop
-/// can consume them, so on an idle box the whole scripted session finished
-/// in under 0.8s and the 100ms RSS sampler collected fewer than the eight
-/// samples the plateau analysis needs (a load-flake: the session ran
-/// FASTER unloaded). Pacing the producer gives the session a deterministic
-/// minimum duration (40 turns x 50ms = 2s) independent of machine speed,
-/// so the sample count stays far above the floor under any legitimate
-/// load. The plateau assertion itself is unchanged: resident memory in
-/// the last quarter of the run must stay within the allowance of the
-/// warm-up state.
 const TURN_PACE: Duration = Duration::from_millis(50);
 
-/// A streamed assistant message carrying `content`.
 fn assistant(content: &Value) -> Value {
   json!({
       "role": "assistant",
@@ -216,9 +170,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// One scripted turn: streamed assistant text deltas, a tool call with a
-/// large result, and turn completion. Larger than typical turns on purpose:
-/// any per-frame or per-event retention becomes visible quickly.
 fn stream_turn(writer: &mut UnixStream) {
   const DELTAS: usize = 30;
   std::thread::sleep(TURN_PACE);
@@ -308,9 +259,6 @@ fn stream_turn(writer: &mut UnixStream) {
   );
 }
 
-/// A long scripted session must not grow the TUI's resident memory without
-/// bound: the transcript grows with the session (as designed), but no
-/// per-frame or per-event class may accumulate.
 #[test]
 fn interactive_session_rss_plateaus_over_long_stream() {
   const TURNS: usize = 40;

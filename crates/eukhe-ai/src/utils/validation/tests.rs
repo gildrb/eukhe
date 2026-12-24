@@ -1,5 +1,3 @@
-//! Port of `test/validation.test.ts`.
-
 use eukhe_types::pi_ai::{JsonValue, Tool, ToolCall, ToolSchema};
 use serde_json::json;
 

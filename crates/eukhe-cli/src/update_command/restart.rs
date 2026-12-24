@@ -1,10 +1,3 @@
-//! `/restart` for this install ([`Restarter`]): the update the launch check
-//! staged is applied by pointing the launcher at it, and the restart runs
-//! the launcher, so it starts the payload the install runs now. Outside an
-//! install of the release installer the restart runs this executable
-//! again. A build reads another's identity by running it with
-//! [`BUILD_IDENTITY_FLAG`].
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};

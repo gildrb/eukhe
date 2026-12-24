@@ -1,7 +1,3 @@
-//! The Session kernel (`src/session/*.ts`): one mutation line over one
-//! Storage, transactions, the document tracker cache, and committed
-//! observation.
-
 mod cache;
 mod error;
 mod forks;

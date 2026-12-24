@@ -1,16 +1,3 @@
-//! Session kernel: one mutation line, the loaded document tracker cache, and
-//! committed publication.
-//!
-//! The cache is bounded by use (see the `cache` module): a document with no
-//! watch or document state attached leaves it once it was not read or
-//! written for the document retention, and the next access loads it from
-//! Storage. Eviction runs on the mutation line, so no transaction ever holds
-//! a tracker that leaves.
-//!
-//! Only committed state is observable. Every commit callback, preparation,
-//! Storage settlement, adoption, and publication enqueue runs while the line is
-//! held; listeners run later.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -903,9 +890,6 @@ impl SessionInner {
       return;
     }
     self.failed.send_replace(Some(Arc::clone(&error)));
-    // Seal first, so a report handler that calls back finds the Session
-    // failed. Closing runs the close listeners synchronously; a failing
-    // backend close is the caller's to see, and here nobody waits.
     let closing = self.arc().close(&BACKGROUND_CONTEXT);
     tokio::spawn(async move {
       let _ = closing.await;
@@ -930,9 +914,6 @@ impl SessionInner {
         let handle = tokio::spawn(async move {
           inner.hooks.before_close().await;
           let line = Arc::clone(&inner);
-          // On the line from this task, without spawning another:
-          // as TS chains the job, Storage starts closing, refusing
-          // new calls, before work woken meanwhile runs on.
           let result = inner
             .line_turn(async move {
               {

@@ -1,15 +1,3 @@
-//! Autoresearch's decisions (port of oh-my-pi autoresearch; spec/README.md
-//! X1, X2): the model `bend/autoresearch/`, stepper entry
-//! `bend/ffi_autoresearch.bend`, laws `laws/autoresearch/`.
-//!
-//! The lab lives in the compiled core: which runs a log may keep (only a
-//! passed run whose parsed metric beats every kept run of the segment that
-//! is not flagged), what each log does to the tree (keep commits, the
-//! others reset), the segment's baseline, best and confidence, and when a
-//! segment reached its cap. The host sends each event as it happens and
-//! does what the outcome says; a refusal leaves the lab unchanged and its
-//! text tells the model what to do instead.
-
 use std::fmt;
 
 use crate::wire::{Reader, WireError, Writer};
@@ -93,9 +81,6 @@ pub struct Refusal {
 }
 
 /// A run, as a snapshot shows it.
-// Four independent facts the snapshot reports as they are (a run may be
-// finished and not passed, logged and flagged, abandoned before it
-// finished); an enum would fold facts the host reads one by one.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRow {

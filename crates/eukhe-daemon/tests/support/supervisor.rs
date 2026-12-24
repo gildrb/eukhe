@@ -1,4 +1,3 @@
-//! Supervisor startup variants used by separate integration binaries.
 #![allow(dead_code)] // Each binary selects its readiness and environment policy.
 
 use std::path::Path;

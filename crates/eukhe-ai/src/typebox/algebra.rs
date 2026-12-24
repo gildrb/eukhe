@@ -1,14 +1,3 @@
-//! `TypeBox`'s type algebra over schema views (JSON with the non-enumerable
-//! markers inline): node construction (`system/memory`), `Evaluate`
-//! (`type/engine/evaluate`), `Instantiate` (`type/engine/instantiate.mjs`),
-//! and the structural `Extends` relation (`type/extends`) they rely on.
-//!
-//! Covers the kinds [`super::Type`] builds: `Any`, `Array`, `Boolean`,
-//! `Enum`, `Integer`, `Intersect`, `Literal`, `Never`, `Null`, `Number`,
-//! `Object`, `Record`, `String`, `Tuple`, `Union`, `Unknown`, and `Unsafe`
-//! schemas. Kinds outside that set (generics, refs, template literals,
-//! functions, ...) take `TypeBox`'s fall-through branches.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::js::{js_object_entries, js_ordered_object, number_to_js_string};
@@ -16,10 +5,6 @@ use crate::utils::validation::js_value::{is_unsafe_property_key, JsError, JsErro
 
 /// The non-enumerable `TypeBox` markers (never serialized).
 const HIDDEN_KEYS: [&str; 5] = ["~kind", "~optional", "~readonly", "~immutable", "~unsafe"];
-
-// ------------------------------------------------------------------
-// Guards
-// ------------------------------------------------------------------
 
 /// `Type.IsKind(value, kind)` reads `value['~kind']`.
 pub(crate) fn kind(value: &JsonValue) -> Option<&str> {
@@ -74,10 +59,6 @@ fn entries(value: Option<&JsonValue>) -> impl Iterator<Item = (&String, &JsonVal
     .into_iter()
     .flat_map(js_object_entries)
 }
-
-// ------------------------------------------------------------------
-// Memory (node construction)
-// ------------------------------------------------------------------
 
 /// `Memory.Clone` of a schema value: unsafe keys are skipped at every level.
 pub(crate) fn memory_clone(value: &JsonValue) -> JsonValue {
@@ -177,10 +158,6 @@ fn remove_marker(value: &JsonValue, marker: &str) -> JsonValue {
   JsonValue::Object(js_ordered_object(discard(value, &[marker])))
 }
 
-// ------------------------------------------------------------------
-// Constructors
-// ------------------------------------------------------------------
-
 /// The `~kind` a literal constant names: `None` for a value no literal
 /// holds.
 fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
@@ -208,18 +185,23 @@ fn branches(fields: &str, types: Vec<JsonValue>) -> JsonObject {
   enumerable
 }
 
-/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
-pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
-  let Some(kind) = literal_kind(value) else {
-    return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
-  };
+/// The `Literal` schema of `value`, whose constant `kind` names.
+fn literal_with_kind(kind: &'static str, value: &JsonValue) -> JsonValue {
   let mut enumerable = JsonObject::new();
   enumerable.insert(
     "type".to_owned(),
     JsonValue::String(kind.to_ascii_lowercase()),
   );
   enumerable.insert("const".to_owned(), value.clone());
-  Ok(create("Literal", enumerable, &JsonObject::new()))
+  create("Literal", enumerable, &JsonObject::new())
+}
+
+/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
+pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
+  let Some(kind) = literal_kind(value) else {
+    return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
+  };
+  Ok(literal_with_kind(kind, value))
 }
 
 pub(crate) fn never() -> JsonValue {
@@ -289,10 +271,6 @@ fn record_entry(value: &JsonValue) -> Option<(&String, &JsonValue)> {
   entries(field(value, "patternProperties")).next()
 }
 
-// ------------------------------------------------------------------
-// Instantiate
-// ------------------------------------------------------------------
-
 /// `Instantiate({}, type)` for immediate (non-deferred, ref-free) types:
 /// structural types are rebuilt from their parts and options, then the
 /// optional/readonly modifiers are re-applied.
@@ -340,10 +318,6 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
   };
   with_modifiers(instantiated, is_optional(value), is_readonly(value))
 }
-
-// ------------------------------------------------------------------
-// Evaluate
-// ------------------------------------------------------------------
 
 /// `Evaluate(type)`: `EvaluateType` then a `Memory.Update` clone.
 pub(crate) fn evaluate(value: &JsonValue) -> Result<JsonValue, JsError> {
@@ -456,9 +430,10 @@ fn distribute(
 fn distribute_operation(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, JsError> {
   let left = evaluate_type(left)?;
   let right = evaluate_type(right)?;
-  match (is_kind(&left, "Union"), is_kind(&right, "Union")) {
-    (true, _) | (_, true) => evaluate_intersect(&[left, right]),
-    (false, false) => narrow(left, right),
+  if is_kind(&left, "Union") || is_kind(&right, "Union") {
+    evaluate_intersect(&[left, right])
+  } else {
+    narrow(left, right)
   }
 }
 
@@ -526,10 +501,6 @@ fn composite_property(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, 
   let property = remove_marker(&remove_marker(&evaluated, "~optional"), "~readonly");
   Ok(with_modifiers(property, optional, readonly))
 }
-
-// ------------------------------------------------------------------
-// Compare / Extends
-// ------------------------------------------------------------------
 
 /// The set relation of two types (`Compare`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -651,7 +622,7 @@ fn extends_literal(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError>
   if is_kind(right, base) {
     return Ok(true);
   }
-  extends_right(&literal(constant)?, right)
+  extends_right(&literal_with_kind(base, constant), right)
 }
 
 /// `===` between literal constants.

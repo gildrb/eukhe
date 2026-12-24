@@ -1,12 +1,3 @@
-//! Headless verifier for a session whose worker stays unreachable past the
-//! session re-attach window (a disk that filled up kept the daemon from
-//! reopening it): once the daemon can serve the session again, the next
-//! submit re-attaches it and the prompt is answered. A mock supervisor
-//! hands out a direct worker link; the mock worker closes it, the
-//! supervisor refuses the re-attach the window allows, then serves the
-//! session again. The window is the injected test window (0 ms), so the
-//! test waits only on what the screen shows.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::Path;

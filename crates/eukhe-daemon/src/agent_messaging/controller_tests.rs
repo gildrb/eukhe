@@ -1,10 +1,3 @@
-//! The controller test battery (moved with its concern): family roster,
-//! direct peer delivery, fallback, and observe families.
-
-// ---------------------------------------------------------------------------
-// Controller tests: family roster, direct peer delivery, fallback
-// ---------------------------------------------------------------------------
-
 use super::observe::summaries_from_roster;
 use super::*;
 use crate::protocol::{response_failure, response_success};
@@ -716,9 +709,6 @@ fn summaries_bind_a_child_one_level_down_and_leave_a_same_depth_fork_out() {
     ]
   );
 
-  // From the user child's own view: a binding-only subagent of the
-  // same parent at the same depth is a sibling, outside its reach;
-  // the fork — the same parent file one level up — is outside too.
   let user_child = FamilyIdentity {
     active_session_id: "usr111".to_string(),
     session_id: Some("sess-usr".to_string()),
@@ -870,10 +860,6 @@ fn summaries_carry_the_typed_status_and_activity() {
         "isSessionActive": false, "isRunningTools": false, "attachedClients": 0,
         "parentActiveSessionId": "me000", "parentSessionId": "sess-me",
     }),
-    // A passivated ledger child (the stop strips the live
-    // `activeSessionId` and keys the durable session under `id`):
-    // an INACTIVE family member, never a live quiet session, and
-    // no activity axis (TS `resident: !!summary.activeSessionId`).
     json!({
         "id": "ch333", "sessionId": "sess-ch3", "runtimeKind": "subagent",
         "activity": "idle", "isStreaming": false, "isCompacting": false,

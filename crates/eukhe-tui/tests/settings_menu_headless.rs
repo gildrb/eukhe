@@ -1,38 +1,20 @@
-//! Headless e2e for the `/settings` menu's UX pass (the operator's
-//! 2026-09-28 directive set): the spacing between the header/tabs and
-//! the settings list (and between the tabs themselves), the arrow
-//! value-cycling with its persisted writes, the Tab/number tab keys
-//! (the arrows' old tab job is rebinded away), the detail block's
-//! separator rule, the description-matched hint padding, the two
-//! open-into-a-setting regression pins (the menu's top rule and the
-//! padding-x stay), and the search field's edit keys after a no-match
-//! query.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod mock_supervisor;
+mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -40,24 +22,16 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
 };
 use serde_json::json;
 
-/// The rule row's glyph: the settings page's bars (the search field's
-/// borders, the detail block's separator).
 const RULE: &str = "-";
 
 impl MockSupervisor {
-  /// Serve one connection: attach an empty session, then answer the
-  /// loop's requests. The connection state carries the session's
-  /// thinking levels (the Models tab's submenu rows read them).
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -154,9 +128,6 @@ impl MockSupervisor {
   }
 }
 
-/// The recording settings seam: every setter appends `name=value` to the
-/// log the arrow-cycling test reads (the persisted-write side of the
-/// value cycling rides this seam for the rows under test).
 struct RecordingSettings {
   writes: Mutex<Vec<String>>,
 }
@@ -331,7 +302,6 @@ fn options(socket: PathBuf, settings: Arc<RecordingSettings>) -> InteractiveOpti
   }
 }
 
-/// Run a plan against the mock daemon, with the recording settings seam.
 fn run_plan(steps: Vec<HeadlessStep>) -> (Vec<String>, Arc<RecordingSettings>) {
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -363,9 +333,6 @@ fn key(code: KeyCode) -> KeyEvent {
   KeyEvent::new(code, KeyModifiers::NONE)
 }
 
-/// The frame rows as text, one String per row, with the frame's
-/// full-width padding trimmed (the composed frame pads every row to the
-/// terminal width; the asserts read the content).
 fn frame_rows(frame: &str) -> Vec<String> {
   frame
     .split('\n')
@@ -373,8 +340,6 @@ fn frame_rows(frame: &str) -> Vec<String> {
     .collect()
 }
 
-/// The last frame that contains `needle` (the plan's condition waits
-/// guarantee it exists by the time the run ends).
 fn frame_with(frames: &[String], needle: &str) -> Vec<String> {
   frames
     .iter()
@@ -397,12 +362,6 @@ fn open_settings() -> Vec<HeadlessStep> {
   ]
 }
 
-/// The settings page renders its spacing pass: a blank row above and
-/// below the tab strip (the strip its own budget away from the search
-/// field and the settings list), four spaces between the tabs, the
-/// separator rule below the description above the keyboard-shortcuts
-/// row, and the hint row carrying the description's padding — with the
-/// new key vocabulary the operator's rebind mandates.
 #[test]
 fn the_settings_page_renders_the_spacing_and_the_new_keys() {
   let (frames, _) = run_plan(open_settings());
@@ -428,9 +387,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
     rows[strip_index + 2].starts_with("> Auto-compact"),
     "the settings list begins below the blank"
   );
-  // The detail block: the description's two-space padding, the
-  // separator rule below it, and the hint row above nothing else —
-  // with the hint's own two-space padding (the padding match).
   let hint_index = rows
     .iter()
     .position(|row| row.starts_with("  Type to search"))
@@ -452,11 +408,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
   );
 }
 
-/// The arrows cycle the focused setting's value and the change persists
-/// through the settings seam: right flips the Quiet startup toggle to
-/// true (the write lands in the seam), left flips it back, Enter keeps
-/// its cycle; the multi-option Idle eviction row walks its list the same
-/// way.
 #[test]
 fn the_arrows_cycle_values_and_the_writes_persist() {
   let mut steps = open_settings();
@@ -506,8 +457,6 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
   );
 }
 
-/// The rebind: left/right no longer switch tabs — the focused row's
-/// value cycles instead — while Tab and the number keys move the tabs.
 #[test]
 fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
   let mut steps = open_settings();
@@ -542,11 +491,6 @@ fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
   assert!(display.iter().any(|row| row.contains("Theme")));
 }
 
-/// Opening into a setting (the submenu) keeps the menu's top rule and the
-/// padding-x (the two regression pins): the full-width rule that
-/// separates the settings surface from the chat view stays over the
-/// submenu, and the setting's name and description keep the list rows'
-/// two-space padding — the submenu's own hint row too.
 #[test]
 fn opening_into_a_setting_keeps_the_top_rule_and_the_padding() {
   let mut steps = open_settings();
@@ -587,9 +531,6 @@ fn opening_into_a_setting_keeps_the_top_rule_and_the_padding() {
     .any(|row| row.starts_with("  Enter select - Esc back")));
 }
 
-/// The search field keeps its edit keys after a no-match query: the
-/// garbage backspaces away, the rows return, and Space still cycles
-/// the selected row (TS `SettingsList.handleInput`).
 #[test]
 fn a_no_match_query_backspaces_away_and_space_still_cycles() {
   let mut steps = open_settings();

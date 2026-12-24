@@ -1,41 +1,3 @@
-//! eukhe addition: the faux-script format on the faux provider.
-//!
-//! A faux script is the JSON verification seam shared by eukhe's print mode
-//! (`EUKHE_FAUX_SCRIPT`), the daemon worker (`"engine": "faux"` create
-//! configs and `childScript`), and the binary-level harnesses. It scripts a
-//! faux model and its queued responses:
-//!
-//! ```json
-//! {
-//!   "modelId": "faux-1",
-//!   "modelName": "Faux Model",
-//!   "reasoning": false,
-//!   "contextWindow": 128000,
-//!   "maxTokens": 16384,
-//!   "tokensPerSecond": 50,
-//!   "repeatLastResponse": false,
-//!   "responses": [
-//!     "plain text",
-//!     { "text": "text entry" },
-//!     { "systemPrompt": true },
-//!     { "userText": true },
-//!     {
-//!       "content": [
-//!         { "type": "thinking", "thinking": "..." },
-//!         { "type": "text", "text": "..." },
-//!         { "type": "toolCall", "name": "python", "arguments": { "code": "1" }, "id": "call-1" }
-//!       ],
-//!       "stopReason": "toolUse",
-//!       "errorMessage": "...",
-//!       "delayMs": 250
-//!     }
-//!   ]
-//! }
-//! ```
-//!
-//! The scripted provider registers under the stable identity `api: "faux"`,
-//! `provider: "faux"` so fixtures can declare faux models in `models.json`.
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -383,10 +345,6 @@ async fn held_until_released(gate: &Path) -> Result<(), Thrown> {
       gate.display()
     )))
   };
-  // The contract is the peer's close: a connection the listener took and
-  // then dropped (a reset racing the hold's own connect or read, under
-  // load) has released the request, not aborted it. Only a gate with no
-  // listener (refused, absent) fails the request.
   let released: fn(&std::io::Error) -> bool = |error| {
     matches!(
       error.kind(),

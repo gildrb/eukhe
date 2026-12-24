@@ -1,8 +1,3 @@
-//! Host-command access to the children registry: the daemon's
-//! `get_rlm_children`, `cancel_rlm_child`, and `delete_rlm_subagent`
-//! commands read and drive the same `eukhe.rlm.children` rows the `rlm.*`
-//! kernel requests do.
-
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::SessionResult;

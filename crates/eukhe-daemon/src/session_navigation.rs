@@ -1,34 +1,3 @@
-//! The session-navigation surface: the worker arms for `new_session`,
-//! `switch_session`, and `import_jsonl` (TS daemon-mode cases over
-//! `AgentSessionRuntime.newSession` / `switchSession` / `importFromJsonl`).
-//! All three replace the worker's hosted session with another durable
-//! session (the TS runtime's replacement path); a persisted session's
-//! `fork` (`branch_navigation`) replaces it with the forked copy the same
-//! way.
-//!
-//! Replacement order (TS parity): the replacement target is prepared and
-//! validated first — a missing switch target, a missing import file, a
-//! stored cwd that no longer exists, or a session another process holds
-//! fails here and leaves the live session, its kernels, and any in-flight
-//! work untouched (the TS `releaseUncommittedLease` fallthrough). The
-//! replacement session then opens (taking its storage lease while the live
-//! session still holds its own — the lease handoff), the live session is
-//! retired (its runs and background tasks aborted, its RLM children
-//! closed with the `replaced` reason), and the replacement is installed:
-//! the old session closes and releases its lease. Switching to the live
-//! session itself closes it before reopening (one owner per storage).
-//!
-//! Cwd rebind (TS parity): `switchSession` and `importFromJsonl` run the
-//! replacement in the TARGET session's cwd (`cwdOverride`, else the stored
-//! cwd, else the live cwd); an override also becomes the reopened main
-//! conversation's agent cwd, so its tools run there. `newSession` keeps the
-//! live cwd.
-//!
-//! Responses are the TS `{ cancelled: false }` wire object; a missing input
-//! file answers the TS import error (`File not found: <path>`), and a
-//! stored session cwd that no longer exists answers the TS
-//! `MissingSessionCwdError` text.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -244,9 +213,6 @@ impl SessionNavigation {
     let cwd = agent_cwd.clone().or(stored);
     if let Some(cwd) = cwd.as_deref().filter(|cwd| !Path::new(cwd).is_dir()) {
       let path = location.path().display().to_string();
-      // The typed error info lets clients render the TS
-      // missing-cwd prompt (the issue carries the fallback cwd
-      // the confirm answers with).
       return Err(CommandFailure {
                     message: format!(
                         "Stored session working directory does not exist: {cwd}\nSession file: {path}\nCurrent working directory: {}",

@@ -1,11 +1,3 @@
-//! Daemon command planes (TS `DAEMON_COMMAND_PLANE`): which socket a
-//! command belongs on. Session-plane commands address exactly one live
-//! session and may travel over a direct worker peer link; control-plane
-//! commands belong to the supervisor (roster, lifecycle, restarts) or
-//! mutate supervisor-owned state.
-//!
-//! The command declarations define the routing shared by clients and workers.
-
 use super::command::command_plane;
 
 /// The plane one command type belongs to.

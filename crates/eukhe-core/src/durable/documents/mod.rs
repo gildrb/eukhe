@@ -1,13 +1,3 @@
-//! `eukhe.documents`: the session's documents (`eukhe_docs::Documents`,
-//! one edit store per session) behind the wire `read`, `write`, `edit`,
-//! `grep`, and `glob` tools and the kernel's `fs.*` host requests. Both entry points
-//! decode through one contract per function and share the store, so a
-//! `read()` in the kernel makes its lines anchorable for the `edit` tool and
-//! the other way round. `read` also serves the internal URLs (`urls`), and
-//! `ssh://` through the user's own `ssh` program (`ssh`). A durable
-//! session keeps its seen lines in its storage (`seen_log`), so the next
-//! process of the session anchors edits to the lines the model saw.
-
 mod contract;
 mod probe;
 mod requests;

@@ -7,12 +7,6 @@ pub fn render_inline(text: &str, style: &MarkdownStyle) -> Line {
   render_inline_with_url_slots(text, style).0
 }
 
-/// The same inline render, plus the `link_url` slot indices: which
-/// spans of the returned line carry a link's `[url]` bracket, in
-/// ascending span order. Style-tapering callers (headings) preserve
-/// those spans by origin -- a code or body span that merely renders in
-/// the `link_url` style (a theme whose colors collide) is not a slot
-/// and tapers like any other span.
 #[must_use]
 pub(crate) fn render_inline_with_url_slots(
   text: &str,
@@ -23,9 +17,6 @@ pub(crate) fn render_inline_with_url_slots(
   (output.spans, output.url_slots)
 }
 
-/// Each recursive render applies its own emphasis to the spans it emits. Apply
-/// the enclosing modifier once, when appending the child spans. URL slots
-/// are positions in the final line, independent of style collisions.
 #[derive(Default)]
 struct InlineOutput {
   spans: Line,
@@ -39,8 +30,6 @@ impl InlineOutput {
     }
   }
 
-  /// Wrap only the label in OSC 8. The bracket is visible text, so both
-  /// explicit and automatic links must sanitize its control bytes too.
   fn link(&mut self, start: usize, label: &str, url: &str, style: &MarkdownStyle) {
     // Even an empty label renders a single empty span.
     let spans = &mut self.spans[start..];
@@ -65,8 +54,6 @@ impl InlineOutput {
     }
   }
 
-  /// Inside a link label, marked disables bare URLs but still accepts
-  /// angle autolinks. Keep offsets into the original for zero-copy slices.
   fn render(&mut self, text: &str, style: &MarkdownStyle, in_link: bool) {
     let start = self.spans.len();
     let chars: Vec<char> = text.chars().collect();
@@ -157,8 +144,6 @@ impl InlineOutput {
   }
 }
 
-/// Parentheses in destinations balance. Backslash-escaped characters
-/// remain verbatim and never count toward the balance.
 fn link_bounds(chars: &[char], from: usize) -> Option<(usize, usize)> {
   let label = find_closing(chars, from, ']', 1)?;
   if chars.get(label + 1) != Some(&'(') {

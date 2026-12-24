@@ -1,7 +1,3 @@
-//! eukhe: the provider-neutral forced tool choices on `anthropic-messages`.
-//! Manual extended thinking rejects a forced choice, so such a request
-//! omits it; a request without thinking or with adaptive thinking keeps it.
-
 mod anthropic_support;
 
 use anthropic_support::{capture_simple_payload, model};

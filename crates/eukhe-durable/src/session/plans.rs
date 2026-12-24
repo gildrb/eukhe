@@ -1,6 +1,3 @@
-//! Batch assembly data of one transaction: staged submission changes and the
-//! write and publication plan of every staged document incarnation.
-
 use std::sync::Arc;
 
 use crate::types::{

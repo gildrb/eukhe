@@ -1,6 +1,3 @@
-//! ANSI encoding of styled lines (used by debug output and tests) and the
-//! general-purpose ANSI stripper (TS `stripAnsi` in utils.ts).
-
 use crate::style::Modifier;
 use crate::Span;
 use std::fmt::Write;

@@ -1,14 +1,3 @@
-//! ACP wire types: the method surface, `session/update` payload shapes,
-//! and prompt-block parsing.
-//!
-//! The served surface: `initialize`, `authenticate`, `session/new`,
-//! `session/load`, `session/resume`, `session/list`, `session/delete`,
-//! `session/prompt`, `session/close`, `session/set_config_option`
-//! (requests), `session/cancel` (notification), the outgoing
-//! `session/update` notification, the outgoing `session/request_permission`
-//! request (the editor's say on an irreversible effect, `permission.rs`),
-//! and the `_eukhe/` extensions (`extensions.rs`, `run_report.rs`).
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

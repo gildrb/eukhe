@@ -1,7 +1,3 @@
-//! `OpenAI` family tests: golden fixtures from Python tiktoken, plus a
-//! differential test against tiktoken-rs over the corpus and seeded
-//! randomized strings.
-
 use serde::Deserialize;
 
 use crate::utok::Encoding;

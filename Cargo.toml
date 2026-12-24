@@ -16,6 +16,7 @@ members = [
     "crates/eukhe-desktop",
     "crates/eukhe-tiny",
     "crates/eukhe-tiny-onnx",
+    "crates/eukhe-jj",
     "crates/eukhe-core",
     "crates/eukhe-sdk",
     "crates/eukhe-daemon",

@@ -1,11 +1,3 @@
-//! The headless terminal selection over the durable transcript (the
-//! selection half of TS `headless-completion.ts` + the text-output half of
-//! `print-mode.ts`): walk the main conversation newest-first, collect the
-//! trailing compaction outcomes and the warning of a truncated answer, skip
-//! internal notices and replies out of the model's context, and take the
-//! first substantive entry (an assistant answer or a slash-command result)
-//! as the primary.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashSet;
 
@@ -205,19 +197,11 @@ fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
     // The row after an answer that hit the output limit and was
     // kept as it is: the answer is the primary.
     OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Step::Warning(content()),
-    // A budget notice is never the answer: the budget and a low
-    // budget are written before the request that reads them (last
-    // only when that request never answered), the wrap-up's
-    // display row after the final answer whose request carried it.
     REFINEMENT_OUTCOME_CUSTOM_TYPE
     | REFINEMENT_NOTICE_CUSTOM_TYPE
     | HARNESS_DIGEST_CUSTOM_TYPE
     | BUDGET_STATUS_CUSTOM_TYPE
     | BUDGET_NOTICE_CUSTOM_TYPE => Step::Skip,
-    // A recovered retry episode's disclosure row trails the answer
-    // that settled it: the answer is the primary (TS print mode
-    // prints the last assistant message). A failed episode's row
-    // still ends the walk on the run's failure.
     PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE if succeeded() => Step::Skip,
     SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => Step::Stop(Some(
       if succeeded() && detail("severity").and_then(serde_json::Value::as_str) != Some("error") {

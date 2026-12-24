@@ -1,14 +1,3 @@
-//! The RPC protocol wire types: the JSONL commands the TS `modes/rpc`
-//! surface accepts on stdin and the responses and errors it answers on
-//! stdout (`rpc-types.ts`).
-//!
-//! Loose-shape like the TS handler: an unknown `type` answers the
-//! `Unknown command` error; a frame that is not an object with a string
-//! `type` answers the `parse` error. Response `data` distinguishes an
-//! absent key (TS `success(id, command)`) from a JSON `null` (TS
-//! `success(id, command, null)`), which the TS client library treats
-//! differently (`cycle_model`'s no-second-model answer).
-
 use crate::types::BlockKind;
 use eukhe_durable::harness::types::WhenBusy;
 use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBlock};

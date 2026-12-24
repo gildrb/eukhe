@@ -1,7 +1,3 @@
-//! One in-memory execution of a task in run or abort mode (spec §5.4
-//! `TaskInvocation`): its mode, abort controller, handler context, watches,
-//! and completion.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -96,9 +92,6 @@ impl Invocation {
   pub(super) fn done(&self) -> impl Future<Output = ()> + Send + 'static {
     let mut receiver = self.done.subscribe();
     async move {
-      // The sender lives in the invocation, which every waiter's
-      // scheduler keeps alive until `finish()`; a dropped sender means
-      // the invocation is gone, which also counts as done.
       let _ = receiver.wait_for(|done| *done).await;
     }
   }

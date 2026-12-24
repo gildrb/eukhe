@@ -1,8 +1,3 @@
-//! Login execution for MCP integrations: resolve a server's OAuth setup,
-//! run the interactive flow, persist the endpoint-bound credential. The
-//! user's `/mcp login` runs it; a run never does (its `mcp.begin_login`
-//! host request is refused).
-
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context as _, Result};
@@ -32,7 +27,7 @@ impl McpLoginContext {
   /// storage failed to load beforehand, or when saving the credential
   /// fails.
   pub async fn run(self, ui: &dyn McpLoginUi, http: &dyn OAuthHttp) -> Result<AuthCredential> {
-    let provider_id = format!("mcp:{}", self.server);
+    let provider_id = super::catalog_views::mcp_credential_key(&self.server);
     let credential = mcp_login(http, &self.config, ui).await?;
     let mut auth = self.auth_storage.lock().await;
     auth
@@ -139,10 +134,6 @@ impl McpOAuth {
     };
     let http = Arc::clone(&self.http);
     let credential = credentials.clone();
-    // The caller may sit on any thread (a runtime worker, a blocking
-    // pool, or no runtime at all), so the refresh runs on its own
-    // short-lived thread with a private runtime. Refreshes are rare:
-    // token expiry, once per hour at worst.
     std::thread::Builder::new()
       .name("mcp-oauth-refresh".to_string())
       .spawn(move || {

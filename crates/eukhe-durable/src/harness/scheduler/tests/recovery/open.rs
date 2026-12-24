@@ -1,5 +1,3 @@
-//! TS `describe("Harness open")`.
-
 use std::sync::Arc;
 
 use super::{create_in, until, Log, Step};

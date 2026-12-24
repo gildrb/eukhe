@@ -1,5 +1,3 @@
-//! "compaction outcomes".
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::faux_tool_call;

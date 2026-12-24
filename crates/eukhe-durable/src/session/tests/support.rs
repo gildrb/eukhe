@@ -1,6 +1,3 @@
-//! Port of `test/session-support.ts`: memory storage with observable commits,
-//! held calls, injected commit failures, and a Session over it.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

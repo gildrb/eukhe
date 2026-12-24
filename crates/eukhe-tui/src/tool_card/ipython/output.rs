@@ -1,5 +1,3 @@
-//! Expanded cell output; painting and counting share the same output decisions.
-
 use super::super::layout::output_role;
 use super::super::summary::body_text;
 use super::{

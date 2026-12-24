@@ -1,7 +1,3 @@
-//! The session's document authority: one [`EditStore`] and the lock
-//! directory every write takes its path lock in. Every call takes the
-//! host's [`AccessGate`]: each path access happens only after it let it.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

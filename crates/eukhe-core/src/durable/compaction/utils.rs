@@ -1,6 +1,3 @@
-//! Compaction/branch-summarization utilities: file-operation tracking and
-//! conversation serialization. Port of core/compaction/utils.ts.
-
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -70,9 +67,6 @@ pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut File
 /// read-only list is empty.
 #[must_use]
 pub fn compute_file_lists(file_ops: &FileOperations) -> (Vec<String>, Vec<String>) {
-  // Keep a prefix in priority order. Counting the first path that
-  // doesn't fit closes the budget for both lists: a shorter read-only
-  // path must not displace a modified one.
   let mut used = 0;
   let mut fits = |path: &&String| {
     used += path.chars().count() + 1;
@@ -145,9 +139,6 @@ pub fn strip_file_list_blocks(summary: &str) -> String {
     let close = format!("</{tag}>");
     let after_open = pos + tag.len() + 2;
     let Some(close_offset) = rest[after_open..].find(&close) else {
-      // An open tag without its close never matched the TS regex, so
-      // it stays; the scan resumes after it and still strips later
-      // complete blocks instead of bailing out with the whole rest.
       result.push_str(&rest[..after_open]);
       rest = &rest[after_open..];
       continue;
@@ -210,11 +201,6 @@ fn message_line(label: &str, content: &UserContent) -> Option<String> {
 #[must_use]
 pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
   let mut parts: Vec<String> = Vec::new();
-  // Tool calls are serialized with a 1-based sequential index and
-  // results repeat the index of their call (matched by tool call id),
-  // so repeated calls of the same tool pair unambiguously in the
-  // summarizer input. The short index stands in for the raw provider
-  // tool call id, which can exceed 450 characters on some providers.
   let mut tool_call_indices: std::collections::HashMap<&str, usize> =
     std::collections::HashMap::new();
   let mut tool_call_index: usize = 0;
@@ -229,9 +215,6 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
             eukhe_types::ai::AssistantContentBlock::Text(text) => {
               text_parts.push(&text.text);
             }
-            // Replayed thinking is often not in the live
-            // context, so it could make the request larger
-            // than the context it summarizes (pi-durable 1.2).
             eukhe_types::ai::AssistantContentBlock::Thinking(_) => {}
             eukhe_types::ai::AssistantContentBlock::ToolCall(call) => {
               let args = call
@@ -258,13 +241,6 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
       AgentMessage::ToolResult(result) => {
         let content = block_text(&result.content);
         if !content.is_empty() {
-          // Label the tool name, error status, and the index of
-          // the paired call so the summarizer can match each
-          // result to its `#N`-prefixed entry in the [Assistant
-          // tool calls] lines even when the same tool is called
-          // repeatedly in one turn. Results whose call is not
-          // part of the input (callers may pass partial message
-          // lists) fall back to the name-only label.
           let index_suffix = tool_call_indices
             .get(result.tool_call_id.as_str())
             .map_or_default(|index| format!(" #{index}"));
@@ -529,10 +505,6 @@ mod tests {
     assert_eq!(read_files, long[..157].to_vec());
     assert_eq!(modified_files, vec!["modified.rs".to_string()]);
 
-    // A modified-only list over the budget drops from its
-    // alphabetical end once the read-only list is empty. 36-char
-    // entries contribute 37 chars each, so the cap keeps 162
-    // (162*37 = 5994; 163*37 = 6031).
     let modified_all: Vec<String> = (0..250).map(|i| format!("mod-{i:032}")).collect();
     let mut file_ops = FileOperations {
       edited: modified_all.iter().cloned().collect(),
@@ -589,10 +561,6 @@ mod tests {
       strip_file_list_blocks("a <read-files> b"),
       "a <read-files> b"
     );
-    // An unclosed tag never matched the TS regex, but the scan
-    // resumes after it: a later complete block still strips (the
-    // regex's global pass), so the stale block cannot ride back into
-    // the update prompt behind a malformed tag.
     assert_eq!(
       strip_file_list_blocks(
         "alpha\n\n<read-files> unclosed\n\n<modified-files>\na.txt\n</modified-files>\nend"

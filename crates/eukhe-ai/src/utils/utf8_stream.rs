@@ -1,7 +1,3 @@
-//! Streaming UTF-8 decoding (TS `TextDecoder` with `{ stream: true }`):
-//! invalid sequences become U+FFFD, an incomplete trailing sequence waits
-//! for the next chunk.
-
 use std::ops::Range;
 
 use bytes::Bytes;

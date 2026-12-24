@@ -1,15 +1,3 @@
-//! The kernel interpreter of the real-kernel tests: a venv of this
-//! checkout's `rlm` (editable, synced from
-//! `rlm/uv.lock`) with this checkout's Python skills installed
-//! editable. Never the user's installed kernel venv: the tests validate
-//! the runtime and skills of the tree under test.
-//!
-//! The venv lives in the temp dir, keyed by the runtime directory's path
-//! (its editable install points there), `HOME` (uv's managed interpreters
-//! live under it), the lock, and the skill manifests. A file lock
-//! serializes concurrent test processes; a `ready` stamp marks a finished
-//! build. `uv` must be on `PATH`.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;

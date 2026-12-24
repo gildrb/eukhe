@@ -1,5 +1,3 @@
-//! Port of `api/github-copilot-headers.ts`.
-
 use eukhe_types::pi_ai::{IndexMap, Message, UserContent, UserContentBlock};
 
 /// Copilot `X-Initiator`: `"agent"` when the last message is not a user

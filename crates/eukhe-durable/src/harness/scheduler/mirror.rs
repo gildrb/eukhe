@@ -1,6 +1,3 @@
-//! The live task mirror: open reconciliation, the synchronous commit listener,
-//! the close seal, and loading of owner chains on the Session line.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -297,10 +294,6 @@ impl Inner {
       for id in passed {
         state.unloaded.shift_remove(&id);
       }
-      // Sweep what the load left unneeded in a job of its own on the
-      // Session line, after the operation underway: a rejected commit,
-      // one with nothing to write, and a read publish nothing, so the
-      // sweep at the end of `observe` would not run for it.
       if state.drop_queue.is_empty() || state.sweep_scheduled || state.closing {
         return Ok(());
       }

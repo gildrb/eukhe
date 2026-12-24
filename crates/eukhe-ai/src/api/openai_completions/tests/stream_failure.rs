@@ -1,5 +1,3 @@
-//! diagnostic on failed streams.
-
 use eukhe_types::pi_ai::DiagnosticKind;
 use serde_json::json;
 

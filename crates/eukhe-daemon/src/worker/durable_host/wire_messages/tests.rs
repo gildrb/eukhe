@@ -2,8 +2,6 @@ use serde_json::{json, Value};
 
 use super::*;
 
-/// The wrapper the durable compaction puts around a summary in the entry's
-/// model message (`harness/compaction/prompt.rs`, crate-private there).
 const SUMMARY_PREFIX: &str =
     "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 const SUMMARY_SUFFIX: &str = "\n</summary>";
@@ -148,10 +146,6 @@ fn hidden_kinds_map_to_nothing() {
   }
 }
 
-/// `/autoresearch <goal>`: the user's message is the goal alone and the
-/// mode's instructions are a system prompt section (a `pi.system` entry the
-/// model reads): the transcript every client shows (live, attach, resume,
-/// `get_messages`) holds the goal and the answer, never the instructions.
 #[test]
 fn autoresearch_instructions_are_a_section_no_transcript_shows() {
   let goal = json!({ "role": "user", "content": "Make fib.py faster", "timestamp": 1 });
@@ -245,10 +239,6 @@ fn an_input_row_shows_in_place_of_its_user_entry() {
   assert_eq!(messages[1]["role"], "assistant");
 }
 
-/// The engine's own inputs (autonomous, goal and Director continuations,
-/// quota and compaction resumes) reach every transcript as hidden custom
-/// messages carrying their origin; a person's words, a `/loop` iteration
-/// and a report stay user messages.
 #[test]
 fn engine_inputs_show_as_hidden_custom_messages() {
   let user_entry = |text: &str, origin: Option<Value>| {

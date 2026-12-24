@@ -1,10 +1,3 @@
-//! The budget on the daemon wire (Rust-native): the `get_budget`,
-//! `set_budget` and `add_budget` commands answer a [`BudgetReply`],
-//! `audit_budget` a [`BudgetAuditReply`], `set_budget_limits` a
-//! [`BudgetLimitsReply`]; the `budget_update` session event and the attach
-//! snapshot's `state.budget` carry the same [`BudgetReport`]. The budget's
-//! own vocabulary is `crate::budget`.
-
 use serde::{Deserialize, Serialize};
 
 use crate::budget::{BudgetAmounts, BudgetReport};

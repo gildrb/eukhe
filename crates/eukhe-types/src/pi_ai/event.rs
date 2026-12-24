@@ -1,5 +1,3 @@
-//! The assistant message event protocol.
-
 use serde::{Deserialize, Serialize};
 
 use super::content::ToolCall;

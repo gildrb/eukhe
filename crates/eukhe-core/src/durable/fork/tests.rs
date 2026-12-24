@@ -1,5 +1,3 @@
-//! Forks of durable and legacy sources into new storages.
-
 use std::path::Path;
 
 use eukhe_chord::json::from_json;

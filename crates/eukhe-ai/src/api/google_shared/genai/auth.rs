@@ -1,19 +1,3 @@
-//! `NodeAuth` of the `@google/genai` Node build: an API key header, or
-//! `google-auth-library` Application Default Credentials (ADC) with the
-//! `cloud-platform` scope.
-//!
-//! The ADC subset ported: an explicit `keyFilename`, then the
-//! `GOOGLE_APPLICATION_CREDENTIALS` file, then gcloud's well-known
-//! `application_default_credentials.json`, then the GCE metadata server.
-//! Credential files of type `authorized_user` (OAuth refresh token) and
-//! `service_account` (RS256 JWT-bearer grant, the `gtoken` flow) are
-//! supported; the other `google-auth-library` credential types
-//! (`external_account`, `impersonated_service_account`,
-//! `external_account_authorized_user`, `gdch_service_account`) fail with an
-//! error naming the type. `GOOGLE_CLOUD_QUOTA_PROJECT` / `quota_project_id`
-//! become `x-goog-user-project`. A client is created per request in the TS
-//! adapters, so tokens are not cached across requests.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

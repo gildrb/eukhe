@@ -1,5 +1,3 @@
-//! Port of `test/openai-chatgpt-oauth.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};

@@ -1,6 +1,3 @@
-//! The transcript protocol and the pace through `AgentView::compose`: committed rows are written once, whatever
-//! changes after them, and streamed text shows at its pace.
-
 use super::*;
 use crate::chat::{AssistantMessage, MessageBlock};
 use crate::theme::{ColorMode, Theme};

@@ -1,6 +1,3 @@
-//! Port of `api/simple-options.ts`: mapping `streamSimple` options onto the
-//! shared stream options and thinking-budget arithmetic.
-
 use eukhe_types::pi_ai::{
   KnownApi, Model, ModelThinkingLevel, SamplingParams, ThinkingBudgets, ThinkingLevel,
   TranscriptContext,

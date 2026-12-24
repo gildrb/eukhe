@@ -1,18 +1,3 @@
-//! Shared domain and wire types for Eukhe.
-//!
-//! This crate is the serde port of the TypeScript wire and domain contracts:
-//!
-//! - [`ai`]: the model-facing message surface from `packages/ai/src/types.ts`
-//!   (content blocks, messages, usage, stop reasons, stream events, models, tools).
-//!
-//! # Lossless round-trips
-//!
-//! Every wire struct carries a `#[serde(flatten)] rest: JsonMap` catch-all so
-//! fields the typed structs do not model yet are preserved on serialize. The
-//! round-trip contract used throughout the tests is: parse a JSON line into a
-//! typed value, serialize it back, and require the re-parsed JSON to equal the
-//! original parsed JSON.
-
 pub mod acceptance;
 pub mod agent_tree;
 pub mod ai;

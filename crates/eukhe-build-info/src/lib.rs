@@ -1,13 +1,3 @@
-//! This build's identity. [`VERSION`] is the product version: the release
-//! a release build names, else the workspace version with `-dev`.
-//! [`BUILD_ID`] adds the source it was built from (see `build.rs`), so a
-//! daemon left running by another build of the same version reads as
-//! another build and is replaced.
-//!
-//! A leaf crate on purpose: its build script reruns when a build input
-//! changes, so only the crates that report or compare the identity
-//! recompile with it.
-
 #[cfg(test)]
 mod identity;
 
@@ -74,9 +64,8 @@ mod tests {
     );
   }
 
-  // Regression: two dirty builds of one commit both read `<commit>.dirty`,
-  // and every build without git the bare version, so the stale-daemon
-  // check took a daemon of other sources for this build.
+  // Regression: dirty builds of one commit and builds without git shared ids,
+  // so the stale-daemon check took another build for this one.
   #[test]
   fn builds_of_other_inputs_get_other_ids_and_equal_inputs_the_same() {
     let commit = "0123456789abcdef0123456789abcdef01234567";

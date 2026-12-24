@@ -1,6 +1,3 @@
-//! SSE transport cases of `openai-codex-stream.test.ts` and the Codex case
-//! of `max-thinking.test.ts`.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -780,9 +777,6 @@ fn rate_limited_fetch(
 
 #[tokio::test(start_paused = true)]
 async fn uses_retry_after_headers_for_sse_retries() {
-  // Each case's headers are made just before its request: the HTTP date
-  // reads the real clock, so a date made before the other cases ran
-  // would lose their real time from its 45 s.
   type RetryCase = (&'static str, fn() -> Vec<(String, String)>, f64, f64);
   let cases: [RetryCase; 3] = [
     (

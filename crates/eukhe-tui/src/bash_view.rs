@@ -1,23 +1,3 @@
-//! The dedicated bash view (the operator's 2026-09-23 redesign, refined
-//! 2026-09-24): the session's kernel bash registry -- the background
-//! commands the agent's REPL started -- as a columned table (command,
-//! duration, pid, status) whose columns hug their content (the columns
-//! never stretch to the terminal edge) while the table surface fills
-//! the full width (the selected row's wash spans the terminal, the
-//! operator's 2026-09-24 ruling), and Enter on a row opens the detail
-//! drill-in (the operator's refined shape): one metadata row (pid,
-//! started, duration, status), the exact command, and the fetched output
-//! tail in a scrollable region -- up/down walk the output, and reaching
-//! the top of the loaded window lazily loads more of the tail (the
-//! window starts at [`FIRST_TAIL_LINES`] and doubles on each load up to
-//! the 200-line wire cap). The status colors code the rows (running
-//! green, finished dim, failed red). The pane runs all the way to the
-//! bottom of the screen: no rule rides below the shortcuts hint -- one
-//! blank line of spacing rides under it (the operator's 2026-09-24
-//! ruling). Pure
-//! presentation and selection: the host owns the 2s registry refresh,
-//! fetches the output tails, and executes the kill.
-
 use serde_json::Value;
 
 use crate::keybindings::KeybindingsManager;
@@ -319,10 +299,6 @@ impl BashView {
     // Keep every fetched line inert while preserving the kernel's
     // leading and trailing spacing (indented logs and fixed-width rows).
     let lines: Vec<String> = tail.lines().map(scrub_controls).collect();
-    // A landed window supersedes a shown fetch error (the retry -- or
-    // the fresh open -- proves the failure gone); a kill error keeps
-    // its registry-refresh lifecycle. A landed window also releases
-    // the open retry's in-flight claim.
     self.open_retry = false;
     if self.fetch_error {
       self.clear_error();
@@ -334,10 +310,6 @@ impl BashView {
         .as_mut()
         .filter(|output| lines.len() > output.len())
       {
-        // The region keeps walking into the newly loaded lines:
-        // the user pressed up at the loaded top, so the window
-        // lands anchored just above where it stopped (measured
-        // from the end, one old window's height back).
         self.scroll_from_end = output.len();
         *output = lines;
       }
@@ -367,22 +339,12 @@ impl BashView {
       if generation.is_some_and(|generation| generation != self.detail_generation) {
         return;
       }
-      // A failed lazy load never leaves its grown window behind:
-      // the retry re-issues from the loaded size (a window left at
-      // the wire's line cap would read as the end and stop
-      // retrying -- the remaining output would be permanently
-      // inaccessible).
       if self.loading_more {
         self.tail_window = self
           .output_tail
           .as_ref()
           .map_or(FIRST_TAIL_LINES, |output| output.len() as u32);
       }
-      // Only a fetch failure releases the in-flight claims (the
-      // lazy load's, the open retry's): a kill error knows nothing
-      // about the fetches' fate, and a duplicate racing the still-
-      // in-flight one could let either response overwrite the
-      // other's scroll state.
       self.loading_more = false;
       self.open_retry = false;
     }
@@ -458,13 +420,6 @@ impl BashView {
   /// stops at the retained buffer's beginning.
   fn scroll_output(&mut self, delta: isize) -> BashViewAction {
     let Some(output) = self.output_tail.as_ref().map(Vec::len) else {
-      // The open fetch failed before anything loaded: an Up press
-      // retries it (the shown fetch error has no other retry from
-      // the detail view). While the open fetch is still in flight
-      // (no error shown), Up does nothing.
-      // One retry at a time: the claim holds until the retry
-      // lands or fails, so key repeats never stack duplicate
-      // same-generation fetches.
       if self.fetch_error && !self.open_retry {
         self.open_retry = true;
         return BashViewAction::OpenDetail {
@@ -534,10 +489,6 @@ impl BashView {
   /// The list's visible-row budget (the inline shape).
   fn visible_items(&self) -> usize {
     let reserved = LIST_FRAME_ROWS + self.error_rows();
-    // The shared layout floors at one row so a picker never reads
-    // empty; this view must never render past its viewport, so a
-    // frame too short for any row renders none (the scroll
-    // indicator follows: nothing to scroll).
     if self.viewport_rows <= reserved {
       return 0;
     }
@@ -612,9 +563,6 @@ impl BashView {
       self.error.as_deref(),
       &Self::list_hint(kb),
     );
-    // The budget math keeps every normal viewport exact; a terminal
-    // shorter than the frame itself degrades by truncation -- the
-    // pane never renders past its allocated rows.
     lines.truncate(self.viewport_rows.max(1));
     lines
   }
@@ -626,11 +574,6 @@ impl BashView {
   /// action row and the hint never yield.
   fn render_detail(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let activity = &self.activities[self.selected];
-    // The drill-in's command block is the EXACT command -- embedded
-    // newlines and spacing stay verbatim -- with the non-newline
-    // control characters scrubbed: a command carrying an escape
-    // sequence never executes terminal control operations when
-    // rendered.
     let command_exact = scrub_controls(&activity.command);
     // The registry offers only cancellation. The action and the run
     // hint appear together, and the budget reserves their actual rows.
@@ -647,12 +590,6 @@ impl BashView {
     } else {
       (None, String::new())
     };
-    // The pane's fixed rows: the rule, the metadata row, the blank
-    // under the command, the blank over the hint, the hint, the blank
-    // below the hint, the actions block (blank + row), and the error
-    // block when present. The command and the output region ride the
-    // remaining budget in that order -- the output keeps at least one
-    // row, so a long command clips before the region starves.
     let fixed = 6 + actions.as_ref().map_or(0, |rows| rows.len()) + self.error_rows();
     let budget = self.viewport_rows.saturating_sub(fixed);
     let command_width = width.saturating_sub(4).max(10);
@@ -667,10 +604,6 @@ impl BashView {
     )]);
     lines.push(metadata_row(theme, width, activity));
     if command_rows > 0 {
-      // The trailing marker rides inside the block's own
-      // budget (a clipped block spends exactly its lines +
-      // marker): the clip never overspends the viewport, and
-      // the command's tail is what a clip drops.
       let shown = command_rows - usize::from(command_clipped);
       for line in command_wrapped.into_iter().take(shown) {
         let mut row = vec![Span::raw("  ")];
@@ -685,12 +618,6 @@ impl BashView {
       }
     }
     lines.push(Vec::new());
-    // The output region: the fetched window (scrollable -- the newest
-    // lines ride at the bottom, the `...` marker rides over the
-    // first row whenever content continues above, the `v`
-    // marker rides under the last row while the window sits lifted
-    // off the newest output), a fetching note while the open fetch is
-    // in flight, or the empty-output note once it landed.
     if output_rows > 0 {
       let region_end = lines.len() + output_rows;
       let note = |text: &'static str| vec![Span::raw("  "), theme.fg_span(ThemeColor::Dim, text)];
@@ -700,19 +627,7 @@ impl BashView {
         Some(output) => {
           let len = output.len();
           let from_end = self.scroll_from_end.min(len.saturating_sub(output_rows));
-          // The pre-marker window: the `output_rows` rows the
-          // region covers, lifted `from_end` lines off the
-          // newest output (0 = the newest line rides the
-          // region's bottom).
           let window_start = len.saturating_sub(output_rows + from_end);
-          // More below: the window sits lifted off the newest
-          // output (a scrolled-up view). A marker replaces its
-          // edge row of the window, so a marker renders only
-          // while a content row survives beside it: a one-row
-          // region (the designed minimum under a long command)
-          // always shows the output line itself, never a
-          // marker-only row (and the subtractions never
-          // underflow).
           let more_bottom = from_end > 0 && output_rows > 1;
           // More above: older loaded lines the window scrolled
           // past, or a lazily loadable tail window.

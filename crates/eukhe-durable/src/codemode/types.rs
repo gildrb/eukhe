@@ -1,7 +1,3 @@
-//! What the code mode tool, its sandbox, and its result layout share
-//! (pi-codemode `types.ts`, and the details types of pi-durable
-//! `codemode.ts`).
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{JsonObject, JsonValue};

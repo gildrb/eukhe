@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,28 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Real-signal e2e for the `app.suspend` cycle (TS `handleCtrlZ`): the
-//! product's terminal renderer runs on a pty in a child process group,
-//! and the harness drives the signal path a shell exercises.
-//!
-//! The TS shield window (SIGINT ignored while suspended) is covered by
-//! the eukhe-types unit test on the disposition pair; it cannot be e2e'd
-//! here: a SIGINT sent to a *stopped* process queues until SIGCONT and is
-//! delivered while the app already restored the default disposition
-//! mid-resume, which destabilizes the terminal reader in this harness —
-//! and a real shell cannot produce that sequence anyway (Ctrl+C goes to
-//! the shell, the foreground process; the suspended app is background).
-//!
-//! Two harness details keep the child deterministic (found the hard way):
-//! the child is in its own
-//! process group inside this runner's session (its terminal is the
-//! harness pty alone), and the SIGINT-while-stopped
-//! test is separate — a SIGINT sent to a *stopped* process queues until
-//! SIGCONT and is delivered when the app already restored the default
-//! disposition mid-resume, which destabilizes the terminal reader; a
-//! real shell cannot produce that (Ctrl+C goes to the shell, the
-//! foreground process), so the byte-level assertions run without it.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -111,12 +79,6 @@ fn suspend_child_mode() {
     return;
   };
   let options = child_options(PathBuf::from(socket));
-  // A current-thread runtime keeps the child at two threads (the loop
-  // plus the terminal reader): a multithreaded runtime's parked workers
-  // can lose their futex wakeups across a group stop/continue, which
-  // starves the resume mid-path (observed as the resumed child never
-  // writing its re-apply bytes; the product behavior itself is
-  // correct — verified under strace).
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -133,9 +95,6 @@ static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The real-signal stop/continue cycle runs in that class; without one
 /// the test skips with a loud note instead of running.
 fn sigtstp_session_runner() -> bool {
-  // tcgetpgrp on fd 0 answers "does this runner's stdin sit on a
-  // session's controlling terminal": a pipe or /dev/null stdin and a
-  // tty without a foreground process group both read as errors.
   if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
     eprintln!(
       "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
@@ -170,12 +129,6 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
   if !lead_fresh_session() {
     return;
   }
-  // The runner leads a fresh session with no controlling terminal (a
-  // new session gets none until TIOCSCTTY), and spawn_child then
-  // moves the child into its own process group inside it. Both are
-  // the harness contract: the stop/continue cycle needs the child's
-  // group parented inside its session, and the renderer needs the
-  // child's terminal to be the harness pty alone.
   let _lock = match HARNESS_LOCK.lock() {
     Ok(guard) => guard,
     Err(poisoned) => poisoned.into_inner(),
@@ -191,9 +144,6 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
   harness.wait_from_start(KITTY_QUERY, "the first mount's kitty query");
   harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
-  // Ctrl+Z: the app.suspend binding. The renderer releases the modes
-  // before the process group stops, so the disable bytes arrive while
-  // the process is still running.
   let mark_suspend = harness.mark();
   harness.write(&[0x1a]);
   harness.wait_from(
@@ -208,32 +158,15 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
     "the app.suspend cycle stopped the group",
   );
 
-  // SIGCONT (`fg`): the resume re-applies the terminal modes and paints
-  // a fresh live area below the released one.
-  // Drain the suspend's release to silence first (see
-  // `drain_until_quiet`): the resume's writes must find room in the pty
-  // buffer instead of being dropped by a full one.
   harness.drain_until_quiet(8);
   let mark_resume = harness.mark();
   kill(Pid::from_raw(harness.child_id() as i32), Signal::SIGCONT).expect("SIGCONT");
-  // The post-continue repaint is the deterministic marker on this
-  // harness: this sandbox's pty drops the first post-continue writes
-  // nondeterministically, and the fresh live area always repaints the
-  // dock row.
   harness.wait_from(
     mark_resume,
     DOCK_ROW,
     "the SIGCONT resume repaints the live area",
   );
 
-  // The resumed app still runs: typing renders in the editor row (the
-  // inline writer rewrites the whole row, so the text is contiguous).
-  //
-  // The wait is bounded tight: a resume that re-queried kitty leaves
-  // the app reader starved behind crossterm's support check for the
-  // check's whole 2s budget, and the typed bytes only render when it
-  // expires -- the fixed resume leaves the reader free and renders in
-  // well under a second even on a loaded VM.
   let mark_typed = harness.mark();
   harness.write(b"typed-after-resume");
   harness.wait_from_bounded(
@@ -243,12 +176,6 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
     Duration::from_millis(1500),
   );
 
-  // The regression lock: the resume never re-queries kitty. Drain the
-  // tail so the assertion sees everything the child wrote since the
-  // SIGCONT — the once-per-process probe's query bytes must be absent
-  // from the whole resume (a re-armed probe re-blindes the reader for
-  // its 2s support check; the byte-level evidence of the fix is that
-  // the query appears exactly once, on the first mount).
   harness.drain_until_quiet(4);
   let resume_region = harness.region_since(mark_resume);
   assert!(
@@ -270,21 +197,11 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
 fn ctrl_g_hands_the_terminal_to_the_external_editor() {
   use std::os::unix::fs::PermissionsExt;
 
-  // The same harness contract as the suspend cycle (see
-  // `lead_fresh_session`): the child's raw-mode enable must land on
-  // the harness pty alone, never on a session controlling terminal.
   lead_fresh_session();
   let _lock = match HARNESS_LOCK.lock() {
     Ok(guard) => guard,
     Err(poisoned) => poisoned.into_inner(),
   };
-  // The editor stand-in: writes one line (with the editor-world trailing
-  // newline) to the temp file it is handed. It first SIGINTs its own
-  // process group — what a cooked-mode editor wrapper (code --wait,
-  // subl -w) does on Ctrl+C — proving the TUI's SIGINT shield: without
-  // it the product child dies and the edit never lands. The script
-  // ignores the signal itself; the product child runs in its own group,
-  // so the runner never sees it.
   let dir = tempfile::TempDir::new().expect("temp dir");
   let editor = dir.path().join("editor.sh");
   std::fs::write(
@@ -298,9 +215,6 @@ fn ctrl_g_hands_the_terminal_to_the_external_editor() {
 
   harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
 
-  // The first complete frame is the readiness marker: keystrokes that
-  // arrive earlier race the child's kitty capability probe, which
-  // still owns the event reader in the startup window.
   harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
   // A draft in the editor row.
@@ -318,9 +232,6 @@ fn ctrl_g_hands_the_terminal_to_the_external_editor() {
     "the editor child's text replaced the draft",
   );
 
-  // The strip proof: one trailing newline was removed, so a typed key
-  // lands on the edited line itself. A leftover newline puts it on a
-  // second editor row and this wait misses its bound.
   let mark_typed = harness.mark();
   harness.write(b"x");
   harness.wait_from_bounded(
@@ -361,9 +272,6 @@ impl SuspendHarness {
     .expect("open pty");
 
     let child = spawn_child(&socket, &pty.slave, editor);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies
-    // with the child at teardown.
     std::mem::forget(dir);
     SuspendHarness {
       child,

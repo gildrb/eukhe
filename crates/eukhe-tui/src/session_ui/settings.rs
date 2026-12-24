@@ -1,7 +1,3 @@
-//! The settings concern: the `/settings` menu and its row-apply/persist
-//! switches, the `/import` confirm flow, and the fast/rlm-max-depth/reload
-//! command surface, plus the parked `ReloadNote` and `PendingConfirm`
-//! types.
 use super::{
   AgentView, DaemonCommand, Duration, Map, PathBuf, Result, SessionUi, StatusKind, Value,
   UI_REQUEST_TIMEOUT_MS,
@@ -36,10 +32,6 @@ impl SessionUi {
     };
     package_dir.join("CHANGELOG.md")
   }
-
-  // ------------------------------------------------------------------
-  // Session import (/import)
-  // ------------------------------------------------------------------
 
   /// The import confirm (TS `handleImportCommand`'s confirm): parse
   /// the path, park the confirm, and let the panel answer it.
@@ -117,9 +109,6 @@ impl SessionUi {
           );
         }
         Some(eukhe_types::daemon::DaemonErrorInfo::MissingSessionCwd { issue }) => {
-          // TS `promptForMissingSessionCwd`: the confirm carries
-          // the issue's text, and `Yes` retries with the fallback
-          // cwd as the override.
           let session_cwd = issue
             .get("sessionCwd")
             .and_then(Value::as_str)
@@ -161,18 +150,10 @@ impl SessionUi {
     // renders from scratch, then the status row lands.
     self.rebuild_transcript(view).await;
     self.refresh_stats().await;
-    // The transcript rebuild ran before the refresh, so the refreshed
-    // context usage rides the chrome through this tray rebuild --
-    // without it the tray keeps the pre-import usage until the next
-    // settled turn.
     self.rebuild_tray(view);
     self.note(&format!("Session imported from: {input_path}"), view);
     Ok(())
   }
-
-  // ------------------------------------------------------------------
-  // Settings (/settings)
-  // ------------------------------------------------------------------
 
   /// `/settings` (TS `showSettingsSelector`): read the daemon state and
   /// the settings seam, then mount the menu.
@@ -213,9 +194,6 @@ impl SessionUi {
         }),
       ..Default::default()
     };
-    // The settings-seam reads (TS `settingsManager` getters; an unset
-    // theme is the default theme). A missing seam keeps the TS
-    // defaults.
     if let Some(settings) = &settings {
       values.show_images = settings.show_images();
       values.auto_resize_images = settings.image_auto_resize();
@@ -237,9 +215,6 @@ impl SessionUi {
       values.theme = settings
         .theme()
         .unwrap_or_else(|| eukhe_theme::DEFAULT_THEME_NAME.to_string());
-      // TS reads the persisted default tier through the settings
-      // manager (`getDefaultServiceTier`): the tier row preselects
-      // the saved value instead of the struct default.
       values.default_service_tier = settings.default_service_tier();
     } else {
       values.show_images = true;
@@ -349,11 +324,6 @@ impl SessionUi {
           value,
           view,
         );
-        // TS `onEnableSkillCommandsChange` calls
-        // `setupAutocompleteProvider()` immediately: the cached
-        // skill list re-applies under the new setting value
-        // (no daemon round trip -- the list the last refresh
-        // fetched is still the session's inventory).
         let enabled = self
           .client_settings
           .as_ref()
@@ -378,17 +348,9 @@ impl SessionUi {
       }
       "show-hardware-cursor" => {
         let enabled = value == "true";
-        // The show-images shape: a failed persist surfaces the
-        // error and changes nothing -- the live flag flips only
-        // when the setting actually persisted, so the view and
-        // the on-disk state can never disagree.
         if !self.persist_setting(view, |settings| settings.set_show_hardware_cursor(enabled)) {
           return;
         }
-        // The live TUI effect (TS persists through the settings
-        // manager, then calls `ui.setShowHardwareCursor(enabled)`
-        // in place): the very next frame shows or hides the
-        // hardware cursor at the focused caret.
         view.show_hardware_cursor = enabled;
       }
       "editor-padding" => {
@@ -418,9 +380,6 @@ impl SessionUi {
       }
       "fullscreen" => {
         let enabled = value == "true";
-        // A failed persist changes nothing; a persisted one
-        // switches the surface with the next frame (the renderer
-        // enters or leaves the alternate screen and repaints).
         if !self.persist_setting(view, |settings| settings.set_fullscreen(enabled)) {
           return;
         }
@@ -448,10 +407,6 @@ impl SessionUi {
             view,
           )
           .await;
-        // The queue delivery mode changed (TS `setSteeringMode`
-        // applies live): refresh the cache the queued-input event
-        // reads, so a submission right after the switch reports
-        // the new mode.
         let _ = self.connection_state(view).await;
       }
       "follow-up-mode" => {
@@ -486,11 +441,6 @@ impl SessionUi {
           .await;
       }
       "default-service-tier" => {
-        // TS `onDefaultServiceTierChange`: persist the default tier
-        // (the settings seam -- new sessions start on it), then apply
-        // it to the running session through the same daemon tier
-        // switch `/tier` uses (the serialized change queue); the
-        // status row reports what the session actually applied.
         if !self.persist_setting(view, |settings| settings.set_default_service_tier(value)) {
           return;
         }
@@ -506,11 +456,6 @@ impl SessionUi {
         if !self.set_service_tier(tier, view).await {
           return;
         }
-        // The status row reports what the session actually applied
-        // (TS `formatStatus(state.serviceTier)`); a state read that
-        // fails or omits the tier shows no success row (the
-        // `service_tier_changed` event refreshes the local tier
-        // when it lands).
         let Some(state) = self.connection_state(view).await else {
           return;
         };
@@ -617,10 +562,6 @@ impl SessionUi {
       self.error_row(&format!("{error:#}"), view);
     }
   }
-
-  // ------------------------------------------------------------------
-  // Fast mode, depth, and reload (/fast, /rlm-max-depth, /reload)
-  // ------------------------------------------------------------------
 
   /// `/fast` (TS `handleFastCommand`): toggle the priority service tier.
   /// The TS queue (`fastModeToggleQueue`) serializes toggles; here the
@@ -805,14 +746,7 @@ impl SessionUi {
     view.reload_box = None;
     match outcome {
       Ok(()) => {
-        // TS's reload re-mounts the editor container: client-side
-        // transcript state resets and the view rebuilds from the
-        // durable session store, so client status rows drop
-        // exactly like the TS re-mount.
         self.rebuild_transcript(view).await;
-        // TS `keybindings.reload()` + the startup editor/theme
-        // re-reads; the Rust editor consumes the keybinding set,
-        // so the reloaded manager replaces it.
         let mut keybindings = view.editor.keybindings().clone();
         keybindings.reload();
         self.warning_rows(keybindings.warnings(), view);
@@ -834,9 +768,6 @@ impl SessionUi {
         // The same refresh re-fetches the slash-command catalog
         // (skills the reload may have changed).
         self.spawn_command_catalog_refresh();
-        // TS `showStatus`: tracked, so a back-to-back status
-        // (e.g. the `/thinking` unavailable row) rewrites it in
-        // place.
         self.note("Reloaded keybindings, skills, prompts, themes", view);
       }
       Err(error) => {

@@ -1,8 +1,3 @@
-//! The overlay draft of one change: nodes over base containers, object write
-//! and delete sets, array piece overlays, and the proxy-trap operations
-//! (`getProperty`, `setProperty`, `deleteProperty`, `hasProperty`,
-//! `ownKeys`, cloning) of `tracker.ts`.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -325,23 +320,27 @@ impl ContextState {
     }
   }
 
-  /// The current value of a source entry.
-  pub(crate) fn entry_value_at(
+  /// The current value of a source entry and whether it came from the
+  /// entry override maps.
+  pub(crate) fn entry_value_and_override(
     &mut self,
     node: NodeId,
     kind: PieceKind,
     source_index: usize,
-  ) -> JsonValue {
+  ) -> (JsonValue, bool) {
     match kind {
       PieceKind::Base => {
         if let Some(value) = self.array(node).base_overrides.get(&source_index) {
-          return value.clone();
+          return (value.clone(), true);
         }
-        self.nodes[node]
-          .base
-          .get_index(source_index)
-          .cloned()
-          .unwrap_or_default()
+        (
+          self.nodes[node]
+            .base
+            .get_index(source_index)
+            .cloned()
+            .unwrap_or_default(),
+          false,
+        )
       }
       PieceKind::Insert(source) => {
         if let Some(value) = self
@@ -350,30 +349,27 @@ impl ContextState {
           .get(&source)
           .and_then(|overrides| overrides.get(&source_index))
         {
-          return value.clone();
+          return (value.clone(), true);
         }
-        self.sources[source]
-          .get(source_index)
-          .cloned()
-          .unwrap_or_default()
+        (
+          self.sources[source]
+            .get(source_index)
+            .cloned()
+            .unwrap_or_default(),
+          false,
+        )
       }
     }
   }
 
-  pub(crate) fn has_entry_override_at(
+  /// The current value of a source entry.
+  pub(crate) fn entry_value_at(
     &mut self,
     node: NodeId,
     kind: PieceKind,
     source_index: usize,
-  ) -> bool {
-    let overlay = self.array(node);
-    match kind {
-      PieceKind::Base => overlay.base_overrides.contains_key(&source_index),
-      PieceKind::Insert(source) => overlay
-        .insert_overrides
-        .get(&source)
-        .is_some_and(|overrides| overrides.contains_key(&source_index)),
-    }
+  ) -> JsonValue {
+    self.entry_value_and_override(node, kind, source_index).0
   }
 
   pub(crate) fn locate(

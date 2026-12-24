@@ -1,7 +1,3 @@
-//! Chunk-to-event translation of the streaming loop in TS `stream`: block
-//! bookkeeping, usage parsing, stop-reason mapping, and the reasoning a
-//! model leaked into its content.
-
 mod leaked_thinking;
 
 use std::collections::HashMap;
@@ -361,10 +357,6 @@ impl<'a> StreamState<'a> {
         Scanned::Text(text) => self.append_text(&text),
         Scanned::Thinking(_) if self.has_reasoning_field => {}
         Scanned::Thinking(thinking) => self.append_thinking(None, &thinking),
-        // A bare close tag: text that is all the reply so far was
-        // reasoning; any other bare close is a stray tag.
-        // The stream's blocks only grow, so the text block ends
-        // empty and its text goes on as the thinking block.
         Scanned::ImpliedClose => {
           let [AssistantContentBlock::Text(text)] = self.output.content.as_mut_slice() else {
             continue;
@@ -560,9 +552,6 @@ impl<'a> StreamState<'a> {
       .filter(|detail| is_openai_reasoning_detail(detail))
     {
       self.ensure_thinking_block(Some(""));
-      // Keep provider replay data in the signature slot. OpenRouter
-      // streams reasoning_details as deltas: consecutive
-      // text/summary deltas merge; encrypted entries stay discrete.
       append_openai_reasoning_detail(&mut self.streamed_reasoning_details, detail);
     }
     Ok(())

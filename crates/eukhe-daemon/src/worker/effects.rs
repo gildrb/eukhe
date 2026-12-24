@@ -1,20 +1,3 @@
-//! The exactly-once effects surface: `get_unknown_effects` reads the main
-//! conversation's ledger of steps a restart could not tell the outcome of
-//! and treated as not run (the `eukhe.effects` document,
-//! `eukhe_durable::harness::effects`), and `resolve_unknown_effect`
-//! records a client's optional correction of one in a session commit;
-//! `get_ran_effects` reads its ledger of irreversible effects that ran.
-//! Nothing waits for one. Attached clients follow the ledger through
-//! `unknown_effects_update` and `ran_effects_update` (the event bridge's
-//! effects watch) and the attach snapshot's `unknownEffects` and
-//! `ranEffects`.
-//!
-//! A subagent session's irreversible effects go up to its root's ledger:
-//! the child hands each to its parent ([`relay_up`], `relay_ran_effect`
-//! over the supervisor link, naming itself as the subagent), and a parent
-//! records it when it is the root, else hands it on
-//! (`Worker::handle_relay_ran_effect`).
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

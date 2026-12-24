@@ -1,8 +1,3 @@
-//! Host side of MCP integrations. The protocol itself runs Python-side in the
-//! kernel; the host only gates integration skills by auth and serves `mcp.*`
-//! host requests. Port of core/mcp/mcp-manager.ts plus the TS MCP catalog
-//! (the OAuth flow lives in the `oauth*` submodules).
-
 mod catalog_plugin_views;
 mod catalog_schema;
 mod catalog_status_views;
@@ -168,6 +163,16 @@ impl McpServerConfig {
       }
     }
   }
+
+  pub(crate) fn uses_oauth(&self) -> bool {
+    matches!(
+      self,
+      McpServerConfig::Http {
+        oauth: Some(true),
+        ..
+      }
+    )
+  }
 }
 
 /// `{ "env": "<name>" }` stdio env reference.
@@ -307,18 +312,10 @@ pub struct McpManager {
   acp_owner_id: std::sync::Mutex<Option<String>>,
 }
 
-fn provider_id(server: &str) -> String {
-  format!("mcp:{server}")
-}
-
-fn uses_oauth(config: &McpServerConfig) -> bool {
-  matches!(
-    config,
-    McpServerConfig::Http {
-      oauth: Some(true),
-      ..
-    }
-  )
+pub(crate) fn now_ms() -> u64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or_default(|since| since.as_millis() as u64)
 }
 
 impl McpManager {
@@ -451,14 +448,8 @@ impl McpManager {
     if !integration.config.is_enabled() {
       return false;
     }
-    // A built-in service owns its name; a shadowing user entry
-    // is dead by design so its token can never replay against the
-    // official endpoint.
     if integration.user_declared && self.is_reserved_server_name(&integration.server) {
       return false;
-    }
-    if matches!(integration.config, McpServerConfig::Stdio { .. }) {
-      return true;
     }
     let McpServerConfig::Http {
       url,
@@ -466,23 +457,15 @@ impl McpManager {
       ..
     } = &integration.config
     else {
-      unreachable!("stdio handled above");
+      return true;
     };
     let all = self.auth_storage_blocking_snapshot();
     let credential = all
-      .get(&provider_id(&integration.server))
+      .get(&catalog_views::mcp_credential_key(&integration.server))
       .and_then(|value| {
         <crate::auth::types::AuthCredential as serde::Deserialize>::deserialize(value).ok()
       });
     if !integration.user_declared && !integration.uses_oauth {
-      // Catalog entry without OAuth: credential-free dispatch ONLY
-      // for an explicitly public no-auth, setup-ready descriptor. A
-      // token service additionally accepts its STORED pasted static
-      // token — bound to this exact id and endpoint. Everything else
-      // (no stored token, unbound token, or a non-token service with
-      // a stray credential) fails closed. Credential binding is never
-      // inferred from setup field ids: the env vars the fields NAME
-      // are never read as credential sources.
       if integration.credential_free_eligible {
         return true;
       }
@@ -493,14 +476,8 @@ impl McpManager {
       return false;
     }
     if let Some(env_var) = bearer_token_env_var {
-      // The configured env var is the ONLY credential source for this
-      // server: when it is unset, a stale OAuth credential stored
-      // under the same id must never authorize dispatch.
       return std::env::var(env_var).is_ok_and(|value| !value.trim().is_empty());
     }
-    // ONE shared grant-usability rule (with the view states): typed
-    // oauth, non-empty access, endpoint binding, and no
-    // expired-without-refresh state.
     super::mcp::catalog_views::oauth_grant_usable(credential.as_ref(), url).is_ok()
   }
 
@@ -654,14 +631,9 @@ impl McpManager {
               "ACP MCP server {server} does not use host OAuth"
             ));
           }
-          // Re-read the file first: a login from another process
-          // (the interactive client's `/mcp login`) wrote the
-          // credential after this manager cached its store. The
-          // TS manager shares one in-process store; the daemon
-          // worker's store must not serve the stale snapshot.
           let mut store = auth.lock().await;
           store.reload();
-          let key = store.get_api_key(&provider_id(server));
+          let key = store.get_api_key(&catalog_views::mcp_credential_key(server));
           drop(store);
           key.ok_or_else(|| anyhow::anyhow!("Could not refresh credentials for {server}"))?;
           Ok(json!({}))
@@ -687,11 +659,6 @@ impl McpManager {
             return Ok(json!({}));
           };
           if !integration.user_declared {
-            // A catalog service: the kernel dispatches it through
-            // the same generic API once the host resolves it.
-            // The static-token marker tells the kernel which
-            // credential store the bearer comes from; a
-            // disabled/blocked entry never dispatches.
             if integration.blocked_reason.is_some() {
               return Ok(json!({}));
             }
@@ -706,10 +673,6 @@ impl McpManager {
         })
       }),
     );
-    // A run never starts an interactive login: a browser and a
-    // callback nobody may be there to answer would stop it. The
-    // request is refused at once and the run goes on; signing in stays
-    // the user's `/mcp login`.
     handlers.register(
       "mcp.begin_login",
       host_handler(move |payload| {
@@ -819,9 +782,6 @@ impl McpManager {
       .integrations
       .values()
       .filter(|integration| {
-        // Ownership/id checks first: `is_authed` reads the auth
-        // store and must not run for integrations that are filtered
-        // out anyway (async callers).
         is_generic_server_name(&integration.server)
           && if integration.user_declared {
             get_catalog_entry(&integration.server).is_none()
@@ -1195,9 +1155,6 @@ mod tests {
 
   #[tokio::test]
   async fn config_host_handler_returns_user_stdio_server_config() {
-    // The product path for a settings-declared stdio server: gating
-    // enables it for the generic kernel API and `mcp.config` hands the
-    // kernel the exact command/args the user declared.
     let mut user_servers = HashMap::new();
     user_servers.insert(
       "fixture-echo".to_string(),

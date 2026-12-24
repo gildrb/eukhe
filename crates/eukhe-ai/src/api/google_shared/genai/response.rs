@@ -1,9 +1,3 @@
-//! The `@google/genai` streaming response path: `ApiClient.streamApiCall`
-//! (the `fetch`, `throwErrorIfNotOK`), `processStreamResponse` (the SSE
-//! decoder with its in-band error check), and the per-chunk
-//! `generateContentResponseFromMldev` / `generateContentResponseFromVertex`
-//! transforms.
-
 #[cfg(test)]
 use std::collections::VecDeque;
 use std::future::Future;

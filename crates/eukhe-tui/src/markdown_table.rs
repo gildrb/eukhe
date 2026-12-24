@@ -1,8 +1,3 @@
-//! GFM table rendering for the chat markdown (TS
-//! `markdown.ts renderTable`): pipe tables with a header row, an
-//! alignment/delimiter row, and data rows, sized so every column fits the
-//! available width, with cells wrapped and padded per column.
-
 use crate::glyphs::{TABLE_CROSS, TABLE_H, TABLE_V};
 use crate::markdown::{render_inline, wrap_spans, MarkdownStyle};
 use crate::style::Style;
@@ -144,9 +139,6 @@ fn table_layout(
     }
   }
 
-  // Minimum column widths: the longest unbroken word per column, capped at
-  // 30. When the minimums overflow the space available, redistribute
-  // proportionally to the words' growth potential.
   let mut column_widths = if min_word.iter().sum::<usize>() > available_for_cells {
     let mut widths = vec![1; num_cols];
     let leftover = grow_columns(&mut widths, &min_word, available_for_cells);
@@ -237,13 +229,6 @@ pub(crate) fn render_table(
   let cell_sep = format!(" {TABLE_V} ");
   let cell_close = format!(" {TABLE_V}");
   out.push(vec![Span::raw(border.clone())]);
-
-  // The observed TS binary output (0.9.5, the parity ground truth) draws
-  // the header row exactly like the data rows: inline-rendered cell text
-  // in the body color, unstyled padding, plain borders. The TS source's
-  // `theme.bold(headerCell)` never reaches the wire, so the port must not
-  // emit the bold modifier either (a Rust-only bold would be a parity
-  // bug in every frame diff).
 
   let header_only = rows.len() == 1;
   for row in rows {
@@ -398,9 +383,6 @@ mod tests {
 
   #[test]
   fn long_cells_wrap_inside_their_column() {
-    // Natural widths (11 and 3) exceed the 10 columns available after
-    // the 7-column border overhead, so the first column shrinks to 7
-    // and its cell wraps while every row stays box-aligned.
     let out = plain("| a | b |\n| --- | --- |\n| aa bb cc dd | one |", 17);
     assert_eq!(
       out,

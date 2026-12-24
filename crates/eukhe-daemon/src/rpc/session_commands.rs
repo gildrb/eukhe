@@ -1,10 +1,3 @@
-//! The RPC command surface, part four: session-level commands (switch,
-//! fork, clone, fork messages, name, export, stats, commands listing)
-//! over the durable session, the scheduling and agent-messaging surfaces
-//! with their TS in-process semantics, and the gap-set commands whose
-//! backends the in-process transport does not host (TS `rpc-mode.ts`
-//! cases; the daemon-attached transport serves them for real).
-
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
@@ -63,9 +56,6 @@ pub(crate) async fn handle(
     "export_html" => export_html(state, payload).await,
     "get_session_stats" => get_session_stats(state).await,
     "get_commands" => get_commands(state).await,
-    // The TS in-process scheduling surface: the list/get commands
-    // answer empty (no scheduler lives in-process); the mutating
-    // commands answer their daemon-mode errors.
     "list_schedules" => Ok(ResponseData::Present(json!({ "jobs": [] }))),
     "list_heartbeats" => Ok(ResponseData::Present(json!({ "heartbeats": [] }))),
     "get_heartbeat" => Ok(ResponseData::Present(json!({ "heartbeat": Value::Null }))),
@@ -78,9 +68,6 @@ pub(crate) async fn handle(
     | "agent_messages_pause"
     | "agent_messages_resume"
     | "agent_messages_clear" => Err(RpcCommandError::AgentMessagingRequiresDaemon),
-    // The in-process session hosts no family, so no active session
-    // is observable: the TS `watchSession` miss for an unknown child
-    // id is the exact answer here.
     "observe" => {
       let id = payload
         .get("activeSessionId")
@@ -88,9 +75,6 @@ pub(crate) async fn handle(
         .unwrap_or_default();
       Err(RpcCommandError::UnknownActiveSession { id: id.to_string() })
     }
-    // TS `stopObservation` of a session this connection never
-    // observed: a no-op success; `abort_bash` aborts nothing
-    // in-process (no bash slot exists) and answers the same.
     "unobserve" | "abort_bash" => Ok(ResponseData::Absent),
     "bash" => Err(RpcCommandError::BashBackendGap),
     unknown => Err(RpcCommandError::UnknownCommand {
@@ -156,9 +140,6 @@ async fn fork(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, Rp
     .get("entryId")
     .and_then(parse_entry_id)
     .ok_or_else(|| RpcCommandError::missing("fork", "an entryId"))?;
-  // One replacement lease across the history read AND the fork: a
-  // switch_session or new_session landing between them would fork the
-  // retired session at the entry validated on the live one.
   let lease = state.session.replacement_lease().await;
   let history = history(state).await?;
   let index = history
@@ -282,9 +263,6 @@ async fn set_session_name(
   if name.is_empty() {
     return Err(RpcCommandError::EmptySessionName);
   }
-  // Serialize the rename with any whole-session replacement: a switch
-  // between the write and the event would publish the retired
-  // session's name as the live session's.
   let _lease = state.session.replacement_lease().await;
   let session = state.session.session().await;
   persist_session_name(session.harness(), Some(name.to_string()), &rpc_context()).await?;

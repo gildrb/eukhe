@@ -49,7 +49,6 @@ fn transcript_text(view: &mut AgentView, width: usize) -> String {
     .join("\n")
 }
 
-/// [`transcript_text`] without the OSC 133 zone markers.
 fn transcript_plain(view: &mut AgentView, width: usize) -> String {
   transcript_text(view, width)
     .replace(crate::osc133::ZONE_START, "")
@@ -61,16 +60,11 @@ fn row_text(line: &Line) -> String {
   line.iter().map(|s| s.content.as_str()).collect::<String>()
 }
 
-/// One composed frame as rows: the history it commits, then the live
-/// area (a fresh view's first frame carries the whole transcript).
 fn composed_rows(v: &mut AgentView, width: usize, height: usize) -> Vec<Line> {
   let composed = v.compose(width, height);
   composed.history.into_iter().chain(composed.live).collect()
 }
 
-/// The hardware caret never sits over the factory page: the page is an
-/// input-less replacement view, so the frame carries no caret while it
-/// is open, and the editor's caret returns once it closes.
 #[test]
 fn the_factory_page_suppresses_the_stale_editor_cursor() {
   let mut v = view();
@@ -87,10 +81,6 @@ fn the_factory_page_suppresses_the_stale_editor_cursor() {
   assert!(v.compose(80, 24).cursor.is_some());
 }
 
-/// A paste never reaches the editor behind an overlay (the key
-/// dispatch's frame owners): the input-bearing pickers take it, the
-/// input-less overlays consume it, and only the bare dock's editor
-/// sees it.
 #[test]
 fn a_paste_never_reaches_the_editor_behind_an_overlay() {
   let editor_text = |view: &AgentView| view.editor.get_lines().join("\n");
@@ -132,9 +122,6 @@ fn text_of(line: &Line) -> String {
   line.iter().map(|s| s.content.as_str()).collect::<String>()
 }
 
-/// The `!`/`!!` prompt (TS `getBashPromptInfo` + `formatPromptPrefix`):
-/// the typed prefix hides behind the styled `! `/`!! ` prompt, and the
-/// prompt carries the bash-mode color.
 #[test]
 fn bang_prompt_renders_in_place_of_the_typed_prefix() {
   let mut v = view();
@@ -225,10 +212,6 @@ fn inline_prediction_keeps_the_cursor_when_a_wide_initial_will_not_fit() {
 
 #[test]
 fn autocomplete_dropdown_rows_carry_the_popup_background() {
-  // The dropdown floats on the ToolPanelBg overlay above the editor:
-  // every span of a menu row (the shared menu_panel rows pad to the
-  // full input width with unstyled spans) must carry a background,
-  // so an unselected row does not blend into the transcript behind.
   let mut v = view();
   v.editor.handle_input("/");
   v.editor.handle_input("m");
@@ -245,11 +228,6 @@ fn autocomplete_dropdown_rows_carry_the_popup_background() {
   );
 }
 
-/// The dropdown opens with its top border (the operator's 2026-09-26
-/// directive): the panel's first row is the full-width muted `-`
-/// rule -- the one every inline menu panel opens with -- drawn on the
-/// popup surface directly above the menu rows, so an open slash menu
-/// reads as a panel instead of loose transcript rows.
 #[test]
 fn autocomplete_panel_opens_with_the_top_border_rule() {
   let mut v = view();
@@ -280,12 +258,6 @@ fn autocomplete_panel_opens_with_the_top_border_rule() {
   );
 }
 
-/// The selected row's wash spans the panel's full width (the
-/// operator's 2026-09-26 directive): the leading padding, the menu
-/// content, and the trailing padding all carry the soft selection
-/// background, so the band reaches both edges like the `/model`
-/// picker's selected row, while an unselected row keeps the plain
-/// popup background.
 #[test]
 fn autocomplete_selected_row_washes_the_full_panel_width() {
   let mut v = view();
@@ -388,12 +360,6 @@ fn compaction_loader_replaces_the_working_loader() {
   );
 }
 
-/// The live streamed-summary block (the operator's "stream the
-/// compacted summary" feature): while a compaction runs, the expanded
-/// view (`all` detail) renders the accumulated delta text under the
-/// loader row on the branch grammar; collapsed details keep the
-/// loader alone; the settling end clears the streamed block when the
-/// durable summary row lands.
 #[test]
 fn compaction_streams_the_summary_under_the_loader_in_expanded_detail() {
   let mut v = view();
@@ -460,8 +426,6 @@ fn compaction_streams_the_summary_under_the_loader_in_expanded_detail() {
   );
 }
 
-/// A settled transcript renders identically from the layout cache and
-/// from a fresh layout: caching must never change the frame.
 #[test]
 fn cached_transcript_rows_match_fresh_render() {
   let mut view = view_with(vec![
@@ -482,8 +446,6 @@ fn cached_transcript_rows_match_fresh_render() {
   assert_eq!(fresh, cached);
 }
 
-/// A mutation marked stale re-renders: the cached rows must never hide
-/// new content (streamed blocks, tool-card state, attached errors).
 #[test]
 fn stale_entry_re_renders_new_content() {
   let mut view = view_with(vec![ChatEntry::Assistant(Box::new(AssistantMessage {
@@ -504,11 +466,6 @@ fn stale_entry_re_renders_new_content() {
   assert!(after.contains("part one part two"));
 }
 
-/// A settled assistant message keeps no markdown block cache (its
-/// rendered rows live once, in the entry layout; the cache exists for
-/// the streaming message's per-frame replays), while a streaming
-/// message keeps its settled blocks cached for the next frame's
-/// replay. The cache-drop must never change the rendered rows.
 #[test]
 fn settled_messages_render_once_streaming_keeps_block_cache() {
   let settled_rows = {
@@ -544,9 +501,6 @@ fn settled_messages_render_once_streaming_keeps_block_cache() {
   );
 }
 
-/// A running tool card animates: its rows must not be cached (the
-/// spinner frame advances), while a settled card's rows ignore the
-/// pulse frame.
 #[test]
 fn running_card_is_not_cached_and_settled_card_is() {
   let running = ChatEntry::Tool(Box::new(ToolCallCard {
@@ -576,9 +530,6 @@ fn running_card_is_not_cached_and_settled_card_is() {
   assert_eq!(s0, s7);
 }
 
-/// A conversation-detail change re-flows every cached row: the tool
-/// output expands at `all`, and the thinking summary row reads the same
-/// at every level.
 #[test]
 fn detail_change_invalidates_cached_rows() {
   let mut view = view_with(vec![
@@ -609,10 +560,6 @@ fn detail_change_invalidates_cached_rows() {
   assert!(all.contains("| done"), "{all}");
 }
 
-/// The compaction summary is a collapsible block (TS
-/// `CompactionSummaryMessageComponent`, an `ExpandableEventMessage`):
-/// collapsed until the Ctrl+O detail cycle reaches `all`, expanded
-/// there, collapsed again when the cycle wraps to `overview`.
 #[test]
 fn compaction_summary_block_toggles_with_the_detail_cycle() {
   let summary = "## Summary\nthe session story, first line\nand a second line that wraps";
@@ -621,18 +568,10 @@ fn compaction_summary_block_toggles_with_the_detail_cycle() {
     tokens_before: 12345,
     custom_instructions: Some("the goal".to_string()),
   }]);
-  // Collapsed at the collapsed startup level (the overview mode):
-  // the header plus the whitespace-collapsed EventSummary, never
-  // the token metadata.
   let collapsed = transcript_text(&mut view, 80);
   assert!(collapsed.contains("* Context compacted"));
   assert!(collapsed.contains("## Summary the session story, first line"));
   assert!(!collapsed.contains("Compacted from"));
-  // The row is cacheable; the first render stored it. A detail
-  // change must re-flow it (the cache drops wholesale), or the
-  // block would stay collapsed forever. The cycle's first step
-  // is the thinking reveal (`details`): the block stays
-  // collapsed there too.
   view.detail = view.detail.next();
   let at_details = transcript_text(&mut view, 80);
   assert_eq!(view.detail, Detail::Details);
@@ -669,9 +608,6 @@ fn user_row() -> ChatEntry {
   }
 }
 
-/// A tool-carrying assistant whose only body is a thinking block: the
-/// body hides in collapsed mode (TS `hideThinkingBlock`), so the
-/// message's whole height rides the spacing decisions.
 fn thinking_tool_assistant() -> ChatEntry {
   ChatEntry::Assistant(Box::new(AssistantMessage {
     blocks: vec![MessageBlock::Thinking("thinking body".to_string())],
@@ -700,8 +636,6 @@ fn shell_completion_row() -> ChatEntry {
   }))
 }
 
-/// The tight layout: a user message carries no padding rows of its own,
-/// so the tool card's leading spacer is the one blank between them.
 #[test]
 fn tool_card_after_user_message_has_one_blank_seam() {
   let mut view = view_with(vec![
@@ -727,10 +661,6 @@ fn tool_card_after_user_message_has_one_blank_seam() {
   );
 }
 
-/// The leading blank of a tool row (tool card, agent message, shell
-/// completion): only when it opens a step (the turn's first rows, or
-/// under an assistant message that renders nothing). Under a visible
-/// assistant message or another tool row it sits flush.
 #[test]
 fn tool_rows_lead_with_a_blank_only_at_the_turn_start() {
   let visible_assistant = || {
@@ -804,12 +734,6 @@ fn tool_rows_lead_with_a_blank_only_at_the_turn_start() {
   assert!(!view.conversation_leading(2));
 }
 
-/// The turn as steps: the user header, one blank row, the first step
-/// (thinking expanded under its header behind the bar, paragraphs dense,
-/// the text at the agent text column, the tool card flush under it), one
-/// blank row, the reply's thinking, one blank row, the reply text. The
-/// thinking body renders in the thinking style; the reply keeps its
-/// markdown rendering.
 #[test]
 fn a_turn_renders_as_steps_in_the_gutter() {
   let theme = Theme::builtin("forge", ColorMode::Color256);
@@ -886,9 +810,6 @@ fn a_turn_renders_as_steps_in_the_gutter() {
     ],
     "{plain:?}"
   );
-  // The summary rows keep the thinking tier; the reply keeps its
-  // markdown rendering (the inline code in the code color, the body
-  // upright in the text color).
   let dim = theme.fg_style(ThemeColor::ThinkingText);
   for index in [prompt + 2, card + 2] {
     let body: Vec<&crate::Span> = rows[index]
@@ -920,9 +841,6 @@ fn a_turn_renders_as_steps_in_the_gutter() {
   assert!(!reply_body.style.add_modifier.contains(Modifier::ITALIC));
 }
 
-/// An agent message is a tool row of the step above it; the thinking of
-/// the next tool-carrying assistant opens a new step: one blank row,
-/// its summary row, then its tool card flush under it.
 #[test]
 fn thinking_after_an_agent_message_opens_a_step() {
   let mut view = view_with(vec![
@@ -953,8 +871,6 @@ fn thinking_after_an_agent_message_opens_a_step() {
   );
 }
 
-/// A bash execution card ends its step like a tool card: the thinking
-/// of the next tool call opens a new step under one blank row.
 #[test]
 fn thinking_after_a_bash_card_opens_a_step() {
   let mut view = view_with(vec![
@@ -1005,9 +921,6 @@ fn thinking_after_a_bash_card_opens_a_step() {
   );
 }
 
-/// A visible assistant body with tool calls after an agent message
-/// opens a new step under one blank row, and its tool card follows it
-/// flush.
 #[test]
 fn a_visible_assistant_after_an_agent_message_opens_a_step() {
   let mut view = view_with(vec![
@@ -1036,8 +949,6 @@ fn a_visible_assistant_after_an_agent_message_opens_a_step() {
   assert!(lines[agent_row + 3].contains("bash"), "{text}");
 }
 
-/// The custom rows render through the transcript path: the agent
-/// message header plus its guttered body, and the shell-completion row.
 #[test]
 fn custom_rows_render_in_the_transcript() {
   let mut view = view_with(vec![agent_message_row(), shell_completion_row()]);
@@ -1049,8 +960,6 @@ fn custom_rows_render_in_the_transcript() {
   assert!(text.contains("[bash-done]"));
 }
 
-/// A streaming assistant message updates across frames: its rows stay
-/// out of the cache until the stream settles.
 #[test]
 fn streaming_assistant_updates_across_frames() {
   let mut view = view_with(vec![ChatEntry::Assistant(Box::new(AssistantMessage {
@@ -1070,10 +979,6 @@ fn streaming_assistant_updates_across_frames() {
   assert!(frame1.contains("and more"));
 }
 
-/// The action toast renders as a compact pill row in the live area and
-/// auto-dismisses once its TTL passes. Consecutive identical actions
-/// coalesce into one refreshed toast (the count bump), never stacked
-/// duplicate rows.
 #[test]
 fn action_toasts_render_as_a_pill_coalesce_and_auto_dismiss() {
   // A transcript taller than the window: the toast still renders in
@@ -1096,9 +1001,6 @@ fn action_toasts_render_as_a_pill_coalesce_and_auto_dismiss() {
     rows.iter().any(|row| row.contains("Copied to clipboard")),
     "the toast renders"
   );
-  // The pill reads as a toast chip: the theme's Accent color
-  // flipped onto the pill's background (REVERSED), not a bare dim
-  // line.
   let frame = composed_rows(&mut view, 60, 24);
   let pill = frame
     .iter()
@@ -1110,9 +1012,6 @@ fn action_toasts_render_as_a_pill_coalesce_and_auto_dismiss() {
     "the pill carries the reversed-chip style: {:?}",
     pill.style
   );
-  // Regression (the operator's accent-pill directive): the pill's
-  // color is the theme's Accent token, never the completed-action
-  // Success green it replaced.
   assert_eq!(
     pill.style.fg,
     view.theme.fg_style(ThemeColor::Accent).fg,
@@ -1173,8 +1072,6 @@ fn action_toasts_render_as_a_pill_coalesce_and_auto_dismiss() {
   );
 }
 
-/// The browse header sits directly above the prompt row while a parked
-/// message is selected (no padding rows around it).
 #[test]
 fn browse_header_sits_directly_above_the_prompt() {
   let mut v = view();
@@ -1186,9 +1083,6 @@ fn browse_header_sits_directly_above_the_prompt() {
   });
   let frame = composed_rows(&mut v, 80, 24);
   let joined: Vec<String> = frame.iter().map(text_of).collect();
-  // The header truncates at the width; `browse` sits inside the
-  // visible prefix (the strip hint row is absent - the queue is empty
-  // here, only the selection is set).
   let header_row = joined
     .iter()
     .position(|row| row.contains("browse"))
@@ -1199,14 +1093,6 @@ fn browse_header_sits_directly_above_the_prompt() {
     joined[header_row + 1]
   );
 }
-// ------------------------------------------------------------------
-// The collapsed view (the overview detail level) - the undo of the
-// 2026-09-25 condensed activity runs (operator directive
-// 2026-09-28): "collapse mode should just be details mode, but
-// WITHOUT THINKING BLOCKS". Every activity item renders exactly as
-// `details` does; only the thinking blocks are hidden, and the
-// Ctrl+O cycle from the collapsed startup reveals the thinking.
-// ------------------------------------------------------------------
 
 fn thinking_only() -> ChatEntry {
   ChatEntry::Assistant(Box::new(crate::chat::AssistantMessage {
@@ -1224,11 +1110,6 @@ fn settled_cards(count: usize) -> Vec<ChatEntry> {
     .collect()
 }
 
-/// The operator's new contract: the collapsed view renders EVERY
-/// activity item exactly as `details` does - every tool card, every
-/// notice, every agent-message row - with ONLY the thinking blocks
-/// collapsed to their one summary row; nothing condenses (the "N tool
-/// calls" summary block is gone at every level).
 #[test]
 fn the_collapsed_view_renders_every_activity_item_as_details_does() {
   let mut entries = settled_cards(3);
@@ -1260,9 +1141,6 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
     text.contains("   + thinking: hmm") && !text.contains("- thinking"),
     "the collapsed view shows the thinking as its summary row: {text}"
   );
-  // Settled thinking folds at `details` too (the expanded block was
-  // the transcript's wall): for this fixture the two levels render
-  // the same rows.
   view.detail = view.detail.next();
   assert_eq!(view.detail, Detail::Details);
   let details = transcript_text(&mut view, 80);
@@ -1280,8 +1158,6 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
   );
 }
 
-/// A live card animates on every pulse frame (the working icon) -
-/// the card's own rows, never a condensed block's summary.
 #[test]
 fn a_running_card_updates_between_frames() {
   let mut view = view_with(Vec::new());
@@ -1317,9 +1193,6 @@ fn a_running_card_updates_between_frames() {
   );
 }
 
-/// Streamed cards render their own rows as they arrive - the first
-/// card is visible at once (the old condensing waited for the
-/// third item before the block appeared).
 #[test]
 fn streamed_cards_render_their_own_rows_immediately() {
   let streamed = |id: &str| {
@@ -1356,11 +1229,6 @@ fn streamed_cards_render_their_own_rows_immediately() {
   );
 }
 
-/// A result landing sent/queued agent-message receipts used to
-/// re-derive the condensed run map (the receipts were condensing
-/// threshold inputs); now the landing just settles the card and
-/// its own rows render - the receipts ride the cell's result
-/// details, and nothing else moves.
 #[test]
 fn a_landing_result_with_receipts_settles_the_card() {
   let mut view = view_with(Vec::new());
@@ -1413,8 +1281,6 @@ fn a_landing_result_with_receipts_settles_the_card() {
   );
 }
 
-/// The settled rows are cacheable: a second render serves the
-/// cached rows and they match a fresh render byte for byte.
 #[test]
 fn settled_rows_survive_a_cache_roundtrip() {
   let mut view = view_with(settled_cards(3));
@@ -1429,9 +1295,6 @@ fn settled_rows_survive_a_cache_roundtrip() {
   );
 }
 
-/// A session whose turn ended while work it started still runs reads as
-/// waiting, never as done: the row above the composer names the work
-/// (ASCII only, like every frame), and nothing renders once it settled.
 #[test]
 fn an_idle_session_waiting_on_work_names_it_above_the_composer() {
   let mut view = view();
@@ -1458,9 +1321,6 @@ fn an_idle_session_waiting_on_work_names_it_above_the_composer() {
   assert_eq!(view.render_transcript_tail(80), Vec::<Line>::new());
 }
 
-/// A running turn names the jobs it runs under its loader: the session's
-/// running jobs, else the job its `python` call waits on. A turn waiting
-/// on a detached cell once showed only `Executing` and its time.
 #[test]
 fn a_running_turn_names_the_jobs_it_runs_or_waits_on() {
   let started_at_ms = crate::agents_view_state::now_ms() - 723_000;

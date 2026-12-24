@@ -1,11 +1,3 @@
-//! Whether a model reply is a context overflow (`bend/overflow.bend`,
-//! entry `bend/ffi_overflow.bend`; `laws/overflow.bend`): an error whose
-//! message a provider writes for an input past the model's window (the
-//! patterns of `bend/overflow.bend`, searched case-insensitively by
-//! `bend/text_pat.bend`), a stop whose usage passes the window, or a
-//! length stop with no output that fills 99% of it; and whether a length
-//! stop is worth one compact-and-retry.
-
 use crate::wire::{read_bool, Writer, NAT_MAX};
 use crate::Entry;
 

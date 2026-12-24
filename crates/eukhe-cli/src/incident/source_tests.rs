@@ -1,7 +1,3 @@
-//! Log-source tests over a fixture agent dir (the TS `runIncident over a
-//! fixture agent dir` suite, asserted on the composed report text the
-//! command prints).
-
 use super::*;
 
 fn supervisor_line(ts: &str, msg: &str) -> String {
@@ -125,11 +121,6 @@ fn falls_back_to_the_newest_per_daemon_log_when_agent_jsonl_is_absent() {
             .join("\n"),
         )
         .expect("write newest log");
-    // A future-dated DIRECTORY matching the log pattern: it must not be
-    // picked as the fallback (TS `statSync().isFile` filter), or it
-    // would hide both valid daemon logs behind a failed read. The
-    // newest log's mtime is pinned ahead of the older one (and behind
-    // the decoy) so the pick never rides write-order timing.
     let decoy_dir = agent_dir.join("logs/daemon.sock.deadbeef.log");
     std::fs::create_dir(&decoy_dir).expect("decoy dir");
     let decoy = std::fs::File::open(&decoy_dir).expect("open decoy");

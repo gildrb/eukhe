@@ -1,20 +1,4 @@
-//! End-to-end verifier for the durable `compaction_outcome` row (TS
-//! `_endCompactionUnsuccessfully` -> `_persistCompactionOutcome`): a forced
-//! FAILED auto-compaction at the daemon worker must append the durable
-//! `custom_message` row to the session file, broadcast it as a
-//! `message_start`/`message_end` pair before the settled `compaction_end`
-//! event, and keep it out of the provider request (the model never sees
-//! the disclosure, so the KV-cacheable prefix is unaffected — the TS
-//! contract, pinned by `agent-session-compaction.test.ts`).
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -126,9 +110,6 @@ fn serve(
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -158,9 +139,6 @@ fn serve(
             .as_bytes(),
         );
   }
-  // Turn 2 (the crossing turn) reports the over-threshold usage; every
-  // other request (including the recovery compaction's summarizer)
-  // reports the small usage so the session does not re-cross.
   let usage = if index == 1 {
     crossing_usage()
   } else {
@@ -232,10 +210,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     .to_string(),
   )
   .expect("write models.json");
-  // A tiny reserve: pi-durable's blocking threshold sits at 127_500 on
-  // the 128k window, so the 127_910 crossing fires before the next
-  // request. A tiny keep-recent budget keeps the seeded turns
-  // summarizable.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
@@ -297,11 +271,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     "crossing prompt failed: {crossed}"
   );
 
-  // pi-durable checks the threshold before each request, not at the
-  // settled crossing turn: the next prompt's preparation fires the
-  // blocking compaction, and the mock fails its summarizer request. The
-  // context it judged too large is never sent: the run fails with
-  // `model_error` (pi-durable 1.2) and the waited prompt answers its text.
   mock.fail_summarizer.store(true, Ordering::SeqCst);
   client.wire.send_command(
         "p3",
@@ -336,9 +305,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     },
   );
 
-  // The broadcast: the durable row's message pair, then the settled
-  // compaction_end carrying the same failure message (TS
-  // `_endCompactionUnsuccessfully` order).
   let row_start = client
     .events
     .iter()
@@ -392,16 +358,10 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
   );
   let end_event = client.events[compaction_end_index].clone();
   assert_eq!(end_event["errorMessage"], json!(failure_message));
-  // TS `_endCompactionUnsuccessfully` passes no `errorSeverity` for
-  // automatic failures (the options carry customInstructions only), so
-  // the wire carries no key at all.
   assert_eq!(end_event["errorSeverity"], json!(null));
   assert_eq!(end_event["aborted"], false);
   assert_eq!(end_event["willRetry"], false);
 
-  // The durable session carries the row (an `eukhe.custom` entry with
-  // the TS appendCustomMessageEntryWithRollback fields: customType/
-  // content/display/details).
   let dirs = durable_store::session_dirs(&session_dir);
   assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
   let stored = durable_store::read_transcript(&dirs[0]);
@@ -415,10 +375,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     json!({"reason": "threshold", "outcome": "failed"})
   );
 
-  // The next turn runs (its own blocking compaction now succeeds), and no
-  // provider request after the failed compaction ever contains the
-  // disclosure — the model-context exclusion that keeps the KV-cacheable
-  // prefix unaffected.
   mock.fail_summarizer.store(false, Ordering::SeqCst);
   client.wire.send_command(
     "p4",

@@ -1,15 +1,3 @@
-//! The commands a run executed, as the harness recorded them: each call of
-//! the `bash` tool with the exit status of every step it ran, how its
-//! script ended, and the tail of its output. The intent judge reads them
-//! beside the workspace, so a requirement to run something (the tests) is
-//! decided by what the record shows ran and how it ended, never by the
-//! worker's word. Only the `bash` tool's own results count: a python
-//! cell's `bash()` runs in the kernel, the process that runs the worker's
-//! code, so whatever a cell reports (its output, the commands it says it
-//! started, the end of a process it notices) could be forged and is never
-//! read. Bounded: the newest runs only, each step's command and each
-//! output cut.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::fmt::Write as _;

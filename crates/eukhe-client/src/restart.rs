@@ -1,12 +1,3 @@
-//! `/restart`: a client starts again on the build its install runs now and
-//! reopens its session. The composition root names that build
-//! ([`Restarter::prepare`], which first applies an update a launch check
-//! staged); [`plan`] decides what happens to the daemon the client is
-//! attached to. The daemon moves only by an idle shutdown, which the
-//! supervisor refuses while any session holds work, so a restart never
-//! stops a run: a busy daemon keeps running, and the client starts again
-//! alone when the new build speaks the daemon's protocol, or stays.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;

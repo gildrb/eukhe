@@ -1,7 +1,3 @@
-//! Paths a command mutates, not every word of a step classified `Write`.
-//! In particular a redirection does not turn a command's inputs into outputs.
-//! An opaque program's internal writes cannot be inferred from its arguments.
-
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -96,6 +92,11 @@ fn worktree(dir: &Path) -> PathBuf {
   dir
 }
 
+const PATHSPEC_FROM_FILE: &[&str] = &["--pathspec-from-file"];
+const RESTORE_PATHSPEC: &[&str] = &["-s", "--source", "--pathspec-from-file"];
+const CLEAN_PATHSPEC: &[&str] = &["-e", "--exclude"];
+const STASH_PATHSPEC: &[&str] = &["-m", "--message", "--pathspec-from-file"];
+
 /// Known worktree and index mutations. A revision or stash message is not
 /// a path. Reserve the worktree when Git chooses the files (including
 /// pathspecs whose interpretation needs the index), otherwise just the files.
@@ -119,7 +120,10 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
   }
   let flags = args.iter().take_while(|arg| *arg != "--");
   let has = |option: &str| flags.clone().any(|arg| arg == option);
-  if has("--help") || has("-h") || has("--dry-run") {
+  if flags
+    .clone()
+    .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
+  {
     return;
   }
   let sub = sub.as_str();
@@ -132,22 +136,31 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
   {
     return;
   }
-  let files: &[String] = match sub {
+  let (files, valued): (&[String], &[&str]) = match sub {
     "checkout" | "add" | "restore" | "rm" if args.is_empty() => return,
     "mv" => return transfer(&dir, "mv", args, outputs),
-    "add" | "rm" | "restore" | "clean" => args,
-    "checkout" | "reset" => args
-      .iter()
-      .position(|arg| arg == "--")
-      .map_or(&[][..], |end| &args[end..]),
+    "add" | "rm" => (args, PATHSPEC_FROM_FILE),
+    "restore" => (args, RESTORE_PATHSPEC),
+    "clean" => (args, CLEAN_PATHSPEC),
+    "checkout" | "reset" => (
+      args
+        .iter()
+        .position(|arg| arg == "--")
+        .map_or(&[][..], |end| &args[end..]),
+      PATHSPEC_FROM_FILE,
+    ),
     "stash" => match args.split_first() {
-      Some((op, rest)) if op == "push" => rest,
+      Some((op, rest)) if op == "push" => (rest, STASH_PATHSPEC),
       Some((op, _)) if matches!(op.as_str(), "list" | "show" | "create") => return,
-      Some((op, _)) if op.starts_with('-') => args,
-      _ => &[],
+      Some((op, _)) if op.starts_with('-') => (args, STASH_PATHSPEC),
+      _ => (&[], STASH_PATHSPEC),
     },
-    "commit" if has("--all") || flags.clone().any(|arg| arg.starts_with("-a")) => &[],
-    "switch" | "merge" | "rebase" | "pull" | "cherry-pick" | "revert" | "am" => &[],
+    "commit" if has("--all") || flags.clone().any(|arg| arg.starts_with("-a")) => {
+      (&[], PATHSPEC_FROM_FILE)
+    }
+    "switch" | "merge" | "rebase" | "pull" | "cherry-pick" | "revert" | "am" => {
+      (&[], PATHSPEC_FROM_FILE)
+    }
     "diff" | "log" | "show" => {
       outputs.extend(
         options(args, &["--output"])
@@ -157,12 +170,6 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
       return;
     }
     _ => return,
-  };
-  let valued: &[&str] = match sub {
-    "restore" => &["-s", "--source", "--pathspec-from-file"],
-    "clean" => &["-e", "--exclude"],
-    "stash" => &["-m", "--message", "--pathspec-from-file"],
-    _ => &["--pathspec-from-file"],
   };
   let start = outputs.len();
   for file in operand_words(files, valued) {
@@ -203,9 +210,6 @@ pub(super) fn collect<'a>(
       let out = output_operand(args, &valued).filter(|out| *out != "-");
       outputs.extend(out.and_then(path));
     }
-    // The value of one of the command's writing options is the file
-    // it writes (the tables in `crate::effect` hold the options for
-    // the effect classification and here alike).
     "find" | "sort" | "less" | "curl" | "wget" => {
       let valued = collected(name).expect("the match lists the table's commands");
       outputs.extend(

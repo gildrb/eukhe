@@ -1,34 +1,3 @@
-//! Durable task scheduler of one Harness (`harness/scheduler.ts`, spec
-//! §5.1–§5.5).
-//!
-//! The live mirror holds every committed non-terminal task record: pending,
-//! running, waiting, and completing. The synchronous commit listener updates
-//! it on the Session line, so code running on the line reads exactly the
-//! committed state from it.
-//!
-//! Tasks and conversations form one ownership tree (spec §5.5): a task's
-//! parent is its owner task, or its conversation; a conversation's parent is
-//! its owner task, if any. Walks up that tree decide what reaches one task: a
-//! cancelling owner, a scope. An index lists the tree downward around live
-//! work, so what lies below one node is a walk down from it: a task's live
-//! ordinary owned work, which holds its outcome as `completing` and delays its
-//! abort handler, a scope's tasks, a cascade's reach. No pass visits every
-//! live task; candidate sets hold each pass's candidates.
-//!
-//! The ownership indexes are bounded by live work: an owner edge and an ended
-//! task's ownership fields are kept only while something is listed below
-//! them, so only the chains above live tasks are known, whole. Work that
-//! appears later below a dropped node finds it unknown and loads its chain
-//! from storage again.
-//!
-//! Invariant: every task transition is decided and written by one callback
-//! serialized on the Session line. That covers reservation, marks, runtime
-//! commits, finalization, and the synchronous step before each phase, which
-//! applies the precedence rules and writes a fault or handover. Handlers and
-//! joins run off the line. An invocation ends inside the step that decides
-//! its end, so a runtime commit it queued either lands before that decision or
-//! is rejected.
-
 mod cascade;
 mod contexts;
 mod execution;

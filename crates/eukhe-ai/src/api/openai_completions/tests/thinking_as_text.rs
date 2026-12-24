@@ -1,8 +1,3 @@
-//! Port of `openai-completions-thinking-as-text.test.ts`.
-//!
-//! The TS endpoint test runs a local `http` server; here a recording mock
-//! `fetch` answers with the same SSE chunks (deterministic, no sockets).
-
 use serde_json::{json, Value as JsonValue};
 
 use super::super::compat::get_compat;

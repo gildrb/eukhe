@@ -1,9 +1,3 @@
-//! Headless end-of-run report (spec I6): the real binary, an isolated
-//! HOME, and the scripted faux provider (`EUKHE_FAUX_SCRIPT`). A `bash`
-//! step that talks to a host runs unasked; when the run ends its report
-//! goes to stderr in both output modes, and `--mode json` also prints it
-//! as one `run_report` event after the run's `agent_end`.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;

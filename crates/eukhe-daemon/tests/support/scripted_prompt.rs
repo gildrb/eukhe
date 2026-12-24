@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 impl Client {
-  /// Read lines until one has the given `type`; other lines are skipped.
   pub(super) fn read_line_of_type(&mut self, line_type: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -15,12 +14,6 @@ impl Client {
     }
   }
 
-  /// Drive one prompt to its final scripted text: send, await the ack,
-  /// then read streamed session events to the turn end. The reply is the
-  /// turn's assistant message: a boot notice of the session's kernel (a
-  /// write placed at the next boundary) lands in the reply's own commit
-  /// when the boot finishes during the turn, and streams after the reply
-  /// inside the same turn.
   pub(super) fn prompt_and_final_text(&mut self, id: &str, command: &Value) -> String {
     self.send_command(id, command);
     let mut final_text = String::new();

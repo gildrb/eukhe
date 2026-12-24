@@ -1,7 +1,3 @@
-//! `SettingsManager`: loads global + project settings, merges them, builds
-//! the cvar layers over them (`settings::cvar`, `settings::cfg`), and
-//! writes back only what a setter changes (`settings::persist`).
-
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -1397,10 +1393,6 @@ mod tests {
 
   #[test]
   fn compaction_toggle_defaults_on_and_persists() {
-    // TS getCompactionEnabled: absent -> true (auto-compaction is on
-    // until the user opts out); setCompactionEnabled writes the global
-    // scope, so the value survives a reload (a restarted session
-    // re-seeds its flag from it).
     let mut manager = SettingsManager::in_memory(&Settings::default());
     assert!(manager.get_compaction_enabled());
     manager

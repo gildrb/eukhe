@@ -1,5 +1,3 @@
-//! Structured classifier request and result types.
-
 use std::sync::Arc;
 
 use indexmap::IndexMap;

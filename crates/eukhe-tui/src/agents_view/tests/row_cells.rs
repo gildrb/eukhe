@@ -1,5 +1,3 @@
-//! The row cells: the name column clip/pad.
-
 use super::*;
 
 /// The exact expected idle-row text: name cell (icon + title, clipped or

@@ -1,8 +1,3 @@
-//! Terminal column width measurement, wrapping, and truncation.
-//!
-//! Mirrors `packages/tui/src/utils.ts`: grapheme-aware widths, emoji counted
-//! as 2 columns, tabs expand to 3 spaces when measuring rendered output.
-
 use crate::{Line, Span};
 use unicode_properties::{
   EmojiStatus, GeneralCategory, GeneralCategoryGroup, UnicodeEmoji, UnicodeGeneralCategory,
@@ -129,9 +124,6 @@ pub fn truncate_middle(text: &str, max_width: usize, ellipsis: &str) -> String {
 pub fn char_width(c: char) -> usize {
   match c {
     '\t' => 3,
-    // The chars unicode-width rates 0 but TS's EastAsianWidth rates 1
-    // (the conjoining jamo and the halfwidth sound marks): the one set
-    // `is_eaw_one_wide_zero` owns.
     c if is_eaw_one_wide_zero(c) => 1,
     c if c.is_control() => 0,
     c => c.width().unwrap_or(0),
@@ -300,9 +292,6 @@ fn is_eaw_one_wide_zero(c: char) -> bool {
 /// controls, Mn/Me marks and every default-ignorable; spacing marks are the
 /// only width-1 additions.
 fn is_zero_class_char(c: char) -> bool {
-  // U+115F (Hangul choseong filler) is the one Default_Ignorable char
-  // unicode-width rates nonzero (2): TS's zeroWidthRegex zeroes it and
-  // the leading strip removes it inside clusters.
   is_invisible(c) || is_mark(c) || c == '\u{115f}'
 }
 
@@ -346,31 +335,15 @@ pub(crate) fn grapheme_width(g: &str) -> usize {
     return 2;
   }
   if g.chars().count() > 1 && is_rgi_emoji_cluster(first, g) {
-    // Approximation of the TS RGI_Emoji test: an emoji-led multi-char
-    // cluster (ZWJ family, skin tone, VS16 presentation, keycap) is
-    // one 2-column cell.
     return 2;
   }
   if is_emoji_presentation(first) {
-    // Single-codepoint RGI emoji carry Emoji_Presentation=Yes (the
-    // star U+2B50, watch U+231A, mahjong U+1F004, ...) and render two
-    // columns even though EastAsianWidth is Neutral; unicode-width
-    // would say 1.
     return 2;
   }
-  // TS strips a leading non-printing run, then measures the base code
-  // point: a prepended-concatenation-mark cluster (U+0600 + "1") measures
-  // the digit, a cluster whose leading run ate everything is zero, and a
-  // single visible char passes through with base = the char itself.
   let base = g.trim_start_matches(is_leading_nonprinting);
   let Some(base_c) = base.chars().next() else {
     return 0;
   };
-  // Base visible char plus the trailing forms TS counts: halfwidth/
-  // fullwidth forms and the Thai/Lao AM vowels; marks add nothing. The
-  // loop walks the raw cluster after the first char, exactly like TS's
-  // `segment.slice(1)` (an astral base leaves a low surrogate there,
-  // which never matches).
   let mut w = char_width(base_c);
   for c in g.chars().skip(1) {
     if ('\u{ff00}'..='\u{ffef}').contains(&c) {
@@ -401,9 +374,6 @@ fn is_rgi_emoji_cluster(first: char, g: &str) -> bool {
     });
   }
   if g.contains('\u{fe0f}') {
-    // VS16 presentation / keycap sequence (`™️`, `©️`, `#️⃣`, `😀️`):
-    // RGI contains base+VS16 exactly for Emoji=YES bases. Non-emoji
-    // bases with a stray VS16 (`[ ]️`) fall through to the base width.
     return first.is_emoji_char() || keycap_base(first);
   }
   // Emoji + skin tone modifier (no VS16, no ZWJ).
@@ -416,10 +386,6 @@ pub fn line_width(line: &[Span]) -> usize {
 
 #[must_use]
 pub fn is_whitespace_char(c: char) -> bool {
-  // TS `isWhitespaceChar` tests JS /\s/: same set as Unicode White_Space
-  // except the BOM (U+FEFF) counts as whitespace and NEL (U+0085) does
-  // not -- the wrap-opportunity logic in wordWrapLine depends on the
-  // distinction (a FEFF cluster records a break opportunity).
   c == '\u{feff}' || (c != '\u{0085}' && c.is_whitespace())
 }
 
@@ -599,9 +565,6 @@ mod tests {
 
   #[test]
   fn halfwidth_sound_marks_count_one_column() {
-    // TS `graphemeWidth` counts U+FF9E/U+FF9F (EastAsianWidth H) as
-    // one column each -- the prompt-token mask pads its placeholders
-    // with FF9E per extra column, so the layout wrap must count it.
     assert_eq!(char_width('\u{FF9E}'), 1);
     assert_eq!(char_width('\u{FF9F}'), 1);
     assert_eq!(str_width("a\u{FF9E}b"), 3);
@@ -783,10 +746,6 @@ mod uni4_probe_tests {
     assert_eq!(str_width("a\tb"), 5); // tab measures like TS's 3-space swap
     assert_eq!(str_width("\u{FEFF}"), 0);
     assert_eq!(str_width("a\u{200d}b"), 2);
-    // The Hangul choseong filler is Default_Ignorable (TS zeroes the
-    // lone char and strips it inside clusters) and conjoining jamo
-    // measure 1 (EAW), not unicode-width's 0 (unicode-wrap-981's
-    // oracle pair, TS-verified).
     assert_eq!(str_width("\u{115f}"), 0);
     assert_eq!(str_width("\u{115f}\u{1161}"), 1);
     assert_eq!(str_width("\u{1161}"), 1);

@@ -1,5 +1,3 @@
-//! Detached in-memory reference implementation of [`Storage`] (`storage/memory.ts`).
-
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,27 +59,8 @@ struct DocumentAddressIndex {
   current_id: Option<u64>,
 }
 
-const TASK_STATUSES: usize = 5;
-const SUBMISSION_STATUSES: usize = 4;
-
-fn task_status_index(status: TaskStatus) -> usize {
-  match status {
-    TaskStatus::Pending => 0,
-    TaskStatus::Running => 1,
-    TaskStatus::Waiting => 2,
-    TaskStatus::Completing => 3,
-    TaskStatus::Terminal => 4,
-  }
-}
-
-fn submission_status_index(status: SubmissionStatus) -> usize {
-  match status {
-    SubmissionStatus::Queued => 0,
-    SubmissionStatus::Placed => 1,
-    SubmissionStatus::Done => 2,
-    SubmissionStatus::Unanswered => 3,
-  }
-}
+const TASK_STATUSES: usize = TaskStatus::Terminal as usize + 1;
+const SUBMISSION_STATUSES: usize = SubmissionStatus::Unanswered as usize + 1;
 
 /// Keep both ordered indexes in step with one task or submission replacement.
 fn index_status(
@@ -506,8 +485,8 @@ impl State {
             &mut self.task_ids,
             &mut self.task_ids_by_status,
             id,
-            previous.map(|task| task_status_index(task.state.status())),
-            task_status_index(value.state.status()),
+            previous.map(|task| task.state.status() as usize),
+            value.state.status() as usize,
           );
         }
         StorageWrite::Submission { value } => self.apply_submission(value),
@@ -533,8 +512,8 @@ impl State {
       id,
       previous
         .as_ref()
-        .map(|record| submission_status_index(record.state.status())),
-      submission_status_index(value.state.status()),
+        .map(|record| record.state.status() as usize),
+      value.state.status() as usize,
     );
     if let Some(SubmissionRecord {
       request_id: Some(request_id),
@@ -914,7 +893,7 @@ impl MemoryStorage {
     self.read(|state| {
       let start = scan_start(query.order, cursor, ScanOrder::Ascending)?;
       let ids = query.status.map_or(&state.task_ids, |status| {
-        &state.task_ids_by_status[task_status_index(status)]
+        &state.task_ids_by_status[status as usize]
       });
       Ok(scan_page(ids, start, limit, |id| {
         let value = &state.tasks[&id];
@@ -942,7 +921,7 @@ impl MemoryStorage {
     self.read(|state| {
       let start = scan_start(query.order, cursor, ScanOrder::Ascending)?;
       let ids = query.status.map_or(&state.submission_ids, |status| {
-        &state.submission_ids_by_status[submission_status_index(status)]
+        &state.submission_ids_by_status[status as usize]
       });
       Ok(scan_page(ids, start, limit, |id| {
         let value = &state.submissions[&id];

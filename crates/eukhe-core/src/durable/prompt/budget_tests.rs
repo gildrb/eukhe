@@ -1,13 +1,3 @@
-//! The prompt budget: what eukhe itself sends with every request of a
-//! default root session (its system prompt and its tool schemas, with no
-//! user skills, no `AGENTS.md` and no MCP server) stays within
-//! [`PROMPT_BUDGET_BYTES`]. A change that grows eukhe's own prompt or a
-//! tool's schema past it fails this test, so the growth is a decision (lower
-//! the prompt elsewhere, or raise the budget in the same change), never a
-//! drift. The 56 KB system prompt plus 23.5 KB of tools of 2026-11-01 was
-//! such a drift. The user's own skills (`~/.agents/skills` of the HOME the
-//! tests run in) are left out of the count; eukhe's bundled skills count.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::{create_models, CreateModelsOptions};
@@ -133,9 +123,6 @@ impl Drop for EnvVar {
 /// request of a default root session, and their breakdown.
 async fn default_root_request(kernel: Kernel) -> (usize, String) {
   let _env_lock = crate::kernel::bootstrap::KERNEL_ENV_LOCK.lock().await;
-  // eukhe's bundled skills and kernel runtime, from this checkout: the
-  // test binary finds them beside itself only when it is built in the
-  // checkout's `target`, and `CARGO_TARGET_DIR` may build it elsewhere.
   let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
   let _package_dir = EnvVar::set("EUKHE_PACKAGE_DIR", Some(checkout.as_os_str()));
   let dir = tempfile::tempdir().expect("tempdir");

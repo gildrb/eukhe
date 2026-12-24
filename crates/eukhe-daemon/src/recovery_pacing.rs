@@ -1,14 +1,3 @@
-//! Pacing for the supervisor's background recovery work.
-//!
-//! The boot recovery (descriptor adoption) runs on background tasks so
-//! serving never waits for it. But "background" must not mean
-//! "unbounded": a sessions dir with hundreds of persisted descriptors must
-//! not fan out one worker relaunch (a full process spawn plus create
-//! replay) per descriptor at once — the spawn storm starves the control
-//! plane (new client hellos, `list`, routed commands) for the whole pass.
-//! This module bounds that fan-out with a small fixed cap while keeping
-//! every job off the serving path.
-
 use futures::StreamExt;
 
 /// The maximum number of descriptors the boot adoption pass works on at

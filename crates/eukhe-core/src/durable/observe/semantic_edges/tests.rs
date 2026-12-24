@@ -1,6 +1,3 @@
-//! The semantic-edge recorder battery: the ledger lifecycle and replay,
-//! retry parking, the torn-tail rule, and the stream wrapper.
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_ai::api::StreamFn;
@@ -67,9 +64,6 @@ fn a_turn_lifecycle_is_ledgered_and_reopening_replays_without_reregistering() {
     .expect("the recorder mints ids");
   recorder.fail_request(&second);
   drop(recorder);
-  // Reopen: the ledger replays without re-registering, and the last
-  // replayed request_started restores the in-flight turn a resumed
-  // child's spawn anchors to.
   let reopened = SemanticEdgeRecorder::open(identity.clone());
   assert_eq!(
     reopened.last_turn_request_id().as_deref(),

@@ -1,13 +1,3 @@
-//! Exactly-once scheduled fires (spec O1-O8): a one-shot cron job fires its
-//! prompt into the session as an input whose request id is `cron:<job
-//! id>:<run count>`. A real worker is killed (`SIGKILL`) at each point of
-//! the fire (`EUKHE_TEST_KILL_AT=fire:<point>`: `intended` once its claim
-//! is on record, `started` just before the fire is admitted, `finished`
-//! once its result is on record). After the restart, a recovery that
-//! clears the dead worker's claim fires the one-shot again under its
-//! original request id: the prompt reaches the session exactly once, and
-//! the job completes with one run.
-
 use super::*;
 
 /// The stored user entries whose text is `message`.

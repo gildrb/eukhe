@@ -1,10 +1,3 @@
-//! `TypeBox` `$ref` / `$recursiveRef` / `$dynamicRef` resolution
-//! (`schema/resolve`, `schema/pointer`), with WHATWG URL semantics.
-//!
-//! The validator context is always empty (`Compile(schema)`), so remote
-//! lookups never succeed; the only context hits are `Object.prototype` member
-//! names, which resolve to a function.
-
 use std::borrow::Cow;
 
 use url::Url;
@@ -63,10 +56,6 @@ fn fragment(url: &Url) -> Option<&str> {
 fn initial_base(base: &str) -> Result<Url, JsError> {
   new_url(if base.is_empty() { "." } else { base }, DEFAULT_BASE)
 }
-
-// ------------------------------------------------------------------
-// Pointer
-// ------------------------------------------------------------------
 
 /// `Pointer.Indices(pointer)`.
 fn pointer_indices(pointer: &str) -> impl Iterator<Item = Cow<'_, str>> {
@@ -158,10 +147,6 @@ fn pointer_get<'s>(value: &'s JsValue, pointer: &str) -> Option<Resolved<'s>> {
     pointer_index(&index, current)
   })
 }
-
-// ------------------------------------------------------------------
-// Matching
-// ------------------------------------------------------------------
 
 /// The first `Some` of `results` in order; the first error propagates.
 fn first_found<T, E>(
@@ -394,7 +379,7 @@ pub(crate) fn resolve_ref<'s>(
     frame.root
   };
   let reference_base = frame.reference_base();
-  let schema = resolve(Some(ref_root), reference_base, reference)?;
+  let (schema, url) = resolve_with_url(Some(ref_root), reference_base, reference)?;
   let Some(target) = schema.and_then(Resolved::schema_object) else {
     return Ok(RefResult {
       schema,
@@ -402,7 +387,6 @@ pub(crate) fn resolve_ref<'s>(
       resolved_resource: None,
     });
   };
-  let url = new_url(reference, reference_base)?;
   let canonical = canonical_href(&url);
   let is_remote = canonical != frame.resource_base;
   // RemoteRetrievedResource needs a context entry; only the legacy lookup applies.

@@ -1,19 +1,15 @@
-//! Headless e2e for the engine continuations: a Director reminder the
-//! daemon carries as a hidden custom message shows as one dim
-//! `[reminder]` row between the user's prompt and the turn's first step,
-//! while the turn streams and after a re-attach rebuilds the transcript
-//! from the snapshot. Every frame byte is ASCII.
 #![cfg(unix)]
 
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
 use snapshot::Snapshot;
@@ -28,8 +24,6 @@ const PROMPT: &str = "fix the greeting in hello.rs";
 const REMINDER_ROW: &str = "   [reminder] Run the tests before you answer.";
 const ANSWER: &str = "Fixed the greeting in src/hello.rs.";
 
-/// The transcript the daemon holds after the turn: the prompt, the
-/// Director's hidden reminder, a read, and the answer.
 fn transcript() -> Vec<Value> {
   vec![
     json!({ "role": "user", "content": PROMPT, "timestamp": 1 }),
@@ -51,7 +45,6 @@ fn transcript() -> Vec<Value> {
   ]
 }
 
-/// The Director's continuation as the daemon's wire carries it.
 fn reminder() -> Value {
   json!({
       "role": "custom",
@@ -70,9 +63,6 @@ const RULE_HEADER_2: &str =
 const RULE_BODY_1: &str = "Name the invariant replacing the branch.";
 const RULE_BODY_2: &str = "Cite the line that proves the claim.";
 
-/// The transcript after a rule violation: the prompt, a hidden digest
-/// that must stay hidden, the hidden `ttsr-injection` feedback, and the
-/// answer.
 fn rule_transcript() -> Vec<Value> {
   vec![
     json!({ "role": "user", "content": PROMPT, "timestamp": 1 }),
@@ -125,8 +115,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// Serve one client: `attach` answers with `attach_messages` as the
-/// snapshot's transcript, `prompt` streams `live_messages` live.
 fn serve(listener: &UnixListener, attach_messages: &[Value], live_messages: &[Value]) {
   listener
     .set_nonblocking(true)
@@ -209,8 +197,6 @@ fn attach_data(messages: &[Value]) -> Value {
   .data()
 }
 
-/// The turn as live events: every message of `messages` starts and
-/// ends, the read runs between them.
 fn stream_turn(writer: &mut UnixStream, messages: &[Value]) {
   let event =
     |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
@@ -266,9 +252,6 @@ fn ctrl_o() -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL))
 }
 
-/// Run `steps` against a mock daemon whose snapshot holds
-/// `attach_messages` and whose prompt streams `live_messages` (the
-/// default transcript when empty); the captured frames.
 fn run(
   attach_messages: Vec<Value>,
   live_messages: Vec<Value>,
@@ -296,8 +279,6 @@ fn run(
   outcome.frames
 }
 
-/// The steps after the turn shows: the answer settles, then each detail
-/// level renders once.
 fn detail_steps() -> Vec<HeadlessStep> {
   vec![
     HeadlessStep::WaitRender {
@@ -312,8 +293,6 @@ fn detail_steps() -> Vec<HeadlessStep> {
   ]
 }
 
-/// The reminder row sits alone between the prompt and the first step,
-/// one blank row on each side, in every frame that shows the answer.
 fn assert_reminder_row(frames: &[String]) {
   let shown: Vec<&String> = frames
     .iter()
@@ -358,9 +337,6 @@ fn a_director_reminder_shows_after_reattach() {
   assert_reminder_row(&run(transcript(), Vec::new(), detail_steps()));
 }
 
-/// Both matched rules show as attributed rows in every frame, hidden
-/// bookkeeping stays hidden, and the feedback bodies appear only at
-/// `all`.
 fn assert_rule_rows(frames: &[String]) {
   let shown: Vec<&String> = frames
     .iter()

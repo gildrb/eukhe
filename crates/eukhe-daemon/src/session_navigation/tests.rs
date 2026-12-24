@@ -39,8 +39,6 @@ async fn state(worker: &Worker) -> Value {
   response.data.unwrap()
 }
 
-/// The shown entries the hosted session's storage holds (read from the
-/// storage, so no event delivery race).
 async fn message_count(worker: &Worker) -> usize {
   let response = dispatch(worker, "get_session_tree", json!({})).await;
   response.data.unwrap()["flatNodes"]
@@ -49,7 +47,6 @@ async fn message_count(worker: &Worker) -> usize {
     .len()
 }
 
-/// A legacy session file recording `cwd`.
 fn legacy_session(path: &Path, id: &str, cwd: &Path) {
   std::fs::write(
     path,
@@ -66,9 +63,6 @@ fn legacy_session(path: &Path, id: &str, cwd: &Path) {
   .unwrap();
 }
 
-/// `new_session` answers `{ cancelled: false }`, moves onto a fresh
-/// session in the live cwd, and the old session reopens by
-/// `switch_session` with its history (its storage lease was released).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_session_then_switch_back() {
   let dir = tempfile::tempdir().unwrap();
@@ -106,7 +100,6 @@ async fn new_session_then_switch_back() {
   assert_eq!(message_count(&worker).await, 2, "user, assistant");
 }
 
-/// A missing switch target fails before anything is retired.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn switch_session_fails_on_missing_targets() {
   let dir = tempfile::tempdir().unwrap();
@@ -131,10 +124,6 @@ async fn switch_session_fails_on_missing_targets() {
   assert_eq!(state(&worker).await["sessionId"], before["sessionId"]);
 }
 
-/// The switch cwd rebind: the worker moves onto the target's recorded
-/// cwd; a target whose stored cwd is gone fails at the prepare with the
-/// TS `MissingSessionCwdError` text, leaving the live session; a
-/// `cwdOverride` wins over the stored cwd.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn switch_session_rebinds_the_cwd() {
   let dir = tempfile::tempdir().unwrap();
@@ -193,7 +182,6 @@ async fn switch_session_rebinds_the_cwd() {
   );
 }
 
-/// `import_jsonl` answers the TS import error for a missing input file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn import_jsonl_answers_file_not_found() {
   let dir = tempfile::tempdir().unwrap();
@@ -217,9 +205,6 @@ async fn import_jsonl_answers_file_not_found() {
   );
 }
 
-/// `import_jsonl`: a stored cwd that is gone answers the TS text plus the
-/// typed error info (the fallback is the live cwd); a good file is copied
-/// into the sessions dir and opened.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn import_jsonl_imports_and_checks_the_cwd() {
   let dir = tempfile::tempdir().unwrap();
@@ -264,9 +249,6 @@ async fn import_jsonl_imports_and_checks_the_cwd() {
   assert_eq!(state["cwd"], json!(inputs.path().to_string_lossy()));
 }
 
-/// `import_jsonl` never overwrites a different session file already at
-/// the copy's destination: the import fails naming the path, and the
-/// existing file and the live session stay as they were.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn import_jsonl_refuses_to_overwrite_a_different_session_file() {
   let dir = tempfile::tempdir().unwrap();
@@ -302,9 +284,6 @@ async fn import_jsonl_refuses_to_overwrite_a_different_session_file() {
   assert_eq!(state(&worker).await["sessionId"], before["sessionId"]);
 }
 
-/// The import copy publishes the source's bytes and leaves no temp file;
-/// republishing the same bytes (an import retried after its cwd check)
-/// keeps the published copy.
 #[test]
 fn import_copy_publishes_without_leaving_a_temp_file() {
   let inputs = tempfile::tempdir().unwrap();

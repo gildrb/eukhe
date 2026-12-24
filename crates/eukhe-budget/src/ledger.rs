@@ -1,21 +1,3 @@
-//! The ledger file of one account of a task tree's budget.
-//!
-//! `<dir>/<owner session id>.jsonl`, one [`Record`] per line, append-only.
-//! The owner is the tree's root, or a child given a budget of its own (a
-//! carve). Every other agent of the tree draws from the account of the
-//! agent above it: it is a member of that account and has a link file
-//! `<dir>/<session id>.link` naming the account's owner, written (by an
-//! atomic rename) after its `Join` record is in the account.
-//!
-//! Every operation resolves the account (its own file, else its link),
-//! takes the account file's exclusive lock, reads the last complete line
-//! (the state), asks the compiled core, appends the record and syncs it
-//! before it returns: a caller acts on an answer only after it is on disk
-//! (B5). The time an operation decides on is read under the lock and
-//! recorded with it. A parent and its children are different processes;
-//! a carve and a reclaim take the parent account's lock and then the
-//! child's, always in that order; no other operation holds two.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Write;
@@ -914,10 +896,6 @@ impl Ledger {
       .children
       .get(child_session_id)
       .map_or(BUDGET_AMOUNT_MAX, |lent| lent.until);
-    // The parent's record is on disk: the child's ledger follows, then
-    // its link goes. A crash between the two leaves the allotment lent
-    // and unopened; `ensure_child` (the child's start) or the reclaim
-    // finds it.
     self.sibling(child_session_id).receive(
       limits,
       until,
@@ -1041,10 +1019,8 @@ impl Ledger {
       free: limits_amounts(&lent.limits).with(BudgetDimension::Time, 0),
       ..Account::default()
     };
-    let Some(locked) = Locked::open(&self.path(), OpenMode::Existing)? else {
-      return Ok(Some(untouched()));
-    };
-    let Some(state) = locked.state() else {
+    let locked = Locked::open(&self.path(), OpenMode::Existing)?;
+    let Some(state) = locked.as_ref().and_then(Locked::state) else {
       return Ok(Some(untouched()));
     };
     match standing(state) {

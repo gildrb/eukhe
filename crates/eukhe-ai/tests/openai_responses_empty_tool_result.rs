@@ -1,5 +1,3 @@
-//! Port of `test/openai-responses-empty-tool-result.test.ts`.
-
 use eukhe_ai::api::openai_responses_shared::{
   convert_responses_messages, ConvertResponsesMessagesOptions,
 };

@@ -1,8 +1,3 @@
-//! The incident classifier of eukhe-types run with the compiled core's
-//! shapes ([`super::INCIDENT_RULES`]): its classification tests (the TS
-//! `incident.test.ts` unit-level checks) and the per-daemon log line
-//! parse, moved here because eukhe-types cannot call the core.
-
 use super::INCIDENT_RULES;
 use eukhe_types::incident::{
   collect_incident_events, collect_worker_pid_map, compute_incident_anomalies,
@@ -123,9 +118,6 @@ fn a_later_sighting_never_owns_an_earlier_failure() {
   let worker_b = "/tmp/eukhe-501/worker-98ed5cb228d2-bbbbbbbbbbbb.sock";
   let entries = vec![
     provider_failure_line("2026-09-10T10:00:00.000Z", 53615),
-    // The pid's only sighting is a worker that starts ten minutes
-    // later; a future sighting is never evidence of ownership at
-    // 10:00.
     worker_start_line("2026-09-10T10:10:00.000Z", worker_b, 53615),
   ];
   let events = events_of(&entries, &pids_of(&entries));

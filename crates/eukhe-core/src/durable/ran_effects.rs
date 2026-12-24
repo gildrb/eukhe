@@ -1,24 +1,3 @@
-//! Irreversible effects that ran (spec I4-I6): each one goes to its root
-//! session's ledger (`eukhe_durable::harness::effects`), and each root
-//! run's end hands its report to the session's [`RunReportSink`].
-//!
-//! - Recording ([`record_effects`]): a root records in its main
-//!   conversation's ledger, in the commit that also numbers the run in
-//!   flight when the ledger has not numbered it yet ([`record_in`]; an
-//!   effect while no root run is live goes to the next run's report); a
-//!   subagent hands each effect to its parent through the session's
-//!   [`RanEffectRelay`] (the daemon's `relay_ran_effect`), up to the root.
-//!   The tool that caused an effect tells the model its id
-//!   ([`tool_notes`]); a `bash` step is recorded at its own end.
-//! - Runs ([`install`], a root's service on main's commits): a run that
-//!   starts is numbered once, keyed by its first input ([`run_key`]), so
-//!   a run a restart takes up again numbers nothing new; a run that ended
-//!   hands its report (the effects that ran in it and the steps it
-//!   treated as not run) to the sink, never an empty one.
-//! - MCP calls: the kernel's `effects.ran` host request
-//!   ([`register_host_requests`]) records a call of an MCP tool its server
-//!   does not declare read-only (class unknown); the cell prints its note.
-
 use std::sync::{Arc, Weak};
 
 use anyhow::Context as _;

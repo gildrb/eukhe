@@ -1,7 +1,3 @@
-//! The refinement executor: plan a refinement (rollback or LLM pass), re-read
-//! the harness store, apply the proposal, and record the result. Port of the
-//! planRefinement/refineHarness/reviewAutoRefine half of refinement.ts.
-
 use std::collections::BTreeMap;
 
 use super::planner::{

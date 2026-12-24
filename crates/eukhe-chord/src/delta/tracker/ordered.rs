@@ -1,7 +1,3 @@
-//! An insertion-ordered map with JS `Map` semantics: setting an existing key
-//! keeps its position, deleting and re-adding moves it to the end. Deletion
-//! is O(1) through tombstones.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 

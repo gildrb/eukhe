@@ -1,6 +1,3 @@
-//! Auth resolution shared by all operations in a `Models` collection. Port of
-//! `auth/resolve.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::{AbortController, AbortSignal};
@@ -313,9 +310,6 @@ async fn resolve_stored_oauth(
       return Ok(None); // logged out meanwhile
     };
     credential = post;
-    // The normal five-minute window triggers a refresh but does not impose a
-    // provider contract. Explicit callers (such as bearer-token export) do
-    // require the requested minimum after the refresh.
     if min_oauth_validity_ms.is_some() && expires_soon(&credential) {
       return Err(Arc::new(ModelsError::new(
         ModelsErrorCode::Oauth,

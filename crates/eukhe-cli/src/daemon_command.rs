@@ -1,13 +1,3 @@
-//! The daemon-backed command runner behind the public commands `list`,
-//! `sessions`, `stop`, `rename`, `state`, `effects`, `send`, and
-//! `schedule`: argument parsing, request shaping, and output rendering.
-//! Ported from
-//! `cli/daemon-command.ts` (the `handleDaemonCommand` surface reachable
-//! from public routing).
-//!
-//! `schedule` maps to the internal `cron` command and `stop` to `kill`, exactly
-//! like `runInternalAgentCommand`/`runNestedAgentCommand` in public-command.ts.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -318,10 +308,6 @@ fn require_active_session_id(args: &[String]) -> Result<String> {
   Ok(id)
 }
 
-// ---------------------------------------------------------------------------
-// list
-// ---------------------------------------------------------------------------
-
 /// `sessions` renders the same RPC as `list` as an operator table, or one
 /// compact JSON row per session (identity, status, model, timestamps, branch).
 fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> Result<()> {
@@ -359,10 +345,7 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
   } else {
     println!(
       "{}",
-      crate::sessions_table_format::format_sessions_table(
-        sessions,
-        crate::daemon_session_list::now_ms()
-      )
+      crate::sessions_table_format::format_sessions_table(sessions, crate::util_time::now_ms())
     );
   }
   Ok(())
@@ -393,6 +376,11 @@ fn session_rows(data: &Value) -> Result<&[Value]> {
   Ok(sessions)
 }
 
+/// Whether `id` or the row's `sessionId` satisfies `test`.
+fn row_id_matches(row: &Value, id: &str, test: impl Fn(&str) -> bool) -> bool {
+  test(id) || string_field(row, "sessionId").is_some_and(test)
+}
+
 /// `resolveLiveSessionSelector`: match a name/id/session-id selector against
 /// the live session list, with unambiguous hex-suffix fallback.
 fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) -> Result<String> {
@@ -404,18 +392,14 @@ fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) ->
   // normalized suffixes when an explicit selector had no exact match.
   let (first, second) = if let Some(selector) = selector {
     let mut exact = sessions.clone().filter(|(id, row)| {
-      *id == selector
-        || string_field(row, "sessionId") == Some(selector)
+      row_id_matches(row, id, |id| id == selector)
         || string_field(row, "sessionName") == Some(selector)
     });
     if let Some(first) = exact.next() {
       (Some(first), exact.next())
     } else {
-      let mut suffix = sessions.filter(|(id, row)| {
-        matches_session_id_suffix(id, selector)
-          || string_field(row, "sessionId")
-            .is_some_and(|id| matches_session_id_suffix(id, selector))
-      });
+      let mut suffix = sessions
+        .filter(|(id, row)| row_id_matches(row, id, |id| matches_session_id_suffix(id, selector)));
       (suffix.next(), suffix.next())
     }
   } else {
@@ -433,10 +417,6 @@ fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) ->
     ))),
   }
 }
-
-// ---------------------------------------------------------------------------
-// kill (stop)
-// ---------------------------------------------------------------------------
 
 fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let active_session_id = require_active_session_id(args)?;
@@ -492,10 +472,6 @@ fn response_value(response: &DaemonResponse) -> Value {
   value
 }
 
-// ---------------------------------------------------------------------------
-// rename
-// ---------------------------------------------------------------------------
-
 fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let active_session_id = require_active_session_id(args)?;
   let name = args[1..].join(" ").trim().to_string();
@@ -518,10 +494,6 @@ fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     Ok(())
   })
 }
-
-// ---------------------------------------------------------------------------
-// state
-// ---------------------------------------------------------------------------
 
 /// `state [<agent>] [--since <cursor>] [--follow]` and `state rewind-plan
 /// <cursor> [<agent>]`: the session state tree of one live agent.
@@ -750,10 +722,6 @@ fn state_op_line(op: &StateTreeOp) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// effects
-// ---------------------------------------------------------------------------
-
 /// What one `eukhe effects` run asks.
 #[derive(Debug, PartialEq, Eq)]
 struct EffectsRequest<'a> {
@@ -895,10 +863,6 @@ fn effects_lines(effects: &[UnknownEffect]) -> Vec<String> {
     .collect()
 }
 
-// ---------------------------------------------------------------------------
-// send
-// ---------------------------------------------------------------------------
-
 struct ParsedSendArgs {
   target_active_session_id: String,
   from_active_session_id: Option<String>,
@@ -1003,10 +967,6 @@ fn parse_send_args(args: &[String]) -> Result<ParsedSendArgs> {
     delivery_mode,
   })
 }
-
-// ---------------------------------------------------------------------------
-// cron (schedule)
-// ---------------------------------------------------------------------------
 
 fn run_cron(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let subcommand = args.first().map_or("list", String::as_str);
@@ -1134,13 +1094,14 @@ fn cron_datetime(value: Option<&Value>) -> String {
   else {
     return "-".to_string();
   };
-  let seconds_of_day = (ms / 1000) % 86_400;
+  let seconds = ms / 1000;
+  let seconds_of_day = seconds % 86_400;
   let hour24 = seconds_of_day / 3600;
   let minute = (seconds_of_day % 3600) / 60;
   let second = seconds_of_day % 60;
   let hour12 = (hour24 + 11) % 12 + 1;
   let meridiem = if hour24 < 12 { "AM" } else { "PM" };
-  let days = (ms / 1000) / 86_400;
+  let days = seconds / 86_400;
   let (year, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
   format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
 }

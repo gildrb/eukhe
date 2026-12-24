@@ -1,8 +1,3 @@
-//! The worker-connection boundary oracles: the handshake owns its channel
-//! privately until the auth answer installs it for routing — the TS
-//! `pendingClient`/`worker.client` boundary — and a lost connection fails
-//! its in-flight routes (one family per module).
-
 use super::*;
 
 /// A worker socket the test drives by hand: it stands in for the real
@@ -10,9 +5,6 @@ use super::*;
 /// the oracles can hold the handshake at exact points and read exactly
 /// what the supervisor put on the wire.
 struct FakeWorkerSocket {
-  // The listener is held (never used again) so the bound socket path
-  // stays owned by the test for the connection's whole lifetime; the
-  // listener itself is never read after the accept.
   #[allow(dead_code)]
   listener: Box<dyn eukhe_types::platform::transport::TransportListener>,
   read_half: Box<dyn eukhe_types::platform::transport::AsyncReadHalf>,
@@ -327,9 +319,6 @@ async fn a_mid_handshake_registration_cannot_kill_the_handshake() {
     "the registration installs no channel of its own"
   );
 
-  // SERVED-PATH: the wire carries exactly the handshake — the
-  // registration's roster refresh found no channel and skipped, so no
-  // `get_state` raced the auth frame.
   let raced =
     tokio::time::timeout(Duration::from_millis(100), read_supervisor_frame(&mut fake)).await;
   assert!(
@@ -384,10 +373,6 @@ async fn a_stale_epoch_never_overwrites_the_installed_channel() {
   let (stale_tx, _stale_rx) =
     mpsc::channel::<WorkerRequest>(crate::backpressure::WORKER_INFLIGHT_CAPACITY);
 
-  // The stale epoch is a real issued one: the superseded connect went
-  // live first, before the newer connection superseded it (an epoch-0
-  // oracle would also pass a guard that only rejects the never-issued
-  // epoch, leaving the live stale interleaving unexercised).
   let stale_epoch = resident.note_connection_live();
   // The newer connection installs first; the stale connect's epoch is
   // now superseded.
@@ -400,9 +385,6 @@ async fn a_stale_epoch_never_overwrites_the_installed_channel() {
     "the newer connection installs"
   );
 
-  // The stale connect installs last (the TOCTOU window: its pre-lock
-  // epoch check passed before the newer install) — under the lock the
-  // recheck drops it, and the newer channel stays the routable one.
   resident
     .install_command_channel(stale_epoch, stale_tx)
     .await;

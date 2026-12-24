@@ -1,14 +1,3 @@
-//! The compact-trigger auto-refine on the durable session (the old
-//! engine's `auto_refine_trigger`): a successful compaction arms a
-//! review; the next quiescent boundary runs the shared sequence — the
-//! gates (the refine surface, `autoRefine.enabled`, `autoRefine.compact`),
-//! the review cooldown, then the review, and only an approving review
-//! runs the refinement through [`crate::durable::rlm::refine::refine`].
-//! Every review attempt — decline, success, or failure — stamps the
-//! cooldown, so a persistent failure cannot retry a full review on every
-//! boundary. The cooldown and pending flag are session-memory, like TS
-//! `_lastAutoRefineReviewAt` / `_compactAutoRefinePending`.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::{Mutex, PoisonError, Weak};
 
@@ -77,10 +66,10 @@ fn lock(state: &AutoRefineState) -> std::sync::MutexGuard<'_, Inner> {
 /// Only a top-level session with a local harness state directory runs
 /// auto-refinement (the old `_autoRefineAllowedForSession`).
 fn review_dir(deps: &HostDeps, gates: &AutoRefineGates) -> Option<std::path::PathBuf> {
-  if !deps.role.is_root() || !gates.enabled || !gates.compact {
+  if !gates.enabled || !gates.compact {
     return None;
   }
-  crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref())
+  crate::durable::rlm::refine_harness_dir(deps)
 }
 
 fn gates(deps: &HostDeps) -> AutoRefineGates {
@@ -128,9 +117,6 @@ pub(crate) async fn consume(
     inner.in_flight = true;
     (inner.settled_turns_since_review, local_dir)
   };
-  // A round starts under the session's closing gate: a close that begins
-  // meanwhile waits for its requests instead of abandoning them, and a
-  // closing session starts none.
   let outcome = deps
     .closing
     .admit(|| run_round(deps, conversation, &local_dir, settled_turns, cx))
@@ -241,9 +227,6 @@ async fn run_round(
         messages,
         tools: None,
       };
-      // No output cap and no tool choice of its own: either would
-      // change the request's thinking budget or tool choice, which
-      // invalidates the cached messages.
       let reply = completed(
         models
           .complete_simple(&model, context, ModelsSimpleStreamOptions::from(options))

@@ -1,8 +1,3 @@
-//! The STS role assumers of `@aws-sdk/nested-clients/sts`
-//! (`getDefaultRoleAssumer`, `getDefaultRoleAssumerWithWebIdentity`) as raw
-//! `awsQuery` requests, and `fromTokenFile` / `fromWebToken` of
-//! `@aws-sdk/credential-provider-web-identity`.
-
 use eukhe_types::pi_ai::JsonValue;
 use reqwest::Method;
 

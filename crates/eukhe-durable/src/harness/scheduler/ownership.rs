@@ -1,11 +1,3 @@
-//! The ownership tree of tasks and conversations (spec §5.5): walks up it
-//! decide what reaches one task, a cancelling owner or a scope; walks down
-//! the index of live work ([`State::below`]) decide what lies below one node,
-//! a task's live ordinary owned work, a scope's tasks, a cascade's reach.
-//!
-//! A task's parent is its owner task, or its conversation; a conversation's
-//! parent is its owner task, if any.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 

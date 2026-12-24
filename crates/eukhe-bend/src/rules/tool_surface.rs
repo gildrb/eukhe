@@ -1,10 +1,3 @@
-//! The tool surface (`bend/tools.bend` sections 1 and 2, entry
-//! `bend/ffi_tool_surface.bend`; `laws/tool_surface.bend`): the schema the
-//! harness sends for a tool, and which tools a call through `dyn` reaches
-//! as tools join and quit. The caller interns names as numbers (a schema's
-//! intent parameter `i` is [`INTENT`]); each function encodes them, calls
-//! [`Entry::ToolSurface`] and decodes the decision.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

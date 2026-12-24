@@ -1,21 +1,3 @@
-//! Terminal image metadata: pixel-dimension parsing for the supported
-//! formats, the bounded-prefix dimension read the render path uses, and
-//! the textual fallback row.
-//!
-//! The behavior contract is the TS TUI package's `terminal-image.ts` for
-//! the surfaces this product renders: every tool-result image row is the
-//! textual fallback (TS `tool-execution.ts` mounts its `Image` components
-//! with `fallbackOnly`), so the TUI never places graphics and never
-//! decodes a whole image payload -- the render-path skip (the
-//! image-heavy session-open fix) reads dimensions from a bounded base64
-//! prefix only (see [`get_image_dimensions_prefix`]); the terminal
-//! graphics-protocol encoders the TS package carries for non-fallback
-//! placements had no runtime caller in this port (the tool-result path
-//! was their only mount, always `fallbackOnly`) and were removed with
-//! the skip. [`is_image_line`] stays: the exit-flush inline scrollback
-//! still recognizes a placement sequence another process may have
-//! written into the scrollback it appends.
-
 /// Image pixel dimensions (TS `ImageDimensions`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageDimensions {
@@ -156,18 +138,9 @@ pub fn get_image_dimensions_prefix(
   max_decoded_bytes: usize,
 ) -> Option<ImageDimensions> {
   use base64::Engine;
-  // The bounded window comes first and the trim stays INSIDE it: a
-  // payload padded with megabytes of trailing whitespace never pays a
-  // full-suffix scan (the read stays bounded by the window, never the
-  // payload's length). `get` returns `None` when a cut lands inside a
-  // multi-byte character (a non-ASCII payload is not decodable base64
-  // anyway).
   let window = base64_data.trim_start();
   let take = (max_decoded_bytes.div_ceil(3) * 4).min(window.len());
   let window = window.get(..take)?.trim_end();
-  // Keep the prefix at a multiple of 4 base64 characters so the slice
-  // decodes as a complete unpadded sequence (the dimension headers all
-  // live well inside the first quantum).
   let aligned = window.len() - window.len() % 4;
   let prefix = window.get(..aligned)?;
   let bytes = base64::engine::general_purpose::STANDARD
@@ -286,9 +259,6 @@ mod tests {
 
   #[test]
   fn the_prefix_read_stays_bounded_around_whitespace_padding() {
-    // A valid header followed by megabytes of trailing whitespace: the
-    // window trim stays inside the budget, and the dimensions still
-    // parse (the bounded window carries only base64).
     let padded = format!("{}{}", tiny_png(64, 32), " ".repeat(1 << 20));
     assert_eq!(
       get_image_dimensions_prefix(&padded, "image/png", IMAGE_DIMENSIONS_PREFIX_BYTES),
@@ -320,11 +290,6 @@ mod tests {
 
   #[test]
   fn the_prefix_read_never_touches_the_payload_past_the_budget() {
-    // The budget's behavioral proof: a payload whose PREFIX decodes and
-    // parses but whose tail (past the budget) is invalid base64 still
-    // reports its dimensions -- a full decode would fail. The row's
-    // dimension therefore came from the bounded prefix alone: the
-    // poison sits beyond the 1368-character prefix window.
     let header = tiny_png(640, 480);
     let poisoned = format!("{header}{}{}", "A".repeat(4096), "!".repeat(64));
     assert_eq!(
@@ -334,9 +299,6 @@ mod tests {
         height_px: 480
       })
     );
-    // A header that spills past the budget reports None (the caller
-    // renders the size-only placeholder): dims sit at byte 16 here, so a
-    // 12-byte budget cannot see them.
     assert_eq!(get_image_dimensions_prefix(&header, "image/png", 12), None);
   }
 

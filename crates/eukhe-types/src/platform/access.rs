@@ -1,10 +1,3 @@
-//! Local access: only this uid reaches eukhe's own state. The private
-//! modes every file and directory eukhe creates under its home gets (the
-//! compiled core's `made_mode`, checked by `eukhe_bend::rules::fsmode`'s
-//! test), the uid of this process, and the vocabulary of the peer rule
-//! (the rule itself runs as the compiled core:
-//! `eukhe_bend::rules::fsmode::peer_verdict`, `bend/fsmode.bend`).
-
 /// The mode of a file eukhe creates under its home: owner read and write.
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
 /// The mode of a directory eukhe creates under its home: owner only.

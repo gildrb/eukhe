@@ -1,12 +1,3 @@
-//! Serializable data types of `@earendil-works/pi-ai` v1.0.4 (`types.ts`):
-//! messages, content blocks, usage, stream events, tools, contexts, models
-//! with their compat settings, and the image/classifier result types.
-//!
-//! JSON shapes match the TS wire format: camelCase keys, tags (`type`,
-//! `role`) serialized first, optional fields omitted when absent, numbers
-//! printed like `JSON.stringify` (see [`js_number`]). The runtime-only types
-//! (stream options and callbacks) live in `eukhe_ai::types`.
-
 mod api;
 mod classifier;
 mod compat;

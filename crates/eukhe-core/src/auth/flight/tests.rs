@@ -1,11 +1,3 @@
-//! The refresh flights through the compiled core: what a read means
-//! (entry `auth_read`) and the document's desk (entry `auth_flight`, its
-//! stepper), with the payloads the Rust keeps for each event. Each
-//! transcript steps the callers by hand, in the order a scenario picks,
-//! through the real dispatch of [`RefreshFlights::refresh`] (an order
-//! done, then what it found reported to the desk as a second step), over a
-//! scripted document whose clock and expiries the core judges.
-
 use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -333,12 +325,6 @@ enum Fetch {
 
 #[test]
 fn a_caller_that_boards_before_the_store_joins_the_flight() {
-  // The CI flake's window: the second caller loads the expired
-  // credential while the first caller's fetch is in flight, and boards
-  // (reports it) after the fetch, before the flight ends. The flight
-  // stays in flight until its credential is stored, so the second caller
-  // joins it and never fetches; a third caller after the end loads the
-  // stored credential.
   let mut run = Run::new();
   run.arrive();
   run.arrive();
@@ -444,9 +430,6 @@ fn a_peer_credential_stored_during_the_fetch_stands() {
          f=1 s=c1+ c=s:c1\n\
          f=1 s=c1+ c=D:c1\n"
   );
-  // The peer's credential is c1 too (the store's number plus one), but
-  // it is the peer's write that stands and is served: its expiry, not
-  // the fetch's.
   assert_eq!(run.doc.expires, LIFETIME);
   assert!(matches!(run.callers[0].served(), Some(Ok(served)) if expiry(served) == LIFETIME));
 }

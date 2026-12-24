@@ -1,30 +1,3 @@
-//! Documents: what a session reads and edits.
-//!
-//! - [`file_hash`]: the four-hex file tag (`[path#TAG]`), omp's xxh32 tag.
-//! - [`EditStore`]: per-session snapshots of read text, seen lines, clipboard
-//!   registers, and the no-op loop guard; [`SeenJournal`]: where the seen
-//!   lines outlive the process.
-//! - [`AccessGate`]: the host's check of each path a tool reads or writes
-//!   (the path policy and the user's approval), on the real path.
-//! - [`Documents`]: the session's authority: reads project `[path#TAG]` plus
-//!   `N:TEXT` rows (the caller marks the rows that reach the model seen);
-//!   writes take an OS path lock and replace files atomically, after the
-//!   host's [`Witness`] recorded each change.
-//! - [`text`]: line endings and the BOM, stripped for editing and restored on
-//!   write.
-//! - [`grep`]: regex search rendered as `[path#TAG]` / `N:TEXT` rows that
-//!   become edit anchors.
-//! - [`glob`]: matching paths, newest first, as a folded listing.
-//! - [`Url`]: internal URLs (`repo://`, `skill://`, `agent://`, `memory://`)
-//!   whose `..` cannot leave the scheme's root.
-//! - `rebase`: line-level three-way rebase of a stale edit onto the current
-//!   file, decided by the compiled core (`eukhe_bend::rules::rebase`).
-//! - [`apply_hashline`]: the hashline `edit` engine; writes go through the
-//!   host's [`EditWriter`].
-//!
-//! The hashline edit grammar, store, and messages are ported from omp
-//! (`can1357/oh-my-pi`, MIT; see `THIRD-PARTY-NOTICES`).
-
 mod commit;
 mod diff;
 mod diff_string;

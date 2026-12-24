@@ -1,11 +1,3 @@
-//! Generated session titles (S9, the `tiny` role): the first user prompt
-//! of a top-level, unnamed session starts one background title request
-//! (`eukhe_core::tiny::title`). The prompt's admission and its turn never
-//! wait for it; the title lands through the session-name path (the
-//! durable name, `session_info_changed`, the roster) only while the
-//! session is still the hosted one and still unnamed. A failure is logged
-//! and leaves the session untitled.
-
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 

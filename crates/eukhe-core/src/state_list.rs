@@ -1,14 +1,3 @@
-//! The state list (the state table of the confinement design,
-//! `spec/security/SPEC.md` §3 "state list"): every part of Eukhe's state,
-//! as paths of this install. Programs an agent runs are kept from each
-//! part; the path policy builds its protected and secret classes from it
-//! ([`crate::durable::path_policy`]).
-//!
-//! Parts of §4 that are no path of the install are not listed: check
-//! definitions (contract paths of a run), Eukhe's processes, and aliases of
-//! a part (hard links, bind mounts), which are classed by device and inode
-//! when a profile is built.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

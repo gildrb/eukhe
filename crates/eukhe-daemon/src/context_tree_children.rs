@@ -1,13 +1,3 @@
-//! Persisted child nodes of the /context tree.
-//! The worker's live child registry covers only children THIS worker
-//! spawned; every other child — idle, settled, or orphaned by a worker
-//! restart — is read from its persisted session dir, so the tree survives
-//! child disposal and session resume exactly like the TS session's tree.
-//!
-//! Children live in `session-artifacts/<parent-id>/sub-<id>/`. Each level
-//! follows the session header to its sibling artifact tree and consults
-//! the parent file's ledger tombstones. Only the cache refresh reads disk.
-
 use crate::types::{compact_preview, content_parts, message_role, MessageRole};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

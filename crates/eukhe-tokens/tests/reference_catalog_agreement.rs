@@ -1,27 +1,3 @@
-//! Agreement with the reference implementation's policy code (credited in
-//! THIRD-PARTY-NOTICES) over two catalogs: the reference implementation's
-//! bundled catalog and Eukhe's (`crates/eukhe-ai/src/providers/data/*.json`
-//! plus `crates/eukhe-models/tests/fixtures/catalog.v1.json`).
-//!
-//! The fixtures were generated at reference commit c28b3e3 by one bun process
-//! running the reference catalog's TypeScript unchanged (a copy of its
-//! sources with two workspace-heavy modules stubbed: `identity/index.ts`
-//! re-exporting only `classifyModel`, `utils.ts` only `isRecord`):
-//!
-//! - `fixtures/reference_model_tokenizers.json`: for every bundled reference
-//!   model (decoded with the reference `model-catalog-format.ts`) the
-//!   provider, id, wire id (`requestModelId`, when it differs), the
-//!   materialized `Model.tokenizer` and `resolveModelTokenizer(wire id,
-//!   provider)`; for every Eukhe catalog `(provider, id)` the
-//!   `resolveModelTokenizer(id, provider)`.
-//! - `fixtures/reference_image_rules.json`: for every Eukhe and reference
-//!   catalog `(provider, id, api)`, plus wire-only targets, the reference
-//!   `resolveImageTokenization` (as a key into the distinct rules) and
-//!   `resolveThinkingReplayTokens`.
-//!
-//! The fixtures pin the reference policy at that revision. Live catalog
-//! membership changes independently of the policy.
-
 use eukhe_tokens::{
   AutoLevel, ImageTokenization, ModelRef, ModelTokenizer, PatchSizing, ThinkingReplayTokens,
   resolve_image_tokenization, resolve_model_tokenizer, resolve_thinking_replay_tokens,
@@ -63,9 +39,6 @@ fn reference_bundled_catalog_tokenizers_agree() {
         "{provider}/{id}: reference {expected:?}, eukhe {actual:?}"
       ));
     }
-    // The reference generator keeps a copied tokenizer only on ids its
-    // policy cannot classify (GitLab Duo aliases of Claude models and the
-    // like).
     if materialized != expected {
       assert_eq!(
         expected, None,

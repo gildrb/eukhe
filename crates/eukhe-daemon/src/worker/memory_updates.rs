@@ -1,8 +1,3 @@
-//! The chat memory's live progress on the wire: while the worker's
-//! installed session keeps a chat memory, every compactor update the memory
-//! reports goes out as one ephemeral `memory_update` session event (display
-//! only, like `chat_turn_wait`: never journaled, never in the transcript).
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_types::daemon::SessionEvent;

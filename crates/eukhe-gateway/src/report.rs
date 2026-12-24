@@ -1,10 +1,3 @@
-//! What the Signal peer that holds the floor hears of a run: one report
-//! when the run ends, nothing while it runs. The compiled Bend core
-//! decides (`bend/gateway_report.bend`, entry
-//! `bend/ffi_gateway_report.bend`, laws `laws/gateway_report.bend`); this
-//! file writes what the gateway held, the event's answer and the run end,
-//! and reads what to hold and what to send.
-
 use eukhe_bend::wire::Writer;
 use eukhe_bend::{decide, Entry};
 

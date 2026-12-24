@@ -1,13 +1,3 @@
-//! Piped-stdin read for the initial prompt, ported from
-//! `utils/piped-stdin.ts`: read a piped (non-terminal) stdin without ever
-//! hanging a non-interactive boot.
-//!
-//! Daemon workers, agent harnesses, and CI runners spawn this CLI with a
-//! stdin pipe they never write to and never close; an unbounded read would
-//! hang boot forever, so the read gives up after an idle window. A live
-//! producer resets the window on every chunk; a producer that already
-//! wrote delivers its buffered bytes the moment the listener attaches.
-
 use std::io::IsTerminal as _;
 use std::io::Read as _;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};

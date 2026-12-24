@@ -1,5 +1,3 @@
-//! Metadata snapshot used to detect whether a file changed.
-
 use std::path::Path;
 use std::time::SystemTime;
 

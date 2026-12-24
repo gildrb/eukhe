@@ -1,6 +1,3 @@
-//! The array overlay: a piece table over base entries and inserted sources,
-//! kept in a treap with a deterministic priority sequence.
-
 use std::collections::HashMap;
 
 use super::ordered::OrderedMap;

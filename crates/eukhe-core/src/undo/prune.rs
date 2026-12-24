@@ -1,7 +1,3 @@
-//! Remove the snapshots of sessions whose last turn is older than
-//! `undo.keepDays`: a session's snapshot directory changes at every turn,
-//! so its modification time is its last turn.
-
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 

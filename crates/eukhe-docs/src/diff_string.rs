@@ -1,11 +1,3 @@
-//! Model-facing numbered diff and its compact preview (port of omp
-//! `crates/edit/src/diff_string.rs`).
-//!
-//! `generate_diff_string` renders `+N|new`, `-N|old`, and ` N|context` rows
-//! with two lines of context and the off-window lines of brackets the visible
-//! rows open or close. `build_compact_diff_preview` turns those rows into the
-//! `N:TEXT` preview of the edited file shown in edit results.
-
 // Line numbers are `u32` like omp's; a text with more than `u32::MAX` lines
 // cannot be held in memory.
 #![allow(clippy::cast_possible_truncation)]
@@ -63,9 +55,6 @@ pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
   let mut first_changed_line = None;
   for run in runs {
     if run.kind == Kind::Context {
-      // Every changed line was visible already. A bracket outside the
-      // window therefore belongs to a common run, in both coordinate
-      // systems. Only gaps next to those extra rows get a blank row.
       let mut previous = None;
       for (from, to) in run.old.zip(run.new) {
         let extra = !old_visible.contains(&from);

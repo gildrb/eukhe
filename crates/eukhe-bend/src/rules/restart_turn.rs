@@ -1,10 +1,3 @@
-//! What follows a run the supervisor ended (`bend/restart_turn.bend`,
-//! entry `bend/ffi_restart_turn.bend`; `laws/restart_turn.bend`): the
-//! worker that reopens the session continues the interrupted turn by
-//! itself, at most three times a turn, then ends the run with its report;
-//! the supervisor relaunches a worker its restart budget gave up unless
-//! the session's last relaunch never opened it or ended its turn.
-
 use crate::wire::{WireError, Writer};
 use crate::Entry;
 

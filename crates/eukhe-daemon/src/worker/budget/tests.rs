@@ -1,7 +1,3 @@
-//! The budget commands over an in-process worker that hosts a scripted
-//! (faux) session: its budget set, added to, read and audited through
-//! `dispatch`, and its changes read from the worker's event pump.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;

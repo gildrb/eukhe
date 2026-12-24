@@ -1,7 +1,3 @@
-//! The interactive-mode unit battery (moved with its concern): the session
-//! flag mapping, the continue-recent startup session, and the startup
-//! fork/select contracts.
-
 use super::*;
 
 #[test]
@@ -202,10 +198,6 @@ fn a_resume_selection_opens_that_session_before_the_view_or_the_exit() {
 
 #[test]
 fn build_tui_options_reads_code_block_indent_settings() {
-  // `markdown.codeBlockIndent` rides InteractiveOptions at startup
-  // (TS `getCodeBlockIndent` -> `getMarkdownThemeWithSettings`); a
-  // non-default value reaches the TUI, and no setting keeps the TS
-  // default two spaces.
   fn run_options(dir: &std::path::Path) -> RunOptions {
     RunOptions {
       app_mode: crate::mode::AppMode::Interactive,
@@ -305,9 +297,6 @@ fn seed_session(
   let lines = [
     serde_json::json!({"type": "session", "version": 3, "id": id, "timestamp": at,
             "cwd": cwd.display().to_string()}),
-    // The block shape a real run writes (the print runtime's
-    // `content[0].text` rows), so the copy assertions read the same
-    // shape the shipped sessions carry.
     serde_json::json!({"type": "message", "id": "u0", "parentId": null, "timestamp": at,
             "message": {"role": "user", "content": [{"type": "text", "text": user_text}],
                 "timestamp": 0}}),

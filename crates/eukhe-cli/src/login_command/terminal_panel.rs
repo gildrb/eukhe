@@ -1,11 +1,3 @@
-//! The inline auth panel's requests on the plain terminal (`eukhe login`):
-//! the sign-in URL, progress lines and notices go to stderr; a prompt is
-//! answered by the next line on stdin. At the end of stdin (no terminal,
-//! a closed pipe), the manual paste that races the browser callback stays
-//! open, so the login prints the URL and waits for the callback; a prompt
-//! that takes a blank answer gets one, and any other prompt cancels the
-//! login.
-
 use std::io::Write;
 
 use eukhe_tui::auth_panel::{AuthPanelRequest, PastePromptTone};

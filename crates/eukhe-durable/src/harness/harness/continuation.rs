@@ -1,7 +1,3 @@
-//! A side request that continues a conversation's next turn: it sends the
-//! request the turn will start with, so the provider reads the prompt cache
-//! the conversation's requests share instead of writing one of its own.
-
 use std::sync::Arc;
 
 use eukhe_ai::types::SimpleStreamOptions;

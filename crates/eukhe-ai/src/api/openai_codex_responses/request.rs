@@ -1,7 +1,3 @@
-//! Request building: body, headers, account id, endpoint URLs, and the
-//! service tier that the response names. Section of the port of
-//! `api/openai-codex-responses.ts`.
-
 use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
@@ -119,10 +115,6 @@ pub(crate) fn build_request_body(
       );
     }
   } else if reasoning_off {
-    // Thinking turned off by the caller: the lowest offered effort goes
-    // out as a requested effort, with its summary; `none` alone. A
-    // request that names no level and does not turn reasoning off
-    // sends no `reasoning`.
     if let Some(effort) = reasoning_off_effort(model) {
       let reasoning = if effort == "none" {
         json!({ "effort": effort })

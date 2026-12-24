@@ -1,37 +1,4 @@
-//! The compaction completion contract (the compaction-completion-stall fix):
-//! the settled compaction's completion event and the next prompt's
-//! admission never wait on the compact-trigger auto-refine review's model
-//! call (TS `_scheduleAutoRefineAfterCompaction` runs it as a background
-//! `setTimeout(0)` round, never between the compaction and the settled
-//! turn).
-//!
-//! Three regressions over a seeded mega session (~12MB):
-//! * an approving review that lands while the next turn is streaming
-//!   defers its refinement to the next settle (TS
-//!   `_pendingAutoRefineReview`): no refinement rows surface mid-stream,
-//!   the streaming turn settles untouched, and the retained review runs
-//!   its refinement without a new review model call;
-//! * a mocked-slow review (6s reply) cannot hold the crossing turn's
-//!   settle — the `prompt_and_wait` response lands while the review is
-//!   still in flight, a prompt admitted mid-review runs against the
-//!   COMPACTED context (the summary rides the request, the compacted-away
-//!   bulk does not), and the trace proves the completion event fired
-//!   within a bounded window of the durable summary persist, before the
-//!   review started;
-//! * the operator's ctrl+c datapoint: an `abort_compaction` against the
-//!   in-flight threshold run (the loader) settles to the aborted
-//!   `compaction_end` with a consistent session (no compaction entry, the
-//!   parent chain intact), the interrupted turn fails without sending the
-//!   too-large context, and the next prompt runs.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -364,9 +331,6 @@ fn write_sse(stream: &mut TcpStream, reply: &str, usage: &Value) -> std::io::Res
   )
 }
 
-// One Arc per captured concern keeps the mock's request handlers
-// independent (requests, turn timing/bodies, review timing, delays);
-// a parameter struct would only shuttle the same Arcs around.
 #[allow(clippy::too_many_arguments)]
 fn serve(
   mut stream: TcpStream,
@@ -424,10 +388,6 @@ fn serve(
   let crossing_index = FATTENING_TURNS + 1;
   let (reply, usage) = match index {
     0 => ("seed reply".to_string(), small_usage()),
-    // Each fattening reply carries its own marker: the compaction's
-    // cut keeps whole messages (the last fattening reply rides the
-    // kept tail; the earlier ones are the compacted-away bulk the
-    // context assertions read).
     index if (1..=FATTENING_TURNS).contains(&index) => (
       format!("fatten-{}-{}", index - 1, "a".repeat(FATTEN_REPLY_CHARS)),
       small_usage(),
@@ -753,12 +713,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "the settle took {settle_duration:?} — it must not wait for the review"
   );
 
-  // A prompt admitted while the review is still in flight runs against
-  // the COMPACTED context: the summary rides the request, the
-  // compacted-away bulk does not. The assertion targets the last TURN
-  // request — the background review makes
-  // its own provider calls around the settle (the review deliberately
-  // reads the full trajectory), so `requests.last()` is not the turn.
   prompt_and_wait(
     &mut client,
     "pn",
@@ -778,9 +732,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "the compacted context did not carry the summary: {}",
     request_text.chars().take(2_000).collect::<String>()
   );
-  // The compacted-away bulk is gone: the earlier fattening replies
-  // never ride the request (the cut's kept tail keeps whole messages,
-  // so the LAST fattening reply may legitimately remain).
   for dropped in 0..FATTENING_TURNS.saturating_sub(1) {
     assert!(
       !request_text.contains(&format!("fatten-{dropped}-")),
@@ -829,10 +780,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     end_emitted.1.saturating_sub(persist_elapsed),
     COMPLETION_BOUND_MS
   );
-  // The armed round starts AFTER the completion event: the trace line
-  // fires for every settle's round (the no-op rounds when no trigger is
-  // armed trace too), so the invariant is that a review round started
-  // past this compaction's completion — never before it.
   assert!(
     trace
       .iter()
@@ -981,12 +928,6 @@ fn interrupted_threshold_compaction_settles_consistent() {
     .cloned()
     .unwrap_or(Value::Null);
   let request_text = serde_json::to_string(&last_turn_request).unwrap_or_default();
-  // The interrupted run left the session usable: the next prompt's turn
-  // served against a consistent context — either the un-compacted bulk
-  // or the summary of a LEGITIMATE post-abort compaction at the prompt's
-  // own pre-turn boundary (the crossing turn's usage still anchors the
-  // context size, so the threshold arm fires again on the newly
-  // admitted prompt). Neither loses work to the interrupt.
   let un_compacted =
     (0..FATTENING_TURNS).all(|kept| request_text.contains(&format!("fatten-{kept}-")));
   let legitimately_compacted = request_text.contains(CHECKPOINT_SUMMARY);
@@ -1019,18 +960,12 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
   let session_id = create_and_attach(&mut client, &session_dir);
   seed_mega_session(&mut client, &session_id, &mock);
 
-  // The review approves, and both the review's reply (3s) and the next
-  // turn's provider reply (7s) are mocked slow: the approval lands
-  // while the turn is still streaming.
   mock.review_delay_ms.store(3_000, Ordering::SeqCst);
   mock.approve_review.store(true, Ordering::SeqCst);
   mock.turn_delay_ms.store(7_000, Ordering::SeqCst);
 
   prompt_and_wait(&mut client, "px", &session_id, "crossing turn");
 
-  // The next turn is admitted while the round's review is in flight;
-  // its response arrives when the turn settles (the 7s provider
-  // reply).
   client.send_command(
     "pn",
     &json!({
@@ -1108,9 +1043,6 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     "the refinement ran before the streaming turn settled ({outcome_at:?} < {turn_settled_at:?})"
   );
 
-  // The retained round ran its refinement without a new review model
-  // call: exactly one review request and one refinement plan request
-  // ever reached the mock.
   let requests = mock.requests.lock().expect("mock lock").clone();
   let review_count = requests
     .iter()

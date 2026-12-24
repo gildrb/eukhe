@@ -1,4 +1,3 @@
-//! Synchronous supervisor commands with a session event log.
 #[path = "command_client.rs"]
 mod command_client;
 

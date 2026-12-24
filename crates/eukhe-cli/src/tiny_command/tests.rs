@@ -4,7 +4,6 @@ fn strings(items: &[&str]) -> Vec<String> {
   items.iter().map(|item| (*item).to_owned()).collect()
 }
 
-/// The parse result with its usage error rendered as the printed text.
 fn rendered<T>(parsed: Result<T, TinyUsage>) -> Result<T, String> {
   parsed.map_err(|usage| usage.to_string())
 }

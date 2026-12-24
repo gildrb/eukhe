@@ -1,6 +1,3 @@
-//! Shared helpers of the `test/harness-tools.test.ts` port: the echo tool
-//! shape, tool-calling answers, one submitted run, and its tool results.
-
 use std::future::Future;
 use std::sync::Arc;
 

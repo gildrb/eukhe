@@ -1,11 +1,3 @@
-//! The supervisor's provider admission over real connection loops: workers
-//! (registered tokens) share one limit, a released or abandoned slot goes to
-//! the oldest waiter, a dead worker's slot and queue place are reclaimed
-//! when its sockets close, a full queue fails at once, a settings change
-//! applies without a restart, and the compactor's background slots (the
-//! supervisor's own, or a worker's over its link) give way to workers'
-//! requests.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

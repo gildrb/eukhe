@@ -1,14 +1,3 @@
-//! The editor's say on an irreversible effect, end to end (spec I12): a
-//! real supervisor and worker, the scripted faux model calling `bash`,
-//! and a fake editor: a client that attached with the `editor_permission`
-//! capability, as an ACP attach does. Each irreversible step (a `.git`
-//! dir, a write into it) sends it one `editor_permission` frame before it
-//! runs, and its `answer_editor_permission` decides: allow runs the step,
-//! reject stops the script there (the model reads that the editor refused
-//! it), `unsupported` runs it and nothing is asked again in the session.
-//! An editor that detaches unanswered lets the step run. A reversible
-//! step asks nothing.
-
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant};

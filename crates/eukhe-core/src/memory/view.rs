@@ -1,9 +1,3 @@
-//! The view: tree nodes ("parts") tiling the whole chat `[0, T)`, oldest
-//! first. It only ever appends at its end, and coarsens by merging the most
-//! due adjacent pairs in batches (§3.2); a merged part is never split again,
-//! so consecutive views share their start and the request prefix stays
-//! cacheable.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 

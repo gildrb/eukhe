@@ -1,8 +1,3 @@
-//! End-to-end: a subagent's irreversible effect lands in its root's
-//! ledger, naming the subagent (spec I5). A subagent session has a ledger
-//! of its own no one reads; its `bash` step that talks to a host runs
-//! unasked and goes up to the root through the supervisor
-//! (`relay_ran_effect`), and the root's `get_ran_effects` lists it.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -242,9 +237,6 @@ async fn a_subagent_effect_lands_in_the_root_ledger_naming_the_subagent() {
     }
   };
 
-  // The step ran unasked; the root's ledger holds it once, naming the
-  // subagent. The root is idle (no run yet): the effect goes to its next
-  // run (1), whose report lists it.
   let listed = user.request(
     "l1",
     &json!({ "type": "get_ran_effects", "activeSessionId": root_id }),

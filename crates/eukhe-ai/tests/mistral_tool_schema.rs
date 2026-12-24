@@ -1,5 +1,3 @@
-//! Port of `test/mistral-tool-schema.test.ts`.
-
 mod common;
 mod mistral_support;
 

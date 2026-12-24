@@ -1,19 +1,3 @@
-//! Port of `test/context-overflow.test.ts`: context overflow error handling
-//! across providers.
-//!
-//! Context overflow occurs when the input (prompt + history) exceeds the
-//! model's context window. This is different from output token limits.
-//! Expected behavior: all providers return `stopReason: "error"` with an
-//! `errorMessage` that indicates the context was too large, OR (for z.ai)
-//! return successfully with `usage.input > contextWindow`.
-//! `is_context_overflow()` must return true for all providers.
-//!
-//! All cases hit real endpoints or local servers; the TS suites are skipped
-//! without credentials or a detected local server, here they are
-//! `#[ignore]`d. TS `resolveApiKey()` OAuth tokens (read from
-//! `~/.pi/agent/oauth.json`) come from the env vars named in the ignore
-//! reasons.
-
 mod common;
 
 use std::time::Duration;
@@ -181,11 +165,6 @@ async fn expect_length_overflow(model: &Model, api_key: &str) {
   assert_overflow(&result, model);
 }
 
-// =============================================================================
-// Anthropic
-// Expected pattern: "prompt is too long: X tokens > Y maximum"
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs ANTHROPIC_API_KEY; run with --ignored"]
 async fn anthropic_api_key_claude_haiku_4_5_should_detect_overflow_via_is_context_overflow() {
@@ -201,10 +180,6 @@ async fn anthropic_oauth_claude_sonnet_4_should_detect_overflow_via_is_context_o
   let model = builtin("anthropic", "claude-sonnet-4-6");
   expect_error_overflow(&model, &token, Some(&[&["prompt is too long"]])).await;
 }
-
-// =============================================================================
-// GitHub Copilot (OAuth): Google and Anthropic models via Copilot
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs GITHUB_COPILOT_OAUTH_TOKEN; run with --ignored"]
@@ -229,11 +204,6 @@ async fn github_copilot_claude_sonnet_4_should_detect_overflow_via_is_context_ov
   )
   .await;
 }
-
-// =============================================================================
-// OpenAI
-// Expected pattern: "exceeds the context window"
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
@@ -267,11 +237,6 @@ async fn azure_openai_responses_gpt_4o_mini_should_detect_overflow_via_is_contex
   expect_error_overflow(&model, &api_key, Some(&[&["context"], &["maximum"]])).await;
 }
 
-// =============================================================================
-// Google
-// Expected pattern: "input token count (X) exceeds the maximum"
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs GEMINI_API_KEY; run with --ignored"]
 async fn google_gemini_2_5_flash_should_detect_overflow_via_is_context_overflow() {
@@ -285,10 +250,6 @@ async fn google_gemini_2_5_flash_should_detect_overflow_via_is_context_overflow(
   .await;
 }
 
-// =============================================================================
-// OpenAI Codex (OAuth): ChatGPT Plus/Pro subscription
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs OPENAI_CODEX_OAUTH_TOKEN; run with --ignored"]
 async fn openai_codex_gpt_5_5_should_detect_overflow_via_is_context_overflow() {
@@ -296,11 +257,6 @@ async fn openai_codex_gpt_5_5_should_detect_overflow_via_is_context_overflow() {
   let model = builtin("openai-codex", "gpt-5.5");
   expect_error_overflow(&model, &token, None).await;
 }
-
-// =============================================================================
-// Amazon Bedrock
-// Expected pattern: "Input is too long for requested model"
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs AWS_PROFILE, AWS_ACCESS_KEY_ID+AWS_SECRET_ACCESS_KEY, or AWS_BEARER_TOKEN_BEDROCK; run with --ignored"]
@@ -318,11 +274,6 @@ async fn amazon_bedrock_claude_sonnet_4_5_should_detect_overflow_via_is_context_
   expect_error_overflow(&model, "", None).await;
 }
 
-// =============================================================================
-// xAI
-// Expected pattern: "maximum prompt length is X but the request contains Y"
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs XAI_API_KEY; run with --ignored"]
 async fn xai_grok_4_3_should_detect_overflow_via_is_context_overflow() {
@@ -330,11 +281,6 @@ async fn xai_grok_4_3_should_detect_overflow_via_is_context_overflow() {
   let model = builtin("xai", "grok-4.3");
   expect_error_overflow(&model, &api_key, Some(&[&["maximum prompt length is "]])).await;
 }
-
-// =============================================================================
-// Groq
-// Expected pattern: "reduce the length of the messages"
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs GROQ_API_KEY; run with --ignored"]
@@ -348,11 +294,6 @@ async fn groq_llama_3_3_70b_versatile_should_detect_overflow_via_is_context_over
   )
   .await;
 }
-
-// =============================================================================
-// Cerebras
-// Expected: 400/413 status code with no body
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs CEREBRAS_API_KEY; run with --ignored"]
@@ -380,10 +321,6 @@ async fn cerebras_available_model_should_detect_overflow_via_is_context_overflow
   .await;
 }
 
-// =============================================================================
-// Hugging Face: OpenAI-compatible Inference Router
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs HF_TOKEN; run with --ignored"]
 async fn hugging_face_kimi_k2_5_should_detect_overflow_via_is_context_overflow() {
@@ -391,10 +328,6 @@ async fn hugging_face_kimi_k2_5_should_detect_overflow_via_is_context_overflow()
   let model = builtin("huggingface", "moonshotai/Kimi-K2.5");
   expect_error_overflow(&model, &api_key, None).await;
 }
-
-// =============================================================================
-// Together AI: OpenAI-compatible Chat Completions API
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs TOGETHER_API_KEY; run with --ignored"]
@@ -404,11 +337,6 @@ async fn together_ai_kimi_k3_should_detect_overflow_via_is_context_overflow() {
   expect_error_overflow(&model, &api_key, None).await;
 }
 
-// =============================================================================
-// z.ai: may return explicit overflow error text, may accept overflow silently,
-// or may rate limit instead
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs ZAI_API_KEY; run with --ignored"]
 async fn zai_glm_5_2_should_detect_overflow_via_is_context_overflow_when_zai_reports_it() {
@@ -417,10 +345,6 @@ async fn zai_glm_5_2_should_detect_overflow_via_is_context_overflow_when_zai_rep
   let result = test_context_overflow(&model, &api_key).await;
   log_result(&result);
 
-  // z.ai behavior is inconsistent:
-  // - Sometimes returns explicit overflow error text via non-standard finish_reason handling
-  // - Sometimes accepts overflow and returns successfully with usage.input > contextWindow
-  // - Sometimes returns rate limit error
   match result.stop_reason {
     StopReason::Error => {
       if result.error_message.as_deref().is_some_and(|message| {
@@ -450,10 +374,6 @@ async fn zai_glm_5_2_should_detect_overflow_via_is_context_overflow_when_zai_rep
   }
 }
 
-// =============================================================================
-// Mistral
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs MISTRAL_API_KEY; run with --ignored"]
 async fn mistral_devstral_medium_latest_should_detect_overflow_via_is_context_overflow() {
@@ -467,10 +387,6 @@ async fn mistral_devstral_medium_latest_should_detect_overflow_via_is_context_ov
   .await;
 }
 
-// =============================================================================
-// MiniMax
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs MINIMAX_API_KEY; run with --ignored"]
 async fn minimax_m2_7_should_detect_overflow_via_is_context_overflow() {
@@ -478,10 +394,6 @@ async fn minimax_m2_7_should_detect_overflow_via_is_context_overflow() {
   let model = builtin("minimax", "MiniMax-M2.7");
   expect_error_overflow(&model, &api_key, None).await;
 }
-
-// =============================================================================
-// Xiaomi MiMo
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs XIAOMI_API_KEY; run with --ignored"]
@@ -511,10 +423,6 @@ async fn xiaomi_token_plan_sgp_mimo_v2_5_pro_should_detect_overflow_via_is_conte
   expect_length_overflow(&builtin("xiaomi-token-plan-sgp", "mimo-v2.5-pro"), &api_key).await;
 }
 
-// =============================================================================
-// Qwen Token Plan
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs QWEN_TOKEN_PLAN_API_KEY; run with --ignored"]
 async fn qwen_token_plan_qwen3_7_max_should_detect_overflow_via_is_context_overflow() {
@@ -539,10 +447,6 @@ async fn qwen_token_plan_cn_qwen3_7_max_should_detect_overflow_via_is_context_ov
   expect_error_overflow(&model, &api_key, Some(&[&["input length"]])).await;
 }
 
-// =============================================================================
-// Kimi For Coding
-// =============================================================================
-
 #[tokio::test]
 #[ignore = "needs KIMI_API_KEY; run with --ignored"]
 async fn kimi_for_coding_should_detect_overflow_via_is_context_overflow() {
@@ -550,10 +454,6 @@ async fn kimi_for_coding_should_detect_overflow_via_is_context_overflow() {
   let model = builtin("kimi-coding", "kimi-for-coding");
   expect_error_overflow(&model, &api_key, None).await;
 }
-
-// =============================================================================
-// Vercel AI Gateway
-// =============================================================================
 
 #[tokio::test]
 #[ignore = "needs AI_GATEWAY_API_KEY; run with --ignored"]
@@ -563,11 +463,6 @@ async fn vercel_ai_gateway_google_gemini_2_5_flash_should_detect_overflow_via_is
   let model = builtin("vercel-ai-gateway", "google/gemini-2.5-flash");
   expect_error_overflow(&model, &api_key, None).await;
 }
-
-// =============================================================================
-// OpenRouter: multiple backend providers
-// Expected pattern: "maximum context length is X tokens"
-// =============================================================================
 
 const OPENROUTER_PATTERN: &[&[&str]] = &[&["maximum context length is ", " tokens"]];
 
@@ -606,10 +501,6 @@ async fn openrouter_google_gemini_2_5_flash_should_detect_overflow_via_is_contex
 async fn openrouter_meta_llama_4_scout_should_detect_overflow_via_is_context_overflow() {
   openrouter_case("meta-llama/llama-4-scout").await;
 }
-
-// =============================================================================
-// Local servers (skipped in TS when PI_NO_LOCAL_LLM is set or not detected)
-// =============================================================================
 
 fn local_model(
   id: &str,
@@ -738,9 +629,6 @@ async fn ollama_gpt_oss_20b_should_detect_overflow_via_is_context_overflow_ollam
   let result = test_context_overflow(&model, "ollama").await;
   log_result(&result);
 
-  // Ollama silently truncates input instead of erroring: it returns
-  // stopReason "stop" with truncated usage, so overflow is only detectable
-  // via usage comparison.
   if result.stop_reason == StopReason::Stop && result.has_usage_data {
     // A "silent overflow"; Ollama gives no way to detect it, accepted as is.
     println!(

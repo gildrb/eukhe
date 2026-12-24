@@ -1,6 +1,3 @@
-//! `convertMessages` of `google-shared.ts`: transcript messages to Gemini
-//! `Content[]`.
-
 use crate::utils::text::MessageContent;
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Model,
@@ -179,11 +176,6 @@ fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut
   );
   let function_response_part = JsonValue::Object(part);
 
-  // Cloud Code Assist API requires all function responses in a single user
-  // turn: merge into the last content when it is a user turn with function
-  // responses.
-  // Only this function creates functionResponse turns, and every part
-  // of such a turn is a functionResponse.
   let merge_target = contents
     .last_mut()
     .and_then(|last| last.get_mut("parts"))

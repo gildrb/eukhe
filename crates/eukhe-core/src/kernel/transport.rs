@@ -1,20 +1,3 @@
-//! Where the kernel runs: a local child process, or the
-//! same stub under a wrapper command that reaches a container, a VM or a
-//! remote machine (`docker exec -i <c>`, `podman exec -i <c>`,
-//! `docker run -i --rm -v ...`, `ssh -T <host>`).
-//!
-//! The NDJSON protocol does not change: the wrapper carries the kernel's
-//! stdin and stdout. What follows the transport:
-//! - the command line (the wrapper's argv, then the kernel command);
-//! - the environment: a wrapped kernel gets an explicit allow-list, never
-//!   the whole host environment;
-//! - the owner: a wrapped kernel watches its stdin (EOF ends it), not a
-//!   host pid it cannot see;
-//! - the paths: the sandbox's paths map to the host's through the shared
-//!   mounts (`path_map`), and an `fs.*` host request whose path is outside
-//!   every mount is rejected; "outside" is checked on the host's disk, so
-//!   a symlink in a mount that points out of every mount is rejected too.
-
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 

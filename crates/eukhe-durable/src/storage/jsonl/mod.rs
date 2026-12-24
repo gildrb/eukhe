@@ -1,6 +1,3 @@
-//! JSONL storage backend. Port of `storage/jsonl/index.ts` and
-//! `storage/jsonl/node.ts`.
-
 #[cfg(test)]
 mod crash;
 mod native;

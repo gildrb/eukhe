@@ -1,8 +1,3 @@
-//! The default model of each provider, as the rulebook's `provider_defaults`
-//! table (provider id → model id): the model that the startup chain picks
-//! for a provider when the settings name no model of it, and the template of
-//! a fallback model. A provider that the table does not name has no default.
-
 use std::collections::BTreeMap;
 
 use super::Rulebook;

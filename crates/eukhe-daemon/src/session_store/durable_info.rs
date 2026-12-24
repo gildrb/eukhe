@@ -1,15 +1,3 @@
-//! The list metadata of a durable session storage (`<sessions_dir>/<id>/`):
-//! the [`SessionInfo`] the legacy fold derives from a `.jsonl` file, read
-//! from the storage's main conversation and its `eukhe.daemon.session`
-//! document through read-only views (the session may be live in another
-//! process). Every commit appends a marker to the storage's `main.jsonl`,
-//! so a row is cached per storage on that file's generation.
-//!
-//! The storage readers are async; the sync catalog surface
-//! ([`super::read_session_info`], the roster scan) runs them on a reader
-//! thread with its own current-thread runtime, which is legal from any
-//! caller (plain threads, blocking-pool threads, and async tasks alike).
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -295,10 +283,12 @@ struct TranscriptFold {
 impl TranscriptFold {
   fn message(&mut self, message: &Message) {
     self.message_count += 1;
-    let first_user = matches!(message, Message::User(_)) && self.first_message.is_empty();
-    let capture_text = first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+    let mut first_user = false;
     let (timestamp, content) = match message {
-      Message::User(user) => (user.timestamp, &user.content as &dyn MessageContent),
+      Message::User(user) => {
+        first_user = self.first_message.is_empty();
+        (user.timestamp, &user.content as &dyn MessageContent)
+      }
       Message::Assistant(assistant) => {
         self.model = Some((
           assistant.provider.as_str().to_owned(),
@@ -319,6 +309,7 @@ impl TranscriptFold {
       }
       Message::System(_) | Message::ToolResult(_) => return,
     };
+    let capture_text = first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
     if timestamp > 0 {
       self.first_activity_ms = Some(
         self

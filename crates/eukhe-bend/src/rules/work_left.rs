@@ -1,8 +1,3 @@
-//! Whether a run goes on past a final answer that leaves task work undone
-//! (`bend/work_left.bend`, entry `bend/ffi_work_left.bend`;
-//! `laws/work_left.bend`). Rust gathers the facts at a final answer and
-//! acts on the step; the rule runs in the compiled core.
-
 use crate::wire::{Writer, NAT_MAX};
 use crate::{Entry, Error};
 

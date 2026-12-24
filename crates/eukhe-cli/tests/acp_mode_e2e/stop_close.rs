@@ -1,8 +1,3 @@
-//! Session close and stop fencing on the daemon-attached path: the
-//! per-connection MCP owner release, the unreachable-daemon exit, the
-//! stop-failure fence, the close's input pause, and the per-turn stop
-//! reason.
-
 use super::*;
 
 fn probe_acp_mcp_servers(socket: &std::path::Path, active_session_id: &str) -> Value {
@@ -363,12 +358,6 @@ fn acp_daemon_attached_close_frees_the_session_for_other_clients_and_resume() {
 
 #[test]
 fn acp_truncated_final_response_maps_to_max_tokens_stop_reason() {
-  // A turn whose replies keep stopping at the provider's output-token
-  // cap resolves with max_tokens, not end_turn: the LengthStop Director
-  // retries a cut reply 3 times, and the 4th fails the run at its cap.
-  // The stop reason is per-turn — the following /compact prompt runs no
-  // model call (the faux session is short, so it skips), so it must not
-  // inherit the truncated turn's length.
   let cut = json!({ "text": "half an answer", "stopReason": "length" });
   let script = json!({
       "engine": "faux",
@@ -407,9 +396,6 @@ fn acp_truncated_final_response_maps_to_max_tokens_stop_reason() {
 
 #[test]
 fn acp_a_truncated_reply_with_room_is_the_turns_answer() {
-  // A reply cut at the output limit with text, while the window has room,
-  // is kept as the answer: the turn ends on it with `max_tokens`, and no
-  // second request goes.
   let script = json!({
       "engine": "faux",
       "responses": [

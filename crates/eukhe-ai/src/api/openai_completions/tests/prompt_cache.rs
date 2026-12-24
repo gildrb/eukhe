@@ -1,8 +1,3 @@
-//! Port of `openai-completions-prompt-cache.test.ts`. The TS fake records the
-//! client's `defaultHeaders`; here the headers of the sent HTTP request are
-//! inspected. `PI_CACHE_RETENTION` is passed through the `env` option instead
-//! of mutating the process environment.
-
 use serde_json::json;
 
 use super::support::{context, model, run_with_chunks, stop_chunks};

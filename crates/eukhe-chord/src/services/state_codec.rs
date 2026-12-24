@@ -1,10 +1,3 @@
-//! Per-subscription operation encoders and decoders for every replicated
-//! state in one service subscription (port of `services/state-codec.ts`).
-//!
-//! Each state member of each instance has its own path dictionary. Snapshots,
-//! resets, singleton replacements, and unavailability restart every
-//! dictionary; a closed instance drops its own.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

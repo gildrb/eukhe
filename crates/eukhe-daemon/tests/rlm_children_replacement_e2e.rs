@@ -1,44 +1,4 @@
-//! RLM children lifecycle on parent runtime replacement: the TS ruling
-//! e2e (the #237 flagged divergence, left to the rlm-children surface).
-//!
-//! TS ground truth (`packages/coding-agent/src/core/agent-session-runtime.ts`
-//! and `modes/daemon/daemon-mode.ts`): every whole-runtime replacement flow
-//! (`newSession` / `switchSession` / `fork` / `importFromJsonl`) runs
-//! `teardownForReplacement` -> `teardownCurrent`, which disposes the
-//! session's kernel FIRST and then `disposeHostedSubagentRuntimes` - the
-//! daemon host's `disposeRlmSubagentRuntimes` runs
-//! `closeChildSessions(parentState, "replaced")`. So TS CLOSES the RLM
-//! children at a parent replacement: they are archived, aborted, and
-//! disposed with the parent runtime, the replacement session's roster
-//! starts empty, and the close is a plain stop (no ledger tombstone; the
-//! spawn edge and the passive roster row survive).
-//!
-//! The Rust redesign hosts each child as its own supervisor-owned worker,
-//! so the close ports as a signal through the supervisor: the worker's
-//! replacement teardown (and `kill`/`shutdown`, TS
-//! `closeSessionOnce`'s cascade) stops every tracked child session.
-//!
-//! Verified end to end against a real supervisor, a real parent worker
-//! session whose kernel cell spawns the child through the product
-//! `rlm.spawn` surface, and a scripted child worker kept mid-run:
-//!
-//! 1. `new_session` closes the spawned child: the supervisor roster drops
-//!    it, its session file archives, the parent's `get_rlm_children` wire
-//!    surface reads empty, and the replacement session's kernel
-//!    `rlm.list_subagents()` returns an empty roster.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -76,20 +36,10 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
       // Hermetic agent dir: the ambient environment exports a real
       // agent dir; point every fallback at the test sandbox instead.
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // The probe cell's `agent_message` global is the bundled
-      // `agent-message` skill. A cargo-built binary finds bundled skills
-      // through its source checkout only while it runs from inside it; a
-      // target dir outside the checkout (`CARGO_TARGET_DIR`) would boot
-      // the kernel without the skill. Point the package dir at the
-      // checkout so the skill resolves wherever the binary was built.
       .env(
         "EUKHE_PACKAGE_DIR",
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
       )
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -269,11 +219,6 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     rows.is_empty(),
     "the replacement session's roster must start empty: {rows:?}"
   );
-  // The close is a plain stop (TS `closeSessionOnce("replaced")`
-  // archives the child session): the child's session records it. The
-  // durable child session is its storage directory
-  // (`<child-dir>/<session-id>/`), whose session document carries
-  // `archived` after the close.
   let child_storage = {
     let child_dir = agent_dir
       .join("session-artifacts")
@@ -451,10 +396,6 @@ fn restart_relists_child(delay_ms: u64, display_status: &str) {
     .or_else(|| parent["id"].as_str())
     .expect("parent active session id")
     .to_string();
-  // The restarted parent's watch looks at its child once the session
-  // reopens (H5): a child whose run the restart interrupted turns
-  // `error` on the parent's roster then. The probe lists after that
-  // look, which runs beside the probe turn.
   let relisted = if display_status == "completed" {
     "done"
   } else {

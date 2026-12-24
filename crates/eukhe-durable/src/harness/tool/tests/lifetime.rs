@@ -1,6 +1,3 @@
-//! Port of `test/harness-tools.test.ts` `describe("tool progress and
-//! lifetime")`.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

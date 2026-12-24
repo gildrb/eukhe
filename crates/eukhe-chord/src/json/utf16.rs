@@ -1,11 +1,3 @@
-//! UTF-16 code-unit counting and slicing for JS `.length` / `.slice`
-//! semantics on Rust strings.
-//!
-//! JS strings index UTF-16 code units. Rust strings cannot hold a lone
-//! surrogate, so an offset that falls inside a surrogate pair never splits it:
-//! a start offset moves past the whole character and an end offset stops
-//! before it.
-
 /// JS `text.length`: the number of UTF-16 code units.
 #[must_use]
 pub fn utf16_len(text: &str) -> usize {

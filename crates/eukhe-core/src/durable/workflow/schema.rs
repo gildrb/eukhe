@@ -1,8 +1,3 @@
-//! Structured agent output: the JSON value at the end of an answer, and a
-//! validator for the JSON Schema subset workflow scripts use (`type`,
-//! `enum`, `const`, `required`, `properties`, `additionalProperties:
-//! false`, `items`, `minItems`, `maxItems`). Other keywords are ignored.
-
 use serde_json::Value;
 
 /// The JSON value an answer ends with: its last fenced block that parses

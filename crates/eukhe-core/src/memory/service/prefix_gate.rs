@@ -1,11 +1,3 @@
-//! One writer per cache prefix (spec §3.3): compactions start up to
-//! [`crate::memory::JOBS`] at a time on one prefix, and two calls that both
-//! write the same new cache entry both pay for it. So the first call on a
-//! prefix the compactor has not written yet goes alone, and the others on
-//! it wait until its response starts (the owner reports the start as a
-//! finished write); after that the prefix is warm and calls on it go at
-//! once.
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};

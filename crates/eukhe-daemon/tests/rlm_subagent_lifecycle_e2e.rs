@@ -1,25 +1,3 @@
-//! RLM subagent lifecycle e2e through the product surfaces, and across a
-//! daemon restart.
-//!
-//! One real supervisor, a real parent worker whose faux model drives the
-//! kernel `rlm.*` / `agent_message` surfaces, and a real scripted child
-//! worker spawned through `rlm.spawn`:
-//!
-//! 1. Spawn, wait (`rlm.collect` with a timeout), the child's report
-//!    reaching the parent once, a parent `agent_message.send` and a user
-//!    `@name` message (a prompt carrying `replyTo`) reaching the child, and
-//!    a kill (`rlm.delete_subagent`) that drops the child worker.
-//! 2. A daemon restart — a graceful `shutdown` (the parent reopens from its
-//!    session file) or a supervisor `kill -9` (the workers survive and
-//!    re-register) — while the child is (a) running or (b) settled with
-//!    its report still queued behind a busy parent turn. After the
-//!    restart the child is found again or reported closed, its report
-//!    reaches the parent exactly once, a wait on it settles, and the kill
-//!    works.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
 // The fn-length threshold is a style gate; each verifier reads as one
 // scenario top to bottom.
 #![allow(clippy::too_many_lines)]
@@ -71,9 +49,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn(
     supervisor_command(socket, agent_dir)
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // The kernel's `agent_message` global is the bundled
-      // `agent-message` skill; a binary built outside the checkout
-      // (`CARGO_TARGET_DIR`) finds it through the package dir.
       .env(
         "EUKHE_PACKAGE_DIR",
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
@@ -890,9 +865,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
     ChildAtRestart::Running => lane.cell("spawn", SPAWN),
     ChildAtRestart::ReportQueued => lane.cell("spawn", &spawn_wait_hold(&lane.gate())),
   };
-  // Kill9 keeps the parent worker (and its script cursor) across the
-  // restart, so one script covers the whole lane; a graceful restart
-  // reopens the parent on the `after` script.
   let wait_and_kill = [
     tool_call(&lane.cell("kill", WAIT_AND_KILL)),
     json!({ "text": "kill turn done" }),
@@ -927,9 +899,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
           .any(|row| row["id"] == json!(child_id) && row["status"] == "running")
           .then_some(())
       });
-      // The row runs from the spawn on, before its task prompt is
-      // admitted: the restart must find the child mid-run, its
-      // prompt admitted (the held response keeps the run going).
       let kid = wait_until(Duration::from_secs(30), "the kid worker", || {
         client
           .roster()

@@ -1,7 +1,3 @@
-//! `AuthStorage`: credential resolution with runtime overrides, environment
-//! keys, stored credentials, fallback resolvers, and stale-marking. Port of
-//! the `AuthStorage` class.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -16,22 +12,9 @@ use super::resolve_config_value::{resolve_config_value, resolve_config_value_unc
 use super::storage::{edit_storage_data, parse_storage_data, AuthStorageBackend};
 use super::types::{AuthCredential, AuthSource, AuthSourceToken, AuthStatus, AuthStorageData};
 
-// The inline unit battery moved to the child module at the same tree
-// position (auth::manager::tests); its use-super glob keeps resolving
-// through the facade bindings and re-exports (the manager stage-1
-// precedent, #3039).
 #[cfg(test)]
 mod tests;
 
-// The API-key lookup + OAuth refresh arm (get_api_key_with_source_token,
-// get_api_key, refresh_oauth) moved to the child module at the same tree
-// position (auth::manager::lookup) as its own impl AuthStorage block -
-// inherent impls split freely; the pub methods stay on the facade-
-// resident type (external callers resolve through the type);
-// refresh_oauth keeps its private level (the lookup child is its only
-// caller - zero pub(super) bumps, verified by the caller map); the
-// child's bare calls into the facade's candidate/staleness machinery
-// resolve through the use-super glob (the descendant visibility rule).
 mod lookup;
 
 /// SHA-256 fingerprint of an auth-source material, `source:hex` form.
@@ -330,10 +313,6 @@ impl AuthStorage {
 
   /// File-backed storage at `agentDir/auth.json`.
   pub fn create(agent_dir: impl AsRef<std::path::Path>) -> Self {
-    // The built-in subscription providers' integration (the codex
-    // refresh): the TS storage delegates to the AI library's oauth
-    // registry on every instance, and `api_key_for` matches `NoOAuth`
-    // (the access token passthrough), so only token refresh gains.
     Self::create_with_oauth(
       agent_dir,
       Arc::new(super::provider_oauth::ProviderOAuth::new()),
@@ -569,9 +548,6 @@ impl AuthStorage {
   fn stored_candidate(&self, provider: &str) -> Option<AuthSourceCandidate> {
     let credential = self.data.credential(provider)?;
     let value_material = self.stored_value_material(&credential);
-    // The key is the hashed material itself (TS #2479: keyed by
-    // credential fields, never object identity, so the key
-    // changes exactly when the hashed material does).
     let key = format!(
       "identity:auth.json\0{}",
       value_material
@@ -601,9 +577,6 @@ impl AuthStorage {
     let identity_material = env_keys
       .and_then(|keys| keys.into_iter().next())
       .unwrap_or_else(|| self.env_credentials.ambient_identity_material(provider));
-    // Env values are deliberately re-read on every call (TS
-    // #2479); the memo only skips re-fingerprinting unchanged
-    // material.
     let key = format!("{identity_material}\0{api_key}");
     Some(
       self.reuse_auth_source_candidate(AuthSource::Environment, provider, key, || {
@@ -646,19 +619,12 @@ impl AuthStorage {
   }
 
   /// Candidate priority: runtime, stored, environment, fallback last.
-  fn auth_source_candidates(
-    &self,
-    provider: &str,
-    include_fallback: bool,
-  ) -> Vec<AuthSourceCandidate> {
-    let fallback = include_fallback
-      .then(|| self.fallback_candidate(provider))
-      .flatten();
+  fn auth_source_candidates(&self, provider: &str) -> Vec<AuthSourceCandidate> {
     [
       self.runtime_candidate(provider),
       self.stored_candidate(provider),
       self.environment_candidate(provider),
-      fallback,
+      self.fallback_candidate(provider),
     ]
     .into_iter()
     .flatten()
@@ -696,13 +662,9 @@ impl AuthStorage {
     })
   }
 
-  fn available_candidate(
-    &self,
-    provider: &str,
-    include_fallback: bool,
-  ) -> Option<AuthSourceCandidate> {
+  fn available_candidate(&self, provider: &str) -> Option<AuthSourceCandidate> {
     self
-      .auth_source_candidates(provider, include_fallback)
+      .auth_source_candidates(provider)
       .into_iter()
       .find(|candidate| !self.is_stale(provider, candidate))
   }
@@ -728,12 +690,12 @@ impl AuthStorage {
 
   /// Any form of auth configured (never refreshes tokens).
   pub fn has_auth(&self, provider: &str) -> bool {
-    self.available_candidate(provider, true).is_some()
+    self.available_candidate(provider).is_some()
   }
 
   /// Status without credential values.
   pub fn get_auth_status(&self, provider: &str) -> AuthStatus {
-    let candidates = self.auth_source_candidates(provider, true);
+    let candidates = self.auth_source_candidates(provider);
     let mut has_stale = false;
     for candidate in &candidates {
       if self.is_stale(provider, candidate) {
@@ -763,7 +725,7 @@ impl AuthStorage {
 
   /// Mark the current credential stale (e.g. the server rejected it).
   pub fn mark_auth_stale(&mut self, provider: &str) -> bool {
-    let Some(candidate) = self.available_candidate(provider, true) else {
+    let Some(candidate) = self.available_candidate(provider) else {
       return false;
     };
     let Some(token) = Self::token_for(provider, &candidate) else {

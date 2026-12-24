@@ -1,6 +1,3 @@
-//! Test-only mock `fetch` for the classifier and image API tests: records
-//! each request and answers it from a handler (TS `vi.fn(async (input, init) => …)`).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::JsonValue;

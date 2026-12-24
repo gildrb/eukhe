@@ -1,5 +1,3 @@
-//! Port of `test/harness-tools.test.ts` `describe("generation hooks")`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

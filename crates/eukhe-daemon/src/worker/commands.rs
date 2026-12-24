@@ -79,9 +79,6 @@ impl Worker {
       "follow_up" => reply(self.handle_queue(payload, WhenBusy::FollowUp).await),
       "abort" => {
         let response = reply(self.handle_abort(AbortQueue::Suspend).await);
-        // A parent cancelling this RLM child ends its detached shells
-        // and cells (with their process trees) through each job's kill.
-        // A child settling on its own keeps them.
         if payload.get(crate::rlm_children::RLM_CANCEL) == Some(&Value::Bool(true)) {
           if let Some(hosted) = self.session.get() {
             for job in hosted.deps().jobs.jobs() {
@@ -363,19 +360,9 @@ impl Worker {
     main
       .abort(ConversationAbortOptions::default(), &BACKGROUND_CONTEXT)
       .await?;
-    // The turn's abort reaches the agent tree below this node: every
-    // child still running is cancelled, and through its own abort, its
-    // subtree.
     eukhe_core::durable::children::cancel_tree(hosted.harness(), main.id(), &BACKGROUND_CONTEXT)
       .await?;
-    // The durable rewrite: the withdrawn inbox inputs join the
-    // suspended and held ones, then `queue` decides their fate. A
-    // live input-pause lease keeps a `send` queued as held (the
-    // release delivers it), exactly like a fresh admission.
     let paused = self.input_pauses.paused();
-    // A `send` passes the run gate before the inputs leave the store:
-    // inputs taken out while a quiesce holds the gate would be lost to
-    // the stop that follows it.
     let admission = if queue == AbortQueue::Send {
       Some(RunAdmission::enter(&self.core).await)
     } else {
@@ -390,12 +377,12 @@ impl Worker {
       let mut data = None;
       match queue {
         AbortQueue::Suspend => {}
-        AbortQueue::Send if paused => state.held = std::mem::take(&mut state.suspended),
         AbortQueue::Send => {
-          // They stay in the store until they are submitted again:
-          // a crash before then loses none, and their request ids
-          // make a repeat deliver each once.
-          resend.clone_from(&state.suspended);
+          if paused {
+            state.held = std::mem::take(&mut state.suspended);
+          } else {
+            resend.clone_from(&state.suspended);
+          }
         }
         AbortQueue::Clear => {
           data = Some(lane_texts(
@@ -575,10 +562,6 @@ impl Worker {
       }
       ChildCloseReason::Shutdown => DaemonSessionClosedReason::Shutdown,
     };
-    // TS `closeSessionOnce(reason)` cascades the close to the session's
-    // resident RLM children with the same reason before its own close,
-    // then (unless a shutdown keeps the resume entry) archives the
-    // session.
     if let Some(hosted) = self.session.get() {
       self
         .close_rlm_children(&hosted, reason)
@@ -596,13 +579,6 @@ impl Worker {
     self.close_hosted_session().await;
     let active_session_id = lock_core(&self.core).active_session_id.clone();
     let _ = self.emit_session_closed(&active_session_id, closed);
-    // The announcement reaches every attached client before the kill
-    // answers (TS writes it to each socket synchronously): the
-    // supervisor stops this process on the answer, and a client fan-out
-    // still writing the frame then would lose it - the client would see
-    // only its dropped link, never why. A client that stopped reading
-    // (a suspended TUI with a full socket buffer) never flushes it, so
-    // the wait is bounded: the kill still releases its pane and answers.
     let gate = self.events.current_seq();
     if tokio::time::timeout(KILL_NOTICE_BUDGET, self.events.delivered(gate))
       .await
@@ -685,17 +661,9 @@ impl Worker {
     name: &str,
     suffix: &str,
   ) -> SessionResult<eukhe_types::daemon::SessionSummary> {
-    // One rename at a time: the previous-name read, the name write, and
-    // its notice must not interleave with another rename's (the notice
-    // would name a contradicted history).
     let _rename = self.rename_gate.lock().await;
     let previous = lock_core(&self.core).session_name.clone();
     let summary = self.commit_session_name(hosted, name).await?;
-    // TS #2529 `applyStateSessionName`: a rename that changed an
-    // existing name leaves the renamed session a displayed transcript
-    // notice (" by parent" when the parent session directed it); a
-    // first name leaves none. The notice is advisory: the name already
-    // committed, so a failed notice is reported, never the rename's.
     if let Some(previous) = previous.filter(|previous| previous != name) {
       let content = Value::String(format!("Session renamed `{previous}` -> `{name}`{suffix}"));
       let row = crate::session_custom::CustomRow {
@@ -807,10 +775,16 @@ fn withdrawn_of(core: &super::SessionCore) -> SuspendedState {
   }
 }
 
-/// Install `state` into the caches (the durable write already succeeded).
-fn install_withdrawn(core: &mut super::SessionCore, state: &SuspendedState) {
+/// Install `state` into the caches (the durable write already succeeded)
+/// and announce the queue change.
+fn install_withdrawn(
+  core: &mut super::SessionCore,
+  events: &Arc<super::EventPump>,
+  state: &SuspendedState,
+) {
   core.suspended = state.suspended.iter().map(WithdrawnInput::queued).collect();
   core.held = state.held.iter().map(WithdrawnInput::queued).collect();
+  super::emit_action_update_locked(core, events);
 }
 
 /// One serialized read-modify-write of the durable withdrawn-input store
@@ -842,8 +816,7 @@ where
   write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
   {
     let mut core = lock_core(core);
-    install_withdrawn(&mut core, &next);
-    super::emit_action_update_locked(&mut core, events);
+    install_withdrawn(&mut core, events, &next);
   }
   Ok(outcome)
 }
@@ -902,10 +875,6 @@ pub(crate) async fn drain_withdrawn(
     }
     std::sync::Arc::clone(&core.withdrawn_gate)
   };
-  // The run gate is passed before the store's mutation gate: a drain
-  // waiting at a quiesced run gate holds up no other store mutation (a
-  // cancel withdrawing a held prompt among them). The inputs stay in the
-  // store until they are resubmitted, so the wait loses nothing.
   let admission = RunAdmission::enter(core).await;
   let _serialized = gate.lock().await;
   let mut next = {
@@ -928,8 +897,7 @@ pub(crate) async fn drain_withdrawn(
   write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
   {
     let mut core = lock_core(core);
-    install_withdrawn(&mut core, &next);
-    super::emit_action_update_locked(&mut core, events);
+    install_withdrawn(&mut core, events, &next);
   }
   Ok(true)
 }

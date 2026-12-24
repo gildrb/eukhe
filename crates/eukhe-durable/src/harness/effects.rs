@@ -1,33 +1,3 @@
-//! Exactly-once effects (spec O1-O13) and irreversible effects (spec
-//! I4-I8): the `eukhe.effects` document, one conversation's ledger of the
-//! steps whose outcome a restart could not tell and that were not safe to
-//! repeat and, in a root session, of the irreversible effects that ran.
-//!
-//! Every effect is journaled where its owner keeps it (a tool call in its
-//! task's checkpoints, a provider request in its generation's, a job in its
-//! node), and at a restart the owner settles it itself (spec O13): it looks
-//! at the evidence the step declares (a write's files, a git command's
-//! refs, a job's exit record), runs again a step safe to repeat, and asks
-//! the compiled core (`eukhe_bend::rules::once`). A step the core says to
-//! interrupt ended `unknown` and is treated as not run: its owner tells the
-//! model where it reads it (a tool result, a notice) and, in the same
-//! commit, notes it here ([`note_unknown`]) under the run in flight
-//! ([`EffectsState::run`]), whose end-of-run report lists it once. Nothing
-//! waits on a person: a client may list the entries
-//! ([`unknown_effects`]) and correct one after looking
-//! ([`resolve_unknown`]). Clients read the ledger
-//! ([`read_unknown_effects`]) and follow it ([`watch_unknown_effects`]);
-//! its vocabulary is the shared wire one (`eukhe_types::effects`).
-//!
-//! A root run's start numbers the run ([`begin_run`], keyed by the run so
-//! a replayed start numbers nothing new); each irreversible effect that
-//! ran, the root's or a subagent's, is recorded once by its key under the
-//! next id `e<N>` ([`record_ran`]); the end of a run reports exactly that
-//! run's ([`run_report`]). Clients read the whole list
-//! ([`read_ran_effects`]) and follow it ([`watch_ran_effects`]). The
-//! numbering and the run's list come from the compiled core
-//! (`eukhe_bend::rules::irreversible`).
-
 #[cfg(test)]
 mod tests;
 

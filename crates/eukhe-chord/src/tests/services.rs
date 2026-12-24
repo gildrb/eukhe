@@ -1,14 +1,3 @@
-//! Port of `test/services.test.ts`.
-//!
-//! Deviations:
-//! - `checks remote JSON contracts only at compile time`: the `@ts-expect-error`
-//!   contract checks have no Rust counterpart (remote contracts are untyped JSON);
-//!   only the observable `local` flags are ported.
-//! - TS `toBe` on values uses `JsonValue::strict_equals`; on contexts,
-//!   `AbortSignal` presence; on facades, `ServiceHandle::same`.
-//! - `rejects mode mixing and unsupported members`: a `Date` member becomes a
-//!   non-exposable `ServiceObject::value` member.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

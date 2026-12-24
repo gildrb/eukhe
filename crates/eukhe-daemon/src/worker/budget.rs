@@ -1,12 +1,3 @@
-//! The session's budget on the wire: `get_budget`, `set_budget`,
-//! `add_budget` and `audit_budget` answer from the session's budget gate
-//! (`eukhe_core::durable::budget`: ledger file IO, so each call runs on the
-//! blocking pool), and each change of the budget goes out as one
-//! `budget_update` session event. The last report sent stays on the session
-//! core, where the attach snapshot reads its `state.budget`. A create (and
-//! a fork that replaces the session) gives the session its budget before
-//! its first turn ([`CreateBudget`]).
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_core::durable::budget::{BudgetError, BudgetGate};

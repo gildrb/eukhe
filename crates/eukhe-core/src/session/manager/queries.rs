@@ -1,7 +1,3 @@
-//! The queries concern (moved with its concern): the derived state +
-//! accessor arm - the active context and history snapshot, the branch
-//! scans, the window-backed reads, and the getters.
-
 use super::{FileEntry, Path, SessionHeader, SessionManager};
 
 /// Only ids from disk suppress pending rows. Retained duplicates stay in
@@ -41,15 +37,6 @@ impl SessionManager {
   pub fn history_snapshot(
     &self,
   ) -> impl std::future::Future<Output = anyhow::Result<Vec<FileEntry>>> + Send + 'static {
-    // Full-history fast path (the shared-window pattern): when the
-    // window's walk retained every file row and this manager holds the
-    // session's sole runtime lease, the historical read would re-read
-    // and re-parse a file whose rows are all already resident — the
-    // file's rows are exactly `retained`'s persisted subset, and the
-    // retained copy also carries the current unpersisted tail the
-    // read would have to merge back in. Without the lease another
-    // writer may have appended out of band, so the gate stays closed
-    // and the historical read runs.
     let path = self
       .window
       .as_ref()
@@ -76,24 +63,29 @@ impl SessionManager {
     &self.file_entries
   }
 
+  fn has_entry<'a>(
+    &'a self,
+    in_window: impl FnOnce(&super::window::WindowedSessionStore) -> bool,
+    mut entries: impl Iterator<Item = &'a FileEntry>,
+    on_entry: impl Fn(&FileEntry) -> bool,
+  ) -> bool {
+    self.window.as_ref().is_some_and(in_window) || entries.any(on_entry)
+  }
+
   pub fn has_thinking_level(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_thinking_level)
-      || self
-        .active_branch_entries()
-        .any(|entry| matches!(entry, FileEntry::ThinkingLevelChange { .. }))
+    self.has_entry(
+      super::window::WindowedSessionStore::has_thinking_level,
+      self.active_branch_entries(),
+      |entry| matches!(entry, FileEntry::ThinkingLevelChange { .. }),
+    )
   }
 
   pub fn has_service_tier(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_service_tier)
-      || self
-        .active_branch_entries()
-        .any(|entry| matches!(entry, FileEntry::ServiceTierChange { .. }))
+    self.has_entry(
+      super::window::WindowedSessionStore::has_service_tier,
+      self.active_branch_entries(),
+      |entry| matches!(entry, FileEntry::ServiceTierChange { .. }),
+    )
   }
 
   fn active_branch_entries(&self) -> impl Iterator<Item = &FileEntry> {
@@ -133,11 +125,11 @@ impl SessionManager {
   }
 
   pub fn has_non_bootstrap_entries(&self) -> bool {
-    self
-      .window
-      .as_ref()
-      .is_some_and(super::window::WindowedSessionStore::has_non_bootstrap_entries)
-      || self.file_entries.iter().any(crate::session::non_bootstrap)
+    self.has_entry(
+      super::window::WindowedSessionStore::has_non_bootstrap_entries,
+      self.file_entries.iter(),
+      crate::session::non_bootstrap,
+    )
   }
 
   #[cfg(test)]

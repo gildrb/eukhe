@@ -1,7 +1,3 @@
-//! Terminal clipboard requests. Local clipboard tools confirm delivery;
-//! tmux buffer forwarding and OSC 52 cannot confirm receipt by the user's
-//! terminal. All user-facing copy paths share this chain and its size cap.
-
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -131,10 +127,6 @@ pub(crate) fn copy_via_tmux(text: &str) -> bool {
   let Ok(pane) = std::env::var("TMUX_PANE") else {
     return false;
   };
-  // `set-clipboard` is a server option on every tmux since 2.6; tmux
-  // before 3.0 picks the probe's option tree from the flags alone, so
-  // without `-s` the session tree rejects the name and forwarding is
-  // silently skipped.
   if tmux_output(&["show-options", "-s", "-gv", "set-clipboard"])
     .is_none_or(|value| value.trim() == "off")
   {
@@ -261,13 +253,6 @@ fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
   else {
     return false;
   };
-  // The whole payload reaches the helper (TS `execSyncHidden` writes
-  // the entire input under its 5s cap, with no size prefilter: `/copy`
-  // and the selection copy carry arbitrary chat text, not just URLs
-  // and keys). The write rides its own thread so a helper that never
-  // reads a payload larger than the pipe buffer cannot hang the input
-  // loop: the deadline below kills the child, the closed pipe fails
-  // the blocked write, and the detached writer ends on its own.
   let write_result = {
     let stdin = child.stdin.take();
     let payload = text.as_bytes().to_vec();
@@ -283,10 +268,6 @@ fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
   loop {
     match child.try_wait() {
       Ok(Some(status)) => {
-        // The helper read the payload before exiting; a helper
-        // that closed its stdin without reading fails the write
-        // promptly, and a wedged reader loses the rest of the
-        // deadline instead of hanging the caller.
         let wrote = write_result
           .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
           .unwrap_or(false);
@@ -315,9 +296,6 @@ fn copy_on_linux(text: &str, env: &Env) -> bool {
     // TS verifies the tool exists before relying on the async spawn.
     let wl_copy_exists = Command::new("which")
       .arg("wl-copy")
-      // No inherited fds: a probe must never hold the terminal the
-      // TUI owns (the fd-set audit's rule -- no child holds
-      // /dev/tty).
       .stdin(Stdio::null())
       .stdout(Stdio::null())
       .stderr(Stdio::null())
@@ -497,9 +475,6 @@ mod tests {
   #[cfg(unix)]
   fn a_probe_that_fills_the_pipe_still_drains_and_exits() {
     use std::process::{Command, Stdio};
-    // The payload overruns any platform's pipe buffer: the drain runs
-    // while the child is alive, or the child blocks on its write and
-    // the probe misses the deadline.
     let mut child = Command::new("sh")
       .args(["-c", "head -c 262144 /dev/zero | tr '\\0' x"])
       .stdin(Stdio::null())
@@ -554,9 +529,6 @@ mod tests {
 
   #[test]
   fn a_remote_oversized_payload_falls_through_without_a_confirmed_copy() {
-    // The helper fallback writes the remote machine's clipboard, which
-    // can never confirm the user's local delivery; with no helper to
-    // run (the headless sink's shape) the copy simply fails.
     let mut sink = OscSink::Buffer(Vec::new());
     let env = Env::scripted([
       ("SSH_CONNECTION", Some("1.2.3.4")),

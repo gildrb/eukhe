@@ -1,20 +1,3 @@
-//! Cross-process bootstrap lock for the kernel toolchain's setup, ported from
-//! `utils/dir-lock.ts`: a `link(2)`-published lock file whose owner is a
-//! live pid; stale locks are renamed aside, verified, then reclaimed.
-//!
-//! An attempt's candidate file (`<lock>.candidate-<pid>-<uuid>`) never
-//! outlives the attempt: a guard removes it on every return path, and the
-//! next acquire sweeps the candidates (and renamed-aside stale locks) of
-//! processes that died inside an attempt. Which leftovers go and what an
-//! attempt makes of the lock it finds are decided by the compiled Bend
-//! core (`bend/ffi_kernel_local.bend` requests 1 and 2: `keep` and
-//! `attempt` of `lock.of` in `bend/kernel_local.bend`; laws
-//! `kernel_lock_sweep_removes_dead`, `kernel_lock_sweep_keeps_live`,
-//! `kernel_sweep_removes_dead_leftovers`, `kernel_lock_got_iff_linked`,
-//! `kernel_lock_busy_while_in_use`, `kernel_lock_frees_stale`); this file
-//! reads the dir, the lock and the pids,
-//! and does what the core answers.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 

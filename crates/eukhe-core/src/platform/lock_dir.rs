@@ -1,26 +1,3 @@
-//! Cross-process directory locks, byte-compatible with the TS product's
-//! `proper-lockfile` 4.1.2 convention.
-//!
-//! The TS product (auth.json, settings.json, session-lease guards) locks a
-//! file by creating an EMPTY DIRECTORY at `{file}.lock`, bumping its mtime,
-//! and removing the directory on release. Staleness is judged from that
-//! mtime alone - there is no pid or owner file. A regular file at the lock
-//! path is not a valid lock in this protocol; it is removed on acquisition
-//! (older Rust builds left flock files there, which broke TS startup with
-//! ENOTDIR).
-//!
-//! Owned locks ([`LockDir::acquire_owned_retrying`]: the harness state and
-//! the cron jobs files) add an `owner` file inside the directory: the pid,
-//! a per-hold token and, where the platform shows one, the process's start
-//! identity. A stale-aged owned lock is reclaimed only when its owner is
-//! provably dead (its pid is gone, or the pid now names a process with
-//! another start identity: a recycled pid), and a guard whose lock was
-//! reclaimed never removes its successor.
-//!
-//! Held locks are expected to be short (read-modify-write of one small JSON
-//! document); long holds rely on the caller re-checking, as in the TS
-//! product, whose sync lock keeps its mtime fresh via an unref'd timer.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,9 +21,6 @@ fn set_mtime(path: &Path, seconds: i64, nanoseconds: i64) -> io::Result<()> {
   use nix::sys::stat::{utimensat, UtimensatFlags};
   use nix::sys::time::TimeSpec;
   let time = TimeSpec::new(seconds, nanoseconds);
-  // Relative lock paths (a relative agent dir) resolve against the
-  // process cwd (no dirfd: AT_FDCWD). A NUL inside the path is an
-  // error, never a truncated path.
   utimensat(None, path, &time, &time, UtimensatFlags::FollowSymlink)?;
   Ok(())
 }
@@ -116,9 +90,6 @@ impl LockDir {
     let stale_after = stale_after.max(MIN_STALE);
     match Self::create(&path, owner.as_deref()) {
       Ok(()) => Ok(LockDir { path, owner }),
-      // Only an existing path is a lock collision; any other failure
-      // (missing parent, permissions) is a real error, like the TS
-      // protocol's non-EEXIST path - never masked as contention.
       Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
         Self::judge_and_reclaim(&path, stale_after)?;
         // The judge path removed (or raced away) the incumbent: one
@@ -294,10 +265,6 @@ impl LockDir {
       Err(error) => return Err(error),
     };
     if metadata.is_file() {
-      // A regular file is not a lock in this protocol (a pre-compat
-      // Rust build or foreign artifact): remove it and retry - but
-      // only when no live flock holder guards it, so a concurrently
-      // running pre-compat binary is not clobbered mid-write.
       if Self::legacy_flock_held(path) {
         return Err(held(path));
       }
@@ -524,9 +491,6 @@ mod tests {
 
   #[test]
   fn legacy_lock_file_is_removed_not_choked_on() {
-    // A pre-compat Rust build left flock FILES at the lock path; the TS
-    // product rmdir()s them and dies with ENOTDIR. Acquision must heal
-    // the artifact instead of failing.
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("auth.json");
     std::fs::write(&file, "{}").unwrap();

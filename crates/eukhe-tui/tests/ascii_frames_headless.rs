@@ -1,21 +1,15 @@
-//! Headless e2e for the ASCII-only CLI: a chat turn with thinking,
-//! markdown, a successful tool run, and a failing tool run renders every
-//! captured frame (history rows plus the live area, at every detail
-//! level) as ASCII when the daemon's content is ASCII. Everything eukhe
-//! draws itself (chrome, cards, borders, spinners, hints, the dock) comes
-//! from the ASCII glyph table. The fullscreen run renders the same turn
-//! as screen-sized frames and scrolls its transcript window.
 #![cfg(unix)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
 use snapshot::Snapshot;
@@ -26,8 +20,6 @@ use eukhe_tui::interactive::{
 use eukhe_tui::screen_mode::ScreenMode;
 use serde_json::{json, Value};
 
-/// The assistant's final markdown: every block kind the transcript
-/// renderer draws chrome for.
 const ANSWER: &str = "## Result\n\n\
     The listing worked; the read failed.\n\n\
     - first item\n- second item\n  1. nested\n\n\
@@ -48,8 +40,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it closes (bounded accept, so
-  /// the plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -111,7 +101,6 @@ fn response(id: &str, command: &str, data: &Value) -> Value {
   })
 }
 
-/// An idle, empty session (the new-chat splash renders).
 fn attach_data() -> Value {
   Snapshot::from("ascii session").data()
 }
@@ -123,7 +112,6 @@ fn tool_calls() -> Value {
   ])
 }
 
-/// A streamed assistant message carrying `content`.
 fn assistant(content: &Value) -> Value {
   json!({
       "role": "assistant",
@@ -140,8 +128,6 @@ fn assistant(content: &Value) -> Value {
   })
 }
 
-/// One scripted turn: thinking, streamed text with two tool calls, a
-/// streamed successful bash run, a failing read, and the final answer.
 // One flat scripted event sequence: splitting it would scatter the
 // turn's order across helpers.
 #[allow(clippy::too_many_lines)]
@@ -275,7 +261,6 @@ fn ctrl_o() -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL))
 }
 
-/// The turn: the slash popup, the tool turn, then every detail level.
 fn turn_steps() -> Vec<HeadlessStep> {
   vec![
     HeadlessStep::WaitMs(200),
@@ -300,8 +285,6 @@ fn turn_steps() -> Vec<HeadlessStep> {
   ]
 }
 
-/// Run `steps` against the mock supervisor's tool turn; the captured
-/// frames.
 fn run_turn(screen_mode: ScreenMode, steps: Vec<HeadlessStep>, height: u16) -> Vec<String> {
   // The ambient TMUX variable adds a startup notice to the
   // transcript; scrub it so the run is the same inside tmux and out.
@@ -330,7 +313,6 @@ fn run_turn(screen_mode: ScreenMode, steps: Vec<HeadlessStep>, height: u16) -> V
   outcome.frames
 }
 
-/// The turn's content rendered, and every frame byte is ASCII.
 fn assert_ascii_turn(frames: &[String]) {
   let all = frames.join("\n---frame---\n");
   for needle in [

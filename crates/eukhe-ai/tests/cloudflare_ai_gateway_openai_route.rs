@@ -1,7 +1,3 @@
-//! Cloudflare AI Gateway's `OpenAI` models ride chat completions: the
-//! provider's API route sends the ids prefixed `openai/` to
-//! `openai-completions`.
-
 mod openai_responses_support;
 
 use eukhe_ai::providers::cloudflare_ai_gateway::cloudflare_ai_gateway_provider;

@@ -246,16 +246,6 @@ impl Inner {
     let request_type = host_request_type(&payload)
       .ok_or_else(|| anyhow!("host request payload must have a string type"))?
       .to_owned();
-    // Tag the request with the cell that triggered it. A blocking call is
-    // still the in-flight execution; detached spawns fire after the
-    // scheduling cell goes idle, so fall back to that last cell's source.
-    // The durable call context only rides an active execution whose call
-    // has not settled: a settled call's API rejects every operation, and
-    // a detached cell's call settled at the blocking budget. The cell's
-    // stop signal rides with its call, and only on a request the cell
-    // sent itself (its code or a task it created): a task an earlier
-    // cell left running is not stopped with this cell. A runtime that
-    // names no sender is taken to be the executing cell.
     let (cell_source_code, call, signal) = {
       let g = lock(&self.guarded);
       let active = g.active_execution.as_ref();

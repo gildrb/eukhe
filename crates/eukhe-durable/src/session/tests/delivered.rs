@@ -1,5 +1,3 @@
-//! `CommittedWatch::delivered()`, an eukhe addition without a TS test.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::json::JsonValue;

@@ -1,9 +1,3 @@
-//! The runtime bootstrap code injected into each kernel right after start or
-//! restore: binds the `rlm`, `bash`, `jobs`, document (`read`, `write`, `edit`, `grep`, `glob`),
-//! and MCP surfaces, `budget` (`await budget.status()`: the `budget.status`
-//! host request) and pre-imports every
-//! Python skill (from `core/tools/ipython.ts`'s `buildRlmBootstrapCode`).
-
 use super::KernelPythonSkill;
 
 /// Line the runtime bootstrap prints (once, after the skill import loop) when
@@ -145,9 +139,6 @@ _EUKHE_BOOTSTRAP_NAMES = frozenset({"budget"})
 #[must_use]
 pub fn build_rlm_bootstrap_code(python_skills: &[KernelPythonSkill]) -> String {
   let base_code = format!("{RLM_BOOTSTRAP_HEADER_CODE}\n\n{RLM_BOOTSTRAP_RUNTIME_CODE}");
-  // TS: `[...new Set(pythonSkills.map(...))]` — first-seen order, so the
-  // pre-import loop (and the unavailable-skills report it prints) follows
-  // the session's skill discovery order.
   let mut import_names: Vec<&str> = Vec::new();
   for skill in python_skills {
     let import_name = skill.import_name.as_str();

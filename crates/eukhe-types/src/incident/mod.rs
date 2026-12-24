@@ -1,28 +1,3 @@
-//! The daemon incident classifier, shared by the incident CLI (eukhe-cli,
-//! TS `src/cli/incident.ts`) and the agents-view incident notices (eukhe-tui,
-//! TS `src/modes/agents-view/incident-notices.ts`).
-//!
-//! The classifier reconstructs what the daemon did during a time window
-//! from its diagnostic logs, so an operator does not have to grep hundreds
-//! of raw log lines by hand. The primary source is the shared structured
-//! log (`~/.eukhe/logs/agent.jsonl`, one JSON object per line,
-//! written by the `coding-agent.daemon-supervisor`, `coding-agent.daemon`,
-//! and `ai.provider` components). When that file is missing or
-//! unreadable, the incident CLI falls back to the newest per-daemon log
-//! (`~/.eukhe/logs/<socket>.<hash>.log`, plain-text lines).
-//!
-//! Message shapes match the strings the supervisor and session worker
-//! actually emit (the `DaemonSupervisor.log` / `DaemonMode.log` call
-//! sites). The shapes are no Rust regexes: they run in the compiled Bend
-//! core and come in as [`IncidentRules`] (`rules.rs`). Unknown warning
-//! lines fall through to a generic per-line summary so new log messages
-//! degrade to a readable timeline instead of disappearing.
-//!
-//! This module is the classifier only: log-file discovery, the `--since`
-//! / `--until` window CLI parsing, and report rendering belong to eukhe-cli;
-//! the notice polling, rotation-safe incremental reads, and dismissal
-//! horizons belong to eukhe-tui's `incident_notices`.
-
 mod anomaly;
 mod classify;
 mod parse;

@@ -1,6 +1,3 @@
-//! Splitting a payload into `[path#TAG]` sections (omp
-//! `modes/hashline/input.rs`).
-
 use std::{collections::HashMap, path::Path, sync::LazyLock};
 
 use regex::Regex;

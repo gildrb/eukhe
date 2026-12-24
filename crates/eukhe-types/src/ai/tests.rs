@@ -1,4 +1,3 @@
-//! The ai wire-type unit battery: the round trips and the serde shapes.
 use super::*;
 
 fn rt<T: serde::Serialize + for<'de> Deserialize<'de>>(json: &str) -> String {
@@ -141,10 +140,6 @@ fn model_catalog_metrics_roundtrip_and_stay_absent() {
 
 #[test]
 fn user_content_untagged_text_block_roundtrips_losslessly() {
-  // Live session files carry user text blocks without a `type` tag
-  // (persisted by earlier daemon builds, e.g. session
-  // 01a0abe1-ab24-73c0-b363-0cc4e4d6cc5f.jsonl line 4). The block must
-  // deserialize and re-serialize verbatim, without injecting a tag.
   assert_roundtrip::<UserMessage>(r#"{"content":[{"text":"hi"}],"timestamp":3}"#);
 }
 

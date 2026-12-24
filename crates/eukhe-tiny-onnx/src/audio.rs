@@ -1,6 +1,3 @@
-//! WAV files in (transcribe) and out (say), and the linear resampler the
-//! speech models' fixed rates need.
-
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 

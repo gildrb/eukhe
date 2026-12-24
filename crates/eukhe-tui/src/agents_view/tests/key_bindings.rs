@@ -1,6 +1,3 @@
-//! The key wiring: user overrides over the inert defaults, the page keys,
-//! the double ctrl+c exit, and the kitty releases.
-
 use super::*;
 
 use super::super::rename::RenameTarget;
@@ -34,10 +31,6 @@ fn page_keys_step_by_visible_list_rows() {
     row.summary = serde_json::json!({ "sessionName": row.identity });
     mode.rows.push(row);
   }
-  // TS `visibleListRows()` is `max(4, terminal rows - 9)` and the
-  // page keys move by `max(1, visibleListRows())`: the terminal
-  // height of the last frame sets the step, with the 4-row floor
-  // covering short terminals and the pre-render height 0.
   for (height, step) in [(40usize, 31usize), (24, 15), (12, 4), (5, 4), (0, 4)] {
     mode.render_frame(120, height);
     assert_eq!(mode.page_step(), step, "step at terminal height {height}");
@@ -126,9 +119,6 @@ fn program_key_shows_and_hides_the_spawn_program() {
   );
   mode.rebuild_rows();
   mode.handle_key("ctrl+o");
-  // Parent, summary line, pad-top + 10 code lines + the remainder row
-  // + pad-bottom, then the child (the whole-vec equality below pins
-  // the row set).
   let after_summary: Vec<(RowKind, String)> = mode.rows[2..]
     .iter()
     .map(|row| (row.kind, row.title.clone()))
@@ -205,9 +195,6 @@ fn rename_key_composes_edits_and_dispatches() {
     flat(&mode.render_hints(120, None)),
     "Enter save   Esc/Ctrl+C cancel"
   );
-  // The editing grammar (the editor's own, TS's `editor.handleInput`):
-  // ctrl+u clears to the dim placeholder, the typed characters land,
-  // Enter submits the trimmed name with the live target.
   mode.handle_key("ctrl+u");
   let (frame, _) = mode.render_frame(120, 20);
   assert!(
@@ -236,9 +223,6 @@ fn rename_key_composes_edits_and_dispatches() {
   // The landed outcome reports TS's row (the dispatched request itself).
   mode.rename_result(rename.expect("the dispatched rename"), Ok(()));
   assert_eq!(mode.status_text(), Some("Renamed to new"));
-  // Esc exits back to search; the query stays untouched. Ctrl+C
-  // cancels too (TS :1120 -- the default cancel binding includes it;
-  // the force-quit guard's handled note rides the routing).
   mode.handle_key("ctrl+r");
   mode.handle_key("escape");
   assert!(matches!(mode.composer, Composer::Search));
@@ -259,9 +243,6 @@ fn rename_key_composes_edits_and_dispatches() {
     mode.pending_rename.take().map(|rename| rename.name),
     Some(pasted)
   );
-  // A subagent row enters rename mode too (TS #2529: agent and
-  // subagent rows both carry a renameable session). Expand the list
-  // so the child row is the selection's landing.
   mode.handle_key("down");
   mode.handle_key("enter");
   mode.handle_key("down");

@@ -1,7 +1,3 @@
-//! `eukhe usage`: the plan quota of each provider with a stored login, read
-//! from the provider's plan usage endpoint: each window's used share and
-//! reset time.
-
 use eukhe_core::platform::LocalTime;
 
 use eukhe_ai::quota::{

@@ -1,11 +1,3 @@
-//! eukhe settings as the Harness settings source: the global
-//! `<agent_dir>/settings.json` merged with the project
-//! `<cwd>/.eukhe/settings.json`, then the cfg layers:
-//! config.cfg (global, then project), the family this session inherited,
-//! its profile (`agents/main.cfg`, or `subagent.cfg` and
-//! `agents/<name>.cfg`), and its own sets. Re-read when any of those files
-//! changes or the session's own state changes.
-
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -68,15 +60,29 @@ struct Notices {
 }
 
 impl Notices {
+  /// Queue `errors` for the session's settings-error row, each distinct
+  /// error once; `true` when one was new.
+  fn report<I>(&mut self, errors: I, owned: impl Fn(I::Item) -> SettingsError) -> bool
+  where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<SettingsError>,
+  {
+    let before = self.unshown.len();
+    for error in errors {
+      let borrowed: &SettingsError = std::borrow::Borrow::borrow(&error);
+      let key = (borrowed.scope, borrowed.message.clone());
+      if self.queued.insert(key) {
+        self.unshown.push(owned(error));
+      }
+    }
+    self.unshown.len() > before
+  }
+
   /// Queue the errors and the unnamed retired settings of `manager` not
   /// queued before; `true` when one is new.
   fn note(&mut self, manager: &SettingsManager) -> bool {
     let before = (self.unshown.len(), self.retired.len());
-    for error in manager.errors() {
-      if self.queued.insert((error.scope, error.message.clone())) {
-        self.unshown.push(error.clone());
-      }
-    }
+    self.report(manager.errors().iter(), SettingsError::clone);
     for setting in manager.unnamed_retired() {
       if self.retired_queued.insert(setting) {
         self.retired.push(setting);
@@ -243,9 +249,6 @@ impl EukheSettings {
     {
       return Err(error);
     }
-    // The session's own aliases: the ones it had, then every alias the
-    // commands defined or redefined.
-    // A body that does not parse is in the manager's errors (`load`).
     let (mut own, _in_manager_errors) = guard.agent.state.alias_table();
     for (name, body) in aliases.iter() {
       if guard.loaded.aliases.body(name) != Some(body) {
@@ -322,17 +325,7 @@ impl EukheSettings {
   /// saved, an entry of a settings file that cannot be used).
   pub fn report(&self, errors: impl IntoIterator<Item = SettingsError>) {
     let mut guard = self.lock();
-    let before = guard.notices.unshown.len();
-    for error in errors {
-      if guard
-        .notices
-        .queued
-        .insert((error.scope, error.message.clone()))
-      {
-        guard.notices.unshown.push(error);
-      }
-    }
-    if guard.notices.unshown.len() > before {
+    if guard.notices.report(errors, |error| error) {
       self.unshown_ready.notify_one();
     }
   }
@@ -561,12 +554,6 @@ pub fn harness_settings(manager: &SettingsManager) -> HarnessSettings {
       reserve_tokens: manager.get_compaction_reserve_tokens_opt().map(u64_to_f64),
       trigger_tokens: manager.get_compaction_trigger_tokens_opt().map(u64_to_f64),
       keep_recent_tokens: Some(u64_to_f64(manager.get_compaction_keep_recent_tokens())),
-      // reaches a tenth of the model's context window below the
-      // blocking threshold (`contextWindow - reserveTokens`), so it
-      // runs beside the next request instead of blocking it
-      // (`bend/infer.bend` §5); the blocking threshold, the window
-      // (a request past it waits) and the overflow arm stay the
-      // safety nets.
       background: Some(BackgroundMargin::WindowPercent(10.0)),
       token_count: Some(if manager.get_compaction_provider_token_count() {
         ThresholdTokens::Provider

@@ -116,8 +116,6 @@ fn an_unset_chain_with_nothing_installed_uses_the_session_model() {
   );
 }
 
-/// The built-in priority follows the catalog, except that `translate`
-/// takes LFM2.5-350M first (the S9 translation eval).
 #[test]
 fn the_first_installed_local_model_comes_first() {
   let role = settings("", FallbackChain::Unset);
@@ -214,10 +212,6 @@ fn a_replaced_image_runs_from_proc_self_exe() {
   );
 }
 
-/// An in-place upgrade unlinks the running binary: the tiny worker still
-/// spawns, as this build. The test re-runs a copy of its own harness that
-/// unlinks itself, then spawns `worker_exe()` (the harness's `--list`
-/// stands in for `tiny-worker`).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_replaced_executable_still_spawns_its_tiny_worker() {

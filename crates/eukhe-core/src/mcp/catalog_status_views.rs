@@ -1,14 +1,3 @@
-//! Connection-status computation for MCP services: ONE shared state machine
-//! over the credential binding and the connection record (port of the status
-//! half of `packages/coding-agent/src/core/mcp/service-catalog.ts`:
-//! `httpConnectionStatus`, `accountStateFor`, `accountStatesFor`).
-//!
-//! Token presence alone never yields "connected": without a verified
-//! connection record the state stays "pending" until the probe succeeds.
-//! Expiry, retargeting, and missing grants surface as reconnect-required
-//! regardless of what the record last said — one truth, no stale
-//! `record.status` reads.
-
 use std::collections::HashMap;
 
 use super::connection_store::{McpConnectionRecord, McpConnectionStatus as RecordStatus};
@@ -44,6 +33,7 @@ pub struct SnapshotCredentials {
 }
 
 impl SnapshotCredentials {
+  #[cfg(test)]
   pub fn empty() -> Self {
     Self {
       credentials: HashMap::new(),
@@ -126,9 +116,6 @@ pub(crate) fn http_connection_status(
         };
       }
       Err(_) => {
-        // No usable grant (missing, wrong-type, or empty access): a
-        // record without one is a stale connection, not a fresh one.
-        // An active attempt already returned Login in progress above.
         if record
           .as_ref()
           .is_some_and(|record| record.status == RecordStatus::Pending)
@@ -170,10 +157,6 @@ pub(crate) fn http_connection_status(
     return record_driven(record, BEARER_PENDING);
   }
   if options.static_token {
-    // A pasted static token: the ONE shared usability rule (type,
-    // endpoint binding, non-empty bearer), then the SAME record-driven
-    // states as the env-var path. No expiry: usable until removed or
-    // replaced, and setup field ids are never read as env vars.
     match super::catalog_views::mcp_static_token_usable(
       credentials.get(&credential_key),
       options.endpoint,

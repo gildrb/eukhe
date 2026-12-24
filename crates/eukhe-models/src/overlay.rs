@@ -1,21 +1,3 @@
-//! The refreshed-models overlay: the models a provider's own listing
-//! offers that the built-in catalog lacks, kept locally beside it
-//! (`models-refresh.json` in the agent dir; the read and the atomic write
-//! live with the registry in eukhe-core).
-//!
-//! Pure: a listing maps to catalog models here, and the overlay joins the
-//! built-in catalog here. The overlay only adds: a model the built-in
-//! catalog has (same provider and id) keeps its built-in entry, and the
-//! overlay's copy is dropped. A listed model the catalog lacks is built from
-//! its nearest sibling in the catalog (the provider's model whose id shares
-//! the longest prefix with it): api, base URL, headers, compat, cost and
-//! thinking map from the sibling; context window, output cap, reasoning
-//! and input from the listing when it gives them, else the sibling's.
-//!
-//! The overlay also keeps, per provider, every id its listing named: the
-//! models the provider offers the signed-in account. A catalog model of a
-//! listed provider missing from that set is one the account cannot use.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 

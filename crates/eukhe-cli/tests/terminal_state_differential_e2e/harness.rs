@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::cast_possible_truncation,
@@ -11,11 +6,6 @@
   clippy::cast_precision_loss,
   clippy::too_many_lines
 )]
-
-//! The pty harness: one recording mock terminal (the master reader), the
-//! pty's termios differential, the mock supervisor the surfaces attach
-//! to, and the child-mode plumbing (this binary re-executed under the
-//! pty as the product under test).
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -37,10 +27,6 @@ use crate::ledger::ModeLedger;
 use crate::{
   CHILD_MODE_ENV, CHILD_SOCKET_ENV, CHILD_TERM, KITTY_ANSWER, KITTY_FLAGS_PUSH, KITTY_QUERY,
 };
-
-// ---------------------------------------------------------------------------
-// The pty harness
-// ---------------------------------------------------------------------------
 
 /// One pty-backed product child: a mock-supervisor socket it attaches
 /// to (when the surface needs one), a raw pty whose master the harness
@@ -216,14 +202,7 @@ impl DifferentialHarness {
 
 impl Drop for DifferentialHarness {
   fn drop(&mut self) {
-    // A panicking wait must never leak the pty child: it owns the
-    // controlling terminal of its own session and outlives the
-    // harness.
     let _ = self.child.kill();
-    // Close the terminal before the wait, as a closing terminal
-    // window does: on macOS the killed session leader's exit waits
-    // for its pending output to drain, which an unread (or stopped)
-    // pty never does.
     if let Ok(null) = std::fs::File::open("/dev/null") {
       drop(std::mem::replace(&mut self.master.file, null));
     }
@@ -347,10 +326,6 @@ pub(crate) fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> 
     .position(|window| window == needle)
 }
 
-// ---------------------------------------------------------------------------
-// The termios differential
-// ---------------------------------------------------------------------------
-
 /// The pty's line-discipline state (raw mode lives here — the escape
 /// stream cannot show it). Captured via the master fd: a pty pair shares
 /// one termios, so the master reads the slave's line discipline.
@@ -425,10 +400,6 @@ pub(crate) fn restart_output_only_on_xon(master: &OwnedFd) {
   tcsetattr(master, SetArg::TCSANOW, &termios)
     .expect("the harness could not set the pty's termios");
 }
-
-// ---------------------------------------------------------------------------
-// The mock supervisor
-// ---------------------------------------------------------------------------
 
 /// One attached session behind a mock supervisor socket (the frame
 /// contract the kitty-release e2e harness serves): `daemon_hello`, a
@@ -605,10 +576,6 @@ pub(crate) fn attach_data(id: &str) -> Value {
   })
 }
 
-// ---------------------------------------------------------------------------
-// The child modes (this binary re-executed as the product under test)
-// ---------------------------------------------------------------------------
-
 /// Where the child sits in the job-control tree.
 #[derive(Clone, Copy)]
 pub(crate) enum ChildSession {
@@ -743,9 +710,6 @@ pub(crate) fn quiet_child_epilogue() {
     .write(true)
     .open("/dev/null")
     .expect("/dev/null");
-  // dup2 only swaps this process's fd 1/2 after the surface work is
-  // done; the pty slave behind them stays owned by the harness's master.
-  // Ignored as before: a failed swap only leaves the epilogue noise.
   let _ = nix::unistd::dup2(null.as_raw_fd(), 1);
   let _ = nix::unistd::dup2(null.as_raw_fd(), 2);
 }

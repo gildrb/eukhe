@@ -1,6 +1,3 @@
-//! One lazy revision per key. Hydration and observer attachment run on the
-//! session line. Commit callbacks run with both registry and mount unlocked.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};

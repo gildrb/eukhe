@@ -1,6 +1,3 @@
-//! Generated catalog of the `amazon-bedrock` provider. Port of
-//! `providers/amazon-bedrock.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

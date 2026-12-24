@@ -1,14 +1,3 @@
-//! A scripted OpenAI-compatible provider for the daemon e2e suites that
-//! must outlive a worker: it runs in the test process, so a `SIGKILL`ed
-//! worker's replacement reaches the same script and the same request log.
-//!
-//! The test's script answers each request from its content: the request's
-//! kind (a session turn, a compaction summarizer call, a chat-memory
-//! compactor call), its last user text and whether a tool result follows
-//! it. A reply can be held mid-stream on a named gate: the first chunk goes
-//! out, then the stream waits until the test opens the gate or the client
-//! hangs up (the killed worker), which the log records.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::collections::BTreeSet;

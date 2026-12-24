@@ -1,5 +1,3 @@
-//! The live partial message shared by every event of one response.
-
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

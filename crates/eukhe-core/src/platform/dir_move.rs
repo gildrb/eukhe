@@ -1,7 +1,3 @@
-//! Moving a directory to another place, across file systems too: a crash at
-//! any step leaves the directory whole at one of the two places, and the
-//! next move of the same pair ends the one a crash cut.
-
 use std::ffi::OsString;
 use std::fs;
 use std::io;

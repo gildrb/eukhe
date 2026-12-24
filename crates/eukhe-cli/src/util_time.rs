@@ -1,6 +1,3 @@
-//! Timestamp helpers for the update flow's status and intent files
-//! (`YYYY-MM-DDTHH:MM:SS.mmmZ`, the TS `new Date().toISOString()` shape).
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Milliseconds since the Unix epoch.

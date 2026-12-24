@@ -1,20 +1,3 @@
-//! The process holding a daemon socket, found through the socket itself
-//! rather than by process name: a renamed or older build (an
-//! `eukhe-<suffix>` supervisor) keeps the socket bound under another name,
-//! and the name-based census never sees it.
-//!
-//! Linux maps the listening socket's inode (`/proc/net/unix`) to the pid
-//! whose `/proc/<pid>/fd` holds it. macOS has no `/proc`; the best effort
-//! there is the `lsof -U` census the discovery scan already uses, with `ps`
-//! for the owner's uid and command line (`ps` joins argv with spaces, so a
-//! socket path containing spaces cannot be verified there and the holder is
-//! reported, never signaled).
-//!
-//! A holder is only ever signaled when it is this user's process and its
-//! command line is an eukhe-family supervisor (`--mode daemon`) launched on
-//! exactly this socket (`--daemon-socket <socket>`, or no socket flag when
-//! the socket is the default one, as a service unit starts it).
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -133,9 +116,6 @@ impl SocketOwner {
     if !daemon_mode {
       return Some("it is not running in --mode daemon".to_string());
     }
-    // A supervisor started without `--daemon-socket` (a service unit)
-    // listens on the default socket: this release's, or the earlier
-    // releases' one in the per-user temp dir.
     let socket_arg = self
       .argv
       .windows(2)

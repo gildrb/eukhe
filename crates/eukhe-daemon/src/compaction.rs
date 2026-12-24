@@ -1,9 +1,3 @@
-//! The worker's compaction commands.
-//!
-//! Port of the TS daemon-mode compaction surface: the `compact` /
-//! `abort_compaction` handlers over the durable session ([`durable`]), and
-//! the unsuccessful `compaction_end` event they and the event bridge share.
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
@@ -162,9 +156,6 @@ impl CompactionManager {
           Some(ErrorSeverity::Warning),
           custom_instructions.clone(),
         );
-        // A skip before the task starts reaches the bridge as
-        // nothing: the TS run still announced its start and the
-        // warning end.
         if !self.settle(end.clone(), false) {
           emit_worker_event_with(
             &self.core,
@@ -202,15 +193,7 @@ impl CompactionManager {
         );
       }
     }
-    // The compaction settled, whatever it did: a held loop takes its
-    // work up again, its cut turn sent again ahead of the inputs queued
-    // behind it.
     let loop_on = resume_loop(&hosted, &main).await;
-    // However the compaction ended, the interrupted turn's queued
-    // inputs come back and drive its resume (the loop's own queued
-    // iteration is its cut turn, never resubmitted); without them the
-    // auto-continue prompt does, unless a loop is on (its turn
-    // runs first).
     let resume = interrupted.is_some() && resumes_interrupted_turn(&outcome);
     let (mut queued, held) = interrupted.unwrap_or_default();
     if held {

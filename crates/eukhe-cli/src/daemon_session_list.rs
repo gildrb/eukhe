@@ -1,9 +1,4 @@
-//! Session-list rendering for the `list` command: summary validation, display
-//! ids, and the fixed-column table, ported from `cli/daemon-list-format.ts`,
-//! `core/session-id.ts`, and the summary guards in `cli/daemon-command.ts`.
-
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 12-char display id, mirroring `DISPLAY_ID_LENGTH`.
 const DISPLAY_ID_LENGTH: usize = 12;
@@ -141,7 +136,7 @@ const LIST_HEADERS: [&str; 7] = [
 /// The fixed-column table, mirroring `formatSessionListTable` (colors are
 /// TTY-only in TS; this output is color-free like TS piped output).
 pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
-  let now = now_ms();
+  let now = crate::util_time::now_ms();
   let mut sorted: Vec<_> = sessions
     .iter()
     .map(|session| {
@@ -256,12 +251,6 @@ fn parse_time_parts(time: &str) -> Option<(u32, u32, u32, u32)> {
     return None;
   }
   Some((hour, minute, second, millis))
-}
-
-pub(crate) fn now_ms() -> u64 {
-  SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 #[cfg(test)]

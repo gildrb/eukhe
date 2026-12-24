@@ -1,10 +1,3 @@
-//! The `google-generative-ai` wire API (Gemini API via `@google/genai`).
-//! Port of `api/google-generative-ai.ts`.
-//!
-//! API-specific stream options in [`ProviderStreamOptions::extra`] (TS
-//! `GoogleOptions`): `toolChoice` (`"auto" | "none" | "any"`) and `thinking`
-//! (`{ enabled, budgetTokens?, level? }`).
-
 #[cfg(test)]
 pub(crate) mod tests;
 

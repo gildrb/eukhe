@@ -1,39 +1,3 @@
-//! One crossterm input reader per process at a time.
-//!
-//! TUI surfaces hand the terminal to each other inside one process: the
-//! agents-view loop opens chat sessions and reopens the view, and `/resume`
-//! chains open one session after another. crossterm events are process
-//! global, so two concurrent reader threads race for the same bytes; the
-//! losing (older) thread can read a keypress after its channel is gone and
-//! drop it -- the user's key vanishes. The reader joins the still-running
-//! reader from the previous surface before starting the next one, so
-//! exactly one reader is alive at any time.
-//!
-//! [`spawn_paste_aware_reader`] runs the TS `StdinBuffer` raw-paste
-//! heuristic for the editor-bearing surfaces (the session surface and the
-//! agents view's composers): a keystroke burst that arrives in one chunk
-//! shaped like multi-line text (text, newline, text -- tmux 3.2 and older
-//! forward pastes without bracketed markers) is coalesced into one paste
-//! instead of submitting line by line. A zero-timeout poll after each
-//! read marks the chunk boundary: crossterm drains everything the tty
-//! holds on each readiness edge (the crossterm fork's patch) and serves those
-//! events without blocking, so a burst is exactly the terminal write(s)
-//! queued at that edge.
-//!
-//! Both readers also run the [`SequenceGuard`] (TS `StdinBuffer`'s
-//! partial-sequence hold, ported in [`crate::sequence_guard`]):
-//! crossterm's parser commits a lone trailing `ESC` at every partial-read
-//! boundary, and the sequence it opened then arrives as plain `Char`
-//! presses -- a mouse drag types SGR report bodies into the editor. The
-//! guard holds that `ESC`, reassembles the sequence, and consumes mouse
-//! reports and other escape forms instead.
-//!
-//! Every chunk then flows through the TS enhanced-key dispatch filters
-//! (see [`filter_enhanced_key_events`]): key releases are dropped (TS
-//! tui.ts dispatch filter) and a duplicate-reporting kitty terminal's
-//! raw-text twin of a plain CSI-u character is deduplicated (TS
-//! `StdinBuffer` `pendingKittyPrintableCodepoint`, stdin-buffer.ts:307).
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -104,12 +68,6 @@ pub(crate) fn request_reader_stop() {
 
 impl Reader {
   fn request_stop(&self) {
-    // The flag is released before the wake: the reader's drain of
-    // the wake pipe is a kernel round-trip whose completion
-    // orders the reader's subsequent (acquire) flag load after
-    // this store -- the loop-top check right after the drain
-    // observes the stop even though the wake itself carried no
-    // payload, so the park that follows can never miss it.
     self.stop.store(true, Ordering::Release);
     if let Some(waker) = self.waker.as_ref() {
       let _ = waker.wake();
@@ -150,9 +108,6 @@ where
     .lock()
     .expect("the input-reader registry lock is poisoned");
   if let Some(reader) = previous.take() {
-    // The same release-before-wake protocol as
-    // [`request_reader_stop`]: the join below returns within one
-    // loop-top check of the drained wake.
     reader.request_stop();
     let _ = reader.handle.join();
   }
@@ -166,19 +121,6 @@ where
       if thread_stop.load(Ordering::Acquire) {
         break;
       }
-      // The wait never runs past a held escape sequence's deadline:
-      // the guard flushes on the next wake. Otherwise the reader
-      // parks edge-driven on real input -- TS's stdin is a `data`
-      // event stream with no idle tick, and with a wake handle the
-      // stop flag needs no poll tick to be observed either (the
-      // teardown wakes the park), so an idle surface costs no
-      // wakeups at all. Two bounded exceptions: a held sequence's
-      // own flush deadline, and the kitty probe's answer window
-      // (`query_in_flight`), whose looks must interleave with this
-      // reader through crossterm's process-global event-reader lock --
-      // a park would hold it and starve the probe. Without a wake
-      // handle (a source that failed to open the tty) the tick
-      // bounds the stop latency instead.
       let timeout = guard.poll_deadline(Instant::now()).or_else(|| {
         (thread_waker.is_none() || crate::enhanced_keys::query_in_flight())
           .then_some(Duration::from_millis(POLL_TIMEOUT_MS))
@@ -186,15 +128,6 @@ where
       let outputs = match crossterm::event::poll_opt(timeout) {
         Ok(false) => guard.flush_expired(Instant::now()),
         Ok(true) => {
-          // Drain every event of this terminal write: a
-          // zero-timeout poll serves the rest of the drained
-          // tty queue without blocking, so the drain stops
-          // exactly at the chunk boundary. The drain must also
-          // observe the stop flag on every iteration: a
-          // continuously readable stream keeps the zero-timeout
-          // poll `true` forever, and a surface handoff would
-          // block forever in `join()` waiting for this loop to
-          // end.
           let mut events = Vec::new();
           while !thread_stop.load(Ordering::Acquire) {
             let Ok(event) = crossterm::event::read() else {
@@ -205,17 +138,6 @@ where
               break;
             }
           }
-          // The meta repair runs on the raw chunk, BEFORE the
-          // guard: a wrapped `ESC ESC [ A` folds to `Esc` +
-          // `[` + SHIFT-ed letter, and the guard would hold the
-          // wrapper's `Esc` head and reassemble the inner
-          // `ESC [ A` as plain Up -- the option identity TS's
-          // double-ESC branch (keys.ts:788) rebuilds would be
-          // lost. The repaired Alt+key is never a bare Esc
-          // press, so the guard never holds it, and the partial
-          // sequences the guard exists for end their write on
-          // the lone `Esc` with no decodable body beside it,
-          // so the repair never steals one either.
           let events = merge_legacy_meta_escapes(events);
           let mut outputs: Vec<Event> = Vec::new();
           for event in events {
@@ -252,10 +174,6 @@ fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) ->
       return on_input(ReaderInput::BurstPaste(text));
     }
   }
-  // The dispatch filters run after the guard -- a reassembled sequence
-  // can complete mid-round, and its synthesized form must pass them
-  // like an event crossterm parsed itself would (a split kitty release
-  // form is dropped here too).
   filter_enhanced_key_events(events)
     .into_iter()
     .all(|event| on_input(ReaderInput::Event(event)))
@@ -286,11 +204,6 @@ fn filter_enhanced_key_events(mut events: Vec<Event>) -> Vec<Event> {
   let mut pending = None;
   events.retain_mut(|event| {
     if is_key_release(event) {
-      // Dropped at dispatch (TS tui.ts), and it also clears the
-      // pending: TS's emitDataSequence overwrites the pending with
-      // undefined for every emitted non-matching sequence, so the
-      // release form (`CSI 97;1:3u` -- modifier section present)
-      // never keeps a dedup alive.
       pending = None;
       return false;
     }
@@ -405,10 +318,6 @@ fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
     ['O', 'R'] => (KeyCode::F(3), KeyModifiers::NONE),
     ['O', 'S'] => (KeyCode::F(4), KeyModifiers::NONE),
     ['[', 'Z'] => (KeyCode::BackTab, KeyModifiers::NONE),
-    // rxvt-style ctrl arrows over SS3 (TS keys.ts keys.ctrl map).
-    // rxvt-style shift+arrows over SS3-lite CSI (TS keys.ts
-    // LEGACY_SHIFT_SEQUENCES) -- Option+Shift+Up arrives meta-wrapped on
-    // those terminals.
     [prefix @ ('O' | '['), arrow @ 'a'..='d'] => {
       let modifiers = if *prefix == 'O' {
         KeyModifiers::CONTROL
@@ -543,9 +452,6 @@ fn printable_text(event: &Event) -> Option<char> {
   let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
   let shift = key.modifiers.contains(KeyModifiers::SHIFT);
   match key.code {
-    // The Ctrl+letter key IS the control byte a pasted stream
-    // carries (LF is Ctrl+J); the editor's paste filter drops
-    // the non-newline ones, TS parity.
     KeyCode::Char(c) if ctrl => control_letter(c),
     KeyCode::Char(c) if !shift || c.is_uppercase() => Some(c),
     KeyCode::Enter if !ctrl && !shift => Some('\r'),
@@ -700,9 +606,6 @@ mod tests {
       filter_enhanced_key_events(vec![ctrl_a.clone(), press('a')]),
       vec![ctrl_a, press('a')]
     );
-    // A repeat event (`CSI 97;1:2u`) overwrites the pending (TS: the
-    // regex has no modifier/event-type section), so the raw char
-    // after it is kept.
     let repeat = key_with_kind(KeyCode::Char('a'), KeyModifiers::NONE, KeyEventKind::Repeat);
     assert_eq!(
       filter_enhanced_key_events(vec![bare_csi_u('a'), repeat.clone(), press('a')]),

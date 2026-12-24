@@ -1,10 +1,3 @@
-//! End-to-end verifier for the autonomous run: a daemon worker session
-//! over the scripted faux engine. A run with checks (the commands of the
-//! removed gates are command checks) takes the checks' return with its
-//! evidence and stops when the checks end the claim; a run without checks
-//! is continued with its prompt, as a durable user row, until the
-//! session's budget (the removed limits set it) stops it. Neither stop
-//! writes a row.
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -179,9 +172,6 @@ fn autonomous_gate_is_a_check_whose_end_stops_the_run() {
     "gate",
     &json!([{ "text": "first attempt" }, { "text": "fixed it" }, { "text": "unused" }]),
   );
-  // A gate that always fails, with one return: the claim goes back once,
-  // then the checks end it failed. The intent check is off (no judge
-  // model in the script).
   harness.prompt("enable", "/auto on --gate false --gate-retries 1");
   harness.prompt("intent", "/accept intent off");
   assert_eq!(harness.message_ends("assistant"), Vec::<Value>::new());
@@ -286,11 +276,6 @@ fn autonomous_runs_until_its_budget_stops_it() {
       .any(|text| text.starts_with("[autonomous-continuation]")),
     "durable user rows: {durable_users:?}"
   );
-  // The in-run ordering, as pi-durable commits it: the `onYield`
-  // continuation's user entry lands in the settled answer's own commit
-  // (`generation/round.rs` `answer`), so its pair follows the answer's
-  // `message_end` and precedes that turn's `turn_end`; the continuation
-  // turn's `turn_start` follows with no run boundary between.
   let continuation_index = harness
     .client
     .events

@@ -1,7 +1,3 @@
-//! The output cap of an `openai-completions` request: the caller's cap,
-//! else the model's max, fitted to the window (the compiled `Fx.cap`,
-//! `laws/facts.bend` `facts_cap_*`), then held under the host's ceiling.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

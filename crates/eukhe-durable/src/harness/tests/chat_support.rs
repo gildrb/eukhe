@@ -1,6 +1,3 @@
-//! Port of `test/chat-support.ts`: a faux-model chat setup that survives a
-//! close/reopen, and helpers over its conversations.
-
 use std::borrow::Borrow;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};

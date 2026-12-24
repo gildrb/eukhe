@@ -1,7 +1,3 @@
-//! Shared test helpers for the OAuth flow tests: closure-backed
-//! interactions (the TS object literals) and a real `fetch` for hitting the
-//! loopback server (`nativeFetch`).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{AbortController, AbortSignal};

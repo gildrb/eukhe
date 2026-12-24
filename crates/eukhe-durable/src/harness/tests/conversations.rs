@@ -1,5 +1,3 @@
-//! Port of `test/harness-conversations.test.ts`.
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 

@@ -1,8 +1,3 @@
-//! The case watchdog's progress signal: a [`Storage`] that counts its
-//! completed calls. [`super::run_storage_conformance`] fails a case only
-//! when this count stops moving, so a slow disk (an fsync backend under
-//! load) is not a failure, but a hung call still is.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

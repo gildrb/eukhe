@@ -1,5 +1,3 @@
-//! Catalog entries: chat, image-generation, and classifier models.
-
 use std::sync::Arc;
 
 use indexmap::IndexMap;

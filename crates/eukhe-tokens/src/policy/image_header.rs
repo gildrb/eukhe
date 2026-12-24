@@ -1,7 +1,3 @@
-//! Pixel size from the header of base64 image data: decodes just enough of
-//! the payload to parse a PNG, JPEG, GIF or WebP header; the channel and
-//! alpha facts those headers carry are dropped, nothing here prices them.
-
 use super::image::ImageSize;
 
 /// Enough decoded bytes to reach a JPEG SOF marker behind typical EXIF/ICC

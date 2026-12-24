@@ -1,9 +1,3 @@
-//! The RPC command surface, part two: the prompt-family handlers —
-//! `prompt` (with the session commands it admits) and `steer`/`follow_up`
-//! — as durable input submissions on the main conversation (TS
-//! `prompt`/`steer`/`followUp`). The conversation's inbox owns the queued
-//! inputs and their delivery.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -47,9 +41,6 @@ pub(crate) async fn prompt(
     .ok_or_else(|| RpcCommandError::missing("prompt", "a message"))?;
   let images = protocol::command_images(payload);
   let behavior = protocol::command_streaming_behavior(payload);
-  // The handle guard stays held through the admission (and a session
-  // command's execution): a concurrent replacement cannot close the
-  // session under it.
   let handle = state.session.handle().await;
   let session = &handle.session;
   let main = session.main();

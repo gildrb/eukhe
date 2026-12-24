@@ -1,7 +1,3 @@
-//! The loop's conversation document `eukhe.loop`: the state the compiled
-//! core steps (`bend/loop.bend` `St`), and what Rust keeps beside it to
-//! carry out the core's answers exactly once across a crash.
-
 use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::types::{LatestFork, SubmissionId, TaskId};
 use eukhe_types::loop_mode::{LoopLimit, LoopPhase, LoopState};

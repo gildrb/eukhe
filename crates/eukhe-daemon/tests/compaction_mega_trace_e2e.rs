@@ -1,22 +1,4 @@
-//! The compaction phase-trace measurement harness: one threshold
-//! auto-compaction over a seeded ~50MB session, with
-//! `EUKHE_COMPACTION_TRACE` capturing every phase boundary of the daemon's
-//! compaction pipeline and the client recording the wire arrival times of
-//! the compaction frames (the loader window a user sees).
-//!
-//! Measurement, not a behavioral contract: the run prints the phase
-//! table (trace deltas + wire gaps) and writes a JSON summary next to
-//! the trace. The behavioral assertions land with the completion-latency
-//! fix this measurement grounds.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -111,9 +93,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -143,15 +122,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
     });
   let index = requests.lock().expect("mock lock").len();
   requests.lock().expect("mock lock").push(body);
-  // The crossing turn is the LAST turn request (the seed plus the
-  // fattening turns before it), not the nth request overall: the
-  // compact-trigger auto-refine review (after a compaction) makes
-  // its own model requests
-  // mid-run, and counting them would shift which request lands on the
-  // scripted index — a race that flipped the threshold arm between
-  // runs. Turn requests are identified by the agent's harness system
-  // prompt; every other request is answered small usage and never
-  // consumes a turn index.
   let turn_index = {
     let guard = requests.lock().expect("mock lock");
     // The current request is already pushed: the prior turns are the
@@ -350,10 +320,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
     .to_string(),
   )
   .expect("write models.json");
-  // Tiny reserve + tiny keep-recent: the crossing usage fires the
-  // threshold arm and the cut keeps almost nothing (the summarizer
-  // request carries nearly the whole fattened history — the worst
-  // case the operator's stall reports).
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
@@ -418,9 +384,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
     assert_eq!(reply["success"], true, "fattening turn failed: {reply}");
   }
 
-  // The crossing turn: its reported usage crosses the seeded reserve,
-  // so the settled boundary runs the threshold auto-compaction over
-  // the fattened session.
   let crossing_started = Instant::now();
   client.send_command(
     "px",
@@ -433,12 +396,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
     "crossing prompt failed: {crossed}"
   );
 
-  // The compaction's summarizer call really reached the provider
-  // (past the seeded turns and the crossing turn): count the
-  // summarizer requests by their system prompt, not the raw total —
-  // the compact-trigger review round makes
-  // its own model calls, so the raw total no longer proves a
-  // compaction ran.
   let summarizer_requests = {
     let bodies = mock.requests.lock().expect("mock lock");
     bodies

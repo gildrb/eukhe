@@ -1,7 +1,3 @@
-//! Fuzzy matching for autocomplete (port of `packages/tui/src/fuzzy.ts`):
-//! a query matches when all its characters appear in order; lower scores
-//! rank better. Space-separated query tokens must all match.
-
 /// One fuzzy match: `Some(score)` when the query matches (lower is better).
 #[must_use]
 pub fn fuzzy_match(query: &str, text: &str) -> Option<f64> {

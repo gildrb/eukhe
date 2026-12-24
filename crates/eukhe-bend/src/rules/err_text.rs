@@ -1,9 +1,3 @@
-//! What a provider's error text says (`bend/err_text.bend`, entry
-//! `bend/ffi_err_text.bend`; `laws/err_text.bend`): each rule is a table
-//! of explicit phrases (`bend/phrase.bend`: literal chars, an optional
-//! gap char, a run of digits, whole-word edges) searched in the text
-//! folded for case (`bend/text_pat.bend` `fold_str`).
-
 use crate::wire::Writer;
 use crate::Entry;
 

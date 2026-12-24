@@ -1,11 +1,3 @@
-//! Every step runs unasked, end to end (spec I2, I3): a real supervisor
-//! and worker, the scripted faux model calling `bash`. An irreversible
-//! step (a write into a `.git` dir) runs at once whichever client is
-//! attached (a person's, the phone gateway's alone) and with none; a
-//! write to eukhe's own config is refused for each of them, and so is a
-//! write to a file a check under acceptance protects. A refused step and
-//! the steps after it do not run, and the model reads the path and why.
-
 use std::path::Path;
 use std::time::Duration;
 

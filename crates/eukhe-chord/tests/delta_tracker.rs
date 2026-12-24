@@ -1,19 +1,3 @@
-//! Port of `test/delta-tracker/tracker.test.ts`.
-//!
-//! JS-only mechanisms and their Rust mapping:
-//! - `isProxy(prepared.value)`: values are plain `JsonValue`s by type.
-//! - Promise `then` probing of settled drafts: kept as "a `then` key reads like
-//!   any key, and settled drafts reject reads".
-//! - Property descriptors, prototypes, inherited setters, and
-//!   `Object.prototype` pollution: not representable; the checks become own
-//!   keys and key order.
-//! - Argument coercion callbacks (`valueOf`) and borrowed mutators applied to
-//!   ordinary arrays: Rust arguments are plain integers and mutators are
-//!   methods, so these become direct-argument checks against native results.
-//! - Non-strict placements (`undefined`, functions, symbols, bigint, NaN,
-//!   cycles, accessors, sparse arrays, class instances): unrepresentable in
-//!   `JsonValue`; the remaining assertions (deletion, valid placements) stay.
-
 mod common;
 
 use std::cmp::Ordering;

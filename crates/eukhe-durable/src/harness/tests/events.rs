@@ -1,5 +1,3 @@
-//! Port of `test/harness-events.test.ts`.
-
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

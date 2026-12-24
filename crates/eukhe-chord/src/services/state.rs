@@ -1,16 +1,3 @@
-//! Replicated state: authoritative mutable state, publication-only states
-//! attached to an external source, and cold consumer replicas (port of
-//! `services/state.ts`).
-//!
-//! # Threads
-//!
-//! TS runs on one thread and serializes publication by reentrancy alone.
-//! Here every state guards its bookkeeping with a mutex that is never held
-//! while application code runs. A commit and the enqueueing of its
-//! publication happen atomically, and exactly one caller at a time drains
-//! the publication queue; a publication enqueued meanwhile (reentrantly or
-//! from another thread) is delivered by that caller, in sequence order.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};

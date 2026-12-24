@@ -1,9 +1,3 @@
-//! Port of `test/responseid.test.ts`: every provider exposes the upstream
-//! response id. All cases hit real endpoints; the TS suites are skipped
-//! without credentials, here they are `#[ignore]`d. TS `resolveApiKey()`
-//! OAuth tokens (read from `~/.pi/agent/oauth.json`) come from the env vars
-//! named in the ignore reasons. TS `{ retry: 3 }` is a loop of 3 attempts.
-
 mod common;
 
 use std::future::Future;

@@ -1,5 +1,3 @@
-//! Recorded headers, frames and usage endpoint bodies of each provider.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};

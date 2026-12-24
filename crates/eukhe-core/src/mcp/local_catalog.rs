@@ -1,18 +1,3 @@
-//! Local user-authored MCP service sources (`mcp-services.json`, ENG-6108):
-//! a bounded read of one local JSON file of service entries validated
-//! against the same contract as the catalog. Port of
-//! `packages/ai/src/mcp/local-catalog.ts`.
-//!
-//! The loader is deliberately narrow: a bounded read of a regular file +
-//! JSON parse + structural validation — no execution, no network, no
-//! credential access. A local file can never masquerade as trusted:
-//! provenance may only claim the `user` source, `legacyBuiltin`,
-//! `metadata-reviewed` review status and `setup.readiness` cannot be
-//! self-asserted, and ids colliding with the compiled built-ins are refused
-//! (no silent override/rebind of reserved ids). Errors are visible and
-//! bounded: they name the file and entry index
-//! and never echo raw input values.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -122,11 +107,8 @@ pub fn load_local_service_catalog(
   path: &Path,
   reserved: &HashMap<String, String>,
 ) -> Result<LocalCatalogLoadResult, LocalCatalogError> {
-  if !path.exists() {
-    return Ok(LocalCatalogLoadResult::default());
-  }
-  // Vanished between the existence check and stat: treat as absent —
-  // the caller re-resolves on the next refresh.
+  // A vanished or unreadable file is absent; the caller re-resolves on the
+  // next refresh.
   let Ok(metadata) = std::fs::metadata(path) else {
     return Ok(LocalCatalogLoadResult::default());
   };
@@ -183,10 +165,7 @@ pub fn load_local_service_catalog(
     if entry.verification.status != VerificationStatus::Unverified {
       return refuse(LocalEntryFault::Verified {
         id,
-        status: match entry.verification.status {
-          VerificationStatus::MetadataReviewed => "metadata-reviewed",
-          VerificationStatus::Unverified => "unverified",
-        },
+        status: "metadata-reviewed",
       });
     }
     if entry.setup.readiness.is_some() {

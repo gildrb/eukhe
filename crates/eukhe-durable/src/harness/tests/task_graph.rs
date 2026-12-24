@@ -1,5 +1,3 @@
-//! Port of `test/harness-task-graph.test.ts`.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 

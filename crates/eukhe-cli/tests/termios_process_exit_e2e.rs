@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -12,45 +7,6 @@
   clippy::cast_precision_loss
 )]
 
-//! The termios + process-tree exit audit (the companion to the landed kitty
-//! fix #3001 and the terminal-state differential #3002): the state BELOW
-//! the escape sequences — the line discipline, the process tree, and the
-//! fd set the TUI hands back to the shell.
-//!
-//! The differential already nets every escape-sequence mode and the
-//! termios byte-equality per route; this e2e owns what the byte stream
-//! cannot show:
-//!
-//! - **the Ctrl+S flow state**: the output stop is RUNTIME, not termios —
-//!   `tcsetattr` never clears it. A Ctrl+S the line discipline processed
-//!   on a cooked tty (the shell prompt before the launch, or a suspend
-//!   window) must not outlive the TUI: the raw-mode brackets restart
-//!   output flow (the fix), and every route here proves it with a
-//!   post-exit echo round-trip on the handed-back tty;
-//! - **the fd set**: after the TUI process exits, NO process may still
-//!   hold the pty (a leaked grandchild holding `/dev/tty` keeps the pane
-//!   busy past the exit — the audit found every probe child inheriting
-//!   the tty stdin and fixed them; the scan is the net);
-//! - **the process tree**: the child's exit must be real (`(0)`) and its
-//!   whole tree gone with it;
-//! - **the termios snapshot**: the pre-launch line discipline returns
-//!   byte-equal (inherited from the differential's assert for the
-//!   escape-stream modes too).
-//!
-//! Routes: the full chat session (with Ctrl+S pressed mid-session), the
-//! launch on a Ctrl+S-stopped tty (the pre-launch stop must not eat the
-//! TUI), the suspend cycle with a Ctrl+S armed in the cooked stopped
-//! window (env-gated exactly like the fleet's suspend e2es — this sandbox
-//! neutralizes process stops), and the agents-view exit for breadth over
-//! the second surface.
-//!
-//! Reuses the differential's pty harness (the mock supervisor, the
-//! recording master reader, the termios capture) via path-includes; the
-//! harness's own routes are unchanged.
-
-// The differential's own binary exercises every harness entry; this
-// binary's routes use a subset, so the shared module's wider surface is
-// deliberately allowed to be unused here.
 #[path = "support/ctty.rs"]
 mod ctty;
 #[path = "terminal_state_differential_e2e/harness.rs"]
@@ -98,11 +54,6 @@ const CHILD_PREMOUNT_GATE_ENV: &str = "EUKHE_TERMIOS_PREMOUNT_GATE";
 /// The gate's announce marker (cooked-tty bytes; no mode state).
 const PREMOUNT_MARKER: &[u8] = b"termios-premount-gate\r\n";
 
-// ---------------------------------------------------------------------------
-// The child modes (this binary re-executed as the product under test — the
-// harness's spawn_child maps the mode names to these tests)
-// ---------------------------------------------------------------------------
-
 /// The chat child: the real interactive surface against the mock
 /// supervisor (the differential's same contract; a plain `cargo test` run
 /// without the env passes trivially).
@@ -112,16 +63,10 @@ fn diff_chat_child_mode() {
     return;
   };
   harness::enter_child_session();
-  // The pre-mount gate (the launch-on-a-stopped-tty route): the child
-  // sits in the cooked pre-mount window until the harness arms its
-  // Ctrl+S stop and releases the line.
   if std::env::var(CHILD_PREMOUNT_GATE_ENV).is_ok() {
     std::io::Write::write_all(&mut std::io::stdout(), PREMOUNT_MARKER).expect("the gate marker");
     std::io::Write::flush(&mut std::io::stdout()).expect("flush the gate marker");
     let mut released = [0u8; 8];
-    // A plain read from the child's own stdin (fd 0, the pty slave),
-    // unbuffered so no later byte is stolen from the surface: the
-    // cooked line discipline returns the release line.
     let read = nix::unistd::read(0, &mut released);
     assert!(
       matches!(read, Ok(count) if count > 0),
@@ -166,10 +111,6 @@ fn diff_view_child_mode() {
   }
   harness::quiet_child_epilogue();
 }
-
-// ---------------------------------------------------------------------------
-// The audit assertions (the state below the escape sequences)
-// ---------------------------------------------------------------------------
 
 /// Resolve the pty slave's device path from the master fd.
 fn pty_slave_path(master: &std::fs::File) -> PathBuf {
@@ -246,10 +187,6 @@ fn assert_the_handback_is_whole(harness: &mut DifferentialHarness, context: &str
   }
 }
 
-// ---------------------------------------------------------------------------
-// The routes
-// ---------------------------------------------------------------------------
-
 /// Route: the full chat session -> `/exit` -> the whole handback. The
 /// flow-control probe rides INSIDE the session: Ctrl+S pressed
 /// mid-session lands in a raw window (IXON off — the line discipline
@@ -271,9 +208,6 @@ fn a_full_session_with_a_mid_session_ctrl_s_exits_whole() {
   let mark = harness.mark();
   harness.write(&[CTRL_S]);
   harness.drain_until_quiet(4);
-  // Ctrl+S again right before the exit: the byte may land in the
-  // exit's drain (raw) or its cooked tail — either way the handback
-  // must flow.
   harness.write(&[CTRL_S]);
 
   harness.write(b"/exit\r");
@@ -301,21 +235,10 @@ fn a_launch_on_a_ctrl_s_stopped_tty_flows_and_exits_whole() {
     harness.before.input_flow_control_on(),
     "the pre-launch pty must run software flow control for the stop to arm"
   );
-  // The gate: the child sits in the cooked pre-mount window; the XOFF
-  // arms the stop NOW (the line discipline consumes it while IXON is
-  // on), and the release line unblocks the child — whose mount must
-  // then lift the stop (the raw bracket's IXON clearing).
   harness.wait_from_start(
     &PREMOUNT_MARKER[..PREMOUNT_MARKER.len().saturating_sub(2)],
     "the pre-mount gate marker",
   );
-  // Arm the stop and PROVE it armed before releasing the child: the
-  // cooked line discipline echoes input as it arrives (no newline
-  // needed), and the stop holds that echo — a sentinel written now
-  // must NOT come back within the settle window. The assert turns a
-  // failed arm into a loud route failure instead of a silently
-  // degenerate pass; the sentinel carries no newline, so the child's
-  // gate read stays blocked until the release below.
   harness.write(&[CTRL_S]);
   harness.write(b"arm");
   let arm_mark = harness.mark();
@@ -381,11 +304,6 @@ fn the_agents_view_exit_exits_whole() {
 
   assert_the_handback_is_whole(&mut harness, "the agents-view exit");
 }
-
-// ---------------------------------------------------------------------------
-// The suspend-cycle route (env-gated: this sandbox class neutralizes
-// process stops; the gate mirrors the fleet's suspend e2es)
-// ---------------------------------------------------------------------------
 
 /// Whether this runner can drive a real SIGTSTP stop: it needs a
 /// controlling-terminal session AND a kernel/sandbox that honors stop
@@ -573,9 +491,6 @@ fn a_suspend_cycle_with_a_ctrl_s_in_the_stopped_window_never_stops_the_shell() {
   if !stop_capable_runner() {
     return;
   }
-  // The runner leads a fresh session so the child's group is parented
-  // inside it (the stop holds; a controlling terminal is never needed
-  // by the child — its stdio IS the pty).
   if let Err(error) = nix::unistd::setsid() {
     panic!("the harness could not start a fresh session: {error}");
   }
@@ -614,9 +529,6 @@ fn a_suspend_cycle_with_a_ctrl_s_in_the_stopped_window_never_stops_the_shell() {
   harness.master.drain_until_quiet(8);
   let mark_resume = harness.master.mark();
   kill(Pid::from_raw(child_id as i32), Signal::SIGCONT).expect("SIGCONT");
-  // The suspend e2e's lesson: the sandbox's pty can drop the first
-  // post-continue writes, so the proof pins on the typed-text render
-  // that always arrives.
   harness.master.write(b"hi");
   harness.master.wait_from(
     mark_resume,

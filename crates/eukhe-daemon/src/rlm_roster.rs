@@ -1,14 +1,3 @@
-//! Passive (non-resident) RLM children for the roster surfaces: the ledger
-//! walk that keeps historical children visible in `list --all` and the
-//! saved-session catalog after their parent (or the whole daemon) has
-//! passivated. Port of the TS passive-RLM roster walk
-//! (`walkPassiveRlmSubagents` + `withPassiveRlmDescendantInfos`): roots are
-//! the saved session files plus every resident session file, live ledger
-//! edges group children by parent, resident children walk as roots (their
-//! rows come from the live registry), and every other live child's file is
-//! read for display data. Topology always comes from the ledger edge; the
-//! session file is display-grade.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -280,15 +269,9 @@ pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
   if let Some(spawn_code) = &metadata.spawn_code {
     object.insert("spawnCode".to_string(), json!(spawn_code));
   }
-  // The persisted thinking level rides the passive-child row like the
-  // saved-session row: the agents-view Model column keeps rendering
-  // "model:level" for passivated subagents.
   if let Some(level) = &info.thinking_level {
     object.insert("thinkingLevel".to_string(), json!(level));
   }
-  // The saved session's own-usage summary rides the passive-child row
-  // too: the roster record publishes the passivated child's spend so
-  // `list --all` rows and parent rollups never read it as zero.
   if let Some(usage) = &info.usage {
     object.insert("usage".to_string(), json!(usage));
   }

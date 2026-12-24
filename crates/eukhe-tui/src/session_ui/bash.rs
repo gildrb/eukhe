@@ -1,18 +1,11 @@
-//! The bash concern: `!`/`!!` user-bash runs with their start/output/end
-//! application and flush, the kernel-bash registry, and the bash view.
 use super::{
   already_running_warning, picker_viewport_rows, AgentView, BashView, BashViewAction, ChatEntry,
   DaemonCommand, Duration, Map, Result, SessionUi, StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::glyphs::WARN;
 
-/// Kernel-bash channel frames: list snapshots refresh the dock and the
-/// open bash view, a landed tail feeds the open view's detail row, and
-/// background action surfaces as an error row.
 #[derive(Debug)]
 pub(crate) enum BashActivityUpdate {
-  /// `epoch` identifies the list request the response answers; only the
-  /// latest issued request's response may land.
   List {
     session: String,
     epoch: u64,
@@ -21,61 +14,36 @@ pub(crate) enum BashActivityUpdate {
   Tail {
     session: String,
     activity_id: String,
-    /// The detail-open generation the request was issued under: a
-    /// late tail from an earlier open never lands on a newer one.
     generation: u64,
     tail: String,
   },
-  /// A background action settled; re-issue the list from the main loop so
-  /// the request carries a fresh epoch (one issued mid-action must not
-  /// supersede the post-action snapshot).
-  Refresh { session: String },
+  Refresh {
+    session: String,
+  },
   Error {
     session: String,
     error: BashActionError,
-    /// The activity the failed request was about (a tail or kill for
-    /// one row): a late failure lands only on that row's open detail
-    /// pane, never on whichever row the user switched to.
     activity_id: Option<String>,
-    /// The failure came from a tail fetch (the view supersedes it on
-    /// the next successful fetch) rather than a kill.
     fetch: bool,
-    /// The detail-open generation the failed tail fetch was issued
-    /// under: like the tail responses, a late fetch failure from an
-    /// earlier open of the same row never lands on the newer one
-    /// (a kill owns no generation and stays `None`).
     generation: Option<u64>,
   },
 }
 
-/// Why a bash view request failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BashActionError {
-  /// The detail pane's tail fetch.
   #[error("Bash output: {0:#}")]
   Output(#[source] anyhow::Error),
-  /// A kill.
   #[error("Could not kill bash command: {0:#}")]
   Kill(#[source] anyhow::Error),
 }
 
-/// The attached snapshot's bash slot state, captured by `attach_session`
-/// while the client's pre-attach belief is still readable.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ResyncBash {
-  /// The client's running flag before the attach patched it.
   pub(super) was_running: bool,
-  /// The snapshot state's `isBashRunning`.
   pub(super) snap_running: bool,
-  /// The snapshot state's `isStreaming` (the flush gate uses it alone,
-  /// TS `renderResyncedSession`).
   pub(super) snap_streaming: bool,
 }
 
-/// One in-flight side-conversation bash run (TS `sideQuestionBash`): the
-/// `runId` the daemon echoes on the run's `bash_*` events, the raw input
-/// (`!command`) that seeded it, and whether its output seeds follow-up
-/// side questions (the `!`, not the `!!`, variant).
 #[derive(Debug, Clone)]
 pub(super) struct SideBashRun {
   pub(super) run_id: String,
@@ -83,8 +51,6 @@ pub(super) struct SideBashRun {
   seed_transcript: bool,
 }
 
-/// What a settled user-bash run reports: its output, bounded once by the
-/// daemon, and the bound's typed facts.
 pub(super) struct BashSettled {
   pub(super) output: String,
   pub(super) omitted: Option<eukhe_types::output::OmittedOutput>,
@@ -92,22 +58,12 @@ pub(super) struct BashSettled {
 }
 
 impl SessionUi {
-  /// TS `!command` / `!!command` (interactive-mode `onSubmit`): run the
-  /// command through the daemon's user-bash slot -- no model turn. `!`
-  /// output enters the session context (the daemon records the durable
-  /// `bashExecution` row, so follow-up prompts answer it); `!!` stays
-  /// excluded. Inside a side conversation the run is transient: it
-  /// renders in the pane, stays out of the main context, and (for `!`)
-  /// seeds follow-up side questions.
   pub(super) async fn run_chat_bash(
     &mut self,
     text: &str,
     shortcut: &crate::bash_bang::BashShortcut,
     view: &mut AgentView,
   ) -> Result<()> {
-    // A running user command blocks a second one (TS `isBashRunning`
-    // guard); the editor buffer already cleared on submit, so the
-    // draft is not restored.
     if self.user_bash_running {
       self.note_as(
         &already_running_warning(&self.keybindings),
@@ -116,9 +72,6 @@ impl SessionUi {
       );
       return Ok(());
     }
-    // A streaming side turn blocks bash like it blocks follow-up
-    // replies: overlapping pane turns would seed out of order; the
-    // draft returns to the editor (TS `editor.setText(text)`).
     if view.side_pane.is_some() && self.active_side_question_id.is_some() {
       view.editor.set_text(text);
       self.note_as(
@@ -128,10 +81,6 @@ impl SessionUi {
       );
       return Ok(());
     }
-    // Inside a side conversation the command runs inside the pane
-    // (its bash_start mounts the row there), stays out of the
-    // main-session context, and (for `!`, not `!!`) seeds follow-up
-    // side questions.
     let side_bash = view.side_pane.is_some().then(|| {
       self.side_bash_counter += 1;
       SideBashRun {
@@ -146,10 +95,6 @@ impl SessionUi {
       self.clear_side_question(true, view);
     }
     view.editor.add_to_history(text);
-    // Optimistic running flag (TS `patchConnectionState({
-    // isBashRunning: true })`): bash_start only fires after the
-    // dispatch, and the clear key must already route to abort_bash
-    // in that window.
     self.user_bash_running = true;
     let run_id = side_bash.as_ref().map(|run| run.run_id.clone());
     let excluded = shortcut.excluded || side_bash.is_some();
@@ -169,9 +114,6 @@ impl SessionUi {
       .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
       .await
     {
-      // The rejection may mean another client's bash run already
-      // holds the slot (TS re-syncs from the daemon state; the
-      // settled events patch it either way) -- assume idle.
       self.user_bash_running = false;
       if run_id.is_some() && self.side_bash.as_ref().map(|run| run.run_id.clone()) == run_id {
         self.side_bash = None;
@@ -187,20 +129,10 @@ impl SessionUi {
     Ok(())
   }
 
-  /// The open-time kernel-bash fold: the first `list_kernel_bash`
-  /// response lands in the registry synchronously with the attach
-  /// (capability-gated and bounded like the background refresh), so
-  /// the dock's bash rows ride the first content frame instead of
-  /// popping in late. A failed fetch leaves the just-cleared registry
-  /// -- the 2s poll refills.
   pub(super) async fn fetch_bash_activities(&mut self) {
     if !self.kernel_bash_supported() {
       return;
     }
-    // Advance the epoch so a poll still in flight from before the
-    // attach (the 2s cadence's spawned list) never overwrites this
-    // fold with its older registry: the epoch check drops it at
-    // fold time.
     self.bash_list_epoch += 1;
     let Ok(data) = self
       .bounded_request(
@@ -218,11 +150,6 @@ impl SessionUi {
     self.bash_activities = data;
   }
 
-  /// Whether the daemon advertises the kernel-bash registry (older
-  /// daemons never see the list requests). The run loop's 2s activity
-  /// poll keys on the same capability [`spawn_bash_activity_refresh`]
-  /// applies -- without it every fire is a no-op, so the arm parks and
-  /// an idle surface spends no wakeups on it.
   pub(crate) fn kernel_bash_supported(&self) -> bool {
     self.advertises("kernel_bash_activity")
   }
@@ -231,9 +158,6 @@ impl SessionUi {
     if !self.kernel_bash_supported() {
       return;
     }
-    // The 2s poll, the view open, and the post-kill refresh can
-    // overlap: every request stamps the epoch it was issued under, and
-    // only the latest issued request's response lands.
     self.bash_list_epoch += 1;
     let epoch = self.bash_list_epoch;
     let client = self.client.clone();
@@ -258,9 +182,6 @@ impl SessionUi {
     });
   }
 
-  /// A late poll from the previous session must not repaint the dock of
-  /// the newly attached one: every update carries the session it asked
-  /// about, and only that session's frames land.
   pub(crate) fn apply_bash_activity(&mut self, update: BashActivityUpdate, view: &mut AgentView) {
     let session = match &update {
       BashActivityUpdate::List { session, .. }
@@ -273,20 +194,12 @@ impl SessionUi {
     }
     match update {
       BashActivityUpdate::List { epoch, data, .. } => {
-        // A late response from an older request must not repaint a
-        // newer snapshot (a killed process must not come back as
-        // running).
         if epoch != self.bash_list_epoch {
           return;
         }
         if self.bash_activities == data {
           return;
         }
-        // A landed REGISTRY update supersedes a shown error -- but
-        // only when the registry's rows actually moved (a row
-        // settled, started, or left): the running rows' duration
-        // ticks every poll and never clear anything. The
-        // unrelated dock repaints never clear it either.
         let row_signature =
           |data: &Value| -> Vec<(String, crate::bash_view::BashStatus, Option<i64>)> {
             crate::bash_view::parse_bash_activities(data)
@@ -320,11 +233,6 @@ impl SessionUi {
         generation,
         ..
       } => {
-        // An in-view action's failure surfaces in the open bash
-        // view -- and only when the failed request's row is the
-        // open detail (a late failure for another row's request
-        // never lands on it); with no view open the transcript
-        // row carries it.
         let detail_matches = match (&view.bash_view, &activity_id) {
           (Some(bash_view), Some(id)) => bash_view.detail_id().as_deref() == Some(id),
           _ => true,
@@ -347,9 +255,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Open the dedicated bash view over the kernel bash registry (the
-  /// dock's Bash group's destination): the latest snapshot mounts and
-  /// the 2s refresh keeps it current.
   pub(super) fn open_bash_view(&mut self, view: &mut AgentView) {
     self.spawn_bash_activity_refresh();
     view.bash_view = Some(BashView::new(
@@ -361,12 +266,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Fetch one bash activity's output tail off the key loop (a stalled
-  /// kernel must not freeze the TUI behind the request bound): the
-  /// response lands on the open view through the update channel,
-  /// stamped with the detail-open generation it was issued under (the
-  /// open's first window or a later lazy load's grown one -- the view
-  /// owns the window policy).
   fn spawn_bash_tail_fetch(&self, activity_id: String, generation: u64, lines: u32) {
     let client = self.client.clone();
     let session = self.active_session_id.clone();
@@ -406,28 +305,13 @@ impl SessionUi {
     });
   }
 
-  /// One key press while the bash view is open: the view owns the frame
-  /// the same way as the heartbeats view; its actions run the kernel
-  /// bash requests off the key loop.
   pub(super) fn apply_bash_view_action(&mut self, action: BashViewAction, view: &mut AgentView) {
     match action {
       BashViewAction::Close => {
         view.bash_view = None;
-        // The exit restores the dock's own group (the operator's
-        // 2026-09-26 panel-exit ruling): ESC/left lands back on
-        // the Shells item, ready to re-open, not on the prompt
-        // bar.
         self.focus_activity_dock(view);
       }
       BashViewAction::OpenDetail { id, generation } => {
-        // The lazy tail: the open asks for the first window only
-        // (FIRST_TAIL_LINES); the detail's upward scroll grows
-        // the window on demand (LoadMore below). The request runs
-        // off the key loop (a stalled kernel must not freeze the
-        // TUI behind the request bound): the tail lands on the
-        // open view through the update channel, stamped with this
-        // open's generation so a late response from an earlier
-        // open never overwrites it.
         self.spawn_bash_tail_fetch(id, generation, crate::bash_view::FIRST_TAIL_LINES);
       }
       BashViewAction::LoadMore {
@@ -435,9 +319,6 @@ impl SessionUi {
         generation,
         lines,
       } => {
-        // The detail scrolled to the top of its loaded window:
-        // re-fetch the row's output with the grown window (the
-        // view owns the growth policy, capped by the wire).
         self.spawn_bash_tail_fetch(id, generation, lines);
       }
       BashViewAction::Kill { id } => {
@@ -477,13 +358,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `bash_start` (TS the interactive `bash_start` case): a user-bash run
-  /// began. The client's running flag patches first (the slot is
-  /// session-scoped), then a discarded side run's events are swallowed
-  /// (aborting by its identity so the slot frees), a foreign transient
-  /// run renders only in its owning client's pane, an own side run
-  /// mounts its row in the pane, and a main-thread run mounts the usual
-  /// bash transcript card.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn apply_bash_start(
     &mut self,
@@ -496,9 +370,6 @@ impl SessionUi {
     self.user_bash_running = true;
     if let Some(discarded) = self.side_bash_discarded.clone() {
       if run_id == Some(discarded.as_str()) {
-        // The discarded run now owns the bash slot: abort only
-        // after matching its identity, so a foreign run is never
-        // killed (TS aborts the same way).
         self.abort_user_bash();
         return;
       }
@@ -527,10 +398,6 @@ impl SessionUi {
       self.user_bash_card = None;
       return;
     }
-    // The main-thread card (the same component a replayed
-    // `bashExecution` row renders). While the agent streams it holds
-    // above the execution indicator (TS `pendingMessagesContainer`),
-    // flushed into the transcript when the turn settles.
     self.user_bash_counter += 1;
     let id = format!("user-bash-{}", self.user_bash_counter);
     let mut card =
@@ -544,20 +411,10 @@ impl SessionUi {
     self.user_bash_card = Some(id);
   }
 
-  /// `bash_output` (TS the `bash_output` case): one streamed chunk
-  /// appends to the active surface -- the pane's row for a side run, the
-  /// mounted card's output otherwise. Discarded runs swallow their
-  /// chunks.
   pub(super) fn apply_bash_output(&self, chunk: &str, view: &mut AgentView) {
     if self.side_bash_discarded.is_some() {
       return;
     }
-    // The pane route only while its row is the active run: the bash
-    // slot is single-flight, so a still-running pane row owns every
-    // chunk, but a settled row from an earlier side run must not
-    // swallow a later main-thread run's output (`bash_output` carries
-    // no run identity; TS routes by the active component, so a stale
-    // pane row never receives the next run's chunks).
     if let Some(pane) = view.side_pane.as_mut() {
       if let Some(bash) = pane.bash.as_mut() {
         if bash.running {
@@ -576,10 +433,6 @@ impl SessionUi {
       .iter()
       .position(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id))
     {
-      // The streamed card grows inside the transcript: capture the
-      // pre-append height so the tail-anchored sparse window folds
-      // the growth into its bookkeeping (the `prepare` +
-      // `mark_stale` pair every other growing entry uses).
       if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
         card.append_output(chunk);
       }
@@ -587,11 +440,6 @@ impl SessionUi {
     }
   }
 
-  /// `bash_end` (TS the `bash_end` case): the settled run patches the
-  /// running flag, completes the mounted row (or surfaces the failure
-  /// when no row is mounted), and an own pane-mounted run seeds the
-  /// follow-up side questions (the `!`, not `!!`, variant -- unless it
-  /// was cancelled or failed).
   #[allow(clippy::too_many_arguments)]
   pub(super) fn apply_bash_end(
     &mut self,
@@ -611,9 +459,6 @@ impl SessionUi {
     } = settled;
     if let Some(discarded) = self.side_bash_discarded.clone() {
       if run_id == Some(discarded.as_str()) {
-        // Only the discarded run's own end consumes the marker
-        // (bash_start already cleared it for any other run that
-        // claimed the slot).
         self.side_bash_discarded = None;
         self.user_bash_card = None;
         return;
@@ -648,10 +493,6 @@ impl SessionUi {
         }
       }
     }
-    // The mounted card settles (an error status when the run failed
-    // or exited non-zero, TS `setComplete`/`setFailed`), wherever the
-    // run mounted -- the pending hold keeps its place until the turn
-    // flushes (TS `bash_end` does not flush the pending container).
     if let Some(card_id) = self.user_bash_card.take() {
       // The run's card: the transcript entry when the turn streamed
       // it, else the hold above the indicator.
@@ -684,10 +525,6 @@ impl SessionUi {
     }
   }
 
-  /// `flushPendingBashComponents` (TS `turn_end`, the next user prompt,
-  /// and the resync's bash-finished path): the in-flight bash cards
-  /// held above the indicator while the turn streamed settle into the
-  /// transcript.
   pub(super) fn flush_pending_bash(view: &mut AgentView) {
     let pending = std::mem::take(&mut view.pending_bash);
     for card in pending {
@@ -695,9 +532,6 @@ impl SessionUi {
     }
   }
 
-  /// `abort_bash` off the UI loop (TS `interruptOrClearInput` fires
-  /// `void abortBash()`): the request never blocks key handling, and a
-  /// failure surfaces as a background note.
   pub(super) fn abort_user_bash(&self) {
     let client = self.client.clone();
     let active_session_id = self.active_session_id.clone();
@@ -724,8 +558,6 @@ mod bash_bang_tests {
   use super::already_running_warning;
   use crate::keybindings::KeybindingsManager;
 
-  /// TS `isBashRunning` guard: the warning spells the clear key
-  /// through the effective bindings (the default is ctrl+c).
   #[test]
   fn the_running_guard_names_the_clear_key() {
     let warning = already_running_warning(&KeybindingsManager::new());

@@ -1,7 +1,3 @@
-//! The theme a client surface mounts: the settings' theme name resolved
-//! through [`eukhe_theme::ThemeSources`] (the one resolver the HTML export
-//! shares) and rendered for the terminal's color mode.
-
 use eukhe_theme::ThemeSources;
 
 use crate::client_settings::ClientSettings;

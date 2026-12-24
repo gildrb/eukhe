@@ -1,10 +1,3 @@
-//! `eukhe login` and `eukhe logout` as a host runs them: no terminal
-//! (stdin a pipe or closed), a clean environment, an isolated agent dir,
-//! and fake OAuth endpoints (`EUKHE_ANTHROPIC_TOKEN_URL`,
-//! `EUKHE_XAI_AUTH_URL`). The browser login prints its URL and waits for
-//! the callback the test plays; the device login prints its code and
-//! polls; an API key comes from stdin or `EUKHE_LOGIN_API_KEY`.
-
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};

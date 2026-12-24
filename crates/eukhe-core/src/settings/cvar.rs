@@ -1,34 +1,3 @@
-//! Settings as console variables (the model is
-//! `bend/cvar.bend`, its laws are proven in `PROOF.bend`).
-//!
-//! Each setting (a cvar) is declared once in [`table`]: its id (the dotted
-//! path of its key in `settings.json`), its type, its scope, whether an
-//! agent may write it to its cfg (`persist`) and whether clients see it
-//! (`replicate`), and its default. [`Registry::new`] rejects a second
-//! declaration of an id and a default of the wrong type; [`registry`] is
-//! the checked table, built at startup.
-//!
-//! Values come in layers; a higher layer wins:
-//!
-//! ```text
-//! default < config (settings.json, config.cfg)
-//!         < each agent of the family, root first:
-//!           its profile (subagent.cfg, agents/<name>.cfg) < its own sets
-//! ```
-//!
-//! In each layer the last valid set of a cvar wins. A set is valid when
-//! the cvar is declared and the value has its type; in an agent layer the
-//! cvar must also be Local: a Global cvar has one value for the whole
-//! family. A subagent's family is its parent's family plus itself, so it
-//! starts from its parent's values.
-//!
-//! Every one of these decisions runs as the compiled model (entry
-//! `bend/ffi_cvar_layers.bend`, [`eukhe_bend::rules::cvar_layers`]): the
-//! registry's refusal, each value and whether a layer sets it, the verdict
-//! on a set and on a toggle, the sets an agent writes, the config sets of
-//! a settings document. Rust keeps the layers, reads a value's syntax
-//! ([`CvarType::admits`], [`CvarType::parse`]) and acts on the answers.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{LazyLock, OnceLock};

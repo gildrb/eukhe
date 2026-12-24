@@ -1,5 +1,3 @@
-//! Session chain index and child-usage replay.
-
 use super::{EntryType, HashMap, SessionEntry, SessionFile, Value};
 use crate::types::{message_role, MessageRole};
 

@@ -1,10 +1,3 @@
-//! Which daemon commands a tab may `run`, and how they are sent: the
-//! compiled Bend core decides (`bend/dash_policy.bend`, entry
-//! `bend/ffi_dash_policy.bend`, laws `laws/dash_policy.bend`). The bound
-//! session's user controls go to the bound session (the bridge sets its
-//! id); catalog commands (saved sessions, schedules) go with no session id;
-//! everything else is refused, a command the core does not list included.
-
 use eukhe_bend::{decide, Entry};
 use eukhe_types::daemon::DaemonCommand;
 

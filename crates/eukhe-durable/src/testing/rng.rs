@@ -1,6 +1,3 @@
-//! A deterministic generator for randomized tests: the same sequence on
-//! every run, so a failing case reproduces.
-
 /// A small xorshift generator: the scenarios are the same on every run.
 pub struct Rng(pub u64);
 

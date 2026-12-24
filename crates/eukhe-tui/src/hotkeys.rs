@@ -1,8 +1,3 @@
-//! The `/hotkeys` guide (TS `getHotkeysGuide` in
-//! `modes/interactive/interactive-mode.ts`): the full keyboard-shortcut
-//! reference rendered from the EFFECTIVE bindings, so user
-//! `binds.cfg` binds show their keys in the guide.
-
 use crate::keybindings::KeybindingsManager;
 use std::fmt::Write;
 
@@ -182,9 +177,6 @@ mod tests {
     // The `?` quick-shortcut overlay is removed (the operator's
     // 2026-09-26 directive): the guide keeps no reference to it.
     assert!(!guide.contains("quick shortcuts"), "{guide}");
-    // The completeness audit's additions: the suspend binding and
-    // the paragraph/doc selection pairs gained rows, and the queue
-    // browse row names both of its keys.
     assert!(
       guide.contains("| `Ctrl+Z` | Suspend to background |"),
       "{guide}"
@@ -236,10 +228,6 @@ mod tests {
 
   #[test]
   fn guide_renders_disabled_binding_with_empty_key_cell() {
-    // TS renders the expandTools row unconditionally: a disabled
-    // binding (an empty user override) keeps the row with an empty
-    // key cell; only `app.interrupt` is conditional (its row omits
-    // when unbound).
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     cfg.insert("app.tools.expand".to_string(), Vec::new());
     let kb = KeybindingsManager::with_user_bindings(&cfg);

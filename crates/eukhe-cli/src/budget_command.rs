@@ -1,14 +1,3 @@
-//! `eukhe budget`: read and change a budget account from the command line.
-//!
-//! An account is the budget a task tree spends from: a session's (named by
-//! its session id), or the daemon's (`daemon`, the default), which every
-//! provider request that belongs to no task spends from (the shared chat's
-//! compactor, `eukhe chat`, `eukhe provider`, the tiny-model commands). A
-//! session that runs in a daemon is read and changed through the daemon
-//! (`get_budget`, `set_budget`, `add_budget`, `audit_budget`), so its
-//! surfaces hear of the change; every other account is read and written in
-//! its ledger file (`<agent dir>/budgets/`), under the ledger's lock.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -121,9 +110,6 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
       },
     }
   }
-  // The writing verbs (`set`, `add`) need amounts; the reading verbs
-  // (`show`, `audit`) take none. An error is when the verb's policy and
-  // the amounts' state disagree.
   let writes_amounts = matches!(verb, Verb::Set | Verb::Add);
   if writes_amounts == amounts.is_unlimited() {
     return Err(if writes_amounts {

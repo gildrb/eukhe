@@ -1,8 +1,3 @@
-//! A forced tool choice (`any`, `tool`) on Bedrock, which rejects thinking
-//! beside it: a prefix-bound model (Claude Opus, Sonnet and Haiku 5.5, Fable
-//! 5) sends `auto` instead unless its thinking is explicitly disabled; any
-//! other model keeps the forced choice and sends no additional model fields.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::api::bedrock_converse_stream::stream_simple;

@@ -1,10 +1,3 @@
-//! The `!`/`!!` execution card (TS `BashExecutionComponent`,
-//! bash-execution.ts): the bordered run box -- the `$ command` header, the
-//! `Running...` loader, the 20-line tail preview, and the settled status
-//! rows -- shared by the live `bash_start`/`bash_output`/`bash_end` mount,
-//! the replayed durable `bashExecution` row, and the pending-while-streaming
-//! hold (TS mounts the same component class in all three spots).
-
 use crate::error_summary::strip_ansi;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::wrap_text;
@@ -138,10 +131,6 @@ pub fn render_bash_execution(
   } else {
     theme.fg_style(ThemeColor::BashMode)
   };
-  // TS's constructor renders the command row through the color key (dim
-  // for `!!`); the first `updateDisplay` -- any output chunk, the settle,
-  // a failure -- re-renders it bash-mode (bash-execution.ts), so that is
-  // the row a run shows in flight with output or at rest.
   let command_style = if card.running && card.output.is_empty() {
     key_style
   } else {
@@ -169,15 +158,7 @@ pub fn render_bash_execution(
     );
     rows.push(row);
   }
-  // The output block: the context-truncated tail (the same 2000-line /
-  // 50KB budget the bash tool applies), then either the full muted text
-  // or the preview -- the LAST twenty logical lines, wrapped, then cut
-  // to twenty VISUAL lines keeping the tail (TS `truncateToVisualLines`
-  // over the 20-logical-line slice).
   let (context, _view_cut) = crate::bash_bang::truncate_tail(&card.output);
-  // TS renders no output block while the accumulated content is empty
-  // (`availableLines = content ? content.split("\n") : []`), so a run
-  // with no output yet shows only the command row and the loader.
   let logical: Vec<&str> = if context.is_empty() {
     Vec::new()
   } else {
@@ -401,9 +382,6 @@ mod tests {
     let mut card = BashExecutionCard::settled("big", false);
     card.set_complete(Some(0), false, None, Some("/tmp/spill.txt".to_string()));
     let mut full = String::new();
-    // Three shapes: budget-overflowing short lines with multibyte
-    // heads, one oversize open line with no newline, then the newline
-    // that closes it.
     let phases: [Vec<String>; 3] = [
       (0..6000).map(|n| format!("é line {n}\n")).collect(),
       std::iter::repeat_n("日本".repeat(1000), 20).collect(),

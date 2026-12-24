@@ -1,11 +1,3 @@
-//! `PackageManager`: install/remove/list/update of package sources against
-//! the settings store.
-//!
-//! Scope semantics: `user` sources install into the agent directory and
-//! global npm root; `project` sources install under the project config dir
-//! (`.eukhe`) and install into the project npm prefix. Local sources
-//! bind directly by path and persist relative to their settings base.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
@@ -722,9 +714,6 @@ mod tests {
     assert!(configured[0].filtered);
     assert_eq!(configured[0].source, "./filtered-pkg");
 
-    // Settings-local paths match by their settings-base resolution, not
-    // the cwd resolution: the cwd form does not match (TS parity), the
-    // absolute equivalent does.
     assert!(!manager
       .remove_source_from_settings("./filtered-pkg", UserOrProject::User)
       .unwrap());

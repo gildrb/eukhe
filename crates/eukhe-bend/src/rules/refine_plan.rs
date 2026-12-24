@@ -1,11 +1,3 @@
-//! The decisions of the /refine planner (`bend/refine_plan.bend`, entry
-//! `bend/ffi_refine_plan.bend`; `laws/refine_plan/`): the id an edit names,
-//! which edit of a proposal applies with its row and message, the change
-//! lines, the edits that roll a result back, a proposal's default texts,
-//! whether a JSON candidate was cut off, and one step of fitting a
-//! refinement request into the model's context window. Rust reads the JSON
-//! and gives the facts; it keeps the state and mutates it as the plan says.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 

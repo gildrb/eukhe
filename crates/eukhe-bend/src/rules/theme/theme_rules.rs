@@ -1,8 +1,3 @@
-//! The theme rules eukhe-theme asks for ([`eukhe_theme::ThemeRules`]): this
-//! module's core calls, mapped to and from eukhe-theme's types. eukhe-theme
-//! depends on nothing, so the crates that may call the core (eukhe-core,
-//! eukhe-tui) pass these in.
-
 use crate::rules::theme as core;
 use eukhe_theme::{
   Cause, Choice, ColorValue, Mode, Outcome, Palette, PaletteParts, Picked, RawSource, RawTheme,

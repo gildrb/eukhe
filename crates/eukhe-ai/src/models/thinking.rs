@@ -1,5 +1,3 @@
-//! Thinking facts of a model that more than one wire API reads.
-
 use eukhe_bend::rules::model_facts;
 use eukhe_types::pi_ai::Model;
 

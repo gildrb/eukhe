@@ -1,11 +1,3 @@
-//! One browser tab's bridge to the daemon: its own daemon connection, the
-//! session it is bound to, the tab's requests, and the bound session's
-//! events and resyncs pushed as they come. Each request runs on its own
-//! task and answers under its id, so a slow one (an open, a memory read)
-//! never holds back another or the events. When the daemon goes away the
-//! bridge ends and the tab reconnects (a new bridge starts the daemon
-//! again).
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -526,14 +518,8 @@ impl Tab {
           Verdict::Bound => {
             let reply = TextReply::of(&addressed);
             let data = self.client.request_ok(addressed).await?;
-            match reply {
-              Some(reply) => with_text(reply, kind, data).map(Answer::Data),
-              None => Ok(Answer::Data(data)),
-            }
+            with_text(reply, kind, data).map(Answer::Data)
           }
-          // A catalog command names its sessions itself: with no
-          // session id the supervisor answers for every session
-          // (with one, a worker would answer for its own).
           Verdict::Catalog => {
             command.remove("activeSessionId");
             self
@@ -617,9 +603,6 @@ impl Tab {
           attached_clients,
         }) = self.live_worker(&saved).await?
         {
-          // One look at the tab's binding decides both whether
-          // another window has the chat and whether the tab lets
-          // its own go before the worker stops.
           let let_go = {
             let mut binding = self.binding();
             let bound_here = binding.binds(&active_session_id);
@@ -1037,8 +1020,12 @@ fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
 }
 
 /// `data` with `text`: the words every surface shows for `reply`, whose
-/// command is `kind` (its wire name, for the error texts).
-fn with_text(reply: TextReply, kind: &str, data: Value) -> anyhow::Result<Value> {
+/// command is `kind` (its wire name, for the error texts); a command with
+/// no text reply returns `data` unchanged.
+fn with_text(reply: Option<TextReply>, kind: &str, data: Value) -> anyhow::Result<Value> {
+  let Some(reply) = reply else {
+    return Ok(data);
+  };
   let read = || format!("read the {kind} reply");
   let text = match reply {
     TextReply::RanEffects => {

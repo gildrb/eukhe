@@ -1,19 +1,3 @@
-//! Model-requested refinement at the run boundary (kernel `refine.run`):
-//! the generation's `after_tools` hook runs a refinement the finished tool
-//! round requested, before the next model request, so the model resumes
-//! with the refinement notice in context (the old daemon's
-//! `consume_pending_refinement` after a settled turn).
-//!
-//! The pending request lives in the conversation's
-//! [`BOUNDARY_DOC`](super::BOUNDARY_DOC); the commit that records the
-//! outcome also clears it, and a failed run clears it too (taken regardless
-//! of outcome, so a failure is not silently re-run). A crash during the
-//! run leaves the request pending and the hook reruns it on resume.
-//!
-//! The refinement flow over the durable conversation: the audit row is a `eukhe.custom-state` entry
-//! (`eukhe.refinement`), the outcome and notice rows are `eukhe.custom`
-//! entries. [`refine_now`] is the user `/refine` path over the same run.
-
 use std::sync::{Arc, Weak};
 
 use eukhe_ai::models::ModelsSimpleStreamOptions;
@@ -198,9 +182,6 @@ pub(crate) async fn refine(
   } else {
     HarnessScope::Local
   };
-  // A local refinement needs the session's own directory: its harness
-  // state and artifact paths live there. A rollback resolves its scope
-  // from the target refinement.
   if request.rollback_id.is_none()
     && requested_scope == HarnessScope::Local
     && local_harness_dir.is_none()
@@ -231,9 +212,6 @@ pub(crate) async fn refine(
     &load_global_refinement_history(&global_harness_dir),
     &session_refinement_history(conversation, cx).await?,
   );
-  // Baseline captured before the (slow) model pass, so concurrent kernel
-  // writes are rejected instead of clobbered. A rollback's baseline is
-  // its target's scope.
   let baseline_scope = options
     .rollback_id
     .as_ref()
@@ -280,9 +258,6 @@ pub(crate) async fn refine(
   let agent_dir = deps.agent_dir.clone();
   let factory_enabled =
     tokio::task::spawn_blocking(move || crate::refinement::factory_enabled(&agent_dir)).await?;
-  // The re-read, apply, and save run under the harness-state lock the
-  // kernel's `HarnessState` writer takes too, so a concurrent kernel write
-  // is never lost between the reload and the save.
   let (mut result, state_path) = tokio::task::spawn_blocking(move || {
     update_harness_state(&target_dir, target_scope, |state| {
       apply_refinement_plan(state, plan, &options, Some(baseline_state), factory_enabled)

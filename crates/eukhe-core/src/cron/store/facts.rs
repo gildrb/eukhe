@@ -1,10 +1,3 @@
-//! The facts of a job the compiled core decides on
-//! ([`eukhe_bend::rules::cron`], `bend/cron_store.bend`), and what a job's
-//! fields become from its answers. The store reads the file, gathers these
-//! facts per job, and writes back what the core answers: the rule itself
-//! (when a job is due, which claims clear, the finish step with its
-//! backoff and stop, cancel, resume) runs in the core.
-
 use eukhe_bend::rules::cron::{Fact, Next, Plan};
 
 use super::iso_from_millis;

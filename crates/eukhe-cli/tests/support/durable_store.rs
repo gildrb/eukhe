@@ -1,8 +1,3 @@
-//! Durable session storages for the CLI e2e tests: the sessions a run left
-//! under `<sessions>/<id>/` and the main conversation's transcript, read
-//! through `eukhe_core::durable::read_main_transcript` (the read-only
-//! storage path the session listing uses).
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::path::{Path, PathBuf};

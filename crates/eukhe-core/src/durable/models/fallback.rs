@@ -1,15 +1,3 @@
-//! Model fallback on the durable path: when a request's model cannot go on
-//! (its retries ran out, its provider's login expired, its usage limit
-//! holds), the provider runtime ([`super::provider`]) moves the request to
-//! another model the user configured whose provider has credentials, else
-//! to the default model of another provider the user is signed in to. This
-//! module gathers those candidates ([`configured_models`]) and defaults
-//! ([`signed_in_defaults`]), asks the compiled core which one ([`step`]:
-//! `bend/fallback.bend`, `eukhe_bend::rules::fallback`; laws
-//! `laws/fallback.bend`), and writes the report of a run that ends
-//! ([`end_report`]). Eukhe never signs in by itself: a provider without
-//! credentials is no candidate.
-
 use eukhe_ai::quirks::provider_defaults;
 use eukhe_bend::rules::fallback::{self as rules, Choice, Why};
 use eukhe_bend::{expect_core, Entry};

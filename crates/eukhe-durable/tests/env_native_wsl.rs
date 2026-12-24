@@ -1,7 +1,3 @@
-//! `uses stdin command transport for legacy WSL bash paths` of
-//! `test/env-node.test.ts`. It changes the process's working directory and
-//! `PATH`, so it runs alone in its own test binary.
-
 use std::os::unix::fs::PermissionsExt;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

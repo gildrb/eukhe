@@ -6,9 +6,6 @@ use super::{AgentsViewScope, Rollup, SelectionKey};
 use crate::agents_view_state::{alias_indices, parent_keys, UnifiedRecord};
 use crate::subagents::{depth_consistent_binding, is_subagent_summary};
 
-/// Both the record hierarchy and the displayed forest have at most one
-/// parent per node. They differ in which links they admit (scope lifting,
-/// forks, filters), not in how to walk them.
 pub(super) struct Hierarchy {
   pub(super) parents: Vec<Option<usize>>,
   pub(super) children: Vec<Vec<usize>>,
@@ -25,9 +22,6 @@ impl Hierarchy {
     Self { parents, children }
   }
 
-  /// Roots first, then breadth-first. Re-evaluate the bound as the
-  /// queue grows so even deep chains fold before their parents when
-  /// traversed in reverse. Cycles have no root and stay out of the walk.
   pub(super) fn breadth_first(&self) -> Vec<usize> {
     let mut order = Vec::with_capacity(self.parents.len());
     order.extend((0..self.parents.len()).filter(|&i| self.parents[i].is_none()));
@@ -61,10 +55,6 @@ pub(crate) fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
     .collect()
 }
 
-/// The `parent` record's session file, live summary first, saved catalog
-/// row second (both serve absolute paths; an empty string is absent -- a
-/// `--no-session` worker's in-memory store publishes one, and every other
-/// TUI accessor of the fact reads it the same way).
 fn parent_record_file(parent: &UnifiedRecord) -> Option<&str> {
   record_field(
     parent,
@@ -73,7 +63,6 @@ fn parent_record_file(parent: &UnifiedRecord) -> Option<&str> {
   )
 }
 
-/// A malformed or absent daemon field falls back to the saved value.
 fn record_field<'a, T>(
   record: &'a UnifiedRecord,
   live: impl FnOnce(&'a Value) -> Option<T>,
@@ -101,20 +90,10 @@ fn record_cost(record: &UnifiedRecord, field: &str) -> f64 {
   record_field(record, cost, cost).unwrap_or(0.0)
 }
 
-/// Whether `parent` sits exactly one level above `child`'s live summary:
-/// a spawned child's parent binding is depth-consistent (the parent is
-/// one level up); a fork's source binding sits at the SAME depth and is
-/// a sibling, never a parent.
 fn depth_consistent_parent(daemon: &Value, parent: &UnifiedRecord) -> bool {
   depth_consistent_binding(daemon, parent_record_file(parent), record_depth(parent))
 }
 
-/// Whether `child` rolls up under `parent` (TS `isSubagentDescendantRecord`):
-/// agent lineage only -- a branched/forked session links to its source but
-/// is a sibling chat, so it never nests or double-books totals. Resident
-/// children carry the subagent runtime kind; saved children go by depth.
-/// A live `top-level` runtime counts too when its opened file carries a
-/// spawn-consistent parent binding (the record index already links it).
 pub(super) fn is_subagent_descendant(child: &UnifiedRecord, parent: &UnifiedRecord) -> bool {
   if let Some(daemon) = &child.daemon {
     return is_subagent_summary(daemon) || depth_consistent_parent(daemon, parent);
@@ -131,24 +110,8 @@ pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
   let mut rollups = vec![Rollup::default(); records.len()];
   for &position in index.breadth_first().iter().rev() {
     let record = &records[position];
-    // The deleted-descendant bucket is read INDEPENDENTLY of the own
-    // cost: an orchestrator parent with no own billable work (the
-    // own-zero gate omits `usage` entirely) still bills its deleted
-    // descendants' spend -- the bucket carried inside the own-cost
-    // Option would drop with it. The roster row (daemon) is the
-    // fresher writer between the two -- the same `daemon ?? saved`
-    // precedence as the own cost below -- so the title (roster rows
-    // only) and the agents view bill the same bucket.
     let deleted_descendants = record_cost(record, "deletedDescendantUsage");
-    // Deleted subagents keep no row, and their spend is already
-    // subtracted from the parent's own usage by the attribution
-    // entries: without this term a deletion erases the money from
-    // the subtree total (TS #2506's `computeRecursiveRollups`).
     let own_cost = record_cost(record, "usage") + deleted_descendants;
-    // `descendants` starts at the deleted-descendant bucket: the
-    // bucket is descendant spend, so the aggregate bills it even
-    // though no live child row carries it (a nested child's own
-    // bucket already rides that child's `cost`).
     let mut rollup = Rollup {
       cost: own_cost,
       descendants: deleted_descendants,
@@ -171,8 +134,6 @@ pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
     .collect()
 }
 
-/// The record a scope key resolves to (TS `findScopeRecord`: active id
-/// first, then session id).
 fn scope_root_index(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Option<usize> {
   find_record(
     records,
@@ -259,11 +220,6 @@ pub fn has_session_children(records: &[UnifiedRecord], key: &SelectionKey) -> bo
   root.is_some_and(|root| record_parents(records).contains(&Some(root)))
 }
 
-/// The scope root's facts the scoped view renders and creates with:
-/// `child_depth` is the root's `rlmDepth + 1` (TS `getAgentsViewDepth`) --
-/// the view's depth label and the depth a session created in this scope
-/// runs at; `session_file` is the root's file exactly as the forest links
-/// children to it ([`parent_record_file`]); `cwd` is the root's directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScopeRoot {
   pub(crate) child_depth: u32,
@@ -271,8 +227,6 @@ pub(crate) struct ScopeRoot {
   pub(crate) cwd: Option<String>,
 }
 
-/// Resolve the scope once: the visible subtree and its creation metadata
-/// must describe the same root.
 pub(crate) fn resolve_scope(
   records: &[UnifiedRecord],
   scope: &AgentsViewScope,

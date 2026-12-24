@@ -1,7 +1,3 @@
-//! Daemon-attached sessions: persistence and resume, EOF and close, cancel
-//! races, failed turns, supervisor loss, compaction, the removed `/goal`'s
-//! pointer, and autonomy.
-
 use super::*;
 
 #[path = "../support/provider_mock.rs"]
@@ -233,9 +229,6 @@ fn acp_daemon_attached_close_ends_the_owned_session_and_new_opens_a_fresh_one() 
 
 #[test]
 fn acp_daemon_attached_prompt_during_cancel_is_refused() {
-  // A prompt behind a cancel is refused while the stop runs, and the
-  // cancelled response comes after the stop, so a resend right after it
-  // runs.
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "tokensPerSecond": 2, "responses": [
@@ -354,10 +347,6 @@ fn acp_daemon_attached_failed_turn_publishes_only_the_error_boundary() {
 
 #[test]
 fn acp_daemon_attached_supervisor_loss_fails_the_prompt() {
-  // The supervisor dies while a prompt is in flight: the pending
-  // request must fail fast with an error response, never hang, because
-  // the link close is the turn's liveness bound (turn-long requests
-  // carry no timer).
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "tokensPerSecond": 2, "responses": [
@@ -380,9 +369,6 @@ fn acp_daemon_attached_supervisor_loss_fails_the_prompt() {
   // Readiness is the turn's own first streamed chunk: the prompt is
   // provably in flight before the supervisor goes away.
   client.wait_update("agent_message_chunk", TIMEOUT);
-  // Crash the supervisor (no graceful drain, so the in-flight response
-  // can never arrive). Its pid comes from the hello frame every new
-  // connection receives.
   let probe = eukhe_types::platform::transport::connect_blocking(
     &socket,
     eukhe_bend::rules::server_peer::PEER_RULES,
@@ -591,9 +577,6 @@ fn acp_b_prefix_refusal_after_a_short_run_reports_its_word() {
 
 #[test]
 fn acp_compact_command_publishes_the_compaction_meta_and_end_turn() {
-  // The faux session is short, so `/compact` skips (TS
-  // `CompactionSkippedError`): the observable parity is the
-  // `compaction: {}` namespaced update and the normal end_turn response.
   let script = json!({ "engine": "faux", "responses": ["one answer"] });
   let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
   let init = client.request("initialize", &initialize_params());
@@ -640,9 +623,6 @@ fn acp_compact_command_publishes_the_compaction_meta_and_end_turn() {
 
 #[test]
 fn acp_goal_command_answers_only_its_pointer() {
-  // The removed `/goal` answers only its pointer to `/auto`, whatever it
-  // is given: no run turns autonomous, no limit is set, the model is
-  // never asked, and the turn ends normally.
   let script = json!({ "engine": "faux", "responses": ["NEVER-ASKED"] });
   let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
   let init = client.request("initialize", &initialize_params());
@@ -681,14 +661,6 @@ fn acp_goal_command_answers_only_its_pointer() {
 
 #[test]
 fn acp_autonomous_token_limit_maps_to_max_tokens_stop_reason() {
-  // `--autonomous-max-tokens` (removed: the run has no limit of its own)
-  // is the token limit of the run's budget: 25,000 holds the first
-  // request with the final answer's reserve; its answer is continued,
-  // and the continuation is the final answer from the reserve. Without
-  // checks (cleared: the flag gives the run the intent check), the
-  // budget then stops the run: the
-  // completion envelope carries the autonomous accounting, and the budget
-  // short in tokens is the stop reason `max_tokens`.
   let script =
     json!({ "engine": "faux", "responses": ["an answer", "the final answer", "unused"] });
   let mut client = AcpChild::spawn(
@@ -781,14 +753,6 @@ fn acp_autonomous_disabled_reports_end_turn_without_accounting() {
 
 #[test]
 fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
-  // An autonomous run with the removed --max-turns 2 (a model-request
-  // limit of 2 on the run's budget) and no checks: the first answer is
-  // continued, the second is the final answer from the budget's reserve,
-  // and the budget stops the run. The completion envelope carries the
-  // _meta.autonomous accounting (TS waitForHeadlessCompletion), the
-  // quiescence observation has no continuation left (the run has no cap
-  // of its own), and the budget short in requests surfaces as
-  // max_turn_requests (TS acpStopReason).
   let mut client = AcpChild::spawn(
     &["--mode", "acp", "--no-session"],
     &json!({ "engine": "faux", "responses": [
@@ -888,9 +852,6 @@ fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
   let socket = home_path.join("daemon.sock");
   let agent_dir = home_path.join("agent");
   std::fs::create_dir_all(&agent_dir).unwrap();
-  // The catalog: one text-only loopback model (a real dialect api, so
-  // the worker's own collection wraps it with the provider runtime);
-  // the mock serves the turn's title request.
   let mock = provider_mock::ProviderMock::start();
   std::fs::write(
     agent_dir.join("models.json"),
@@ -936,10 +897,6 @@ fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
     .as_str()
     .unwrap()
     .to_string();
-  // The image prompt is the session's FIRST turn (the capture's shape:
-  // the generated title runs beside it); it is refused at routing; the
-  // client must get the typed failure (an internal error whose details
-  // carry the refusal) within the bounded timeout -- never silence.
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   let refused = client.request(
     "session/prompt",

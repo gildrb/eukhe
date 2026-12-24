@@ -1,10 +1,3 @@
-//! `stop_own_process_group` stops the process once: one SIGCONT (the
-//! shell's `fg`) resumes it for good. A thread-directed SIGTSTP queued
-//! after the group signal could miss the stop it was meant to join (xnu
-//! stops the task inside `kill`; on Linux another thread can start the
-//! group stop and the caller stops at its next return to user space), so
-//! the SIGCONT could not discard it and it stopped the resumed process a
-//! second time: a resumed TUI sat stopped and painted nothing.
 #![cfg(unix)]
 
 use std::io::Read;
@@ -49,12 +42,6 @@ fn stop_once_child() {
 
 #[test]
 fn one_sigcont_resumes_a_stopped_process_group() {
-  // Its own process group, parented by this runner in another group of
-  // the same session: the group is not orphaned, so SIGTSTP stops it,
-  // and the child's kill(0) never reaches this runner.
-  // The child is reaped by the `waitpid(WUNTRACED)` loop below (std's
-  // `wait` cannot report the stops this test counts), which clippy's
-  // `Child::wait` check does not see.
   #[allow(clippy::zombie_processes)]
   let mut child = Command::new(std::env::current_exe().expect("test binary"))
     .args([

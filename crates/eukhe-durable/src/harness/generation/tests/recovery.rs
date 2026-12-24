@@ -1,5 +1,3 @@
-//! Port of `test/harness-generation-recovery.test.ts`.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1,13 +1,3 @@
-//! The kernel host requests of the `autoresearch` skill:
-//! `autoresearch.init`, `.run`, `.log`, `.flag`, `.notes`, `.state`; and
-//! the loop's continuation. The loop is the autonomous run of the
-//! Director stack (`durable/autonomous`), with [`CONTINUATION`] as its prompt:
-//! when the Lab's mode turns on (an accepted init), it starts; when an
-//! operation finds the mode off (the iteration cap stopped it,
-//! `/autoresearch off`, or the branch changed: a branch without an open
-//! session has the mode off), it stops. A user's own autonomous run is
-//! never touched.
-
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 

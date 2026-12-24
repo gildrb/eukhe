@@ -1,19 +1,14 @@
-//! Headless e2e for the agent family in the inline client: `@worker-1
-//! message` goes to that agent (steered, it is generating) and never to
-//! the main model, an unknown `@name` is an error row with the text kept
-//! in the editor, and `/agents` prints the family as tree rows.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
-mod headless;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+
 mod settled;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
@@ -59,8 +54,6 @@ fn roster() -> Value {
   ])
 }
 
-/// Serve one connection: the hello, the attach snapshot, the roster, and
-/// an empty success for everything else; every `prompt` is recorded.
 fn serve(listener: &UnixListener) -> Vec<Value> {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -150,9 +143,6 @@ fn at_name_talks_to_an_agent_and_agents_lists_the_family() {
     "every render condition held:\n{}",
     frames.join("\n---frame---\n")
   );
-  // One prompt went out, to worker-1 and steered (it is generating),
-  // naming this session as the one its answer returns to; the main
-  // model never saw the `@` messages.
   assert_eq!(
     prompts,
     vec![json!({

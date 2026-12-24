@@ -1,28 +1,3 @@
-//! The inline auth panel (TS `LoginDialogComponent`, the surface
-//! `host.showAuthPanel` mounts): the ONE TUI surface the interactive
-//! login flows render through. A flow runs in the background and drives
-//! the panel through [`AuthPanelHandle`] -- progress lines, the browser
-//! URL block, or a paste prompt -- while the TUI run loop folds each
-//! request into the mounted panel and answers the prompt requests from
-//! the keyboard. No login path ever takes over the plain terminal
-//! (the TS auth flows never drop out of the TUI either): no
-//! alternate-screen leave, no screen clear, no raw-stdin prompt.
-//!
-//! The request/reply channel follows the run loop's background-note
-//! pattern: the flow's task owns the handle (a plain sender), the loop
-//! owns the receiving side, and every prompt carries its own oneshot
-//! reply. A flow completion is a request too (the `Settled` variants):
-//! the loop unmounts the panel and applies the outcome row.
-//!
-//! TS carries an abort signal on its login dialog (Esc cancels a running
-//! check). The cooperative mirror (#2770): every handle shares one
-//! cancel flag -- the driving surface marks it when the panel exits and
-//! a running flow checks it between its poll steps and before its
-//! credential writes (a `JoinHandle::abort` cannot reach a started
-//! blocking login body, so the flag is the seam). The paste prompt
-//! answers its own cancel; the network steps settle within their
-//! request timeouts; a settled flow always unmounts the panel.
-
 use crate::style::Modifier;
 use tokio::sync::{mpsc, oneshot};
 
@@ -35,11 +10,6 @@ use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-// The render surface (the chrome, the progress block, the URL block, the
-// paste field, and the row builders) moved to the child module at the
-// same tree position (auth_panel::render); the actions-row re-export
-// keeps the provider selector's external path stable, and the code
-// binding keeps the unit battery's bare calls in scope.
 mod render;
 
 pub(crate) use render::auth_actions_row;
@@ -296,9 +266,6 @@ impl AuthPanelHandle {
     style: PasteStyle,
     allow_empty: bool,
   ) -> Option<String> {
-    // An exited pane can never answer the prompt: a cancelled flow
-    // returns without sending (the blocking body's next
-    // `cancelled` check reports the cancellation).
     if self.cancelled() {
       return None;
     }
@@ -543,18 +510,11 @@ impl AuthPanel {
     kb: &KeybindingsManager,
     sink: &mut crate::clipboard::OscSink,
   ) {
-    // TS `cancel()` on a URL screen (no mounted input): the dialog's
-    // abort signal ends the running login -- the actions row's cancel
-    // hint is never a dead key.
     let matches = kb.matcher(key);
     if matches!(self.input, PanelInput::Working) && matches("tui.select.cancel") {
       self.mark_flow_cancelled();
       return;
     }
-    // TS `handleInput`'s copy arm: the copy binding copies the shown
-    // URL, except a single-character key while the paste field is
-    // visible -- that one types into the field, so only the binding's
-    // non-text-entry keys (TS's `alt+c` default) copy then.
     if self.auth_url.is_some()
       && matches("app.clipboard.copyLoginUrl")
       && !(matches!(self.input, PanelInput::Paste { .. }) && is_printable_key(key))
@@ -576,11 +536,6 @@ impl AuthPanel {
           if let Some(reply) = reply.take() {
             let _ = reply.send(None);
           }
-          // TS `cancel()` fires on every mounted input's
-          // abort, not only the URL screen: the paste's
-          // Esc must end the browser flow too, or a racing
-          // success writes credentials into an unmounted
-          // dialog (#2845 review).
           self.mark_flow_cancelled();
           answered = true;
         } else if matches("tui.select.confirm") {
@@ -588,10 +543,6 @@ impl AuthPanel {
           // A blank reply is valid for prompts such as the default domain.
           if value.is_empty() && !*allow_empty {
             if *style == PasteStyle::Masked {
-              // TS the token paste panel's empty-submit
-              // notice; the login dialog waits silently (the
-              // arm loop re-reads the field), so only the
-              // masked field shows it.
               self.notice = Some(EMPTY_VALUE_NOTICE.to_string());
             }
           } else if let Some(reply) = reply.take() {
@@ -648,8 +599,5 @@ impl AuthPanel {
   }
 }
 
-// The inline unit battery moved to the child module at the same tree
-// position (auth_panel::tests); its use-super glob keeps resolving
-// through the facade's bindings and the pub contract.
 #[cfg(test)]
 mod tests;

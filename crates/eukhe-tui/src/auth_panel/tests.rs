@@ -1,7 +1,3 @@
-//! The auth panel's unit battery (moved with its concern): the request
-//! folds, the paste field, the URL block, the panel chrome, the scrub
-//! hygiene, and the cancel-signal contract.
-
 use super::*;
 use crate::keybindings::KeybindingsManager;
 
@@ -153,10 +149,6 @@ fn the_paste_prompt_submits_the_typed_value() {
     rows[0].chars().all(|c| c == '-'),
     "the rule opens the panel"
   );
-  // The paste-only panel keeps its own hint row, rendered from the
-  // effective bindings (the MCP token surface's grammar); the
-  // auth-actions row rides only under a shown URL block (TS
-  // `getAuthActionsText` -- pinned by the URL block's tests below).
   assert!(rows
     .iter()
     .any(|row| row.contains("Enter submit  Esc cancel")));
@@ -308,9 +300,6 @@ fn the_masked_field_renders_bullets_never_the_secret() {
 #[tokio::test]
 async fn a_dropped_prompt_reply_cancels_the_flow() {
   let (tx, rx) = mpsc::unbounded_channel();
-  // The receiving side is gone (the run loop's channel died with
-  // the session): the dropped request's reply cancels the flow --
-  // the paste prompt answers `None`.
   drop(rx);
   let handle = AuthPanelHandle::new(tx);
   assert_eq!(
@@ -374,9 +363,6 @@ fn the_auth_url_link_carries_the_url_as_display_text() {
     .iter()
     .find(|row| row.contains("https://fixture.example/authorize"))
     .expect("the URL row");
-  // The plain URL renders (hyperlinks off in the test env renders it
-  // unlinked; the hyperlink path wraps the same text inside the
-  // sequence pair).
   assert!(linked.contains("https://fixture.example/authorize"));
 }
 

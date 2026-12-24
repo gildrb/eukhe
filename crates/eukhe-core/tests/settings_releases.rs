@@ -1,17 +1,3 @@
-//! Every settings value an earlier release accepted loads with no
-//! settings error and the effect it had in that release.
-//!
-//! `fixtures/settings_releases/` holds one file per settings schema that
-//! main has had since 0.10.50: the releases that shipped it (when known)
-//! and its documents (`settings_releases/generate.rs`: every setting with
-//! each value of its type the schema accepted, and the value each setting
-//! took). A change of the settings schema fails
-//! [`the_current_schema_is_stored`] until its documents are stored, and
-//! fails [`every_value_an_earlier_schema_accepted_loads_with_its_effect`]
-//! until `settings/migrate.rs` maps each value earlier schemas accepted.
-//! Store the current schema with
-//! `EUKHE_BLESS_SETTINGS=1 cargo test -p eukhe-core --test settings_releases`.
-
 #[path = "settings_releases/generate.rs"]
 mod generate;
 

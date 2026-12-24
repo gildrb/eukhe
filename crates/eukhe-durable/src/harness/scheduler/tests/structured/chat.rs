@@ -1,6 +1,3 @@
-//! Helpers of the tool round describes: blocking and no-op tools, faux tool
-//! calls, `pi.live` reads, and event streams with their labels.
-
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 

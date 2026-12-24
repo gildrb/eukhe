@@ -1,7 +1,3 @@
-//! The request options of the Google wire APIs (TS `GoogleOptions` /
-//! `GoogleVertexOptions`), the shared `streamSimple` option mapping, and the
-//! client header and thinking-budget helpers both TS modules duplicate.
-
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
   IndexMap, JsonObject, JsonValue, Model, ModelThinkingLevel, ProviderHeaders, ThinkingBudgets,

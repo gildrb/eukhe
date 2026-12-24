@@ -1,7 +1,3 @@
-//! The menu bar through accessibility: listing a level, and pressing a
-//! command with its window key inside its app (port of omp
-//! `crates/natives/src/desktop/macos/ax/menus.rs`).
-
 use std::time::Duration;
 
 use super::ax;

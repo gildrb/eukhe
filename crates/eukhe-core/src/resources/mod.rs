@@ -1,10 +1,3 @@
-//! Project context files (AGENTS.md/CLAUDE.md discovery) and the resource
-//! loader. Port of core/resource-loader.ts, scoped to the session engine's
-//! needs: skills, prompt templates, agents files, and system-prompt sources,
-//! resolved from configured packages, settings, auto-discovery, and bundled
-//! skills through the package manager. Themes resolve to the paths the
-//! client registers; eukhe-tui loads the theme files.
-
 use std::path::{Path, PathBuf};
 
 use crate::skills::diagnostics::ResourceDiagnostic;
@@ -223,9 +216,6 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     }
   }
 
-  // Prompt templates: CLI paths + resolved paths, then additional paths
-  // (the resolution merged them in). The loader reports each path or file
-  // that fails, a missing path included.
   let loaded_prompts = if resolution.prompt_paths.is_empty() {
     crate::skills::LoadPromptTemplatesResult::default()
   } else {

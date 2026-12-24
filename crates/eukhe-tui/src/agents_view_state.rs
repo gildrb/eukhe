@@ -1,9 +1,3 @@
-//! The agents-view data layer: one reconcile of the daemon's live roster and
-//! the saved-session catalog into unified records, then section grouping,
-//! search, and the row/layout shapes the view renders. Pure functions on
-//! JSON summaries (the wire forms the supervisor serves), mirroring the TS
-//! agents-view state module; the view module owns input and painting.
-
 use std::collections::HashMap;
 
 use eukhe_types::daemon::agent_roster::AgentRosterStatus;
@@ -139,9 +133,6 @@ fn file_identity(path: &str) -> String {
 fn daemon_aliases(summary: &Value) -> Vec<String> {
   let mut aliases = Vec::new();
   if get_str(summary, "runtimeKind") == Some("subagent") && summary.get("rlmChildId").is_some() {
-    // The roster entry's agentId is the parent-qualified child id (TS
-    // computes it client-side from the summary fields; eukhe-types owns the
-    // one formula).
     let agent_id = eukhe_types::daemon::agent_roster::roster_agent_id_for_summary(summary);
     aliases.push(format!("agent:{agent_id}"));
   }
@@ -222,10 +213,6 @@ pub fn reconcile_unified_sessions(roster: &[Value], saved: &[Value]) -> Vec<Unif
 
   for entry in roster {
     let summary = &entry["summary"];
-    // TS `shouldShowAgentsViewSession`: only live rows render. A
-    // message-less top-level draft (lifecycle "draft") never surfaces a
-    // conversation-less roster row; subagent workers are live before
-    // their first message and the ledger seeds carry live.
     if get_str(summary, "lifecycle") != Some("live") {
       continue;
     }
@@ -323,10 +310,6 @@ fn merge_summary(daemon: Option<&Value>, saved: Option<&Value>) -> Value {
           merged["model"] = json_model(model);
         }
       }
-      // The saved catalog row carries the persisted thinking level
-      // (the daemon's `thinkingLevel`): it fills the same gap the
-      // model does, so a row the live summary lost its level for
-      // keeps rendering "model:level".
       enrich(&mut merged, "thinkingLevel", "thinkingLevel");
     }
     merged
@@ -404,9 +387,6 @@ fn is_test_saved_row(saved: &Value) -> bool {
 /// unless the session is the view's anchor. Inactive test artifacts (temp cwd
 /// or faux provider) stay out even when they recorded messages.
 pub fn filter_empty_sessions(records: &[UnifiedRecord], preserved: &[&str]) -> Vec<UnifiedRecord> {
-  // Ancestors of every kept row stay visible (TS filterEmpty... retains the
-  // parent chain): nesting must never orphan a child whose parent record
-  // looks empty.
   let by_alias = alias_indices(records);
   let mut retained = vec![false; records.len()];
   for (index, record) in records.iter().enumerate() {
@@ -930,9 +910,6 @@ mod tests {
 
   #[test]
   fn search_matches_the_restricted_corpus_case_insensitively() {
-    // The picker corpus is the session NAME, the durable ID, and the
-    // CWD; the TS corpus fields -- first message, transcript text,
-    // file paths -- never match.
     let saved = vec![json!({
         "id": "sess-alpha",
         "path": "/x/alpha.jsonl",
@@ -1007,9 +984,6 @@ mod tests {
 
   #[test]
   fn search_retains_the_ancestors_of_a_match() {
-    // A saved child session whose parentSessionPath names the parent
-    // row: a query matching only the child keeps the parent visible
-    // (TS `filterUnifiedSessions` ancestor retention).
     let saved = vec![
       json!({
           "id": "parent",
@@ -1132,12 +1106,6 @@ mod tests {
 
   #[test]
   fn saved_only_age_reads_modified_first_and_falls_back_to_created() {
-    // TS formatSessionDuration: a row without an activeSessionId is a
-    // saved-only record - the age column reads `modified` first. The
-    // daemon scan's `modified` is the durable fallback (header time,
-    // then mtime), so an old record keeps its real age here; pin the
-    // ordering so a days-old record can never read as minutes-old
-    // through a scan-time value.
     let now = now_ms();
     let iso = |ms: i64| {
       let total = ms.div_euclid(1000);
@@ -1153,9 +1121,6 @@ mod tests {
     };
     let created_days_ago = iso(now as i64 - 3 * 86_400_000);
     let modified_minutes_ago = iso(now as i64 - 5 * 60_000);
-    // The catalog contract the daemon serves: every row carries the
-    // scan's durable `modified` (a real message timestamp, the header
-    // time, or the file mtime) alongside `created`.
     let saved = vec![json!({
         "id": "old-record",
         "path": "/x/old-record.jsonl",
@@ -1185,17 +1150,11 @@ mod tests {
         },
         |row| row.age.clone(),
       );
-    // `modified` first: the column reads the durable last-activity
-    // value, not `created` - and a scan-time fabrication would read
-    // "0s" here, not the record's own five-minute-old value.
     assert_eq!(age, "5m");
   }
 
   #[test]
   fn an_unnamed_sessions_prompt_derived_title_matches() {
-    // The SESSION column titles an unnamed session by its first
-    // prompt ("hey"), so searching "hey" must surface it -- the
-    // corpus once carried only `sessionName` and missed it.
     let roster = vec![roster_entry(
       "hey",
       "idle",
@@ -1240,10 +1199,6 @@ mod tests {
 
   #[test]
   fn long_first_prompts_enter_only_the_visible_title_head() {
-    // The column titles an unnamed session with the HEAD of its
-    // first prompt; only that head is searchable. Text past the
-    // column's clip never matches (the TS corpus joined the whole
-    // prompt and transcript, which flooded unrelated sessions).
     let prompt = format!(
       "fix the agents view search{}",
       " and then also check the queue lane backoff ceiling because CI is red".repeat(3)
@@ -1336,9 +1291,6 @@ mod tests {
 
   #[test]
   fn a_named_sessions_first_message_stays_out_of_the_corpus() {
-    // The explicit name wins the title ladder, so a named session's
-    // first prompt never enters the corpus -- the over-match side of
-    // the report: queries matching only prompt text stay misses.
     let roster = vec![roster_entry(
       "named",
       "idle",

@@ -1,7 +1,3 @@
-//! Anthropic plan (Claude Pro/Max login) quota: the
-//! `anthropic-ratelimit-unified-<window>-*` headers of every model response
-//! and the OAuth usage endpoint `api.anthropic.com/api/oauth/usage`.
-
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 

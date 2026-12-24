@@ -1,19 +1,3 @@
-//! One execution of the code mode tool (pi-durable `codemode.ts`
-//! `CodemodeCall`): a first run, or a rerun after a restart that replays the
-//! journal.
-//!
-//! The call is one loop over the run's events and the call's own work
-//! (commits, nested calls, globals), so its state needs no locks. Each
-//! result's acknowledged call count is recorded with the next journal
-//! commit, or at once when the VM has processed everything delivered: a
-//! script waiting on a long call is where a restart usually finds it.
-//!
-//! A call is launched only once the count of calls issued in the drain that
-//! made it is committed. So every key an earlier attempt admitted is at most
-//! its last recorded count; a replay checks every recorded count, so when it
-//! releases its calls it has made every call an earlier attempt could have
-//! admitted, and later calls are new.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -282,28 +266,28 @@ struct CallCompletion {
   done: SessionResult<CallDone>,
 }
 
-/// Durable work drained even after the VM stops.
-enum Work {
+/// Durable work drained even after the VM stops: a commit's result and
+/// what its success does to the call.
+struct Work {
+  result: SessionResult<()>,
+  action: WorkAction,
+}
+
+/// What a successful commit does to the call.
+enum WorkAction {
   /// The fingerprint of the first run is committed.
-  Fingerprint(SessionResult<()>),
+  Fingerprint,
   /// An outcome the call decided is stored; then the VM stops with
   /// `abort`.
-  Decided {
-    result: SessionResult<()>,
-    abort: String,
-  },
+  Decided { abort: String },
   /// The held calls were checked against an earlier attempt's keys: the
   /// other call made under a key, when it is another one.
   Released {
     calls: Vec<CodemodeHostCall>,
-    checked: SessionResult<Option<(usize, String)>>,
+    other: Option<(usize, String)>,
   },
   /// A journal commit of finished calls and acknowledged counts.
-  Pumped {
-    batch: Vec<Finished>,
-    issued: u64,
-    result: SessionResult<()>,
-  },
+  Pumped { batch: Vec<Finished>, issued: u64 },
 }
 
 /// What waits for the fingerprint check.
@@ -639,15 +623,9 @@ impl CodemodeCall {
     self.run = Some(run.handle());
     let result = self.drive(&mut run).await;
     self.stopped_flag.store(true, Ordering::SeqCst);
-    // Commits in flight finish before the outcome is decided; nested
-    // calls left running are aborted by the Harness when this call
-    // settles.
     self.calls = FuturesUnordered::new();
     while let Some(work) = self.commits.next().await {
-      if let Work::Decided {
-        result: Err(error), ..
-      } = work
-      {
+      if let (WorkAction::Decided { .. }, Err(error)) = (work.action, work.result) {
         self.fail(error);
       }
     }
@@ -665,10 +643,6 @@ impl CodemodeCall {
     if let Some(reason) = abort_reason(&self.cx) {
       return Err(SessionError::Aborted(reason));
     }
-    // Aborted, but not by this call: the host closed the sandbox, for
-    // example while shutting down before closing the Harness. That
-    // decides nothing about the script: store nothing and end with this
-    // invocation, so a later attempt replays it.
     if let CodemodeEnding::Failed(error) = &result.ending {
       if error.kind == CodemodeErrorKind::Aborted && !self.aborted_run {
         if let Some(signal) = self.cx.abort_signal() {
@@ -756,9 +730,9 @@ impl CodemodeCall {
     let stored = self.store_decided(result);
     self.commits.push(
       async move {
-        Work::Decided {
+        Work {
           result: stored.await,
-          abort,
+          action: WorkAction::Decided { abort },
         }
       }
       .boxed(),
@@ -795,59 +769,58 @@ impl CodemodeCall {
   }
 
   fn on_work(&mut self, work: Work) {
-    match work {
-      Work::Fingerprint(result) => match result {
-        Ok(()) => self.open_gate(),
-        Err(error) => self.fail(error),
-      },
-      Work::Decided { result, abort } => {
-        if let Err(error) = result {
-          self.fail(error);
-        }
+    if let Err(error) = work.result {
+      self.fail(error);
+      return;
+    }
+    match work.action {
+      WorkAction::Fingerprint => self.open_gate(),
+      WorkAction::Decided { abort } => {
         if !self.aborted_run {
           self.abort_run(abort);
         }
       }
-      Work::Released { calls, checked } => match checked {
-        Err(error) => self.fail(error),
-        Ok(_) if self.stopped() => {}
-        Ok(Some((index, other))) => {
-          let call = &calls[index];
-          self.diverge(&format!(
-            "call {} is {}, but was {other}",
-            call.id,
-            describe_call(call)
-          ));
-        }
-        Ok(None) => self.finish_release(calls),
-      },
-      Work::Pumped {
-        batch,
-        issued,
-        result,
-      } => {
-        if let Err(error) = result {
-          self.fail(error);
-          return;
-        }
-        self.durable_issued = self.durable_issued.max(issued);
-        for item in batch {
-          self.journal_length += 1;
-          // The run ignores deliveries once it finishes.
-          if let Err(error) =
-            self
-              .run()
-              .deliver(self.journal_length, item.at, item.id, &item.outcome)
-          {
-            self.fail(SessionError::error(error.to_string()));
-            return;
-          }
-        }
-        self.launch_covered();
-        self.committing = false;
-        self.pump();
+      WorkAction::Released { calls, other } => self.apply_release(calls, other),
+      WorkAction::Pumped { batch, issued } => self.apply_pumped(batch, issued),
+    }
+  }
+
+  /// Apply a held-calls check: a call another attempt made under a key
+  /// diverges; none found releases the held calls.
+  fn apply_release(&mut self, calls: Vec<CodemodeHostCall>, other: Option<(usize, String)>) {
+    if self.stopped() {
+      return;
+    }
+    if let Some((index, other)) = other {
+      let call = &calls[index];
+      self.diverge(&format!(
+        "call {} is {}, but was {other}",
+        call.id,
+        describe_call(call)
+      ));
+    } else {
+      self.finish_release(calls);
+    }
+  }
+
+  /// Apply a journal commit: count its calls, deliver its results, and
+  /// launch what the counts cover.
+  fn apply_pumped(&mut self, batch: Vec<Finished>, issued: u64) {
+    self.durable_issued = self.durable_issued.max(issued);
+    for item in batch {
+      self.journal_length += 1;
+      // The run ignores deliveries once it finishes.
+      if let Err(error) = self
+        .run()
+        .deliver(self.journal_length, item.at, item.id, &item.outcome)
+      {
+        self.fail(SessionError::error(error.to_string()));
+        return;
       }
     }
+    self.launch_covered();
+    self.committing = false;
+    self.pump();
   }
 
   fn finish_call(&mut self, CallCompletion { call, at, done }: CallCompletion) {
@@ -927,18 +900,21 @@ impl CodemodeCall {
           },
           &self.cx,
         );
-        self
-          .commits
-          .push(async move { Work::Fingerprint(committed.await) }.boxed());
+        self.commits.push(
+          async move {
+            Work {
+              result: committed.await,
+              action: WorkAction::Fingerprint,
+            }
+          }
+          .boxed(),
+        );
       }
     }
   }
 
   fn open_gate(&mut self) {
     self.gate_open = true;
-    // Nothing was delivered before the gate: start now. A rerun without
-    // a journal releases its calls at the script's first acknowledgment
-    // instead.
     if self.replaying {
       self.deliver_replayed();
     } else if !self.rerun {
@@ -1125,7 +1101,14 @@ impl CodemodeCall {
     self.commits.push(
       async move {
         let checked = check_held(&api, &calls, &cx).await;
-        Work::Released { calls, checked }
+        let (result, other) = match checked {
+          Ok(other) => (Ok(()), other),
+          Err(error) => (Err(error), None),
+        };
+        Work {
+          result,
+          action: WorkAction::Released { calls, other },
+        }
       }
       .boxed(),
     );
@@ -1378,10 +1361,9 @@ impl CodemodeCall {
     );
     self.commits.push(
       async move {
-        Work::Pumped {
-          batch,
-          issued,
+        Work {
           result: committed.await,
+          action: WorkAction::Pumped { batch, issued },
         }
       }
       .boxed(),

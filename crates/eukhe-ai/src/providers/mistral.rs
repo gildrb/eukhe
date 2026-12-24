@@ -1,5 +1,3 @@
-//! The `mistral` provider. Port of `providers/mistral.ts`.
-
 use super::mistral_models::MISTRAL_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::mistral_conversations_api;

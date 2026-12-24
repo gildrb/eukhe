@@ -1,9 +1,3 @@
-//! Interactive mode wiring: resolve the daemon socket, ensure a supervisor is
-//! listening (spawning one detached, TS `daemon-launch.ts` semantics), pick
-//! the session from the CLI session flags, and hand off to the eukhe-tui
-//! interactive loop. The session keeps running in the worker after the UI
-//! exits; reattaching later restores it from the same session file.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -16,18 +10,11 @@ use eukhe_tui::interactive::{
   DaemonLink, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
 };
 
-// The daemon-ensure concern (the CLI's supervisor command and socket
-// takeover over eukhe-client's launcher) lives in the child module
-// (interactive_mode::daemon); the pub re-exports keep the print
-// runtime's and the integration tests' paths stable.
 mod daemon;
 
 pub(crate) use daemon::{ensure_daemon, own_launcher, Launch, SupervisorLife};
 pub use daemon::{ensure_daemon_running, ensure_daemon_running_with};
 
-// The inline unit battery moved to the child module at the same tree
-// position (interactive_mode::tests); its use-super glob keeps resolving
-// through the facade's bindings and the pub contract.
 #[cfg(test)]
 mod tests;
 
@@ -44,11 +31,6 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
   let runtime =
     crate::public_command::multi_thread_runtime().context("build the interactive runtime")?;
   let relaunch = runtime.block_on(async {
-    // Only this interactive start may replace an older daemon.
-    //
-    // `eukhe agents` and bare `--resume` open the agents view
-    // (TS `agentsViewRequested`); the view then opens sessions, and a
-    // session exits back into the view until the user exits it.
     let (session, notice) = if should_open_agents_view(options) {
       // A kept daemon of another build is the view's status line.
       let daemon_notice = ensure_daemon_running(
@@ -67,10 +49,6 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
       };
       (None, notice)
     } else {
-      // The session view paints and takes typing while the daemon
-      // starts; it shows the start's lines (an older daemon it waits
-      // for and replaces) and announces a kept daemon of another
-      // build itself (from its hello).
       let starting = {
         let socket_path = tui_options.socket_path.clone();
         let cwd = tui_options.cwd.clone();
@@ -107,14 +85,6 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
     // The runtime's threads end with the process image.
     return Err(start_again(&relaunch, options));
   }
-  // tmux (verified on 3.2a) can drop the pane's final output when the
-  // process dies immediately after writing it: the just-printed resume
-  // hint -- and the tail of the exit flush -- races the pane-death
-  // handling and the dead pane comes up blank. Holding the process
-  // briefly after the last write lets the terminal apply it first. The
-  // TS product wins this race only by exiting slower (its input drain
-  // plus node teardown); the bound stays far inside the exit-within-1s
-  // contract.
   std::thread::sleep(Duration::from_millis(300));
   Ok(0)
 }
@@ -154,22 +124,12 @@ async fn run_interactive_flow(
   let mut anchor = None;
   let mut return_chat = None;
   let mut entered_view = false;
-  // The flow's roster connection (TS `AgentsViewPersistentState.rosterClient`):
-  // every view run in this loop reuses it, and a chat run hands it back,
-  // so a switch back from a chat skips the connect + hello handshake.
   let mut roster_link: Option<eukhe_tui::agents_view::AgentsViewLink> = None;
-  // The view/session loop's carried state (TS `AgentsViewPersistentState`):
-  // a stack of scope frames (the scope plus the return chat each was
-  // opened from), the typed query, the drilled-in row's ancestors to
-  // re-expand, and the selected row's identity and key.
   let mut frames: Vec<(
     eukhe_tui::agents_view::AgentsViewScope,
     Option<SessionSelection>,
   )> = Vec::new();
   let mut query: Option<String> = None;
-  // The view/session loop's carried incident notice state (TS
-  // `persistentState.incidentNoticeState`): a dismissal survives the
-  // next view run, and the 30s poll continues from the consumed offset.
   let mut incident_notice_state: Option<eukhe_tui::incident_notices::IncidentNoticeState> = None;
   let mut expanded_ancestors: Vec<String> = Vec::new();
   let mut selected_row_identity: Option<String> = None;
@@ -244,9 +204,6 @@ async fn run_interactive_flow(
       selected_row_identity: selected_row_identity.take(),
       selected_key: selected_key.take(),
       status_message: status_message.take(),
-      // The view dispatches every action through the same effective
-      // bindings as the session it opened from (TS
-      // `AgentsViewMode.keybindings`).
       keybindings: base.keybindings.clone(),
       // TS `AgentsViewMode` constructs its TUI with the live
       // `settingsManager.getShowHardwareCursor()` (default false).
@@ -255,10 +212,6 @@ async fn run_interactive_flow(
         .as_ref()
         .is_some_and(|settings| settings.show_hardware_cursor()),
       screen_mode: current_screen_mode(&base),
-      // TS `persistentState.incidentNoticeState`: the incident
-      // notice state survives leaving and re-entering the view (a
-      // dismissed incident never comes back, and the poll does not
-      // re-read consumed bytes).
       incident_notice_state: incident_notice_state.take(),
       // TS `AgentsViewModeOptions.config`: the flow's own create
       // config -- the base a saved reply's resume derives from.
@@ -274,9 +227,6 @@ async fn run_interactive_flow(
     // A handoff to a chat parked the connection for this loop's next
     // view run; a selection-less exit closed it already.
     roster_link = view_run.link;
-    // A dropped scope root or the view's parent key pops the frame (TS
-    // `resolveAgentsViewScopeFrames` / the `scope_back` arm), so a later
-    // agents-back lands in the parent scope; both clear the query.
     let scope_frame_popped = view.scope_dropped || view.scope_popped;
     if scope_frame_popped {
       frames.pop();
@@ -290,21 +240,10 @@ async fn run_interactive_flow(
     status_message = view.status_message;
     incident_notice_state = Some(view.incident_notice_state);
     query = if scope_frame_popped { None } else { view.query };
-    // The opened row's depth metadata rides the session run (TS
-    // `sessionDepth`/`sessionHasChildren`): a drilled-in child renders
-    // its `depth N` tray label.
     let mut session_options = later_session_options(&base, selection);
     session_options.session_rlm_depth = view.opened_rlm_depth;
     session_options.session_has_children = view.opened_has_children;
-    // The scoped panel's own exit (the parent key or escape) reopened
-    // the scope root's chat: it starts with the dock focused on the
-    // panel's own group (the Subagents item), not the prompt bar --
-    // a plain row open keeps the editor's focus.
     session_options.restore_dock_focus = view.scope_back;
-    // The opened session's own directory rides the options: the
-    // session run anchors its cwd (and the file-completion base) on
-    // the attached session's directory, not the launch directory the
-    // view opened from (TS `getCurrentCwd`).
     session_options.cwd = view.opened_cwd.unwrap_or(session_options.cwd);
     session =
       Some(eukhe_tui::interactive::run_interactive(session_options, UiMode::Terminal).await?);
@@ -458,10 +397,6 @@ fn build_tui_options(
   // Test seam: a scripted faux daemon session (same contract as the print
   // runtime). Verification harness only; never set by the product.
   let script_path = std::env::var_os("EUKHE_FAUX_SCRIPT").map(PathBuf::from);
-  // TS `createSessionManager`'s flag order (fork -> resume -> continue
-  // -> create): a fork copies its source into a fresh file client-side,
-  // and the daemon opens the fork -- never the source -- through the
-  // create `sessionPath` (TS `getInteractiveDaemonSessionPath`).
   let session = match &options.session.fork {
     Some(selector) => fork_startup_selection(options, selector)?,
     None => continue_startup_selection(options)?
@@ -474,20 +409,8 @@ fn build_tui_options(
   let show_images = settings.get_show_images();
   let screen_mode =
     eukhe_tui::screen_mode::ScreenMode::from_fullscreen_setting(settings.get_fullscreen());
-  // The `/tree` selector's initial filter and the branch-summary prompt
-  // skip read the same settings the TS interactive mode reads at
-  // startup.
   let tree_filter_mode = settings.get_tree_filter_mode();
   let branch_summary_skip_prompt = settings.get_branch_summary_skip_prompt();
-  // The `/model` picker catalog: a startup snapshot of the available
-  // models (same registry as the startup-model chain; the picker works
-  // off the snapshot until the daemon's `get_model_catalog` response
-  // lands). models.json entries are part of
-  // the available catalog, so configured custom models list in the
-  // picker; the picker itself owns the TS selector order. Each entry
-  // carries the levels and tiers the eukhe-ai quirks rulebook gives the
-  // model and the account offer of the last model refresh, as the daemon
-  // catalog serves them.
   let auth = eukhe_core::auth::AuthStorage::create(&config.agent_dir);
   let registry =
     eukhe_core::models::ModelRegistry::create(auth, config.agent_dir.join("models.json"));
@@ -510,9 +433,6 @@ fn build_tui_options(
   let default_thinking_level = settings
     .get_default_thinking_level()
     .map(|level| level.wire_name().to_string());
-  // `/login` + `/logout`: the provider auth flows (the API-key store,
-  // the MCP device flow, the subscription logins, the provider
-  // catalog).
   let provider_auth = eukhe_tui::provider_auth::ProviderAuthCommandsHandle(std::sync::Arc::new(
     crate::provider_login::ProviderAuth::new(config.cwd.clone(), config.agent_dir.clone()),
   ));
@@ -534,9 +454,6 @@ fn build_tui_options(
     cwd: config.cwd.clone(),
     session_dir: Some(session_dir),
     script_path,
-    // Explicit CLI model flags ride every create request (TS
-    // runtime-config propagation): the daemon worker must treat them as
-    // authoritative, not fall back to a process-wide model.
     model_selection: ModelSelection {
       provider: config.provider.clone(),
       model: config.model.clone(),
@@ -561,9 +478,6 @@ fn build_tui_options(
     // TS startup reads the settings theme (`getTheme() || "eukhe"`).
     // An unset theme setting is the empty name: the default theme.
     theme: settings.get_theme().unwrap_or_default(),
-    // The client-settings seam the interactive commands persist
-    // through (`/settings`); themes register from the resource system
-    // and the `--theme`/`--no-themes` flags.
     client_settings: Some(crate::client_settings::CliClientSettings::new(
       config.cwd.clone(),
       config.agent_dir.clone(),
@@ -573,9 +487,6 @@ fn build_tui_options(
       },
     )),
     version: crate::config::version().to_string(),
-    // `/mcp login` / `/mcp logout`: the client-side auth flows run in
-    // this process (the TS interactive client's placement) and persist
-    // through the shared auth store the daemon's sessions read.
     client_auth: Some(eukhe_tui::client_auth::ClientAuthCommandsHandle(
       std::sync::Arc::new(crate::mcp_login::TerminalMcpAuth::new(
         config.cwd.clone(),
@@ -586,15 +497,7 @@ fn build_tui_options(
     // the MCP device flow, the provider catalog).
     provider_auth: Some(provider_auth),
     keybindings,
-    // The process-wide prompt stash store (TS `ClientPromptStashStore`
-    // lives in `main.ts`'s invocation scope): one store per process, so
-    // the agents-view loop (view -> chat -> view) keeps every stashed
-    // draft alive across its chat runs.
     prompt_stash,
-    // RLM depth metadata comes from the agents view when it opens a row
-    // (TS `sessionDepth`/`sessionHasChildren`); a direct CLI session is
-    // a root run. A direct launch never reopens from the scoped panel,
-    // so the dock's focus restore stays off (the editor owns it).
     session_rlm_depth: None,
     session_has_children: false,
     restore_dock_focus: false,

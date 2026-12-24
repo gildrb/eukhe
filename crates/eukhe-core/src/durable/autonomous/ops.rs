@@ -1,6 +1,3 @@
-//! Shared reads of the autonomous extension, the acceptance verifier, the
-//! loop mode and the Director stack.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

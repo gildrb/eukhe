@@ -1,5 +1,3 @@
-//! Tests of the built-in tool task.
-
 mod callers;
 mod execution_api;
 mod generation_hooks;

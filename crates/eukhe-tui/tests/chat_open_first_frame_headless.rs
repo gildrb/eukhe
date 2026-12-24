@@ -1,48 +1,24 @@
-//! Headless e2e for the chat-open first frame (the operator's
-//! 2026-09-26 layout-shift report): opening a chat view must paint its
-//! final geometry in the FIRST frame. The status line's activity counts
-//! and the session name ride the first content frame together with the
-//! transcript, and a chat that opens directly into content never renders
-//! the brand splash at all.
-//!
-//! The mock supervisor serves the attach snapshot immediately but
-//! delays the `heartbeats_list` and `list_kernel_bash` responses (the
-//! loaded-daemon repro from the report): the dock's count data must
-//! fold synchronously with the attach, so no captured frame ever
-//! repaints the dock in late.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod mock_supervisor;
 mod supervisor_wire;
-use mock_supervisor::MockSupervisor;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+use mock_supervisor::MockSupervisor;
+use std::path::PathBuf;
+
 mod empty_session;
-mod headless;
 mod settled;
 use empty_session::snapshot::Snapshot;
 
@@ -51,17 +27,9 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The loaded-daemon stand-in: the dock's data requests answer this
-/// late, far past the first frame's render — late enough that a
-/// fire-and-forget open-time fetch (the layout-shift bug) always paints
-/// a first frame without the dock, and short enough to sit well inside
-/// the attach's bounded waits.
 const DOCK_DATA_DELAY_MS: u64 = 300;
 
 impl MockSupervisor {
-  /// Serve one connection: attach one session (with or without
-  /// transcript messages), subscribe the roster, and answer the dock
-  /// data requests after the delay.
   fn serve(self, with_content: bool) {
     let (stream, mut writer) = self.accept(&["kernel_bash_activity"]);
 
@@ -152,8 +120,6 @@ impl MockSupervisor {
   }
 }
 
-/// The attach result: one live session whose transcript either carries
-/// a settled exchange or is empty.
 fn attach_data(id: &str, with_content: bool) -> Value {
   let messages: &[Value] = if with_content {
     &settled::messages()
@@ -177,16 +143,11 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The attach snapshot's transcript shape the open drives.
 enum OpeningTranscript {
-  /// No messages: the chat opens empty (the splash's parity case).
   Empty,
-  /// A settled user/assistant exchange: a direct open into content.
   Content,
 }
 
-/// Run one headless open against a fresh mock supervisor and return the
-/// captured frames.
 fn run_open(transcript: &OpeningTranscript) -> Vec<String> {
   let with_content = matches!(transcript, OpeningTranscript::Content);
   std::env::remove_var("TMUX");
@@ -215,10 +176,6 @@ fn run_open(transcript: &OpeningTranscript) -> Vec<String> {
   outcome.frames
 }
 
-/// The activity counts on the status line are first-frame state: every
-/// captured frame carries the final count, so the delayed dock data
-/// never repaints the line in late -- the first frame is the final
-/// geometry (the operator's zero-layout-shift report).
 #[test]
 fn the_activity_segments_are_in_every_frame_from_the_first() {
   let frames = run_open(&OpeningTranscript::Empty);
@@ -238,10 +195,6 @@ fn the_activity_segments_are_in_every_frame_from_the_first() {
   );
 }
 
-/// A chat that opens directly into content paints its first frame from
-/// the snapshot: the transcript, the session name on the status line,
-/// and the activity counts all ride that same frame, and the brand
-/// splash (the new chat's header) never renders.
 #[test]
 fn a_direct_open_into_content_never_renders_the_splash() {
   let frames = run_open(&OpeningTranscript::Content);
@@ -262,9 +215,6 @@ fn a_direct_open_into_content_never_renders_the_splash() {
   );
 }
 
-/// The counter-pin: an empty chat keeps its brand splash — TS
-/// `BrandSplashHeader` is the new chat's header, and the suppression is
-/// scoped to opens into content.
 #[test]
 fn an_empty_open_keeps_the_brand_splash() {
   let frames = run_open(&OpeningTranscript::Empty);

@@ -1,5 +1,3 @@
-//! Port of `test/supports-xhigh.test.ts`.
-
 use eukhe_ai::models::get_supported_thinking_levels;
 use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};

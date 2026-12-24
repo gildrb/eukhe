@@ -1,7 +1,3 @@
-//! Leading global-flag scanning, ported from `cli/global-flags.ts`. Both the
-//! public command router and the arg parser must agree on which token is the
-//! subcommand, so flag consumption mirrors `parse_args` exactly.
-
 use std::collections::HashSet;
 
 /// Global flags that consume the next argument as their value.

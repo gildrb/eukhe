@@ -15,10 +15,8 @@ use super::{
 use crate::durable::claims::Claims;
 use eukhe_types::daemon::agent_tree::CheckPhase;
 
-/// A check report nobody reads.
 fn unheard(_report: CheckReport) {}
 
-/// Every file under `dir` with its text (`.git` left out).
 fn snapshot(dir: &Path) -> BTreeMap<String, String> {
   files::walk(dir, Listing::All)
     .unwrap()
@@ -46,7 +44,6 @@ fn git_run(dir: &Path, args: &[&str]) -> std::process::Output {
     .unwrap()
 }
 
-/// `git args` in `dir`, which succeeds: its standard output.
 fn git(dir: &Path, args: &[&str]) -> String {
   let output = git_run(dir, args);
   assert!(
@@ -72,7 +69,6 @@ fn paths(paths: &[&str]) -> Vec<PathBuf> {
   paths.iter().map(PathBuf::from).collect()
 }
 
-/// The whole workspace as one unit, owned.
 fn whole() -> (Vec<String>, Vec<bool>) {
   (names(&[""]), vec![true])
 }
@@ -128,8 +124,9 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
       snapshot(&workspace.tree()),
       report.files,
       report.cloned + report.copied,
+      workspace.tree().join(".jj").is_dir(),
     ),
-    (expected.clone(), expected, 3, 6)
+    (expected.clone(), expected, 3, 3, true)
   );
   // A second create keeps the copy the child already changed.
   write(&workspace.tree(), "b.txt", "changed");
@@ -140,11 +137,34 @@ async fn a_workspace_copies_tracked_and_untracked_files_but_not_ignored_ones() {
   );
 }
 
-/// A parent working in a directory that holds Eukhe's own state (a home
-/// directory holds `~/.eukhe` and `~/.eukhe-work`) splits two children at
-/// once: both copies are made, beside each other in the work root, and
-/// neither holds the agent dir, the work root or the other's staging,
-/// whether git lists the parent's files or the walk does.
+#[tokio::test]
+async fn a_childs_copy_is_a_jj_workspace_that_ignores_build_output() {
+  let dir = tempfile::tempdir().unwrap();
+  let parent = dir.path().join("parent");
+  write(&parent, ".gitignore", "target/\n");
+  write(&parent, "a.txt", "a0");
+  write(&parent, "target/out", "built");
+  write(&parent, "secret.txt", "s0");
+  git(&parent, &["init", "-q"]);
+  git(&parent, &["add", ".gitignore", "a.txt"]);
+  // A tracked file matching .gitignore still seeds the child (git lists
+  // tracked files whatever .gitignore says).
+  git(&parent, &["add", "-f", "secret.txt"]);
+  let workspace = ChildWorkspace::at(dir.path().join("ws"));
+  workspace.create(&parent, &[]).await.unwrap();
+  let tree = workspace.tree();
+  assert!(tree.join(".jj").is_dir());
+  assert_eq!(fs::read_to_string(tree.join("secret.txt")).unwrap(), "s0");
+  write(&tree, "a.txt", "a-child");
+  write(&tree, "new.txt", "n-child");
+  write(&tree, "secret.txt", "s-child");
+  write(&tree, "target/fresh", "build output");
+  assert_eq!(
+    workspace.changed().await.unwrap(),
+    paths(&["a.txt", "new.txt", "secret.txt"])
+  );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_never_copies_eukhes_state_inside_its_parent() {
   for git_tree in [false, true] {
@@ -177,8 +197,6 @@ async fn a_workspace_never_copies_eukhes_state_inside_its_parent() {
   }
 }
 
-/// An entry removed while the walk runs (another process renaming its
-/// staging away) is not listed, and the walk goes on.
 #[test]
 fn a_walk_skips_an_entry_gone_while_it_walks() {
   let dir = tempfile::tempdir().unwrap();
@@ -192,8 +210,6 @@ fn a_walk_skips_an_entry_gone_while_it_walks() {
   assert!(rest.is_empty(), "{first:?}, then {rest:?}");
 }
 
-/// A child's copy is known by its directory until it is handed back;
-/// another directory is no child's copy.
 #[tokio::test]
 async fn a_childs_copy_is_known_by_its_directory_until_its_hand_back() {
   let dir = tempfile::tempdir().unwrap();
@@ -217,13 +233,6 @@ async fn a_childs_copy_is_known_by_its_directory_until_its_hand_back() {
   );
 }
 
-/// The child's copy becomes a repository of its own at its first git, not
-/// at the spawn: its index and commit are the copy as the child found it
-/// (an edit made before the first git still shows), `git status` and `git
-/// diff` show only the child's edits, the base commit carries no identity
-/// of the environment or the configuration, nothing of the parent's
-/// repository (history, branches, remotes, objects) is in it, and the
-/// hand-back carries no `.git`.
 #[tokio::test]
 async fn a_child_sees_only_its_own_changes_in_git_and_none_of_the_parents_repository() {
   let dir = tempfile::tempdir().unwrap();
@@ -257,10 +266,6 @@ async fn a_child_sees_only_its_own_changes_in_git_and_none_of_the_parents_reposi
   write(&tree, "a.txt", "a-child\n");
   write(&tree, "n.txt", "n-child\n");
   let before = tree.join(".git").exists();
-  // The first git, an exclude of the child's own repository (hiding a
-  // file the child added) and a status (which writes the index) leave
-  // the copy's stamp as it was: the repository is no change of the
-  // tree.
   let stamp = TreeStamp::take(&tree).await;
   let views = (
     workspace.git_view().await.unwrap(),
@@ -545,9 +550,6 @@ async fn a_hand_back_keeps_each_doc_above_its_item_or_reports_the_conflict() {
   );
 }
 
-/// A child owning `src` changes files in and out of its scope: the
-/// in-scope changes (an edit, an addition, a removal) reach the parent;
-/// the rest stays under `conflicts/`, never applied.
 #[tokio::test]
 async fn a_scoped_hand_back_applies_only_the_childs_scope() {
   let dir = tempfile::tempdir().unwrap();
@@ -896,7 +898,6 @@ async fn without_a_project_or_a_command_there_is_no_check() {
   );
 }
 
-/// The run without its duration (the one field a test cannot know).
 fn timeless(run: CheckRun) -> CheckRun {
   match run {
     CheckRun::None => CheckRun::None,
@@ -978,7 +979,6 @@ async fn a_check_past_its_timeout_is_killed() {
   );
 }
 
-/// A fifo at `path`: opening it blocks until the other end opens.
 fn fifo(path: &Path) {
   let made = std::process::Command::new("mkfifo")
     .arg(path)
@@ -987,10 +987,6 @@ fn fifo(path: &Path) {
   assert!(made.success(), "mkfifo {}", path.display());
 }
 
-/// Regression: a check runs in a workspace others keep writing (the
-/// parent's, after integration). A file written while it ran is named in
-/// its report, so its result is not read as judging the tree as it
-/// stands; a path written before it started is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_check_names_the_paths_written_while_it_ran() {
   let dir = tempfile::tempdir().unwrap();
@@ -1040,9 +1036,6 @@ async fn a_check_names_the_paths_written_while_it_ran() {
   );
 }
 
-/// A failed check names its own failure: its verdict carries the last
-/// lines it printed, so a formatting failure and a test failure read
-/// apart.
 #[tokio::test]
 async fn a_failed_check_names_its_last_lines() {
   let dir = tempfile::tempdir().unwrap();
@@ -1073,9 +1066,6 @@ async fn a_failed_check_names_its_last_lines() {
     );
 }
 
-/// A check that waits (for a slot, a queue) reports while it runs: at
-/// its start, then at each interval its time since the start and the last
-/// line it printed, then at its end how it ended and its last lines.
 #[tokio::test]
 async fn a_running_check_reports_its_time_and_last_line() {
   let dir = tempfile::tempdir().unwrap();
@@ -1209,9 +1199,6 @@ fn trust_show_lines_name_the_trusted_directories() {
   assert_eq!(trusted_value(&[], Some(OsStr::new("/host"))), None);
 }
 
-/// A `mise` stand-in in `dir`: `trust --show` reports the directory it
-/// runs in trusted, except under a `sub` directory, which it reports
-/// untrusted (with its trusted parent).
 fn fake_mise(dir: &Path) -> PathBuf {
   let program = dir.join("mise");
   fs::write(
@@ -1225,7 +1212,6 @@ fn fake_mise(dir: &Path) -> PathBuf {
   program
 }
 
-/// The value a command in the copy gets: `trusted`, then the host's own.
 fn with_host_trust(trusted: &Path) -> String {
   match std::env::var(TRUSTED_CONFIG_PATHS) {
     Ok(host) if !host.is_empty() => format!("{}:{host}", trusted.display()),
@@ -1233,12 +1219,6 @@ fn with_host_trust(trusted: &Path) -> String {
   }
 }
 
-/// Regression: a child's copy lives at another path, and mise keys trust
-/// by path, so the parent's trusted `mise.toml` was untrusted in the copy
-/// and every mise-activated command there failed. The copy now keeps the
-/// trust of what the parent trusts (only that: `sub/mise.toml`, untrusted
-/// in the parent, stays untrusted), its node check runs with it, and the
-/// hand-back ends it.
 #[tokio::test]
 async fn a_childs_copy_keeps_the_mise_trust_its_parent_has() {
   let dir = tempfile::tempdir().unwrap();
@@ -1298,8 +1278,6 @@ async fn a_childs_copy_keeps_the_mise_trust_its_parent_has() {
   );
 }
 
-/// A parent that trusts nothing, or no mise to ask, gives the copy no
-/// trust.
 #[tokio::test]
 async fn a_copy_of_an_untrusted_or_unasked_parent_trusts_nothing() {
   let dir = tempfile::tempdir().unwrap();

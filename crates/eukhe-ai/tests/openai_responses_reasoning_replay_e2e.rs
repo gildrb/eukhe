@@ -1,7 +1,3 @@
-//! Port of `test/openai-responses-reasoning-replay-e2e.test.ts`. Every case
-//! talks to live providers (TS: `describe.skipIf(!OPENAI_API_KEY ||
-//! !ANTHROPIC_API_KEY)`).
-
 mod common;
 
 use std::sync::{Arc, Mutex, PoisonError};

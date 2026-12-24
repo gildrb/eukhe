@@ -1,17 +1,3 @@
-//! Supervisor arms for the agent-message ingestion surface (protocol
-//! breadth wave b7): the selector-less forms of `agent_messages_status`,
-//! `agent_messages_pause`, and `agent_messages_resume` (TS
-//! daemon-supervisor `case "agent_messages_status"` and the shared
-//! pause/resume case). A command that addresses one session routes through
-//! the generic worker path; these arms cover the TS broadcast forms:
-//!
-//! - `status` without a selector forwards to the first live worker, or
-//!   answers the TS empty-status object `{ paused: false, limits: {} }`
-//!   when no worker is live;
-//! - `pause`/`resume` without a selector broadcast to every live worker:
-//!   the first failure answers with its error, otherwise the first
-//!   success's data (an empty roster answers success with `data: null`).
-
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -42,9 +28,6 @@ impl Supervisor {
         residents.push(resident);
       }
     }
-    // Creation order (TS walks its insertion-ordered worker map);
-    // the descriptors are read before the sort so the closure stays
-    // sync.
     let mut ordered: Vec<(String, Arc<ResidentWorker>)> = Vec::new();
     for resident in residents {
       let created_at = resident.descriptor.lock().await.created_at.clone();

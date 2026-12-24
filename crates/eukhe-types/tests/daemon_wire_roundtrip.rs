@@ -1,11 +1,3 @@
-//! Round-trip tests over captured daemon wire data.
-//!
-//! The committed descriptor corpus in `tests/data/` is the verifier: every
-//! descriptor must deserialize into [`DaemonWorkerDescriptor`] and
-//! re-serialize losslessly. Live descriptors are real daemon state on the
-//! host, so they are only read when explicitly opted in with
-//! `EUKHE_TYPES_LIVE_WORKERS=1`; the default test run is hermetic.
-
 use eukhe_types::daemon::DaemonWorkerDescriptor;
 use serde_json::Value;
 use std::path::PathBuf;

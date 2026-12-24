@@ -1,20 +1,3 @@
-//! Runs (spec/README.md B15-B21): what one fill of a session's limits
-//! lasts for. Every session has a budget: its first effect starts a run
-//! when it has none, and each new run (a message sent while the session
-//! is idle, a scheduled fire, a `/loop`, an `/autoresearch`, a `-p`
-//! prompt, an SDK prompt: [`BudgetGate::start_run`]) renews it. The
-//! limits of a run fill in the compiled core (`eukhe_bend::rules::limits`)
-//! from, in order: what the principal set (for this run, then for the
-//! session), the run's `/b` presets, and with `budget.limits` on the
-//! principal's profile, else the limits profile; with it off an unset
-//! dimension stays unlimited, the run going until finished.
-//!
-//! A plan login's quota (the provider's last reading on the
-//! [`QuotaBoard`]) is read before each work request of the agent: with
-//! limits on, a window at or past its share (`100 - budget.planReserve`
-//! percent used) wraps the run up; with limits off, the window is told
-//! once as a [`PlanNotice`] until a reading below the line.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
@@ -539,9 +522,6 @@ impl BudgetGate {
   /// other run.
   fn begin(&self, start: RunStart, begin: Begin) -> Result<Option<BudgetReport>, RunError> {
     let current = self.ledger.run()?;
-    // A new run starts with what the principal set or added while the
-    // session was idle (its message's `/b` pairs over it); the ledger
-    // record that starts it uses them up.
     let next = match begin {
       Begin::New => self.ledger.next_run()?,
       Begin::Current => NextRun::default(),
@@ -616,9 +596,6 @@ impl BudgetGate {
       )
     };
     let mut filled = fill(&asked)?;
-    // What was added for the next run: a dimension the run leaves
-    // unlimited takes the amount as its limit, set by the principal; a
-    // limited one grows by it.
     let taken = BudgetDimension::ALL
       .into_iter()
       .filter(|dimension| {

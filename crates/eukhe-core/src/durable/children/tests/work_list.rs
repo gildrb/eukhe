@@ -1,9 +1,3 @@
-//! A split child given items hands back its work list: a child with items
-//! left (left with a reason or never accounted for) settles `stopped`, and
-//! its parent gets a report naming each item left, also after a reply of
-//! its own (the pilot's children replied "items still not handled" and
-//! read as a success); a child that did every item settles as before.
-
 use super::super::work_list::{LeftItem, LeftWhy, Stopped};
 use super::*;
 

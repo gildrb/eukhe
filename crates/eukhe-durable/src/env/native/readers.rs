@@ -1,6 +1,3 @@
-//! The readers `NativeExecutionEnv` opens: `NodeTextLineReader`,
-//! `NodeBinaryReader`, and `NodeDirReader` of `env/node.ts`.
-
 use std::fs::{File, ReadDir};
 use std::io;
 use std::os::unix::fs::FileExt;

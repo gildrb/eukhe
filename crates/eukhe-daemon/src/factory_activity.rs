@@ -1,12 +1,3 @@
-//! The `factory_activity` worker arm: the `/factory` view's daemon lane.
-
-//! One session-addressed command reaches the main conversation's kernel
-//! factory executor (`eukhe_core::durable::rlm::kernel_factory_activity`):
-//! the payload's `action` rides the out-of-band kernel frame, and the
-//! kernel's reply returns verbatim (the run registry stays kernel-owned).
-//! The `run` action's model preflight (the allowlist pin, request auth)
-//! happens before the frame — a doomed run fails before any child spawns.
-
 use std::path::Path;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;

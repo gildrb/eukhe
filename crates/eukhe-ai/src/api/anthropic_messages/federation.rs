@@ -1,9 +1,3 @@
-//! Workload identity federation: the pi side (`getAnthropicFederation`, the
-//! shared `federationClient`) and the SDK side it relies on (`config` with
-//! `oidc_federation` authentication: `oidcFederationProvider`,
-//! `identityTokenFromFile`, `TokenCache`, `requireSecureTokenEndpoint`,
-//! `parseTokenResponse`, `redactSensitive` of `@anthropic-ai/sdk` 0.129.0).
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 

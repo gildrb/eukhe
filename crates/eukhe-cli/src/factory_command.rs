@@ -1,14 +1,3 @@
-//! `eukhe factory`: the machine library commands.
-//!
-//! Every subcommand -- list included -- is one `rlm.factory.cli_dispatch`
-//! payload through the kernel Python. The kernel owns the whole library
-//! contract: the bundled seeds ship as wheel package data inside the
-//! runtime, the personal library lives under the agent dir, the strict
-//! MACHINE.md parser gates what lists, and the write-time validator gates
-//! what persists (an invalid spec never persists; the exact error
-//! sentences reach this command's output verbatim). The CLI never
-//! re-implements resolution or parsing, so the two sides cannot drift.
-
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 

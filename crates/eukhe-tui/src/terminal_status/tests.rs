@@ -24,9 +24,6 @@ fn decode(value: &str) -> String {
   String::from_utf8(bytes).expect("UTF-8")
 }
 
-/// The pairs of one report, checked against the protocol: the framing,
-/// the grammar, every limit, base64 that decodes to text without control
-/// characters, and an id that matches the id grammar.
 fn checked_pairs(sequence: &str) -> Vec<(String, String)> {
   assert!(sequence.len() <= 4096, "whole sequence over 4096 bytes");
   let body = sequence
@@ -99,7 +96,6 @@ fn checked_pairs(sequence: &str) -> Vec<(String, String)> {
   pairs
 }
 
-/// The spec's examples, with `app=eukhe` in place of their `app`.
 #[test]
 fn reports_match_the_spec_examples() {
   assert_eq!(

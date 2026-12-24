@@ -1,6 +1,3 @@
-//! Installed applications: listing, resolving a name, opening (port of the
-//! shared part of omp `crates/natives/src/desktop/applications.rs`).
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -60,6 +57,12 @@ pub enum Activation {
   #[default]
   Background,
   Activate,
+}
+
+impl Activation {
+  pub(crate) fn activates(self) -> bool {
+    matches!(self, Self::Activate)
+  }
 }
 
 /// How a file, folder or URL target opens.
@@ -283,14 +286,14 @@ pub(crate) fn open(request: &OpenRequest) -> Result<Opened, Error> {
       platform::open_application(&app, request.activation)
     }
     Route::Document => {
-      let app = match &request.document {
-        DocumentRoute::App { app } => Some(application(&apps, app)?),
-        DocumentRoute::Default | DocumentRoute::Reveal => None,
-      };
-      let how = match (&request.document, &app) {
-        (DocumentRoute::Reveal, _) => Document::Reveal,
-        (DocumentRoute::App { .. }, Some(app)) => Document::In(app),
-        (DocumentRoute::Default | DocumentRoute::App { .. }, _) => Document::Default,
+      let app;
+      let how = match &request.document {
+        DocumentRoute::Reveal => Document::Reveal,
+        DocumentRoute::Default => Document::Default,
+        DocumentRoute::App { app: name } => {
+          app = application(&apps, name)?;
+          Document::In(&app)
+        }
       };
       platform::open_document(&request.target, &how, request.activation)
     }

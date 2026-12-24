@@ -1,5 +1,3 @@
-//! Port of `test/harness-inspect.test.ts`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

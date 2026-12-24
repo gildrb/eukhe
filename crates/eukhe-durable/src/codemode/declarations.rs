@@ -1,8 +1,3 @@
-//! Port of the parts of pi-codemode `declarations.ts` durable code mode
-//! uses: TypeScript types of JSON Schemas, and a tool's signature and
-//! sample. `renderDeclarations`, `renderGlobal`, and `docComment` are not
-//! ported: nothing here renders a whole `declare` block.
-
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -241,12 +236,11 @@ fn first_array<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Optio
 
 fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
   let object = match schema {
-    Value::Bool(true) => return "unknown".to_owned(),
     Value::Bool(false) => return "never".to_owned(),
-    Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-      return "unknown".to_owned();
-    }
     Value::Object(object) => object,
+    Value::Bool(true) | Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+      return "unknown".to_owned()
+    }
   };
   if let Some(Value::String(reference)) = object.get("$ref") {
     if context.resolving.contains(reference) || context.expansions >= MAX_REF_EXPANSIONS {
@@ -368,9 +362,6 @@ fn constraint_tags(schema: &Value) -> String {
   let Value::Object(property) = schema else {
     return String::new();
   };
-  // Optional fields such as Pydantic's `int | None` keep their constraints
-  // in the non-null branch. The branch's constraints apply together with
-  // the property's, so both are read.
   let variants = first_array(property.get("anyOf"), property.get("oneOf"));
   let non_null: Vec<&Value> = variants.map_or_default(|variants| {
     variants

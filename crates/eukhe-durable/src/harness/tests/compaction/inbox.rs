@@ -1,6 +1,3 @@
-//! "compaction and the inbox", "blocking and manual compaction together",
-//! and "context contributions".
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{to_json, JsonValue};

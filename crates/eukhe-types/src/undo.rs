@@ -1,8 +1,3 @@
-//! `/undo` and `/diff`: the per-prompt workspace snapshots of a top-level
-//! session. The `undo_turn` command answers an [`UndoReply`], the
-//! `get_turn_diff` command a [`TurnDiffReply`]; [`undo_text`] and
-//! [`diff_text`] are what every surface prints of them.
-
 use serde::{Deserialize, Serialize};
 
 use crate::effects::RanEffect;

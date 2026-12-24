@@ -1,13 +1,3 @@
-//! Bundled snapshot loading: one of the two sources of the built-in
-//! catalog (the compiled catalog is the other; [`crate::ModelCatalog`]
-//! serves their union).
-//!
-//! Ported from `bundled-model-catalog.ts`: the packaged `models.bundled.json`
-//! asset is generated at build time and shipped beside the executable. It is
-//! parsed with the strict schema and pinned to compiled transports. When the
-//! asset is there but damaged, the compiled model definitions serve. The loader
-//! keeps the reason ([`BundledCatalogFallback`]), so the user can see it.
-
 use std::path::{Path, PathBuf};
 
 use crate::pinning::{pin_catalog_models, NoSupportedModels, PinnedTemplates};

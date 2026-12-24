@@ -1,9 +1,3 @@
-//! `eukhe config`: the resource-configuration view (TS
-//! `handleConfigCommand`): resolve session resources from the installed
-//! packages, report settings errors and packages that are not installed,
-//! then open the interactive selector until Esc. This command never
-//! installs or fetches packages; `eukhe package install` does.
-
 use std::path::PathBuf;
 
 use eukhe_core::packages::{resource_config, PackageManager};

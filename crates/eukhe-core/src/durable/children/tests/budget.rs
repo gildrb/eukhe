@@ -1,12 +1,3 @@
-//! A child's budget (spec/README.md B4) in the agent tree: a help leaf is
-//! carved its limit (the budget it names, else a tenth of what the parent
-//! may spend); a split carves each half its share of the room, both or
-//! none; a child that ended gives its budget back (an allotment returns
-//! what it left and its spend, a shared member leaves the account); main's
-//! root draws from main's account and joins again when tasked; a parent
-//! that opens gives back what no task serves; and a parent with no budget
-//! spawns as before.
-
 use eukhe_budget::{CarveOutcome, Ledger, Member, Reserved, Use, REQUEST_MIN_MS};
 use eukhe_types::budget::{
   BudgetAmounts, BudgetLimits, BudgetPhase, BudgetReport, BudgetSources, LimitSource, RunKind,

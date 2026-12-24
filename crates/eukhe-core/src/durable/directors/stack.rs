@@ -1,8 +1,3 @@
-//! The Director stack: its layers, verdicts and loop, and one step of the
-//! loop ([`Loop::tick`]), which runs as the compiled model
-//! (`bend/director.bend`, whose laws `PROOF.bend` proves; entry
-//! `bend/ffi_director.bend`).
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{call, expect_core, Entry};
 use serde::{Deserialize, Serialize};

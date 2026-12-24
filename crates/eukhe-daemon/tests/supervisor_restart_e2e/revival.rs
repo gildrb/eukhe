@@ -1,5 +1,3 @@
-//! The revival-fixture regressions: the parked/stopped/given-up/fresh
-//! busy-evidence shapes.
 use super::*;
 
 /// One captured-shape revival fixture: a durable session file, a dead
@@ -47,9 +45,6 @@ fn write_revival_fixture(
   std::fs::write(&session_file, body).expect("session file");
   let session_bytes = std::fs::read(&session_file).expect("session bytes");
 
-  // A script the relaunched create would drive: on the unpatched base
-  // the fixture's worker comes back as a registered live worker; the
-  // gate must park it instead.
   let script = dir.join(format!("{worker_id}-script.json"));
   std::fs::write(
     &script,
@@ -118,11 +113,6 @@ fn boot_and_observe(agent_dir: &Path, socket: &Path) -> (Daemon, PathBuf, String
   let daemon = spawn_supervisor(socket, agent_dir);
   let log_path = eukhe_daemon::paths::daemon_log_path(socket, agent_dir);
   let boot_before = eukhe_daemon::util::now_iso();
-  // The adoption pass runs concurrently with the accept loop; give it a
-  // bounded window to reach every descriptor before the assertions read
-  // the log and the roster. A boot that revives instead of parking (the
-  // unpatched base) never writes the line and falls through — the park
-  // assertions below carry the failure with the log dump.
   let deadline = Instant::now() + Duration::from_secs(5);
   while !std::fs::read_to_string(&log_path)
     .unwrap_or_default()

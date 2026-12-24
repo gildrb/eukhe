@@ -1,26 +1,3 @@
-//! The `model.backups` chain (settings `model.backups`): the models a
-//! dead end hands the session to, in the order the user listed them.
-//!
-//! A dead end is a model error no retry on the same model+credential
-//! cures: a usage limit spent ([`Trigger::UsageLimit`], the known
-//! usage-limit error texts, or the account book's every-account-limited
-//! verdict), a sign-in the provider rejected ([`Trigger::AuthRejected`],
-//! 401/403 and expired logins), or a model gone ([`Trigger::ModelGone`],
-//! 404 / not found). Transient failures (a plain rate limit, timeouts,
-//! 5xx) never trigger: the existing retry and park behaviors keep them.
-//!
-//! The pick ([`pick`]) walks the session model then the backups in order
-//! and takes the first entry that is not tried, not dead, credentialed,
-//! allowlisted, image-capable, and without a spent quota reading. All
-//! dead: no pick, the existing error stands. A pick moves the session for
-//! the rest of it (sticky) until `/model` resets the choice.
-//!
-//! The decision is this module's pure functions with Rust tests pinning
-//! them (`trigger`, `quota_exhausted`, `pick`); the compiled fallback
-//! core (`bend/fallback.bend`) still owns the generic walk past the
-//! configured work models, which this chain preempts only for its own
-//! triggers.
-
 use eukhe_ai::auth::CREDENTIAL_STORE_FAILED;
 use eukhe_ai::utils::retry::{is_budget_refusal, FailureFacts};
 use eukhe_bend::rules::fallback::Why;
@@ -131,9 +108,6 @@ pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option
   ) {
     return Some(Trigger::AuthRejected);
   }
-  // The known usage-limit texts (the `limit` rule: usage limits,
-  // `insufficient_quota`, billing) on a failure the retry ladder would
-  // otherwise wait out or park.
   if facts.limit
     && matches!(
       facts.kind,

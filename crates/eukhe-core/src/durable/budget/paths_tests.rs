@@ -1,12 +1,3 @@
-//! Every provider-request path of the workspace passes a budget gate
-//! (spec/README.md B4; the user's rule: no exceptions). The test reads the
-//! source of every workspace crate but `eukhe-ai` (where the providers and
-//! the model collection themselves live) and finds each place that sends a
-//! provider request or builds or fills a model collection; every hit must
-//! be in [`GATED`], which names the gate that covers it. A new request
-//! path, or one more of an existing kind in a file, fails here until it is
-//! gated and listed. Test files and inline test modules are not read.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

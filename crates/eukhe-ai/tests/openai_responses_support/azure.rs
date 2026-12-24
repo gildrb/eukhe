@@ -1,5 +1,3 @@
-//! Utility functions for Azure `OpenAI` tests. Port of `test/azure-utils.ts`.
-
 use std::collections::HashMap;
 
 fn env_value(name: &str) -> Option<String> {

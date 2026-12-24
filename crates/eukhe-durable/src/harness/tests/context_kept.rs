@@ -1,7 +1,3 @@
-//! Port of `test/harness-context.test.ts`, continued: task context reads
-//! through each conversation's kept range (`countingSetup()` and the tests
-//! that use it).
-
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::future::Future;
@@ -981,9 +977,6 @@ async fn does_not_keep_a_read_that_finishes_after_its_task_ended() {
 
 #[tokio::test(start_paused = true)]
 async fn drops_an_idle_conversation_s_context_read_on_a_timer_when_nothing_else_runs() {
-  // Rust: tokio's paused clock stands in for `vi.useFakeTimers()`, and the Harness clock follows it like the faked
-  // `Date`. tokio exposes no timer count, so the `vi.getTimerCount()` checks are dropped; the second probe reading
-  // the whole transcript shows the timer dropped the kept read.
   let start = tokio::time::Instant::now();
   let now: Clock = Arc::new(move || start.elapsed().as_secs_f64() * 1000.0 + 1.0);
   let setup = counting_setup(CountingOptions {

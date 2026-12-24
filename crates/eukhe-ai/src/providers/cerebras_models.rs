@@ -1,6 +1,3 @@
-//! Generated catalog of the `cerebras` provider. Port of
-//! `providers/cerebras.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

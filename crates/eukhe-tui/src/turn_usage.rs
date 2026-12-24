@@ -1,12 +1,3 @@
-//! The turn's usage footer: what one turn (a prompt and every model
-//! request that answers it) cost, summed over its settled assistant
-//! messages -- the time from its first request to its last token, its
-//! tool calls and how many failed, the input and
-//! output tokens, the prompt cache's reads and writes with the share of
-//! the prompt the cache served, and the provider's cost. The live event
-//! pump, the transcript rebuild and `eukhe -p` fold the same messages
-//! through [`TurnUsage`] and print the same [`TurnUsage::row_text`].
-
 use std::time::Duration;
 
 use eukhe_types::ai::{AssistantContentBlock, AssistantMessage, StopReason};

@@ -1,7 +1,3 @@
-//! Shared machinery of `TypeBox`'s schema engine (`schema/engine`): the
-//! evaluation state, `$ref` target classification, and the value guards
-//! (`Guard.IsDeepEqual`, grapheme lengths, `Hashing.Hash`, multipleOf).
-
 use std::borrow::Cow;
 
 use super::js_value::{
@@ -261,10 +257,6 @@ pub(crate) fn is_multiple_of(dividend: f64, divisor: f64) -> bool {
   ) < 1e-10
 }
 
-// ------------------------------------------------------------------
-// Grapheme lengths (guard/string.mjs)
-// ------------------------------------------------------------------
-
 fn is_modifier(point: char) -> bool {
   matches!(point, '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}'
         | '\u{1DC0}'..='\u{1DFF}' | '\u{FE20}'..='\u{FE2F}' | '\u{FE00}'..='\u{FE0F}')
@@ -310,10 +302,6 @@ pub(crate) fn is_min_length(value: &str, min_length: f64) -> bool {
 pub(crate) fn is_max_length(value: &str, max_length: f64) -> bool {
   !count_reaches(value, |count| count > max_length)
 }
-
-// ------------------------------------------------------------------
-// Hashing.Hash (FNV-1a 64) for uniqueItems
-// ------------------------------------------------------------------
 
 struct Fnv(u64);
 
@@ -374,6 +362,15 @@ pub(crate) fn hash(value: &JsValue) -> u64 {
   let mut fnv = Fnv(14_695_981_039_346_656_037);
   fnv.value(value);
   fnv.0
+}
+
+/// Whether `items` has no duplicate `hash` under the active `uniqueItems`.
+pub(crate) fn unique_items_pass(schema: &JsValue, items: &[JsValue]) -> bool {
+  if keywords::unique_items(schema) != Some(true) {
+    return true;
+  }
+  let mut seen = std::collections::HashSet::new();
+  items.iter().all(|item| seen.insert(hash(item)))
 }
 
 #[cfg(test)]

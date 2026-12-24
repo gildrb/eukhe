@@ -1,13 +1,3 @@
-//! Slash-command chat rows: the durable echo row session commands append
-//! (custom type `session_slash_command`): the command as typed, in the
-//! user header's geometry -- the accent `>` mark at column 1 and the text
-//! at column 3 (`crate::rows::Gutter::User`) on the `userMessageBg` band
-//! -- with the `/name` token in `accent` and `@path` / `--flag` argument
-//! tokens in `success` / `mdLink` (prompt-highlight token styling). The
-//! outcome rows (`session_slash_command_result`) render in the status-row
-//! class instead (the operator's 2026-09-25 ruling: command output is
-//! system output, never user text).
-
 use crate::rows::Gutter;
 use crate::theme::{Theme, ThemeBg, ThemeColor};
 use crate::{Line, Span};
@@ -242,10 +232,6 @@ mod tests {
 
   #[test]
   fn echo_row_keeps_token_color_across_the_wrap() {
-    // A long token split by the wrap keeps its color on both halves
-    // (TS wraps the styled string, not the plain text): at the user
-    // gutter's body width 16 the 23-char token breaks into two colored
-    // chunks.
     let rows = echo_rows("/new @01234567890123456789012 tail", 20);
     let (_, success, _, _, _) = echo_styles();
     let styled: Vec<Vec<(String, Style)>> = rows.iter().map(spans_of).collect();

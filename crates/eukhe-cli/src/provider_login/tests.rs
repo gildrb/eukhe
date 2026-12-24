@@ -1,6 +1,3 @@
-//! The provider-login unit battery (moved beside its module at the
-//! 2026-09-30 file-size cap: the flows and their tests stay one tree).
-
 use super::*;
 
 #[test]
@@ -125,9 +122,6 @@ async fn login_options_list_providers_only() {
   std::fs::create_dir_all(&agent).expect("agent dir");
   let auth = ProviderAuth::new(dir.path(), agent.clone());
   let rows = auth.login_options().await;
-  // The TS OAuth registry rows render; every subscription flow is
-  // ported, so every row selects (the flows answer through the
-  // panel -- never an after-selection error wall).
   for (id, name) in SUBSCRIPTION_PROVIDERS {
     let row = rows
       .iter()
@@ -138,9 +132,6 @@ async fn login_options_list_providers_only() {
       "the {id} row's flow is ported and selectable"
     );
   }
-  // The operator's 2026-09-24 directive: /login is providers only --
-  // the MCP OAuth integration rows never appear; the /mcp view owns
-  // MCP logins.
   assert!(!rows.iter().any(|row| row.id.starts_with("mcp:")));
 }
 

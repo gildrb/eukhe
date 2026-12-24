@@ -1,13 +1,5 @@
-//! Tool-result entries (session-file parity): a real-engine turn whose
-//! scripted response requests an unknown tool persists a `role: "toolResult"`
-//! message entry, streams it, and counts in `get_session_stats`.
-
 use super::*;
 
-// Tool-result entries (session-file parity, TS `_processAgentEvent`): a
-// real-engine turn whose scripted response requests an unknown tool
-// persists a `role: "toolResult"` message entry, streams the message pair
-// to attached clients, and counts in `get_session_stats`.
 #[test]
 fn tool_result_entries_persisted_and_streamed() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -63,10 +55,6 @@ fn tool_result_entries_persisted_and_streamed() {
   let (prompt_ack, mut lines) = client.read_response_and_lines("p1");
   assert_eq!(prompt_ack["success"], true, "prompt failed: {prompt_ack}");
 
-  // Streamed events: the tool execution frames, then the toolResult
-  // message pair, then the scripted follow-up turn. The run ends at
-  // `agent_end`: the first `turn_end` closes only the tool turn, and the
-  // stats below count the follow-up reply too.
   let mut tool_result_message = serde_json::Value::Null;
   let mut message_pair = 0usize;
   let mut tool_execution_end = serde_json::Value::Null;
@@ -116,10 +104,6 @@ fn tool_result_entries_persisted_and_streamed() {
   // user, tool-call assistant, toolResult, follow-up assistant.
   assert_eq!(stats["data"]["totalMessages"], 4, "stats: {stats}");
 
-  // The durable commit log carries the result: `sessionFile` names the
-  // session directory, read through the read-only durable reader (the
-  // TS `{type, id, parentId}` envelope has no durable counterpart; the
-  // entry is a model-context entry of the main conversation).
   let storage = std::path::PathBuf::from(
     stats["data"]["sessionFile"]
       .as_str()

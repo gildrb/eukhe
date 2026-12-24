@@ -1,7 +1,3 @@
-//! Port of `test/jsonl-storage.test.ts` ("Pico `JsonlStorage` publication and
-//! recovery"; the storage conformance registrations live with the shared
-//! conformance suite).
-
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 

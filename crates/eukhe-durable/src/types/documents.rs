@@ -1,5 +1,3 @@
-//! Document semantics, records, addresses, and content (`types.ts`, spec §3, §10).
-
 use std::fmt;
 use std::sync::Arc;
 

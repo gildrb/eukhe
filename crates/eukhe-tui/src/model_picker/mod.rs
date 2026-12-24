@@ -1,11 +1,3 @@
-//! The `/model` hub's inline model selector: the TS `ModelSelectorComponent` inline
-//! panel -- a bordered "Search models" field over `>`-marker rows that carry
-//! effort squares and a right-aligned `current * provider` trailing, a
-//! price-detail block for the selection, and the model/effort key hint.
-//! The daemon supplies the catalog (bundled fallback) with each model's
-//! offered thinking levels; this module owns ordering, filtering, effort
-//! state, and the inline geometry, and computes no ladder of its own.
-
 mod render;
 
 use std::collections::{HashMap, HashSet};
@@ -152,9 +144,9 @@ pub struct ModelPicker {
   /// Resolved effort per model key, seeded for every catalog entry with a
   /// thinking surface (TS `effortLevels`).
   effort_levels: HashMap<String, ModelThinkingLevel>,
-  /// Models whose effort the user edited (Enter passes the effort only
-  /// for these; TS `editedEffortModels`).
-  edited_effort: HashSet<String>,
+  /// Models whose effort the user edited, with that edited level (Enter
+  /// passes the effort only for these; TS `editedEffortModels`).
+  edited_effort: HashMap<String, ModelThinkingLevel>,
   render_width: usize,
   /// Cached inline list layout (recomputed on render).
   visible_items: usize,
@@ -209,7 +201,7 @@ impl ModelPicker {
       selected: 0,
       navigated_into_list: false,
       effort_levels: HashMap::new(),
-      edited_effort: HashSet::new(),
+      edited_effort: HashMap::new(),
       render_width: 80,
       visible_items: 8,
       last_query: String::new(),
@@ -227,9 +219,6 @@ impl ModelPicker {
       picker.scope = ModelScope::Scoped;
     }
     picker.filter_models();
-    // TS `loadModels` (:373-375): the current model re-selects inside
-    // the active list (the scoped view orders by the session's
-    // scope, not the catalog's sort).
     picker.select_current_or_top();
     picker
   }
@@ -282,9 +271,6 @@ impl ModelPicker {
     if key == "ctrl+c" {
       return ModelPickerAction::Cancel;
     }
-    // TS model-selector `handleInput` checks the scope toggle first (:704). It
-    // toggles only with scoped entries (else the key is a no-op), re-filters,
-    // and re-selects the current model, else the top (TS `setScope`).
     let matches = kb.matcher(key);
     if matches("app.model.toggleScope") || kb.matches_option_composed(key, "app.model.toggleScope")
     {
@@ -360,9 +346,6 @@ impl ModelPicker {
       Some(self.viewport_rows),
       8,
       self.filtered.len(),
-      // The frame's fixed rows plus the scope row when the session
-      // has scoped models (TS `reservedRows` counts `scopeRows`,
-      // model-selector.ts:807).
       4 + usize::from(self.has_scoped_models()) + detail_rows,
       1,
     )
@@ -378,9 +361,6 @@ impl ModelPicker {
       5
     };
     let detail_rows = base_rows + metric_rows;
-    // The fixed floor is the search field (3), the scroll row (1),
-    // the hint (1), and the trailing blank (1): the detail block
-    // needs that plus its own rows to render at all.
     if self.viewport_rows >= 6 + detail_rows {
       detail_rows
     } else {
@@ -554,14 +534,10 @@ impl ModelPicker {
       return ModelPickerAction::None;
     };
     let key = Self::model_key_provider(&model.provider, &model.id);
-    let effort = if self.edited_effort.contains(&key) {
-      self
-        .effort_levels
-        .get(&key)
-        .map(|level| level.wire_name().to_string())
-    } else {
-      None
-    };
+    let effort = self
+      .edited_effort
+      .get(&key)
+      .map(|level| level.wire_name().to_string());
     ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
       provider: model.provider.clone(),
       model_id: model.id.to_string(),
@@ -609,7 +585,7 @@ impl ModelPicker {
       .unwrap_or(0);
     let next_level = levels[wrapped_index(index, direction, levels.len())];
     self.effort_levels.insert(key.clone(), next_level);
-    self.edited_effort.insert(key);
+    self.edited_effort.insert(key, next_level);
     true
   }
 

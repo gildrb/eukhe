@@ -1,7 +1,3 @@
-//! Listen-only watches on the user's own input: their key presses and
-//! clicks per app, and the physical Escape that stops takeover input (port
-//! of omp `crates/natives/src/desktop/control/macos.rs`).
-
 use std::sync::Arc;
 use std::time::Instant;
 

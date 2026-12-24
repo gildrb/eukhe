@@ -1,29 +1,4 @@
-//! Latency regression guard for the operator's `/context` timeout class
-//! ("timed out after 10000ms waiting for the Eukhe daemon response",
-//! 2026-09-24): `get_context_tree` must answer from memory — the root
-//! usage from the in-memory store, the children from the background cache
-//! (`eukhe-daemon/src/context_tree_cache.rs`) — never by walking the session
-//! artifact tree inline.
-//!
-//! The fixture mirrors the grown fleet store the operator hit: a session
-//! with real entries plus a seeded artifact tree of `sub-*` child dirs,
-//! each carrying a multi-megabyte child session file. Before the cache,
-//! every `get_context_tree` re-read and re-parsed the whole tree inline
-//! (measured live on the devbox: 14-19s per call, a 66-persisted-children
-//! store over 553MB; `get_session_stats` over the same in-memory store
-//! answered in 0.1s). The guard: every `get_context_tree` round trip
-//! stays under the sub-second ceiling, and the seeded persisted children
-//! DO appear (the cache's background refresh fills them), so the fix can
-//! never quietly degrade into an empty-but-fast tree either.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -288,10 +263,6 @@ fn get_context_tree_answers_from_memory_on_a_grown_store() {
   let (_, attached) = client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Every read must answer under the ceiling, cold or warm: the root is
-  // in-memory data and the children come from the cache (a cold cache
-  // serves the live rows alone; the background refresh fills the
-  // persisted tree for the next read).
   let mut saw_seeded_children = false;
   let deadline = Instant::now() + CACHE_FILL_DEADLINE;
   let mut reads = 0;

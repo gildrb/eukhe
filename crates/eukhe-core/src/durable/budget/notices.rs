@@ -1,20 +1,3 @@
-//! What a budget tells the agent and the user (spec/README.md B6, B7, B8):
-//! the texts, what is left as they show it, and their delivery to the
-//! session's main conversation.
-//!
-//! The agent learns of its budget in the first request after the budget
-//! was set or added to, learns that it runs low in the request after a
-//! grant said two steps of its largest actual spend no longer fit (once
-//! until budget is added), and is told to wrap up in the request that is
-//! its final answer. The first two are rows the model reads, written into
-//! the main conversation before the request they are due in reads its
-//! context ([`notice_hook`]): they come before the request's answer, and
-//! a low budget a final answer found is never written after it. The
-//! wrap-up is the last message of the final answer's request and shows as
-//! a display-only row. A notice never starts a run nor continues one.
-//! Each has a request id made of its kind and the budget's limits, so a
-//! rerun or a restart under the same budget does not repeat it.
-
 use std::sync::{Arc, PoisonError, Weak};
 
 use eukhe_budget::Refusal;

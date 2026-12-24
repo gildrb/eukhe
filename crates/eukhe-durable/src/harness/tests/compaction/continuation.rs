@@ -1,6 +1,3 @@
-//! `Conversation::continuation` after a compaction: the side request's
-//! prefix is the request the next turn sends.
-
 use super::{
   compact, history, kinds, open, result, submission, submission_id, summary, turn, user_text,
   OpenOptions,

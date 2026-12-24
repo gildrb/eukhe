@@ -1,9 +1,3 @@
-//! The input handlers behind dispatch: prompts, steer / follow-up, and
-//! agent-message delivery. Every input is a durable submission on the main
-//! conversation (`whenBusy` steer / follow-up; the prompt admission id is
-//! the submission request id, so a retried command never admits twice);
-//! the Harness inbox queues it while a run is busy.
-
 use crate::types::{message_role, BlockKind, MessageRole};
 use std::sync::Arc;
 use std::time::Duration;
@@ -382,10 +376,6 @@ impl Worker {
       .get("admissionId")
       .and_then(Value::as_str)
       .filter(|id| !id.is_empty());
-    // The admission commits right before the prompt acts, so a cancel
-    // that comes while its run starts still cancels it. The commit
-    // lives until the prompt starts on what it becomes; a `cancelOwned`
-    // cancel withdraws it before then, and waits for the outcome after.
     let pending = admission_id.map(|id| self.prompt_admissions.register(id));
     let cancelled = |error: AdmissionCancelled| PromptError::Message(error.to_string());
     let commit_admission = || {
@@ -405,9 +395,6 @@ impl Worker {
           .await
           .map_err(PromptError::Limits);
       }
-      // Typed session commands (`/compact`, `/auto`, ...) run on the
-      // session instead of becoming model input. The follow-up key
-      // queues a `/compact` behind a running turn.
       if let Some(session_command) = eukhe_core::durable::classify_session_command(message) {
         let committed = commit_admission()?;
         let queue_behind_turn =
@@ -424,12 +411,6 @@ impl Worker {
           .map_err(PromptError::Message);
       }
     }
-    // A message sent while the session is idle starts a fresh run with
-    // the limits its `/b` prefix asks; one that joins the running run
-    // sets them on it; the model gets what follows the prefix. A custom
-    // row is no message of the principal's: it has no prefix. Nothing
-    // is sent when the prefix does not read or the run's limits do not
-    // fill.
     let message = if custom_row.is_some() {
       self.begin_message_run(&hosted, "").await?;
       message.to_owned()
@@ -454,9 +435,6 @@ impl Worker {
       request_id: admission_id.map(str::to_owned),
       origin: InputOrigin::User,
     };
-    // A user's `@name` message from another session owes that session
-    // the run's final answer: the bookkeeping row commits before the
-    // input it stands beside.
     if let Some(reply_to) = payload
       .get("replyTo")
       .and_then(Value::as_str)
@@ -487,10 +465,6 @@ impl Worker {
     reply: InputReply<'_>,
     mut committed: Option<CommittedAdmission>,
   ) -> CommandResult {
-    // A live input-pause lease holds the admission (TS
-    // `_sessionInputAdmissionPauses`): the input parks durable-held
-    // until the release delivers it; a waiting prompt answers the
-    // pause error instead of waiting the lease out.
     if self.input_pauses.paused() {
       return self.hold_input(hosted, request, reply, committed).await;
     }
@@ -564,9 +538,6 @@ impl Worker {
     )
     .await;
     hosted.events_delivered().await;
-    // A successful `/refine` surfaces `refine_complete` through its
-    // committed audit row; a failed run commits no audit, so the
-    // failure event (TS `refine_failed`) is emitted here.
     if let Some(error) = outcome.refinement_failed() {
       self.emit_worker_event(eukhe_types::daemon::SessionEvent::RefineFailed {
         error: error.to_string(),

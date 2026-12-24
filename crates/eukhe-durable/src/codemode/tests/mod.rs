@@ -1,7 +1,3 @@
-//! Tests of the code mode tool on a Harness with the faux model: scripts
-//! calling the conversation's tools (`calls`), and scripts that survive a
-//! crash or a close/reopen, or end with an error when they cannot (`replay`).
-
 mod calls;
 mod replay;
 

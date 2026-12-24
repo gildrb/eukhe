@@ -1,5 +1,3 @@
-//! Bash activity columns, metadata and duration labels.
-
 use super::{
   fill_row, plain_cell, scrub_controls, status_dot, str_width, truncate_line, BashActivity, Line,
   Span, Theme, ThemeColor,
@@ -41,11 +39,6 @@ impl Columns {
     // The fixed cells: the indent, the three two-column gaps, and
     // the duration, pid, and status columns.
     let fixed = 2 + 2 + 2 + 2 + duration_content + pid + status;
-    // The command column carries the full remaining width (the
-    // operator's width-distribution ruling, 2026-09-25): the fixed
-    // fact columns hug their content, the command prose column
-    // absorbs the rest, so the columns together span the terminal --
-    // no dead space past the last column.
     let command = width.saturating_sub(fixed);
     Self {
       command,
@@ -117,10 +110,6 @@ impl Columns {
       status_color,
       plain_cell(&format!("{dot} {}", activity.status), self.status),
     ));
-    // The selected row paints the ONE shared selection style (the
-    // operator's 2026-09-28 consistency rule): the same one band
-    // color the hover paints, the same band the dock's groups and
-    // the agents view's rows carry.
     fill_row(&row, selected, width, theme.selection_row_style())
   }
 }
@@ -164,9 +153,6 @@ pub(super) fn metadata_row(theme: &Theme, width: usize, activity: &BashActivity)
   if let Some(ms) = activity.duration_ms {
     fact("duration ", format_duration(Some(ms)));
   }
-  // The status rides last in its state color: the dot from the shared
-  // status vocabulary and the current subtitle word (`running`, `exit
-  // N`, or the wire's own status).
   let (dot, _) = status_dot(activity.status.as_str());
   let (color, exit_code) = status_state(activity);
   let status = exit_code.map_or_else(

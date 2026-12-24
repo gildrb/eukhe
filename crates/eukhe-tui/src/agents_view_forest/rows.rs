@@ -19,26 +19,12 @@ struct BaseRow<'a> {
   model: String,
   age: String,
   recursive_cost: f64,
-  /// Every descendant's spend (the running line's cost cell): the
-  /// rollup's descendant total, status-independent.
   descendant_cost: f64,
   descendant_count: usize,
   running_subagent_count: usize,
   search_score: Option<f64>,
 }
 
-/// Build the session-list rows (TS `buildAgentsViewRows`, plus the
-/// operator's one-line subagent summary): top-level agents, each with
-/// its ONE subagents line (`N subagents (M running)` -- N = the full
-/// roster, M = the running subset -- expanding to the whole roster in
-/// one group, running rows first). A live tree (its top-level agent or
-/// any descendant runs) renders whole instead: every descendant under
-/// its parent with tree guides, siblings in spawn order. `expanded`
-/// holds the parent row identities whose lines are open; `program_shown`
-/// holds the parent identities whose spawn programs render inside the
-/// open list (TS `programShownParents`); `rollups` carries the unfiltered
-/// hierarchy totals; a scope excludes its root and lifts its direct
-/// children to top-level rows.
 pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
   records: &[UnifiedRecord],
   scope: Option<&AgentsViewScope>,
@@ -74,9 +60,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
       summary,
     });
   }
-  // The scope root's aliases lift its direct children to top-level
-  // rows. This lookup, unlike the record scope, uses the first match
-  // of either key in display order.
   let scope_root = scope.and_then(|scope| {
     base.iter().position(|row| {
       scope.session_id.as_deref() == row.summary.get("sessionId").and_then(Value::as_str)
@@ -118,11 +101,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
   rows
 }
 
-/// The first resolved parent decides nesting (TS `findParentRow`).
-/// Check lineage only against that parent: a live child must be a
-/// subagent or depth-consistently bound to it; a deeper saved child
-/// already has subagent runtime kind. Forks and children whose parent
-/// hasn't streamed in yet stay reachable as roots.
 fn row_hierarchy(
   records: &[UnifiedRecord],
   base: &[BaseRow<'_>],
@@ -156,8 +134,6 @@ fn row_hierarchy(
   Hierarchy::new(parents)
 }
 
-/// Busy-descendant tally over the visible forest. Filtered children
-/// still bill through the unfiltered rollups when available.
 fn tally<S: std::hash::BuildHasher>(
   base: &mut [BaseRow<'_>],
   hierarchy: &Hierarchy,
@@ -189,35 +165,25 @@ fn tally<S: std::hash::BuildHasher>(
   }
 }
 
-/// Whether a top-level row heads a live tree: it runs, or a descendant
-/// does (`running_subagent_count` folds the whole subtree).
 fn is_live(row: &BaseRow<'_>) -> bool {
   row.section == Section::Running || row.running_subagent_count > 0
 }
 
-/// Only a live tree carries guides, even through its settled branches.
-/// Its top row has no guide of its own and an empty trunk.
 #[derive(Default)]
 struct TreeGuide {
   own: Option<String>,
   trunk: String,
 }
 
-/// The assembled forest one emit pass walks.
 struct RowForest<'a, S: std::hash::BuildHasher + Default> {
   base: &'a [BaseRow<'a>],
   children: &'a [Vec<usize>],
   expanded: &'a HashSet<String, S>,
-  /// The parents whose spawn programs render inside their open list
-  /// (TS `programShownParents`).
   program_shown: &'a HashSet<String, S>,
   anchor: Option<&'a str>,
 }
 
 impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
-  /// A settled tree has one fold for the full roster. A live tree
-  /// emits running branches first and folds only the settled ones.
-  /// Both use the same parent expansion, spawn groups and recursion.
   fn emit(
     &self,
     index: usize,
@@ -286,9 +252,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
       .any(|&child| spawn_code(self.base[child].summary).is_some())
   }
 
-  /// Both folds belong to the same parent and expansion set. A live
-  /// tree's closing line bills just its settled branches; an ordinary
-  /// summary bills the full rollup, including deleted descendants.
   fn push_summary(
     &self,
     parent: &BaseRow<'_>,
@@ -333,11 +296,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     expanded
   }
 
-  /// Emit `kids` of `parent`, each program group's code above its
-  /// children. Live-tree branches carry a `trunk`; `end` says whether the
-  /// last kid closes the parent's branches. Code groups number from
-  /// `first_group` (unique code-row identities across one parent's
-  /// branch lists); returns the next free group number.
   #[allow(clippy::too_many_arguments)] // one recursive pass's whole state
   fn emit_branches(
     &self,
@@ -383,9 +341,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     next_group
   }
 
-  /// TS `groupChildrenBySpawnCode`: while the parent's program shows,
-  /// each spawn cell's code renders once above the children it launched
-  /// (groups in first-child order). Hidden keeps `ordered` as one group.
   fn spawn_groups<'b>(
     &'b self,
     parent_identity: &str,
@@ -406,16 +361,12 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
   }
 }
 
-/// How a live-tree branch list ends: its last branch closes the parent's
-/// branches, or the parent's `N not running` line follows it.
 #[derive(Debug, Clone, Copy)]
 enum BranchEnd {
   Closes,
   FoldFollows,
 }
 
-/// One session row's rendered fields (the display-side slice the layout
-/// and the open action read).
 fn agents_row(row: &BaseRow<'_>, depth: usize, parent_identity: Option<&str>) -> AgentsViewRow {
   AgentsViewRow {
     kind: if parent_identity.is_some() {
@@ -440,25 +391,13 @@ fn agents_row(row: &BaseRow<'_>, depth: usize, parent_identity: Option<&str>) ->
   }
 }
 
-/// TS `hasSpawnCode` (agents-view-state.ts:1021-1023): the summary's
-/// `spawnCode` is a string with a non-blank trim. The ONE predicate --
-/// and the value the program rows render, never a second read.
 fn spawn_code(summary: &Value) -> Option<&str> {
   let code = summary.get("spawnCode").and_then(Value::as_str)?;
   (!code.trim().is_empty()).then_some(code)
 }
 
-/// TS `MAX_SPAWN_CODE_LINES` (agents-view-state.ts:67): the program
-/// body's row cap, so a long spawn cell cannot flood the view.
 const MAX_SPAWN_CODE_LINES: usize = 10;
 
-/// TS `buildSpawnCodeRows` (agents-view-state.ts:1051-1083): one spawn
-/// cell's program as read-only rows -- the code's lines (trailing
-/// whitespace stripped, capped, the remainder counted), wrapped in
-/// blank pad rows. Each row reuses the parent's section and summary and
-/// carries the code line in `title` (code rows are never selected,
-/// searched, or deleted, so no separate code field exists). `guide` is
-/// the tree guide inside a live tree.
 fn spawn_code_rows(
   parent: &BaseRow<'_>,
   code: &str,
@@ -483,10 +422,6 @@ fn spawn_code_rows(
     expanded: false,
     has_spawn_code: false,
   };
-  // TS `spawnCode.replace(/\s+$/, "")`: strip the trailing whitespace
-  // editors leave, then split the program into its lines -- the cap
-  // reads the first lines and counts the rest from the one iterator,
-  // with no intermediate collection.
   let mut lines = code.trim_end().split('\n');
   let mut rows: Vec<AgentsViewRow> = Vec::new();
   // A blank panel line above and below pads the program into a clean
@@ -510,8 +445,6 @@ fn spawn_code_rows(
   rows
 }
 
-/// Siblings in spawn order: the earliest-created first (a row without a
-/// creation time after every dated one), then title, then session id.
 fn compare_spawn(a: &BaseRow<'_>, b: &BaseRow<'_>) -> std::cmp::Ordering {
   let created = |row: &BaseRow<'_>| {
     let time = get_str(row.summary, "created").and_then(crate::agents_view_state::iso_to_unix_ms);
@@ -522,8 +455,6 @@ fn compare_spawn(a: &BaseRow<'_>, b: &BaseRow<'_>) -> std::cmp::Ordering {
     .then_with(|| finalize_base(a, b))
 }
 
-/// TS `compareAgentsViewRows`: section rank, then empty sessions sink,
-/// then recency, then title, then session id.
 fn compare_base(a: &BaseRow<'_>, b: &BaseRow<'_>, anchor: Option<&str>) -> std::cmp::Ordering {
   let newest_first = |field| {
     let time =
@@ -566,7 +497,6 @@ fn compare_base(a: &BaseRow<'_>, b: &BaseRow<'_>, anchor: Option<&str>) -> std::
     .then_with(|| finalize_base(a, b))
 }
 
-/// The shared final tiebreaks: title, then session id.
 fn finalize_base(a: &BaseRow<'_>, b: &BaseRow<'_>) -> std::cmp::Ordering {
   a.title
     .cmp(&b.title)

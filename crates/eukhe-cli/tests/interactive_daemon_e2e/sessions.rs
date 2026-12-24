@@ -1,6 +1,3 @@
-//! Session lifecycle verifiers: idle attach, the subscription warning,
-//! bare launches, submit ordering, and refused submits.
-
 use super::*;
 
 /// The empty `prompt`/`prompt_and_wait` input payload (no content, images, or
@@ -204,13 +201,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The session runs on an Anthropic model, so the startup detection
-  // arm's provider gate passes and the fake credential resolves the
-  // warning. No faux script: the durable faux provider always registers
-  // as provider `faux`, so the session runs on a registered catalog
-  // model (`anthropic/claude-haiku-4-5`: pi-ai `Models` serves registered
-  // models only; no turn runs, so no credential is ever needed).
-
   // Run one: the fresh session warns once and marks the gate.
   let options = subscription_options(
     &supervisor,
@@ -219,10 +209,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
     eukhe_tui::interactive::SessionSelection::New,
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
-    // The exit gate holds the run until the fire-and-forget mark's
-    // write resolves (the worker persists the marker row before its
-    // ack), so the durable-row assertions below read completed state —
-    // no timing window guards them.
     steps: vec![eukhe_tui::interactive::HeadlessStep::WaitRender {
       needle: E2E_SUBSCRIPTION_WARNING.to_string(),
       timeout_ms: 15_000,
@@ -242,9 +228,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
   );
   let session = outcome.active_session_id.clone();
 
-  // The gate is durable: the marker landed in the session's storage (the
-  // `eukhe.daemon.session` document's `anthropicWarningShown`), and the
-  // daemon's `get_state` serves it open.
   let storage = session_dir.join(&outcome.session_id);
   assert!(
     storage_contains(&storage, "\"anthropicWarningShown\":true"),
@@ -279,11 +262,6 @@ async fn tui_anthropic_warning_warns_once_then_a_fresh_process_reattaches_silent
     eukhe_tui::interactive::SessionSelection::Attach(session.clone()),
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
-    // The detection arm is awaited at open, so the first dock frame
-    // proves its decision baked in — the reattach's negative reads
-    // completed state, not a timing window (a late warning cannot
-    // miss the window: the open either warned or skipped before the
-    // frame painted).
     steps: vec![eukhe_tui::interactive::HeadlessStep::WaitRender {
       needle: "subagents".to_string(),
       timeout_ms: 15_000,
@@ -457,9 +435,6 @@ async fn tui_idle_session_event_repaints_without_input() {
       .await
       .expect("interactive run")
   });
-  // The attach settles first; the rename then arrives as a pure daemon
-  // event on the idle session (the second wire client never touches the
-  // TUI's input).
   tokio::time::sleep(std::time::Duration::from_millis(750)).await;
   let (renamer, _events) = eukhe_client::daemon_client::DaemonClient::connect(&socket)
     .await
@@ -500,9 +475,6 @@ async fn tui_bare_launch_opens_a_fresh_session_when_a_newer_saved_one_exists_for
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // A saved session for the cwd that a blind continue-recent would pick:
-  // a valid header plus a poisoned exchange. Its bytes must stay exactly
-  // as written — a resume would append to the file.
   let poisoned_id = "poisoned0000000000000000000001";
   let poisoned_path = session_dir.join(format!("{poisoned_id}.jsonl"));
   let poisoned_bytes = format!(
@@ -630,9 +602,6 @@ async fn tui_two_back_to_back_submits_reach_the_daemon_in_order() {
     daemon_launcher: None,
     restart: None,
   };
-  // Two submits with NO barrier between them: the second's round trip is
-  // armed while the first is still in flight — the ordering case the
-  // per-submit spawn could flip under load.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("first submit".to_string()),
@@ -687,10 +656,6 @@ async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The switched-away session's reply is slow enough that its turn
-  // finishes AFTER the switch has completed: the reply is provably
-  // post-switch, so a stale-outcome leak would render it on the new
-  // session.
   let script = serde_json::json!({ "responses": [
         { "text": "a turn reply", "delayMs": 400 },
     ] });
@@ -751,9 +716,6 @@ async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
     daemon_launcher: None,
     restart: None,
   };
-  // The submit's round trip straddles the switch: the switch step
-  // applies one headless step after the submit, long before the
-  // outcome's ack lands.
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("for a".to_string()),
@@ -777,9 +739,6 @@ async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
     rendered.contains("b turn reply"),
     "the post-switch prompt ran on the new session:\n{rendered}"
   );
-  // The outlived submit's outcome never touched the new session: the
-  // switched-away session's reply (provably post-switch) never
-  // rendered, and no error row surfaced for a submit that succeeded.
   assert!(
     !rendered.contains("a turn reply"),
     "the stale outcome never leaked the old session's turn:\n{rendered}"
@@ -788,9 +747,6 @@ async fn tui_submit_outlived_by_switch_stays_silent_on_the_new_session() {
     !rendered.contains("! Error"),
     "a stale succeeded submit stays silent:\n{rendered}"
   );
-  // The daemon still ran the outlived submit's turn for the
-  // switched-away session: the submitted prompt was never lost. The
-  // reply lands ~400ms in, so poll the session storages for it.
   let deadline = Instant::now() + Duration::from_secs(15);
   let mut ran = false;
   while Instant::now() < deadline {
@@ -928,16 +884,6 @@ async fn tui_refused_submit_restores_the_draft_after_the_round_trip() {
   )
   .await;
 
-  // Ordered by observation, never by wall time: the session is stopped
-  // only once the daemon counts the TUI's attach (its row's
-  // `attachedClients`), and the plan submits only once the TUI shows
-  // the stop (the `killed` error row) AND the dead direct worker link
-  // (the connection-lost row; a submit racing the link's close would
-  // go out on the dying link, which may have sent it -- no refusal).
-  // The storage goes first, so the stop leaves nothing to resume (the
-  // stop's own archive mark lands in a storage with no header): the
-  // prompt settles as a refusal (the re-attach and the durable-id
-  // rebind cannot resume the session), never as a turn.
   let kill_socket = supervisor.socket.clone();
   let kill_session_dir = session_dir.clone();
   let kill_session_id = session_id.clone();
@@ -1052,10 +998,6 @@ async fn tui_refused_submit_restores_the_draft_after_the_round_trip() {
     !rendered.contains("timed out waiting for the headless render condition"),
     "a render barrier expired:\n{rendered}"
   );
-  // The refusal surfaced as its own error row (the daemon rejected the
-  // prompt request -- the stop's row above is not it), and the draft
-  // returned to the editor (the restore arm: empty editor, own
-  // generation, same session).
   assert!(
     rendered.contains("! Error: the daemon rejected the prompt request"),
     "the refused submit surfaced the error row:\n{rendered}"

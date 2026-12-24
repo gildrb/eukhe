@@ -1,11 +1,3 @@
-//! Headless e2e for the loader during a quiet turn: while a turn runs
-//! with no stream events (a foreground tool, a provider gap, silent
-//! thinking), the spinner keeps its 80ms cadence and the elapsed
-//! counter advances one second at a time. The regression: every paint
-//! cleared the frame deadline and nothing re-armed the spinner's phase
-//! boundary, so the quiet select parked — the loader froze and the
-//! counter skipped whole seconds.
-
 mod commands;
 mod supervisor_wire;
 use std::os::unix::net::UnixListener;
@@ -84,10 +76,6 @@ impl MockSupervisor {
         }
         "attach" => {
           write_json(&mut writer, &attach_data(id));
-          // No stream event arrives until the turn ends from a
-          // side thread (the reader loop keeps answering the
-          // client's post-attach requests): the quiet window a
-          // running tool or a provider gap leaves.
           let mut event_writer = writer.try_clone().expect("clone event socket");
           std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(QUIET_TURN_MS));
@@ -186,9 +174,6 @@ fn a_quiet_turn_keeps_the_loader_animating() {
     })
     .collect();
   let transcript = loader_lines.join("\n");
-  // The plan's 3s of quiet at the 80ms cadence paints ~37 loader
-  // frames before the counter reaches 3s; the parked loop painted the
-  // 0s frame and nothing else until the plan ended.
   let quiet_frames = elapsed.iter().filter(|secs| **secs < 3).count();
   assert!(
     quiet_frames >= 10,

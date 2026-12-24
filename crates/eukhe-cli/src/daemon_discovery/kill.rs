@@ -1,8 +1,3 @@
-//! Process-kill primitives for stopping daemons and tracked workers (TS
-//! `forceKillDaemon`, `stopTrackedProcess`, `terminateVerifiedListener(s)`):
-//! every signal is identity-gated by the process start id so a recycled pid
-//! can never be mistaken for the process discovery saw.
-
 use std::path::Path;
 
 use eukhe_core::platform::process::{kill_pid, Signal};
@@ -220,10 +215,6 @@ pub(super) fn terminate_verified_listener(listener: &DiscoveredDaemonProcess) ->
   wait_start_id_gone(listener.pid, expected);
   if start_id_matches(listener.pid, expected) {
     let _ = kill_pid(listener.pid as i32, Signal::Kill);
-    // Verified death (the same hardening as `force_kill_daemon`): a
-    // single post-SIGKILL check races a slow teardown or reads a
-    // mid-death process as survived, so poll the identity until it
-    // changes or the deadline lapses.
     wait_start_id_gone(listener.pid, expected);
   }
   !start_id_matches(listener.pid, expected)
@@ -310,9 +301,6 @@ mod tests {
   }
 
   fn spawn_term_ignoring_shell() -> std::process::Child {
-    // A shell that swallows SIGTERM: the force-kill must escalate to
-    // SIGKILL to make it die (the grandchild `sleep 1` exits on its own
-    // at most a second after the shell dies, so no stray processes).
     std::process::Command::new("sh")
       .arg("-c")
       .arg("trap : TERM; while :; do sleep 1; done")
@@ -370,11 +358,6 @@ mod tests {
       .spawn()
       .expect("spawn a sleep child");
     let pid = child.id();
-    // A dead direct child lingers as a zombie until its parent reaps
-    // it, and a zombie's start id never changes - the production
-    // daemon's parent (the spawning shell) reaps it, so the test
-    // reaps concurrently or the identity poll would outwait both
-    // deadlines on a process that is already dead.
     let reaper = std::thread::spawn(move || child.wait());
     let listener = DiscoveredDaemonProcess {
       pid,

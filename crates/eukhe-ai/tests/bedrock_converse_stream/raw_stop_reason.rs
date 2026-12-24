@@ -1,9 +1,3 @@
-//! Port of `test/bedrock-raw-stop-reason.test.ts`.
-//!
-//! "forwards SDK error items": with the real SDK an exception item is a
-//! modeled `InternalServerException`, so the message carries the
-//! `Internal server error:` prefix (the TS mock's plain `Error` has none).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::api::bedrock_converse_stream::stream;

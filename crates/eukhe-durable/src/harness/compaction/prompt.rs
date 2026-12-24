@@ -1,6 +1,3 @@
-//! The summarizer's request text (the coding agent's structured checkpoint
-//! format) and the classification of its answer (spec §8.7).
-
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::{JsonObject, JsonValue};
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason};

@@ -1,5 +1,3 @@
-//! The `google` provider. Port of `providers/google.ts`.
-
 use super::google_models::GOOGLE_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::google_generative_ai_api;

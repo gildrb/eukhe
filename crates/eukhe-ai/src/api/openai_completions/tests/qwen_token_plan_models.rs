@@ -1,7 +1,3 @@
-//! Payload cases of `qwen-token-plan-models.test.ts` (the catalog assertions
-//! live in the model-catalog port). The TS `vi.mock("openai")` fake that
-//! answers with one stop chunk is the `fetch` option here.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

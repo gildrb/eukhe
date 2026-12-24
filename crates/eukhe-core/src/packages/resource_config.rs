@@ -1,8 +1,3 @@
-//! Resource configuration (TS `config-selector.ts` data layer): the grouped
-//! view of every resolved skill/prompt/theme and the settings mutation that
-//! flips one resource's enablement. The UI lives in eukhe-tui / eukhe-cli; this
-//! module owns the grouping rules and the settings writes.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -159,9 +154,6 @@ pub fn build_groups(resolved: &ResolvedPaths) -> Vec<ResourceGroup> {
   for resource in &resolved.themes {
     add(resource, ResourceType::Themes);
   }
-  // Groups: packages first, then user before project, then source label.
-  // Enum declaration order gives the TS ordering: packages before
-  // top-level sources, user before project.
   groups.sort_by(|a, b| {
     a.origin
       .cmp(&b.origin)
@@ -383,9 +375,6 @@ mod tests {
     ]);
     let groups = build_groups(&paths);
     let labels: Vec<&str> = groups.iter().map(|group| group.label.as_str()).collect();
-    // Packages first, then user before project.
-    // Top-level groups of equal scope order by their source string, so
-    // the `auto` group precedes `builtin` (TS localeCompare order).
     assert_eq!(
       labels,
       vec![

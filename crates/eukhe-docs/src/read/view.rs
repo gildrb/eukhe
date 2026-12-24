@@ -1,11 +1,3 @@
-//! What a read of a file shows: one call of the compiled Bend core
-//! (`bend/ffi_doc_rows.bend`, model `bend/doc_rows.bend`, laws
-//! `laws/doc_rows.bend`). Rust sends the facts about the bytes, the
-//! selector and the projection of the text ([`Projection`]); the core
-//! answers whether the read goes on, the lines it counts, the spans it
-//! shows, the notices and whether it gets a tag. `read/mod.rs` writes the
-//! rows of those spans.
-
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{decide, Entry};
 

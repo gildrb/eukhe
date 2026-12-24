@@ -1,6 +1,3 @@
-//! Port of `test/models-runtime.test.ts` (catalog, registry, refresh, and
-//! request cases; the auth cases are in `models_runtime_auth.rs`).
-
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

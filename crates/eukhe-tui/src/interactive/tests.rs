@@ -1,25 +1,12 @@
-//! The interactive loop's unit battery (moved with its concern): the
-//! shutdown-recovery constants, the headless settle gate, and the exit
-//! restore contract.
-
 use super::*;
 use std::collections::HashSet;
 
 #[tokio::test]
 async fn headless_error_returns_never_touch_the_terminal() {
-  // A socket that never listens: the attach fails and the run
-  // returns Err. The headless harness never owned the terminal --
-  // the wrapper's restore is gated on the terminal ui mode, so a
-  // headless error return must not attempt one (the terminal-mode
-  // restore is the exit-restore e2e's error-exit scenario, driven
-  // on a real terminal).
   let socket =
     std::env::temp_dir().join(format!("tui-exit-restore-dead-{}.sock", std::process::id()));
   let mut opts = options(ModelSelection::default());
   opts.socket_path = socket;
-  // The attempts counter is process-global and the unwind-guard test
-  // also moves it: this reader holds the shared state lock across
-  // its whole read window.
   let _state = crate::exit_restore::TEST_STATE_LOCK.lock();
   let before = crate::exit_restore::RESTORE_ATTEMPTS.load(std::sync::atomic::Ordering::SeqCst);
   let result = run_interactive(
@@ -88,10 +75,6 @@ fn the_shutdown_recovery_uses_the_ts_window_and_poll() {
   let state = ReconnectLoop::start_shutdown();
   let after = tokio::time::Instant::now();
   assert_eq!(state.kind, RecoveryKind::Shutdown);
-  // The window is 60s off the arming instant: the deadline sits
-  // inside [before + 60s, after + 60s] (the arming ran between the
-  // two clock reads -- a single `now + 60s` bound can miss by the
-  // nanoseconds between the reads).
   assert!(
     state.deadline >= before + DAEMON_SHUTDOWN_RECONNECT_WINDOW
       && state.deadline <= after + DAEMON_SHUTDOWN_RECONNECT_WINDOW,

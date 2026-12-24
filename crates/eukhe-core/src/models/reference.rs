@@ -1,9 +1,3 @@
-//! The built-in catalog model a models.json model id names: a custom
-//! model served through a local server, a proxy or a reseller
-//! (`qwen3.8-27b`, `[Kiro] claude-opus-4-8`, `gpt-5.4:cloud`,
-//! `vendor/claude-sonnet-4-6-thinking`) takes the limits its definition
-//! leaves out from the catalog model of that id.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 

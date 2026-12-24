@@ -1,12 +1,7 @@
-//! The agent-messaging unit battery: the message validation and prompt
-//! shapes, the host-handler round trips, and the observe rows.
 use std::future::Future;
 
 use super::*;
 
-/// TS #2493: an observation row carries the typed family status and
-/// its live activity (a separate axis), and a member with no live
-/// session omits the activity field entirely.
 #[test]
 fn observe_rows_carry_the_typed_status_and_activity() {
   let mut row = AgentObserveSummary {
@@ -131,9 +126,6 @@ fn the_custom_row_carries_the_ts_agent_message_shape() {
     target: Some(&target),
     timestamp: 123,
   });
-  // TS `createAgentSessionMessage`: the custom role, the agent_message
-  // type, the prompt as the content, display on, and the identity
-  // details the `agent_message` UI reads.
   assert_eq!(row["role"], "custom");
   assert_eq!(row["customType"], AGENT_MESSAGE_CUSTOM_TYPE);
   assert_eq!(row["content"], prompt);
@@ -197,8 +189,6 @@ fn observe_previews_truncate() {
   assert_eq!(clipped.text.chars().count(), 10);
 }
 
-/// A parent, two children both named "dual" (one with aliases and a
-/// `parent/child` path), and a child named "helper".
 fn family() -> Vec<AgentFamilyMember> {
   vec![
     AgentFamilyMember {
@@ -232,9 +222,6 @@ fn family() -> Vec<AgentFamilyMember> {
   ]
 }
 
-/// A child selector resolves among the own children only: by name, id,
-/// alias, or `parent/child` path; a shared name needs the id, and the
-/// parent is never reached by name.
 #[test]
 fn child_receivers_resolve_among_own_children() {
   let child = |selector: &str| AgentMessageReceiver::Child {

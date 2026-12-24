@@ -1,7 +1,3 @@
-//! Node-compatible failures of native file system calls: the messages and
-//! codes `node:fs` puts on its errors, and `toFileError` of `env/node.ts`,
-//! which maps them to [`FileError`] codes.
-
 use std::io;
 use std::sync::Arc;
 

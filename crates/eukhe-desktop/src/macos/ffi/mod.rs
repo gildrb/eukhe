@@ -1,7 +1,3 @@
-//! The macOS platform boundary: AX, Quartz events and window list, the
-//! private `SkyLight` routes, `AppKit`, `ScreenCaptureKit` and event taps. The
-//! crate's one macOS module with `unsafe` code; only safe wrappers without
-//! raw pointers leave it.
 #![allow(
   unsafe_code,
   reason = "the macOS platform APIs: AX, Quartz, SkyLight, AppKit, ScreenCaptureKit"

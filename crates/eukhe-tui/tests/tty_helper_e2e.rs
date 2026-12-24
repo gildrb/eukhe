@@ -1,7 +1,3 @@
-//! Regression coverage for the re-executed PTY helper path: the helper must
-//! become its own session leader (so `setsid` succeeds), claim the PTY slave,
-//! and let F12 force-kill the whole process group.
-
 use std::time::{Duration, Instant};
 
 use eukhe_tui::tty_pane::{TtyPane, TtyStatus};

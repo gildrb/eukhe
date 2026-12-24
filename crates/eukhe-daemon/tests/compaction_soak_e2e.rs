@@ -1,17 +1,3 @@
-//! Compaction soak: 300+ turns through the real daemon on a small context
-//! window with a small reserve, so the compaction threshold crosses again
-//! and again, mixing tool calls, steering and follow-ups sent while the
-//! session is busy, and one context-overflow recovery.
-//!
-//! The provider is a scripted OpenAI-compatible mock that enforces the
-//! window itself: any request over it gets the provider's context-overflow
-//! error, so "no overflow" is the provider's verdict, not the client's
-//! local count. Over the whole run: no compaction fails, no turn stalls (each
-//! settles while the session or the provider keeps making progress), no
-//! request overflows except the one the script injects (which the session
-//! recovers from by compacting), the durable transcript holds every
-//! prompt once with strictly increasing entry ids, and more than 20
-//! compactions committed.
 #![allow(clippy::too_many_lines)]
 #![allow(clippy::cast_possible_truncation)]
 
@@ -212,9 +198,6 @@ fn compaction_soak_300_turns() {
           "sessionDir": sessions.to_string_lossy(),
           "provider": "mock",
           "model": MODEL,
-          // A chat-memory root starts every turn from the view and
-          // never threshold-compacts; a depth-1 session keeps its
-          // whole context.
           "rlmDepth": 1,
       }}),
       Duration::from_mins(3),
@@ -232,9 +215,6 @@ fn compaction_soak_300_turns() {
     session_id
   };
 
-  // Calibration: one turn on a throwaway session measures the fixed
-  // request overhead, so the window is small relative to it whatever the
-  // system prompt and tool schemas weigh.
   let calibration = create(&mut client, &calibration_dir);
   let id = client.send(&json!({
       "type": "prompt_and_wait", "activeSessionId": calibration, "message": "calibrate",
@@ -313,9 +293,6 @@ fn compaction_soak_300_turns() {
   let id = client.send(&json!({ "type": "wait_for_idle", "activeSessionId": session_id }));
   let idle = settle(&client, &mock, &id, "the final idle");
   assert_eq!(idle["success"], true, "idle: {idle}");
-  // An early compaction is a background task beside the turn that
-  // started it, outside the idle above: the verdict waits until every
-  // compaction that started has ended.
   settle_until(&client, &mock, "the last compaction", || {
     let events = client.events_from(events_from);
     let count = |kind: &str| events.iter().filter(|event| event["type"] == kind).count();
@@ -349,10 +326,6 @@ fn compaction_soak_300_turns() {
     .iter()
     .filter(|event| event["type"] == "compaction_end")
     .collect();
-  // A compaction_end with a non-null errorMessage is a failure unless
-  // it is a known no-op skip: the head was already at a summary (two
-  // triggers racing under load), or the session is too short. Those
-  // are the compaction system working correctly, not failing.
   let is_skip = |end: &Value| {
     let error = end
       .get("errorMessage")
@@ -393,14 +366,6 @@ fn compaction_soak_300_turns() {
   let compactions = transcript.of_kind("pi.compaction");
   let outcome_rows = transcript.custom_rows("compaction_outcome");
   assert!(outcome_rows.is_empty(), "failure rows: {outcome_rows:#?}");
-  // A race's lost compaction discloses on the wire only: its summary
-  // went stale behind a later compaction's ("Already compacted", or the
-  // bare end when the stale settlement itself was lost to a snapshot).
-  // Every end that carried a summary commits one entry; a lost end MAY
-  // also have committed one (its summary landed in the record before its
-  // settlement was lost), so the entries count is bounded, not equal:
-  // every placed end has its entry, and an entry only exists for a
-  // compaction that ran.
   let total = ends.len();
   let placed = ends
     .iter()
@@ -457,10 +422,6 @@ fn compaction_soak_300_turns() {
       _ => Vec::new(),
     })
     .collect();
-  // A steer queued while the run streams its last answer lands at the
-  // run's final boundary together with the queued follow-up (spec §6:
-  // the final boundary places steers and follow-ups), so one answer
-  // addresses both: the follow-up's.
   let expected_answers: Vec<String> = prompts
     .iter()
     .filter(|prompt| !prompt.starts_with("steer"))

@@ -1,78 +1,3 @@
-//! Terminal enhanced-key input modes (TS `ProcessTerminal` start/stop).
-//!
-//! The TS terminal enables bracketed paste (`?2004`) at every start so a
-//! multi-line paste arrives as one bracketed chunk instead of per-line
-//! keystrokes (each `Enter` inside the chunk would otherwise submit its
-//! line), queries the kitty keyboard protocol and enables it
-//! (`\x1b[>7u`: disambiguate escape codes, report event types, report
-//! alternate keys) when the terminal answers, and falls back to xterm
-//! modifyOtherKeys mode 2 (`\x1b[>4;2m`) when no kitty answer arrives in
-//! the fallback window. Teardown pops the kitty flags, resets
-//! modifyOtherKeys, and disables bracketed paste in the same byte
-//! order; the exit tail (`exit_restore`) then drains the stack's stale
-//! levels -- bare pops as the last terminal write, clamped no-ops at
-//! spec depth zero (see `STALE_LEVEL_DRAIN`).
-//!
-//! The kitty query runs on a probe thread that holds no UI state: it
-//! blocks inside crossterm's terminal support check until the terminal
-//! answers (or its patched 250ms budget lapses) while the fallback timer
-//! fires on the TS schedule. The check never waits on the tty with
-//! crossterm's event-reader lock held: it looks for its reply every 1ms
-//! (the crossterm fork's patch), so the app reader interleaves and
-//! early typing delivers at its own cadence while the probe listens.
-//! Crossterm parks user keys in its internal event queue, so early
-//! typing is preserved; the app reader never sees protocol bytes as key
-//! input. An answer after the 150ms fallback but within the 250ms query
-//! window still upgrades to kitty. Replies arriving after that window are
-//! filtered by crossterm, and the terminal stays in legacy mode.
-//!
-//! The query runs ONCE per process (the first terminal surface), never
-//! again on a later start or resume: the terminal's kitty capability
-//! cannot change across a stop/continue of the same process, so the
-//! probe resolves once and every later start re-applies the resolved
-//! state -- the observable TS contract (kitty terminals keep CSI-u
-//! parsing after a resume; non-kitty terminals never gain it) -- and the
-//! check's implicit raw-mode bracket can race the app's own suspend
-//! bracket, so a re-query at every start carries bracket risk for no
-//! capability gain. The first-mount window is the one accepted cost: on
-//! silent terminals the probe looks for its reply for the whole window,
-//! but holds the process-global event-reader lock only for each look
-//! (the crossterm fork's patch), so input typed during it delivers at
-//! the reader's cadence instead of waiting for the settle.
-//!
-//! THE VERDICT TIME (characterized 2026-09-29; the timed contract is
-//! locked by `kitty_verdict_time_e2e`): the probe concludes at the
-//! FIRST reply, and only the reply classes pay differently. A kitty
-//! terminal concludes at its flags reply. A DA1-answering non-kitty
-//! terminal -- the common non-kitty class; tmux and screen answer DA1
-//! locally in microseconds and never answer the flags query --
-//! concludes AT THE DA1 ARRIVAL (crossterm's flags filter matches the
-//! primary-device-attributes reply; a flags reply arriving after the
-//! DA1 can never upgrade: the check has returned and the once-per-
-//! process probe never re-examines parked replies). Only a fully-silent
-//! pty (no DA1 ever -- CI harnesses) waits the 250ms deadline. The
-//! deadline stays 250ms because it is also the LATE-KITTY catch window:
-//! a kitty terminal over a slow hop answers its flags at RTT (this
-//! fleet's own single public hop measures 24-29ms; the intercontinental
-//! SSH classes ride 80-250ms), so a shorter window would silently drop
-//! the enhancement for exactly the remote-SSH deployment this product
-//! primarily serves, while buying nothing a user rides (the silent
-//! class's only window cost is a mode transition raced inside the first
-//! 250ms -- measured: the raced suspend's teardown waits to ~250ms on a
-//! silent pty and lands at its dispatch on every answered class).
-//!
-//! We reset modifyOtherKeys mode 2 at each surface start to keep legacy
-//! printable-key behavior. Some terminals (Ghostty without Kitty flags)
-//! still emit modifyOtherKeys (`CSI 27;<mods>;<key>~`) for modified
-//! control keys such as Shift+Enter; the patched crossterm parser and
-//! the sequence guard both accept those reports.
-//!
-//! Every mode-flag transition is serialized (a module-wide lock pairs each
-//! flag write with its escape write), and the force-quit exit path marks
-//! the terminal released first: a probe answer that lands around the
-//! process exit can never push the kitty flags back on after the exit
-//! restore popped them.
-
 use anyhow::Result;
 use std::io::{IsTerminal, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -296,10 +221,6 @@ pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
     return Ok(());
   }
   let _modes = lock_modes();
-  // A new surface mount re-arms probing: the exit standdown covers only
-  // the dying surface's window -- a surface that returns control without
-  // ending the process (the replay run_app is a library call) must not
-  // poison every later surface's keyboard protocol.
   EXIT_RELEASE.store(false, Ordering::SeqCst);
   if !BRACKETED_PASTE_ACTIVE.swap(true, Ordering::SeqCst) {
     write_all(out, ENABLE_BRACKETED_PASTE)?;
@@ -415,9 +336,6 @@ pub(crate) fn drain_for_handoff(out: &mut Stdout) {
     }
   }
   if observed_input {
-    // The hard cap spans the whole handoff drain: the zero-timeout loop
-    // may have consumed most of DRAIN_MAX under continuous input, so
-    // the bounded phase runs on what remains, never a fresh budget.
     drain_until_idle(DRAIN_MAX.saturating_sub(start.elapsed()));
   }
 }
@@ -508,10 +426,6 @@ fn enable_kitty(out: &mut Stdout) {
   // flags from it even when this push stands down for the exit.
   record_kitty_supported();
   let _modes = lock_modes();
-  // The exit release ran: the flags are popped (or never pushed), and a
-  // probe answer arriving around the exit must not push them back on --
-  // the process is about to terminate with the terminal in its final
-  // state.
   if EXIT_RELEASE.load(Ordering::SeqCst) {
     return;
   }
@@ -550,45 +464,9 @@ fn spawn_kitty_probe() {
     .name("tui-kitty-probe".to_string())
     .spawn(|| {
       let (answer_tx, answer_rx) = mpsc::channel();
-      // crossterm's support check sends the query and waits on the
-      // answer for 250ms (the crossterm fork's patch), then looks once
-      // more: past the window it waits out the app reader's bounded
-      // poll for the reader lock (the input reader polls bounded while
-      // `QUERY_IN_FLIGHT` holds, which lasts until this check
-      // returns). It reads the tty through the shared internal reader,
-      // so the skipped user keys stay queued for the app reader.
       let reader = std::thread::Builder::new()
         .name("tui-kitty-probe-read".to_string())
         .spawn(move || {
-          // A dying process must not start the support check: with
-          // the app's raw-mode bracket already off (the exit
-          // restore's window) crossterm brackets raw mode itself --
-          // re-arming raw on a handed-back terminal and stealing
-          // the raw-mode save slot. The exit paths set the
-          // standdown before they restore, so settle with no
-          // answer instead of running the check.
-          //
-          // The same standdown holds for the SUSPEND window: the
-          // check's bracket only runs when the app's raw mode is
-          // off, and a suspend cycle that raced the probe's
-          // thread start (early typing is delivered inside the
-          // probe window) leaves exactly that state -- the check
-          // would re-arm raw on the terminal the shell now owns
-          // while the process group stops (the probe-bracket
-          // race the module docs warn about). Settle no-kitty
-          // instead; the capability stays unresolved for this
-          // run, never poisoned.
-          //
-          // The check is bracket-free by construction: the
-          // probe takes `supports_keyboard_enhancement_checked_raw`
-          // (the patched facade's raw-read path), so NOTHING in
-          // this thread can re-arm raw mode, whatever races the
-          // guard's read. The mode lock serializes the guard
-          // with the suspend's mode releases (the same
-          // serialization every mode transition takes); the
-          // once-per-process cost is a suspend racing the first
-          // mount's probe window stalling behind the check's
-          // 250ms bound before its teardown starts.
           let modes = lock_modes();
           let raw_bracket_on = crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
           if EXIT_RELEASE.load(Ordering::SeqCst) || !raw_bracket_on {
@@ -606,9 +484,6 @@ fn spawn_kitty_probe() {
           QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
         Ok(_) => {
-          // No kitty: settle with no enhanced modes (TS would arm
-          // modifyOtherKeys mode 2 here; crossterm cannot parse
-          // its sequences -- see the module docs).
           QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
         Err(_) => {
@@ -621,11 +496,6 @@ fn spawn_kitty_probe() {
                 .recv()
                 .unwrap_or_else(|_| Err(std::io::Error::other("the kitty probe reader exited")));
               if let Ok(true) = answer {
-                // The capability outlives the surface the
-                // answer arrived on: record it even when the
-                // push stands down (a suspended surface has
-                // paste off -- its resume re-applies the
-                // flags from the memory).
                 record_kitty_supported();
                 if BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) {
                   enable_kitty(&mut std::io::stdout());
@@ -785,10 +655,6 @@ mod tests {
     // The suspend cycle: disable pops (nothing active), resume must
     // stay on the settled answer.
     assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
-    // And the in-flight window before the first settle: the suspend
-    // could only be driven by input the reader cannot deliver while
-    // the probe holds the event-reader lock, so this state is the
-    // only other one a resume can observe.
     assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
   }
 
@@ -812,10 +678,6 @@ mod tests {
   fn release_for_exit_stands_a_late_probe_answer_down() {
     let _lock = lock_state();
     reset_state();
-    // The force-quit restore ran (release_for_exit) and a kitty probe
-    // answer arrives afterwards: the push must not happen -- the exit
-    // already popped the flags, and the terminal must keep the
-    // post-restore state for the parent shell.
     release_for_exit();
     enable_kitty(&mut std::io::stdout());
     assert!(!KITTY_ACTIVE.load(Ordering::SeqCst));

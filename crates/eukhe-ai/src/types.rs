@@ -1,13 +1,3 @@
-//! Runtime-only part of `types.ts`: request options with their callbacks
-//! (abort signal, fetch, `onPayload`, `onResponse`, `onProviderStreamEvent`),
-//! the telemetry context contract, and the stream/images/classifier function
-//! shapes. The serializable data types live in [`eukhe_types::pi_ai`] and are
-//! re-exported here, so `eukhe_ai::types` is the whole TS `types.ts`.
-//!
-//! TS `ApiOptionsMap`/`ApiStreamOptions<TApi>` are type-level only; per-API
-//! option fields travel in [`ProviderStreamOptions::extra`] and each API
-//! module reads its own keys.
-
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
@@ -21,10 +11,6 @@ pub use eukhe_types::pi_ai::*;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::stream_idle::StreamClock;
-
-// ---------------------------------------------------------------------------
-// Telemetry (the `@earendil-works/pi-telemetry` contract pi-ai passes through)
-// ---------------------------------------------------------------------------
 
 /// TS `AttributeValue`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,10 +113,6 @@ where
 #[error("telemetry span callback did not complete")]
 pub struct SpanCallbackDropped;
 
-// ---------------------------------------------------------------------------
-// Callbacks
-// ---------------------------------------------------------------------------
-
 /// TS `FetchFunction = typeof globalThis.fetch`: performs one HTTP request.
 /// Providers that cannot inject a custom implementation may reject it.
 pub type FetchFunction = Arc<
@@ -152,10 +134,6 @@ pub type OnResponse<M> =
 /// data is adapter-owned and read-only; adapter support is explicit.
 pub type OnProviderStreamEvent =
   Arc<dyn for<'a> Fn(&'a JsonValue, &'a Model) -> BoxFuture<'a, Result<(), Thrown>> + Send + Sync>;
-
-// ---------------------------------------------------------------------------
-// Options
-// ---------------------------------------------------------------------------
 
 /// Authentication, HTTP transport, and lifecycle callbacks shared by provider requests.
 pub struct ProviderRequestOptions<M = Model> {
@@ -425,10 +403,6 @@ pub struct SimpleStreamOptions {
   /// Custom token budgets for thinking levels (token-based providers only).
   pub thinking_budgets: Option<ThinkingBudgets>,
 }
-
-// ---------------------------------------------------------------------------
-// Function shapes
-// ---------------------------------------------------------------------------
 
 /// TS `StreamFunction`: receives a normalized transcript (prompt and tools
 /// in the leading system message) and returns the event stream. Request,

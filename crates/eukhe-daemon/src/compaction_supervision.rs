@@ -1,26 +1,3 @@
-//! The supervisor's compaction-abort supervision: the abort token for
-//! workers that cannot answer their own abort command.
-//!
-//! The worker's abort slot ([`crate::compaction::CompactionManager::abort`])
-//! and the engine's `auto_compaction_abort` answer an `abort_compaction`
-//! only while the worker's command plane is alive. When a worker wedges
-//! mid-compaction — the runtime running the summarizer stops answering —
-//! the routed abort rides the same dead channel and dies on the 30s route
-//! timeout, leaving every attached loader hung with no `compaction_end`
-//! ever.
-//!
-//! This module lifts the abort to the supervisor plane. The token arms on
-//! the `compaction_start` frame the supervisor already forwards and clears
-//! on the matching end; the supervisor's `abort_compaction` arm acknowledges
-//! immediately without a worker round-trip (the TS daemon-mode
-//! `abortCompaction` is in-process and always instant — the worker split
-//! must not regress that) and still forwards best-effort so a healthy
-//! worker aborts its own run. When no end lands within the grace window,
-//! the supervisor declares the run terminal: the durable record goes to
-//! its own journal (the terminal state survives supervisor restarts and
-//! feeds the replacement-worker create replay), and the synthetic
-//! `compaction_end` broadcast clears every attached loader.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -390,14 +367,6 @@ impl crate::supervisor::Supervisor {
         "Supervisor cannot route daemon command: {type_name}"
       ));
     };
-    // The abort's contract is the immediate acknowledgment: an unknown
-    // session fails fast — the client's local recovery clears the
-    // loader on the failure. A superseded id still rebinds (the
-    // stale-id rebind the generic route applies to every client
-    // command): the lookup is table-fast and keeps the immediate-ack
-    // contract, and the abort reaches the session's CURRENT worker
-    // instead of failing while the compaction it meant to cancel keeps
-    // running on the replacement.
     let resident = if let Ok(resident) = self.registry.resolve(selector).await {
       resident
     } else if let Some(resident) = self.binding_target(selector).await {
@@ -406,27 +375,14 @@ impl crate::supervisor::Supervisor {
     } else {
       return fail(&format!("Unknown active session: {selector}"));
     };
-    // The supervisor-visible token takes the abort even when the
-    // worker cannot answer; the best-effort forward below is what a
-    // healthy worker still sees. TS `abortCompaction` always replies
-    // success — wedged or idle alike.
     let watch_epoch = resident.compaction.request_abort();
     let forward = self.forward_abort_compaction(&resident, command, client_id);
     let supervisor = Arc::clone(self);
     tokio::spawn(async move {
       let epoch = if let Some(epoch) = watch_epoch {
-        // The armed path never gates on the forward: it runs
-        // concurrently and the real `compaction_end` it may
-        // produce clears the token through the reader hook.
         tokio::spawn(forward);
         epoch
       } else {
-        // No observed run. A worker that answers the forward is
-        // the TS silent no-op; one that does not (wedged, or a
-        // token lost to a supervisor restart) gets the fallback
-        // run, so the abort still resolves the client's loader.
-        // A real run that armed during the probe wait takes the
-        // abort instead of being stomped.
         if forward.await {
           return;
         }
@@ -549,13 +505,6 @@ impl crate::supervisor::Supervisor {
       }
       terminal
     };
-    // The synthetic `compaction_end`: an abort carries `aborted: true`
-    // with no error message, and the `errorSeverity` mirrors the end
-    // the worker itself would have landed for this run — the manual
-    // arm carries `"error"` (TS `compact()`'s abort shape), the auto
-    // arms carry none (TS `_endCompactionUnsuccessfully`'s cancelled
-    // shape). The event routes to the session's attached clients like
-    // the worker's own frames.
     let error_severity =
       (terminal.reason == CompactionReason::Manual).then_some(ErrorSeverity::Error);
     let event = crate::compaction::compaction_end_unsuccessful(
@@ -874,9 +823,6 @@ mod tests {
     assert!(on_disk.contains("\"threshold\""));
     assert!(!on_disk.contains("\"manual\""));
 
-    // Retryable displacement: a failed auto write keeps its slot
-    // against a manual declaration, and a fresh auto declaration
-    // retires the retryable predecessor once it lands.
     let path2 = dir.join("compaction-supervision-2.jsonl");
     let mut failing = TerminalCompactionJournal::open(&path2).unwrap();
     std::fs::create_dir_all(&path2).unwrap();
@@ -926,9 +872,6 @@ mod tests {
       reason: CompactionReason::Threshold,
       declared_at: "2026-09-23T00:00:00Z".to_string(),
     };
-    // A journal whose writes fail (a directory stands where the file
-    // must be): declare errors, but the declaration is kept retryable
-    // and the replay's retry fails the same way.
     let mut failing = TerminalCompactionJournal::open(&path).unwrap();
     std::fs::create_dir_all(&path).unwrap();
     assert!(failing.declare(record()).is_err());

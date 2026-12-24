@@ -1,7 +1,3 @@
-//! The erased runtime of one invocation (TS `#runtime`): every operation
-//! rejects after the invocation ends, runtime commits are gated on the line,
-//! and watches acquired through it stop when it ends.
-
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;

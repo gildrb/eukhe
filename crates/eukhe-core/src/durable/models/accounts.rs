@@ -1,15 +1,3 @@
-//! The accounts of a session's providers: every provider login stored in
-//! `auth.json` is an account (`crate::auth::accounts`). A session sticks to
-//! one account per provider ([`AccountBook::pin`]): the session's
-//! credential store ([`super::stores`]) serves that account's credential
-//! to every request of the provider. When the account hits a usage or rate
-//! limit, or its login cannot refresh, the provider runtime
-//! ([`super::provider`]) asks for the account the request goes on with
-//! ([`AccountBook::step`]: `bend/account.bend`,
-//! `eukhe_bend::rules::account`; laws `laws/account.bend`), before any
-//! other model. A limit is stored on its account (`limitedUntil`), so every
-//! session and `/accounts` see it.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 

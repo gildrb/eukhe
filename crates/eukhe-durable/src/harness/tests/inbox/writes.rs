@@ -1,6 +1,3 @@
-//! Display-only writes (pi-durable 1.2: appended and settled at once, busy
-//! or not, unless a reset is queued) and input entries (`InputEntry`).
-
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserMessage;
 

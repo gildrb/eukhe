@@ -1,12 +1,3 @@
-//! Saved-session fixtures for the CLI e2e tests: legacy `<id>.jsonl`
-//! session files (version-3 rows) that the first open imports into the
-//! session's durable storage (`<sessions>/<id>/`).
-//!
-//! The rows form a real v3 tree (each row's `parentId` names the row
-//! before it) and the assistant rows are complete pi-ai messages: the
-//! durable import follows the tree from the file's leaf and converts typed
-//! messages, so a parentless or partial row would not import.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::fmt::Write as _;

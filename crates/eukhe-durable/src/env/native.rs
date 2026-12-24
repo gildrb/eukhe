@@ -1,9 +1,3 @@
-//! The local execution environment: the host's file system and shell. Port
-//! of `env/node.ts` (`NodeExecutionEnv`) for Linux and macOS.
-//!
-//! The Windows branches of `node.ts` (Git Bash discovery, `taskkill`) are not
-//! ported: the port targets Linux and macOS only.
-
 mod exec;
 mod paths;
 mod readers;

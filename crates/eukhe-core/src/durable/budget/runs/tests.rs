@@ -1,8 +1,3 @@
-//! Runs (spec/README.md B15-B23): each run's limits fill from what the
-//! principal set, its `/b` presets and, with limits on, the profile; with
-//! limits off an unset dimension goes until finished. A plan window past
-//! its share wraps the run up (limits on) or is told once (limits off).
-
 use std::path::Path;
 use std::sync::Arc;
 

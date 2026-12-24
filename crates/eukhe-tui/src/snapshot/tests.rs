@@ -6,12 +6,10 @@ use eukhe_types::daemon::{
 use eukhe_types::input_origin::{ChildExit, InputOrigin, Report};
 use serde_json::json;
 
-/// Decode one wire fixture into its typed form.
 fn wire<T: serde::de::DeserializeOwned>(value: Value) -> T {
   serde_json::from_value(value).expect("fixture decodes")
 }
 
-/// Overlay `fields` onto `base`, merging nested objects key by key.
 fn overlay(base: &mut Value, fields: Value) {
   match (base, fields) {
     (Value::Object(base), Value::Object(fields)) => {
@@ -23,9 +21,6 @@ fn overlay(base: &mut Value, fields: Value) {
   }
 }
 
-/// A wire message fixture completed with the fields its typed form
-/// requires and the test does not care about: a zero timestamp, and an
-/// assistant message's provider metadata, usage, and `stop` reason.
 fn complete_message(message: Value) -> Value {
   let mut completed = if message["role"] == "assistant" {
     json!({
@@ -47,18 +42,14 @@ fn complete_message(message: Value) -> Value {
   completed
 }
 
-/// One typed transcript message from its (completed) wire fixture.
 fn msg(message: Value) -> AgentMessage {
   wire(complete_message(message))
 }
 
-/// The typed transcript of completed wire fixtures.
 fn msgs(messages: impl IntoIterator<Item = Value>) -> Vec<AgentMessage> {
   messages.into_iter().map(msg).collect()
 }
 
-/// One typed session event from its wire fixture; the messages it
-/// carries are completed like [`msg`]'s.
 fn event(mut event: Value) -> SessionEvent {
   if let Some(message) = event.get_mut("message") {
     *message = complete_message(message.take());
@@ -66,7 +57,6 @@ fn event(mut event: Value) -> SessionEvent {
   wire(event)
 }
 
-/// The display text of a user message.
 fn user_text(message: &AgentMessage) -> Option<String> {
   let AgentMessage::User(user) = message else {
     panic!("a user message: {message:?}");
@@ -135,9 +125,6 @@ fn image_only_user_message_shows_the_image_placeholder() {
 
 #[test]
 fn a_skill_block_user_message_decodes_to_the_card() {
-  // TS `addMessageToChat`'s user case: the persisted user message
-  // that carried a skill invocation parses into the card + the
-  // trailing argument text, never the raw block.
   let message = msg(json!({
       "role": "user",
       "content": "<skill name=\"lookup\" location=\"/s/SKILL.md\">\nRun one query.\n</skill>\n\nfind parity tuis"
@@ -176,11 +163,6 @@ fn empty_user_message_renders_no_entry() {
   assert_eq!(message_value_to_entries(&message).len(), 0);
 }
 
-/// TS `orderMessagesForTranscript`: the wire context is summary-first
-/// for the model, but the transcript presents the summary at its
-/// chronological boundary -- after the retained messages
-/// (`retainedMessageCount`), before anything appended after the
-/// compaction.
 #[test]
 fn transcript_presents_the_summary_after_the_retained_tail() {
   let messages = [
@@ -267,10 +249,25 @@ fn slim_attach() -> Value {
   })
 }
 
-/// The rebuild's loader anchor (the operator's 2026-09-28 rule: the
-/// waiting/executing timer counts since the LAST HUMAN PROMPT): the
-/// reconstruct reads the NEWEST user message's wall-clock ms timestamp
-/// and skips non-user messages.
+fn view_of(attach: Value) -> Reconstructed {
+  reconstruct(&attach_data_from_response(attach).unwrap()).expect("reconstructs")
+}
+
+fn attach_envelope(state: &Value) -> Value {
+  json!({
+      "protocol": { "name": "eukhe.daemon", "version": 7 },
+      "activeSessionId": "abc123def456",
+      "snapshot": {
+          "activeSessionId": "abc123def456",
+          "summary": { "id": "abc123def456", "cwd": "/tmp" },
+          "state": state,
+          "messages": [],
+          "lastEventSequence": 3,
+      },
+      "lastEventSequence": 3
+  })
+}
+
 #[test]
 fn reconstructs_the_last_user_prompt_timestamp() {
   // The numeric ms form (the live engine's wire shape).
@@ -332,17 +329,9 @@ fn reconstructs_slim_attach() {
   );
 }
 
-/// The layout handoff's cursor-presence gate (`view::handoff`): an
-/// attach that omits the resume cursor reconstructs to collapsed default
-/// key values (an empty generation, a zero sequence), which could alias
-/// across cursor-less attaches of the same entry count -- the handoff
-/// refuses to key on that shape.
 #[test]
 fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
   let mut attach = slim_attach();
-  // The cursor rides both the snapshot block AND the attach's top-level
-  // optional fields: a cursor-less attach omits it in BOTH places (the
-  // snapshot's sequence is required, and collapses to zero).
   let snapshot = attach
     .get_mut("snapshot")
     .expect("the slim attach carries a snapshot")
@@ -353,8 +342,7 @@ fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
   let top = attach.as_object_mut().expect("the slim attach is a map");
   top.remove("lastEventSequence");
   top.remove("lastEventCursor");
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert!(!view.cursor_present, "no cursor means no handoff key");
   assert_eq!(
     view.last_event_sequence, 0,
@@ -366,36 +354,24 @@ fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
   );
 }
 
-/// TS `getModelContextLabel`: the attach snapshot's state carries the
-/// tray effort suffix with the model (reasoning + level), and a model
-/// without reasoning reconstructs bare.
-/// The attach state's model block carries the provider next to the id
-/// (TS `state.model.provider`): both reconstruct, so the picker's
-/// current-model match disambiguates the same id across providers
-/// (local-inference and openrouter both list `z-ai/glm-5.3`). The
-/// display-string form and a provider-less object keep `None` (older
-/// daemons).
 #[test]
 fn reconstructs_the_model_provider_alongside_the_id() {
   let mut attach = slim_attach();
   attach["snapshot"]["state"]["model"] =
     json!({ "id": "z-ai/glm-5.3", "provider": "local-inference" });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(view.model_id.as_deref(), Some("z-ai/glm-5.3"));
   assert_eq!(view.model_provider.as_deref(), Some("local-inference"));
 
   let mut attach = slim_attach();
   attach["snapshot"]["state"]["model"] = json!({ "id": "z-ai/glm-5.3" });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(view.model_id.as_deref(), Some("z-ai/glm-5.3"));
   assert_eq!(view.model_provider, None, "an object without a provider");
 
   let mut attach = slim_attach();
   attach["snapshot"]["state"]["model"] = json!("z-ai/glm-5.3");
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(view.model_id.as_deref(), Some("z-ai/glm-5.3"));
   assert_eq!(view.model_provider, None, "the display-string form");
 }
@@ -407,8 +383,7 @@ fn reconstructs_the_tray_effort_suffix() {
       "id": "faux-1", "provider": "faux", "reasoning": true
   });
   attach["snapshot"]["state"]["thinkingLevel"] = json!("high");
-  let data = attach_data_from_response(attach.clone()).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach.clone());
   assert_eq!(view.model_id.as_deref(), Some("faux-1"));
   assert_eq!(
     view.thinking_suffix,
@@ -419,8 +394,7 @@ fn reconstructs_the_tray_effort_suffix() {
       "id": "faux-plain", "provider": "faux", "reasoning": false
   });
   attach["snapshot"]["state"]["thinkingLevel"] = json!("off");
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(
     view.thinking_suffix, None,
     "a model without reasoning reconstructs the bare id's label"
@@ -435,8 +409,7 @@ fn reconstructs_the_queue_from_session_actions() {
       "steering": [{ "text": "turn right", "origin": { "kind": "user" } }],
       "followUps": [{ "text": "then summarize", "origin": { "kind": "user" } }],
   });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(
     view.queued,
     crate::queued::QueuedMessages {
@@ -448,7 +421,6 @@ fn reconstructs_the_queue_from_session_actions() {
   );
 }
 
-/// One queued item.
 fn queued_item(text: &str, origin: InputOrigin) -> eukhe_types::daemon::QueuedItem {
   eukhe_types::daemon::QueuedItem {
     text: text.to_string(),
@@ -456,9 +428,6 @@ fn queued_item(text: &str, origin: InputOrigin) -> eukhe_types::daemon::QueuedIt
   }
 }
 
-/// The typed child-status origins ride the attach snapshot too (replay
-/// parity with the live frames): the parked notices stay classified
-/// across a re-attach.
 #[test]
 fn reconstructs_the_child_status_origins_from_session_actions() {
   let mut attach = slim_attach();
@@ -477,8 +446,7 @@ fn reconstructs_the_child_status_origins_from_session_actions() {
           },
       ],
   });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   let origins: Vec<&InputOrigin> = view
     .queued
     .follow_ups
@@ -506,9 +474,6 @@ fn reconstructs_the_child_status_origins_from_session_actions() {
   );
 }
 
-/// The injected-continuation origin rides the attach snapshot too
-/// (replay parity with the live frames): a re-attach keeps the
-/// engine-minted continuations classified.
 #[test]
 fn reconstructs_the_injected_origin_from_session_actions() {
   let mut attach = slim_attach();
@@ -523,8 +488,7 @@ fn reconstructs_the_injected_origin_from_session_actions() {
           { "text": "then summarize", "origin": { "kind": "user" } },
       ],
   });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(
     view.queued.follow_ups,
     [
@@ -540,9 +504,6 @@ fn reconstructs_the_injected_origin_from_session_actions() {
   );
 }
 
-/// TS #2063: an attach re-sync mid-preparing keeps the picked-up
-/// prompt visible too -- the snapshot's active action projects the
-/// same starting row the live frames carry.
 #[test]
 fn reconstructs_the_starting_row_from_session_actions() {
   let mut attach = slim_attach();
@@ -556,8 +517,7 @@ fn reconstructs_the_starting_row_from_session_actions() {
           "label": "queued before compaction",
       },
   });
-  let data = attach_data_from_response(attach).unwrap();
-  let view = reconstruct(&data).expect("reconstructs");
+  let view = view_of(attach);
   assert_eq!(
     view.queued.starting,
     Some("queued before compaction".to_string()),
@@ -567,9 +527,6 @@ fn reconstructs_the_starting_row_from_session_actions() {
 
 #[test]
 fn decodes_the_user_bash_event_triple() {
-  // The `!command` lane (TS `runUserBash`): bash_start carries the
-  // command and identity, bash_output one chunk, bash_end the
-  // settled outcome -- all decoded whole-object.
   let start = event_to_update(event(json!({
       "type": "bash_start",
       "command": "echo hi",
@@ -631,9 +588,6 @@ fn decodes_the_user_bash_event_triple() {
   );
 }
 
-/// A root run's `run_report` becomes the end-of-run notice row (the
-/// counts; `/effects` lists the lines); a report with nothing in it shows
-/// nothing.
 #[test]
 fn decodes_run_report_as_the_end_of_run_message() {
   let ran = json!([{
@@ -677,9 +631,6 @@ fn decodes_session_action_update_as_the_queue_projection() {
   );
 }
 
-/// The live queue update carries the typed child-status origin: the
-/// parked notices classify on the live path exactly like the attach
-/// path.
 #[test]
 fn decodes_the_child_status_origin_from_the_live_queue_update() {
   let update = event_to_update(event(json!({
@@ -711,9 +662,6 @@ fn decodes_the_child_status_origin_from_the_live_queue_update() {
   );
 }
 
-/// The live queue update carries the injected-continuation origin: the
-/// parked continuations classify on the live path exactly like the
-/// attach path.
 #[test]
 fn decodes_the_injected_origin_from_the_live_queue_update() {
   let update = event_to_update(event(json!({
@@ -748,10 +696,6 @@ fn decodes_the_injected_origin_from_the_live_queue_update() {
   );
 }
 
-/// TS #2063 (RES-1306): a queue update that reports a preparing turn
-/// carries the picked-up prompt's label as the strip's starting row,
-/// whatever the parked lanes hold; a later phase (the turn committed)
-/// drops it.
 #[test]
 fn decodes_the_preparing_turn_label_as_the_starting_row() {
   let preparing = json!({
@@ -813,10 +757,6 @@ fn decodes_the_preparing_turn_label_as_the_starting_row() {
   );
 }
 
-/// The rebuild side of the single-line retry UX (operator ruling
-/// 2026-09-23): the `provider_retry_outcome` row replaces the failed
-/// attempts its episode superseded -- the rebuilt chat shows ONE line
-/// per episode, never the per-attempt error rows TS renders.
 #[test]
 fn retry_outcome_row_collapses_the_superseded_attempts() {
   let user = json!({"role": "user", "content": "run the deploy"});
@@ -861,9 +801,6 @@ fn retry_outcome_row_collapses_the_superseded_attempts() {
   );
 }
 
-/// Without an outcome row the failure is not an episode: the lone
-/// error row keeps today's rendering (retries disabled or a
-/// non-retryable kind).
 #[test]
 fn a_lone_failed_attempt_without_an_outcome_row_stays() {
   let user = json!({"role": "user", "content": "hi"});
@@ -881,7 +818,6 @@ fn a_lone_failed_attempt_without_an_outcome_row_stays() {
   );
 }
 
-/// Aborted attempts are never collateral of the collapse.
 #[test]
 fn aborted_attempts_never_collapse() {
   let user = json!({"role": "user", "content": "hi"});
@@ -980,9 +916,6 @@ fn decodes_auto_retry_events() {
   );
 }
 
-/// The python-kernel bootstrap's `starting` partials carry the loader
-/// note (the same stage text TS hands `setWorkingMessage`); streamed
-/// `ok` output and non-text payloads do not.
 #[test]
 fn loader_note_comes_from_starting_partials_only() {
   let booting = json!({
@@ -1105,7 +1038,6 @@ fn decodes_streamed_events() {
   );
 }
 
-/// The concatenated text blocks of an assistant message.
 fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
   message
     .content
@@ -1117,70 +1049,58 @@ fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
     .collect()
 }
 
+fn goal_command(args: &str) -> Value {
+  json!({ "name": "goal", "args": args, "text": format!("/goal {args}") })
+}
+
+fn shown_custom(custom_type: &str, content: &str, details: &Value) -> Value {
+  json!({
+      "role": "custom",
+      "customType": custom_type,
+      "content": content,
+      "display": true,
+      "details": details,
+  })
+}
+
 #[test]
 fn session_command_rows_decode_once() {
-  let echo = json!({
-      "type": "message_start",
-      "message": {
-          "role": "custom",
-          "customType": "session_slash_command",
-          "content": "/goal ship it",
-          "display": true,
-          "details": { "command": { "name": "goal", "args": "ship it", "text": "/goal ship it" } },
-      },
-  });
+  let start = |message: Value| event(json!({ "type": "message_start", "message": message }));
+  let echo = shown_custom(
+    "session_slash_command",
+    "/goal ship it",
+    &json!({ "command": goal_command("ship it") }),
+  );
   assert_eq!(
-    event_to_update(event(echo.clone())),
+    event_to_update(start(echo.clone())),
     TurnUpdate::CustomRow(ChatEntry::SlashCommand {
       text: "/goal ship it".to_string()
     })
   );
   // The closing frame of the pair must not duplicate the row.
-  let end = json!({
-      "type": "message_end",
-      "message": echo["message"].clone(),
-  });
+  let end = json!({ "type": "message_end", "message": echo });
   assert_eq!(event_to_update(event(end)), TurnUpdate::StatusUpdate);
 
-  let result = json!({
-      "type": "message_start",
-      "message": {
-          "role": "custom",
-          "customType": "session_slash_command_result",
-          "content": "Goal active: ship it",
-          "display": true,
-          "details": {
-              "command": { "name": "goal", "args": "ship it", "text": "/goal ship it" },
-              "success": true, "severity": "info",
-          },
-      },
-  });
-  // The outcome row decodes as a system status row, never a user
-  // block (the operator's 2026-09-25 ruling: command output is not
-  // user text).
+  let result = shown_custom(
+    "session_slash_command_result",
+    "Goal active: ship it",
+    &json!({ "command": goal_command("ship it"), "success": true, "severity": "info" }),
+  );
   assert_eq!(
-    event_to_update(event(result)),
+    event_to_update(start(result)),
     TurnUpdate::CustomRow(ChatEntry::Status {
       text: "Goal active: ship it".to_string(),
       kind: StatusKind::Info
     })
   );
   // A failed command's outcome row carries the error tone.
-  let failed = json!({
-      "type": "message_start",
-      "message": {
-          "role": "custom",
-          "customType": "session_slash_command_result",
-          "content": "Command failed: boom",
-          "display": true,
-          "details": {
-              "command": { "name": "goal", "args": "clear", "text": "/goal clear" },
-              "success": false, "severity": "error",
-          },
-      },
-  });
+  let failed = shown_custom(
+    "session_slash_command_result",
+    "Command failed: boom",
+    &json!({ "command": goal_command("clear"), "success": false, "severity": "error" }),
+  );
   assert_eq!(
-    event_to_update(event(failed)),
+    event_to_update(start(failed)),
     TurnUpdate::CustomRow(ChatEntry::Status {
       text: "Command failed: boom".to_string(),
       kind: StatusKind::Error
@@ -1198,19 +1118,11 @@ fn session_command_rows_respect_display_and_shape() {
       "display": false,
   });
   assert_eq!(message_value_to_entries(&msg(hidden)).len(), 0);
-  // A displayed outcome row renders in the status-row class with
-  // the severity's tone (the operator's 2026-09-25 ruling: command
-  // output is system output, never user text).
-  let outcome = json!({
-      "role": "custom",
-      "customType": "session_slash_command_result",
-      "content": "Goal cleared.",
-      "display": true,
-      "details": {
-          "command": { "name": "goal", "args": "clear", "text": "/goal clear" },
-          "success": true, "severity": "info",
-      },
-  });
+  let outcome = shown_custom(
+    "session_slash_command_result",
+    "Goal cleared.",
+    &json!({ "command": goal_command("clear"), "success": true, "severity": "info" }),
+  );
   assert_eq!(
     message_value_to_entries(&msg(outcome)),
     vec![ChatEntry::Status {
@@ -1218,28 +1130,14 @@ fn session_command_rows_respect_display_and_shape() {
       kind: StatusKind::Info,
     }]
   );
-  // Unknown displayed custom types render the generic box (the TS
-  // live dispatch fallthrough; harness digests persist with
-  // display=false and render nothing).
-  let other = json!({
-      "role": "custom",
-      "customType": "harness_digest",
-      "content": "digest",
-      "display": true,
-  });
+  let other = shown_custom("harness_digest", "digest", &Value::Null);
   assert!(matches!(
     message_value_to_entries(&msg(other)).as_slice(),
     [ChatEntry::CustomPanel(_)]
   ));
   // A command row without command details renders the malformed
   // notice (TS `isSessionSlashCommandMessage` fallback).
-  let malformed = json!({
-      "role": "custom",
-      "customType": "session_slash_command",
-      "content": "/goal",
-      "display": true,
-      "details": {},
-  });
+  let malformed = shown_custom("session_slash_command", "/goal", &json!({}));
   assert_eq!(
     message_value_to_entries(&msg(malformed)),
     vec![ChatEntry::User {
@@ -1248,9 +1146,6 @@ fn session_command_rows_respect_display_and_shape() {
   );
 }
 
-/// An engine continuation (the daemon's hidden custom message, origin in
-/// its details) shows as its labelled injected row live and after a
-/// re-attach; goal prompts and bookkeeping stay hidden on both paths.
 #[test]
 fn hidden_continuations_show_live_and_after_reattach() {
   use crate::custom_message::{ContinuationOrigin, InjectedPromptKind, InjectedPromptRow};
@@ -1327,10 +1222,6 @@ fn hidden_continuations_show_live_and_after_reattach() {
   }
 }
 
-/// A transcript with tool calls replays the way the TS attach does: the
-/// assistant's tool card stays pending until the matching
-/// `role: "toolResult"` message completes it; orphan results render
-/// nothing.
 #[test]
 fn transcript_replay_completes_tool_cards() {
   let transcript = [
@@ -1371,9 +1262,6 @@ fn transcript_replay_completes_tool_cards() {
     }),
   ];
   let chat = transcript_to_entries(&msgs(transcript));
-  // user row, assistant text, tool card, final assistant text -
-  // and the orphan result keeps its standalone card (the live
-  // push path's twin; the rebuilt transcript never drops it).
   assert_eq!(chat.len(), 5, "chat: {chat:?}");
   let Some(ChatEntry::Tool(card)) = chat.get(2) else {
     panic!("tool card at index 2: {chat:?}");
@@ -1394,8 +1282,6 @@ fn transcript_replay_completes_tool_cards() {
   assert!(orphan.result.is_some(), "the orphan keeps its own card");
 }
 
-/// A pending card (result absent) replays with no result, like a turn
-/// still in flight when the session was last persisted.
 #[test]
 fn transcript_replay_keeps_pending_cards_without_results() {
   let transcript = [
@@ -1418,8 +1304,6 @@ fn transcript_replay_keeps_pending_cards_without_results() {
   assert!(card.result.is_none());
 }
 
-/// `Reconstructed::push_message` folds a late `toolResult` message onto
-/// the card an earlier chunk added (streamed snapshot reassembly).
 #[test]
 fn push_message_completes_pending_tool_card() {
   let mut reconstructed = Reconstructed::default();
@@ -1452,10 +1336,6 @@ fn push_message_completes_pending_tool_card() {
   );
 }
 
-/// A provider-failure turn replays like the TS transcript: the healthy
-/// exchange renders once, and every failed retry attempt folds into its
-/// own error row (TS `buildConversationComponents` pushes one component
-/// per assistant message, even a content-less failure).
 #[test]
 fn transcript_replay_stacks_provider_failure_rows() {
   let failed_attempt = |timestamp: u64| {
@@ -1514,8 +1394,6 @@ fn transcript_replay_stacks_provider_failure_rows() {
   }
 }
 
-/// An aborted assistant message folds into its abort row even when the
-/// message streamed no content (TS renders the abort row always).
 #[test]
 fn transcript_replay_renders_contentless_abort() {
   let transcript = [
@@ -1603,9 +1481,6 @@ fn decodes_compaction_events() {
       error_severity: Some(ErrorSeverity::Warning),
     }
   );
-  // A summary delta carries its text chunk verbatim (the live
-  // streamed block's input; the settling end stays the summary's
-  // only durable source).
   assert_eq!(
     event_to_update(event(json!({
         "type": "compaction_summary_delta",
@@ -1706,8 +1581,6 @@ fn transcript_replay_renders_the_compaction_summary() {
   ));
 }
 
-/// A settled content-less assistant message renders nothing (TS: the
-/// component's rows are empty and spacing stays `hidden`).
 #[test]
 fn transcript_replay_skips_contentless_settled_messages() {
   let items = message_value_to_entries(&msg(json!({
@@ -1732,8 +1605,6 @@ fn transcript_replay_skips_contentless_settled_messages() {
   );
 }
 
-/// A `loop_update` event decodes to the wire loop status (the session
-/// view owns the status line label).
 #[test]
 fn loop_update_decodes_the_loop_status() {
   let update = event_to_update(event(json!({
@@ -1752,8 +1623,6 @@ fn loop_update_decodes_the_loop_status() {
   assert_eq!(update, TurnUpdate::LoopUpdate(running_loop()));
 }
 
-/// The loop the loop fixtures carry: the third turn of ten, until
-/// `test -f done`.
 fn running_loop() -> eukhe_types::loop_mode::LoopStatus {
   use eukhe_types::loop_mode::{LoopCondition, LoopLimit, LoopPhase, LoopState, LoopStatus};
   LoopStatus {
@@ -1775,8 +1644,6 @@ fn running_loop() -> eukhe_types::loop_mode::LoopStatus {
   }
 }
 
-/// The attach snapshot's `state.loop` rehydrates with the session; a
-/// snapshot without one (an older daemon) reports none.
 #[test]
 fn attach_snapshot_carries_the_loop_status() {
   let mut attach = slim_attach();
@@ -1789,8 +1656,6 @@ fn attach_snapshot_carries_the_loop_status() {
   assert_eq!(reconstructed.loop_status, Some(running_loop()));
 }
 
-/// An `unknown_effects_update` event decodes to the whole ledger it
-/// carries.
 #[test]
 fn unknown_effects_update_decodes_the_ledger() {
   let update = event_to_update(event(json!({
@@ -1830,8 +1695,6 @@ fn unknown_effects_update_decodes_the_ledger() {
   );
 }
 
-/// The attach snapshot's `state.unknownEffects` rehydrates the ledger; a
-/// state without it holds none.
 #[test]
 fn attach_snapshot_carries_the_unknown_effects() {
   let attach = |extra: Value| {
@@ -1844,20 +1707,7 @@ fn attach_snapshot_carries_the_unknown_effects() {
         "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
     });
     overlay(&mut state, extra);
-    let data = attach_data_from_response(json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "abc123def456",
-        "snapshot": {
-            "activeSessionId": "abc123def456",
-            "summary": { "id": "abc123def456", "cwd": "/tmp" },
-            "state": state,
-            "messages": [],
-            "lastEventSequence": 3,
-        },
-        "lastEventSequence": 3
-    }))
-    .unwrap();
-    reconstruct(&data).expect("reconstructs").unknown_effects
+    view_of(attach_envelope(&state)).unknown_effects
   };
   assert_eq!(
     attach(json!({
@@ -1876,9 +1726,6 @@ fn attach_snapshot_carries_the_unknown_effects() {
   assert_eq!(attach(json!({})), Vec::new());
 }
 
-/// A `budget_update` decodes to its report, a null one to no budget; the
-/// attach snapshot's `state.budget` reconstructs the same report, and a
-/// state without one reconstructs none.
 #[test]
 fn the_budget_rides_its_update_and_the_attach_snapshot() {
   let wire_report = json!({
@@ -1908,27 +1755,16 @@ fn the_budget_rides_its_update_and_the_attach_snapshot() {
     ..Default::default()
   };
   let attached = |budget: &Value| {
-    let attach = json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
+    let mut attach = attach_envelope(&json!({
         "activeSessionId": "abc123def456",
-        "snapshot": {
-            "activeSessionId": "abc123def456",
-            "summary": { "id": "abc123def456", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "abc123def456",
-                "cwd": "/tmp",
-                "sessionId": "0199-sess",
-                "isStreaming": false,
-                "isCompacting": false,
-                "budget": budget,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [],
-            "lastEventSequence": 3,
-            "lastEventCursor": { "generation": "g-1", "sequence": 3 }
-        },
-        "lastEventSequence": 3
-    });
+        "cwd": "/tmp",
+        "sessionId": "0199-sess",
+        "isStreaming": false,
+        "isCompacting": false,
+        "budget": budget,
+        "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+    }));
+    attach["snapshot"]["lastEventCursor"] = json!({ "generation": "g-1", "sequence": 3 });
     reconstruct(&attach_data_from_response(attach).unwrap())
       .expect("reconstructs")
       .budget
@@ -1951,16 +1787,12 @@ fn the_budget_rides_its_update_and_the_attach_snapshot() {
   );
 }
 
-/// The tray's context usage rides the attach snapshot's state: the
-/// reconstruct hands it to the rebuild that follows every attach.
 #[test]
 fn attach_snapshot_carries_the_tray_context_usage() {
   let mut attach = slim_attach();
   attach["snapshot"]["state"]["contextUsage"] =
     json!({ "tokens": 9_400, "contextWindow": 128_000, "percent": 7.34 });
-  let data = attach_data_from_response(attach).unwrap();
-  let usage = reconstruct(&data)
-    .expect("reconstructs")
+  let usage = view_of(attach)
     .context_usage
     .expect("snapshot context usage");
   assert_eq!(usage.tokens, 9_400);
@@ -1984,9 +1816,6 @@ fn attach_snapshot_carries_the_tray_context_usage() {
   );
 }
 
-/// The synthetic image-heavy tool-result row: a `role: "toolResult"`
-/// message with one 500KB image payload block (the `attach_image` emit's
-/// stored shape).
 fn image_heavy_tool_result(payload: &str) -> serde_json::Value {
   json!({
       "role": "toolResult",
@@ -2024,18 +1853,12 @@ fn elided_image_tool_result(elided_bytes: u64, width: u64, height: u64) -> serde
   })
 }
 
-/// One row's joined span text.
 fn line_text(line: &crate::Line) -> String {
   line.iter().map(|span| span.content.as_str()).collect()
 }
 
 #[test]
 fn an_image_heavy_transcript_replays_and_renders_its_first_frame() {
-  // The synthetic image-heavy fixture: a transcript whose tail carries
-  // many half-megabyte image tool results. The first-frame fold and the
-  // collapsed-detail layout must complete without any payload
-  // processing, and the expanded card renders the payload's
-  // placeholder, never its bytes.
   let payload = "A".repeat(500 * 1024);
   let mut messages = Vec::new();
   for index in 0..16 {
@@ -2066,10 +1889,6 @@ fn an_image_heavy_transcript_replays_and_renders_its_first_frame() {
 
 #[test]
 fn elided_image_tool_results_render_their_marker_metadata() {
-  // The elision marker the daemon's attach snapshot writes for an
-  // `elide_snapshot_images` client: the fold keeps the card, and the
-  // expanded card renders the marker's dimensions -- the same row the
-  // payload's own metadata produced.
   let entries = transcript_to_entries(&msgs([elided_image_tool_result(500 * 1024, 64, 32)]));
   let card = entries
     .iter()
@@ -2100,8 +1919,6 @@ fn elided_image_tool_results_render_their_marker_metadata() {
   );
 }
 
-/// The hidden custom message the daemon sends for an engine's own input
-/// (an autoresearch or autonomous continuation).
 fn hidden_continuation() -> Value {
   json!({
       "role": "custom",
@@ -2113,7 +1930,6 @@ fn hidden_continuation() -> Value {
   })
 }
 
-/// The continuation's labelled injected row.
 fn continuation_row() -> ChatEntry {
   ChatEntry::InjectedPrompt(Box::new(crate::custom_message::InjectedPromptRow {
     kind: crate::custom_message::InjectedPromptKind::Continuation {
@@ -2126,8 +1942,6 @@ fn continuation_row() -> ChatEntry {
   }))
 }
 
-/// Live: the continuation's `message_start` adds its labelled row, never
-/// a user block or a custom panel; the `message_end` twin adds nothing.
 #[test]
 fn a_hidden_continuation_streams_its_labelled_row() {
   assert_eq!(
@@ -2144,9 +1958,6 @@ fn a_hidden_continuation_streams_its_labelled_row() {
   );
 }
 
-/// Attach and resume: the transcript shows the user's prompt, the
-/// continuation's labelled row and the answers; the continuation is no
-/// human prompt.
 #[test]
 fn a_hidden_continuation_shows_its_labelled_row_on_attach() {
   let mut attach = slim_attach();
@@ -2169,14 +1980,8 @@ fn a_hidden_continuation_shows_its_labelled_row_on_attach() {
   assert_eq!(view.last_user_prompt_ms, Some(1_700_000_000_000));
 }
 
-/// The thinking-channel render pins (the two provider envelopes' stored
-/// row shapes) live in their own child module with this file's harness.
 mod thinking_pins;
 
-/// The tool-card folds (streamed naming, the failed-frame sweep, replay
-/// pairing) live in their own child module with this file's harness.
 mod tool_cards;
 
-/// The rows ended turns leave in a rebuilt chat (`LAWS.bend` section `turn_visibility`)
-/// live in their own child module with this file's harness.
 mod turn_end;

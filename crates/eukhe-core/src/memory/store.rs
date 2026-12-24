@@ -1,9 +1,3 @@
-//! The two append-only streams on disk: `main/` holds the messages and
-//! `tree/` the summary nodes and the view's merge batches, one JSONL file
-//! per local day. Every line is written with one `write` and an `fsync`
-//! before the append returns; a torn last line (a crash mid-write) is
-//! reported and skipped at load.
-
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};

@@ -1,8 +1,3 @@
-//! EC2 instance metadata: `fromInstanceMetadata` of
-//! `@smithy/credential-provider-imds` (`IMDSv2` token, v1 fallback) and the
-//! instance-metadata region lookup of `NODE_REGION_CONFIG_OPTIONS.default`,
-//! plus the `httpRequest` helper the container metadata provider shares.
-
 use std::sync::PoisonError;
 use std::time::Duration;
 

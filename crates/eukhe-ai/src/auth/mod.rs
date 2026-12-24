@@ -1,7 +1,3 @@
-//! Authentication: credential types and storage, auth resolution with locked
-//! OAuth refresh, api-key helpers, and the built-in OAuth flows. Port of
-//! `src/auth/*`.
-
 mod context;
 mod credential_store;
 pub(crate) mod errors;

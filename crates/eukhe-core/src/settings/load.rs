@@ -1,20 +1,3 @@
-//! The load of one settings document: each leaf applies or is named by a
-//! diagnostic, as the compiled core decides (`laws/config.bend`
-//! `leaf_applied_or_reported`, `leaf_not_both`).
-//!
-//! A leaf is a value that is not an object, or the whole value of a cvar.
-//! The load keeps a leaf when the typed `Settings` holds it and its cvar
-//! (if it has one) admits it. It drops and names:
-//!
-//! - a top-level key that `Settings` does not declare ([`CvarError::Undeclared`];
-//!   the key stays in `extra`, so a write never removes it);
-//! - a nested key that the typed setting does not hold (`Undeclared`);
-//! - a value that the typed setting or its cvar does not admit
-//!   ([`CvarError::BadValue`]).
-//!
-//! The known top-level keys come from the `Settings` type itself (the keys
-//! of its serialized default), not from a hand list.
-
 use std::sync::LazyLock;
 
 use eukhe_bend::rules::config::{leaves, Outcome};
@@ -168,9 +151,6 @@ fn keep_typed<'a>(
   if holds(path, value) {
     return Some(value.clone());
   }
-  // The whole value of a cvar is one leaf: a map setting (such as
-  // `providerMaxInFlight`) with one bad entry is dropped whole, never
-  // kept without that entry.
   let id = path.join(".");
   let decl = registry.find(&id);
   match value {

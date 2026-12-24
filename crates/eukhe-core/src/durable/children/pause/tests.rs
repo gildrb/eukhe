@@ -1,10 +1,3 @@
-//! The run pause on a real session: a pause lets the running tool call
-//! finish and holds the next model request; messages that arrive while it
-//! holds are kept and placed once, in arrival order, when a user's message
-//! wakes the run, which goes on with its whole context. A run that starts
-//! while paused holds before its first request and takes the messages that
-//! woke it into that request.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
 use eukhe_durable::types::{EntryRecord, SubmissionId, SubmissionStatus};

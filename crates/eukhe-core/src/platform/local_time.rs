@@ -1,7 +1,3 @@
-//! Local wall-clock time: an instant broken down in the process time zone
-//! (`TZ`, else the system zone). The chat memory files its log by local day
-//! and reports message times in local time (`memory` module).
-
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 

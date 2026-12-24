@@ -1,11 +1,3 @@
-//! The `/factory` view's battery: the snapshot parsing, the diagram's
-//! highlighted rendering (asserted per span, so removing the active-node
-//! marking fails the test -- the mutation check), the picker keyset (the
-//! arrows + Enter + Esc loop and the in-page action rows), the repaint
-//! hysteresis, and the scale battery (the complex machine and the
-//! fifteen-run world: selection stability, the dock's liveness count,
-//! the render window, the refresh markers, and the churn discipline).
-
 use super::*;
 use crate::keybindings::KeybindingsManager;
 use crate::theme::{ColorMode, Theme};
@@ -633,9 +625,6 @@ fn the_fired_edge_identity_includes_the_guard() {
   ]);
   let view = FactoryView::new(parse_factory_runs(&runs_response(&snapshot)), 40);
   let rows = frame_text(&view);
-  // Both sibling edges render; the fired `>>` sits ONLY on the row of
-  // the guard that fired -- the sibling row with the same from+to
-  // carries no marker.
   let fired_row = rows
     .iter()
     .find(|row| row.contains(">>"))
@@ -693,9 +682,6 @@ fn the_key_loop_resolves_the_orchestration_actions() {
   assert_eq!(view.selected, 0);
   let _ = view.handle_key("up", &kb());
   assert_eq!(view.selected, 0, "up clamps at the newest run");
-  // The letters are not page keys (the keyset is arrows + Enter + Esc):
-  // j/k/s/r move nothing and act on nothing (the mutation check: a
-  // restored j/k arm moves the selection and fails this pin).
   for letter in ["j", "k", "s", "r", "m"] {
     assert_eq!(view.handle_key(letter, &kb()), FactoryViewAction::None);
     assert_eq!(view.selected, 0, "{letter} moved nothing");
@@ -705,9 +691,6 @@ fn the_key_loop_resolves_the_orchestration_actions() {
     Some("run-def67890".to_string()),
     "no letter changed the focused run"
   );
-  // Enter opens the selected run's action rows: a running run offers
-  // exactly stop, the block names the run, and the hint flips to the
-  // action grammar.
   assert_eq!(view.handle_key("enter", &kb()), FactoryViewAction::None);
   let rows = frame_text(&view);
   let joined = rows.join("\n");
@@ -728,9 +711,6 @@ fn the_key_loop_resolves_the_orchestration_actions() {
     frame_text(&view).join("\n").contains("Enter actions"),
     "Esc returns the feed's hint"
   );
-  // The real key id for the Escape key is "escape" (`key_event_to_id`)
-  // -- the page must close on it (the mutation check: matching only
-  // "esc" strands the Escape key).
   assert_eq!(
     view.handle_key("escape", &kb()),
     FactoryViewAction::Close,
@@ -738,9 +718,6 @@ fn the_key_loop_resolves_the_orchestration_actions() {
   );
   assert_eq!(view.handle_key("esc", &kb()), FactoryViewAction::Close);
   assert_eq!(view.handle_key("ctrl+c", &kb()), FactoryViewAction::Close);
-  // A paused run offers the pause complement first -- resume -- then
-  // stop; the arrows walk the offered set, Enter runs the tracked
-  // one.
   let mut paused = parse_factory_runs(&runs_response(&scripted_snapshot()));
   paused[0].state = Some("paused".to_string());
   let mut view = FactoryView::new(paused, 40);
@@ -909,9 +886,6 @@ fn multiple_runs_keep_the_selection_on_the_same_run() {
     view.selected_run().map(|run| run.run_id.clone()),
     Some("run-abc12345".to_string())
   );
-  // A run created after both folds in on top: the selected run moves
-  // down the list (index 1 becomes index 2) and the selection stays
-  // on the same run -- the same index would be the new newest run.
   view.apply_runs(parse_factory_runs(&three_run_response()));
   assert_eq!(view.selected, 2);
   assert_eq!(
@@ -919,9 +893,6 @@ fn multiple_runs_keep_the_selection_on_the_same_run() {
     Some("run-abc12345".to_string()),
     "the selection stays on the same run, not the same index"
   );
-  // The selected run leaves the batch (the wire cap's oldest-end trim
-  // dropped it): the selection returns to the feed's head, the newest
-  // run.
   view.apply_runs(parse_factory_runs(&later_pair_response()));
   assert_eq!(
     view.selected_run().map(|run| run.run_id.clone()),
@@ -990,9 +961,6 @@ fn the_budget_window_keeps_the_hint_and_the_selected_panel() {
     "the older panel drops instead of the chrome: {joined}"
   );
 
-  // The selection moved down the feed (the older run): the window
-  // follows the selection, keeps the hint, and drops the newest
-  // panel instead.
   let mut selected_older = FactoryView::new(parse_factory_runs(&two_run_response()), 8);
   let _ = selected_older.handle_key("down", &kb());
   let rows = frame_text(&selected_older);
@@ -1014,11 +982,6 @@ fn the_budget_window_keeps_the_hint_and_the_selected_panel() {
     "the unselected newest panel drops instead of the chrome: {joined}"
   );
 }
-
-// ---------------------------------------------------------------------------
-// The scale battery's scenario data: the complex machine (the seed
-// pr-manager shape) and the synthetic many-run world.
-// ---------------------------------------------------------------------------
 
 /// One pr-manager-shaped run (the machine-library seed's shape, the wire
 /// lane's camelCase): SEVEN states -- the `triage` entry, the bounded
@@ -1559,10 +1522,6 @@ fn selection_stays_on_the_same_run_across_a_many_run_churn() {
     view.selected_run().map(|run| run.run_id.clone()),
     Some("run-w07".to_string())
   );
-  // Fold two: three new runs folded in on top, the two oldest left
-  // the batch, the done-with-residents pair settled. The selection
-  // stays on run w07 -- at a NEW index (the same index would name a
-  // different run).
   view.apply_runs(parse_factory_runs(&world_fold_two()));
   assert_eq!(view.selected, 10, "the fold moved the run down the feed");
   assert_eq!(
@@ -1664,9 +1623,6 @@ fn the_refresh_tick_lights_only_notice_worthy_changes_across_many_runs() {
     0,
     "the elapsed clock is not notice-worthy, at any scale"
   );
-  // The settle script on run w02: one instance settles -- the marker
-  // lights on THAT run alone, and its occupancy label drops to
-  // 2 run.
   assert!(view.apply_runs(parse_factory_runs(&w02_settled(2))));
   let rows = frame_text(&view);
   assert_eq!(changed_headers(&mut view), 1, "exactly one run changed");
@@ -1692,9 +1648,6 @@ fn the_refresh_tick_lights_only_notice_worthy_changes_across_many_runs() {
       .any(|row| row.contains("review (1 run - 0 queued)")),
     "the occupancy label drops to 1 run"
   );
-  // The entry settles and the guarded loop edge fires: the marker
-  // moves to the newly fired transition, the review stage drains
-  // (no occupancy fragment), and the active node moves to fix.
   assert!(view.apply_runs(parse_factory_runs(&w02_entry_fired())));
   let rows = frame_text(&view);
   assert_eq!(changed_headers(&mut view), 1, "still exactly one run");
@@ -1816,10 +1769,6 @@ fn orchestration_targets_the_focused_run_among_many() {
       run_id: "run-w09".to_string()
     }
   );
-  // The action rows stay honest across a fold: reopen w09's rows
-  // (paused, resume tracked), fold the world where w09 already
-  // resumed -- resume is no longer offered, the tracked action clamps
-  // to stop, and Enter runs stop, never a stale resume.
   let mut view = FactoryView::new(parse_factory_runs(&world_response()), 400);
   for _ in 0..5 {
     let _ = view.handle_key("down", &kb());
@@ -1948,9 +1897,6 @@ fn rapid_churn_keeps_the_folded_page_coherent() {
     "{joined}"
   );
   assert!(joined.contains("Enter actions"), "{joined}");
-  // The focused run vanishes mid-orchestration: the selection hands
-  // back to the head, and the very next keypress resolves against
-  // the folded batch -- never a stale index.
   let mut vanished = world_churn_tick();
   vanished["runs"]
     .as_array_mut()

@@ -1,22 +1,3 @@
-//! The outbound scrubber (`privacy.anonymizeRemote`, spec/README.md H7):
-//! the models `bend/privacy/ip.bend` and `bend/privacy/token.bend`, entry
-//! `bend/ffi_privacy.bend`, laws `laws/privacy/`, spec
-//! `spec/harness/privacy.bend`. Its host is `eukhe-ai` `privacy`: the
-//! scan of a text (which positions to ask about, which other classes
-//! match there) stays in Rust; the core decides the rest.
-//!
-//! - The call ([`ip_ends`]): which candidate positions of one text start
-//!   an IP address (an IPv6 with a digit-bearing group and three explicit
-//!   groups when compressed, whose value is no loopback, unspecified, or
-//!   IPv4-mapped or -compatible loopback, 0.x or 255.x; an IPv4 that is
-//!   no version, loopback, 0.x or 255.x), all of them in one call.
-//! - The stepper ([`Tokens`]): the token map of one session (eukhe-ai
-//!   `privacy::TokenMap` holds one per session). A personal
-//!   value's token is its index in its class, kept for the map's life; a
-//!   credential's is one way (its hash, which the host writes). One step
-//!   asks the tokens of one text's values, one step the values of one
-//!   text's tokens.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry, Error, Stepper};
 

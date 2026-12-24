@@ -1,5 +1,3 @@
-//! Port of `test/harness-callers.test.ts`: who may call a tool.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 

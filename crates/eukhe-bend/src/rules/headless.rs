@@ -1,13 +1,3 @@
-//! The decisions of a headless run (`eukhe -p`, `--mode json`,
-//! `--mode rpc`): whether it may stop waiting for the work its turn
-//! started (`bend/headless_settle.bend`, entry
-//! `bend/ffi_headless_settle.bend`; `laws/headless_settle.bend`), and the
-//! process exit code with its cause (`bend/headless_exit.bend`, entry
-//! `bend/ffi_headless_exit.bend`; `laws/headless_exit.bend`), then whether
-//! that exit stands for the run's task (`bend/headless_task.bend`, entry
-//! `bend/ffi_headless_task.bend`; `laws/headless_task.bend`). Rust gathers
-//! the facts and acts on the answer; the rules run in the compiled core.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 
@@ -175,9 +165,6 @@ pub enum Wait {
 }
 
 /// The facts of a finished headless run.
-// Each flag is an independent fact the exit rule reads (the API the
-// headless runtime fills); a state machine would merge facts that hold
-// together.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitFacts {

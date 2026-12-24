@@ -1,9 +1,3 @@
-//! The shared JSONL diagnostic log (TS `getLogger` entries in
-//! `<agentDir>/logs/agent.jsonl`): one JSON object per line with the
-//! reserved `ts`/`level`/`component`/`msg`/`pid` keys, rotated to `.old`
-//! past the TS cap. Writes are best-effort: logging never fails the
-//! operation being logged.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};

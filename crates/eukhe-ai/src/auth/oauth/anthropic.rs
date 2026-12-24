@@ -1,5 +1,3 @@
-//! Anthropic OAuth flow (Claude Pro/Max). Port of `auth/oauth/anthropic.ts`.
-
 use std::sync::{Arc, LazyLock};
 
 use base64::Engine as _;
@@ -13,7 +11,7 @@ use super::callback_server::{
 };
 use super::http::{fetch, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
-use super::{error_name, parse_authorization_input, shared};
+use super::{error_name, parse_authorization_input, shared, state_mismatch};
 use crate::auth::errors::{date_now, js_error, timeout_signal};
 use crate::auth::types::{
   AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
@@ -202,12 +200,6 @@ fn authorize_url(challenge: &str, state: &str, redirect_uri: &str) -> String {
   format!("{AUTHORIZE_URL}?{params}")
 }
 
-/// Whether a pasted `state` names another login: present, non-empty and
-/// not the login's own (an absent or empty `state` carries no identity).
-fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
-  state.is_some_and(|state| !state.is_empty() && state != expected)
-}
-
 async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthCredential, Thrown> {
   let pkce = generate_pkce()?;
   let login_state = generate_state()?;
@@ -240,11 +232,6 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
             instructions: Some("Complete login in your browser. If the browser is on another machine, paste the final redirect URL here.".to_owned()),
         });
 
-        // eukhe addition: a failed token exchange keeps this login (same
-        // PKCE verifier and state) and asks for the address again with the
-        // reason, instead of ending the login. The callback server settles
-        // on its first use (a callback or a paste cancels it), so retries
-        // take pasted input only.
         let mut waiting_callback = callback.as_ref();
         loop {
             let result = wait_for_callback_or_manual_input(

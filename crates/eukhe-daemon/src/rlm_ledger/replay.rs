@@ -1,8 +1,3 @@
-//! The RLM ledger's read-back machinery (moved with its concern): the
-//! wire record grammar and its line parser, the replay state and the
-//! stat-identity cache records, the edge join keys, the path
-//! canonicalizers, and the `live_edges` liveness resolver with its
-//! session-artifacts index.
 use anyhow::Context as _;
 
 use super::{
@@ -135,10 +130,6 @@ pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<Ledge
       else {
         bail!("malformed RLM ledger line {line_no}: invalid delete record");
       };
-      // The post-settlement amendment record carries the deleted
-      // child's captured own usage. Old readers skip unknown fields,
-      // so the snapshot rides the delete record without a version
-      // bump; a present-but-malformed snapshot is a corrupt record.
       let usage = record
         .get("usage")
         .map(|usage| parse_deleted_usage(usage, line_no))

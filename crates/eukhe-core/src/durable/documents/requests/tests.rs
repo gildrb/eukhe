@@ -4,8 +4,6 @@ use super::*;
 use crate::resources::LoadedResources;
 use crate::skills::{create_synthetic_source_info, Skill, SkillKind, SourceScope};
 
-/// The documents of a session whose workspace (`repo://`) is `dir/ws` and
-/// whose one skill `notes` lives in `dir/skills/notes`.
 fn registry(dir: &std::path::Path) -> HostRequestRegistry {
   session(dir, "test").0
 }
@@ -311,8 +309,6 @@ async fn edit_grep_and_glob_share_the_read_anchors() {
   );
 }
 
-/// The kernel's `glob` takes `skip`, and the continuation it returns gets
-/// the next paths.
 #[tokio::test]
 async fn glob_skip_continues_past_the_limit() {
   let dir = tempfile::tempdir().unwrap();

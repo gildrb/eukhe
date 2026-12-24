@@ -1,22 +1,15 @@
-//! Headless e2e for the pinned agents block: a running tree root shows
-//! above the composer with its role, scope, model, reasoning level,
-//! phase, current tool, context use, and spend, its settled leaf under
-//! it, straight from the roster the client subscribed to; when a roster
-//! push says the root stopped, the whole tree goes. A collapsed block
-//! names the keys that expand it from where the keys go.
 #![cfg(unix)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-mod headless;
 mod settled;
 #[path = "empty_session/snapshot.rs"]
 mod snapshot;
@@ -37,8 +30,6 @@ const ALT_LABEL: &str = if cfg!(target_os = "macos") {
   "Alt"
 };
 
-/// The session's agent tree root: running a tool while `running`,
-/// finished after.
 fn worker(running: bool) -> Value {
   let mut summary = json!({
       "sessionId": "c1",
@@ -71,7 +62,6 @@ fn worker(running: bool) -> Value {
   })
 }
 
-/// The root's left half, finished.
 fn leaf() -> Value {
   json!({
       "agentId": "c9",
@@ -93,7 +83,6 @@ fn leaf() -> Value {
   })
 }
 
-/// The lead session's roster row, then `children`.
 fn roster(children: impl IntoIterator<Item = Value>) -> Value {
   let mut rows = vec![json!({
       "agentId": "s1",
@@ -109,7 +98,6 @@ fn roster(children: impl IntoIterator<Item = Value>) -> Value {
   Value::Array(rows)
 }
 
-/// One more running subagent, `worker-<n>`.
 fn helper(n: u32) -> Value {
   let mut row = worker(true);
   row["agentId"] = json!(format!("c{n}"));
@@ -120,9 +108,6 @@ fn helper(n: u32) -> Value {
   row
 }
 
-/// Serve one connection: the hello, the attach snapshot, `roster`, and an
-/// empty success for everything else; the message to `worker-1` is
-/// followed by the roster push that settles it.
 fn serve(listener: &UnixListener, roster: &Value) {
   let (stream, _) = listener.accept().expect("accept");
   let mut writer = stream.try_clone().expect("clone mock socket");
@@ -228,11 +213,6 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> HeadlessStep {
   HeadlessStep::Key(KeyEvent::new(code, modifiers))
 }
 
-/// The user's case: five running subagents fold to three rows and "2
-/// more". From the editor (a draft in it) Space is text, so the row names
-/// the focus key first; once the dock holds the focus, Space expands.
-/// Before the fix the row said `space: expand` from the editor too, where
-/// Space only typed a space.
 #[test]
 fn the_collapsed_block_names_keys_that_expand_it() {
   std::env::remove_var("TMUX");

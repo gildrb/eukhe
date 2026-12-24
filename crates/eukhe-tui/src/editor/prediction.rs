@@ -1,6 +1,3 @@
-//! Inline prose suggestions are never part of the editable text. Index submitted
-//! prompts once, then look up just the current word's prefix on each edit.
-
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound::{Excluded, Unbounded};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};

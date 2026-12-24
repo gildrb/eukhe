@@ -1,37 +1,3 @@
-//! Custom-message chat rows: the decorated transcript surfaces for
-//! `role: "custom"` wire messages (TS `agent-message.ts`,
-//! `injected-prompt-message.ts`, `compaction-outcome-message.ts`,
-//! `refinement-outcome-message.ts`, `shell-completion.ts`, and the generic
-//! `custom-message.ts` panel) plus the user-message skill-invocation card
-//! (TS `skill-invocation-message.ts`, parsed out of a user message's
-//! `<skill>` block). Decode maps every custom type to the component
-//! the TS dispatch (`createDisplayedCustomMessageComponent` /
-//! `buildConversationComponents`) picks; rendering ports each component's
-//! row geometry and theme colors.
-//!
-//! Rendering lives in the sibling modules (`render` for most components,
-//! `injected_prompt` for the injected-prompt rows, `refinement` for the
-//! refinement-outcome component).
-//!
-//! The dispatch follows the TS live path
-//! (`createDisplayedCustomMessageComponent`): non-display rows render
-//! nothing except the engine continuations on the allow-list
-//! (`injected_prompt::ContinuationOrigin`), which render their labelled
-//! injected row; every displayed type without a dedicated component (engine
-//! bookkeeping like `harness_digest`, unknown types) renders the generic
-//! `[<customType>]` panel. (The TS replay path `buildConversationComponents`
-//! drops unknown types instead; the live interactive path is the TUI ground
-//! truth, and the Rust engine persists those types with `display: false`.)
-//!
-//! Divergence (the operator's 2026-10-01 directive: "the factory child
-//! status notices should be like subagent messages not user messages"): the
-//! RLM child status notices (`rlm_child_terminal_notice` /
-//! `rlm_child_failure`) render in the `agent_message` component's class --
-//! child-originated mail, attributed to the exited subagent -- where the TS
-//! dispatch classes them as injected-prompt rows (turn prompts). The
-//! notices still drive their turn (the daemon's `followUp` notice action is
-//! unchanged); only the transcript row's class moves.
-
 pub mod forward;
 pub(crate) mod injected_prompt;
 pub(crate) mod refinement;
@@ -51,10 +17,6 @@ use eukhe_types::custom_type::CustomType;
 use eukhe_types::job::BashStopper;
 use serde::Deserialize;
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------
-// Row payloads (carried by ChatEntry variants)
-// ---------------------------------------------------------------------------
 
 /// Which agent-message side a row renders: the received notice of the
 /// transcript custom-message rows (TS `AgentMessageComponent`), or the
@@ -168,10 +130,6 @@ pub struct CustomPanelRow {
   pub content: String,
 }
 
-// ---------------------------------------------------------------------------
-// Decode
-// ---------------------------------------------------------------------------
-
 /// The transcript entries for one `custom`-role message, mirroring the TS
 /// dispatch order: slash rows, compaction and refinement outcomes, agent
 /// messages (the received agent-message rows and the RLM child status
@@ -217,10 +175,6 @@ pub(crate) fn custom_message_entry(
     }
     CustomType::CompactionOutcome => compaction_outcome_entry(content, details),
     CustomType::ProviderRetryOutcome => {
-      // The ONE line a retry episode leaves in the chat: the row text
-      // the daemon carried (the live rows use the same text), the
-      // tone from the structured verdict. A failed episode ended its
-      // turn without an answer, so its row reports how.
       let mut text = text();
       let kind = if details.get("success").and_then(Value::as_bool) == Some(true) {
         StatusKind::Info
@@ -240,9 +194,6 @@ pub(crate) fn custom_message_entry(
       text: text(),
       kind: StatusKind::Warning,
     },
-    // The supervisor ended the turn (a hung worker it restarted, or a
-    // crash loop it stopped restarting): the failure row of the turn,
-    // naming the next step.
     CustomType::WorkerRestartNotice => ChatEntry::Status {
       text: format!("{} Error: {}", crate::glyphs::WARN, text()),
       kind: StatusKind::Error,
@@ -264,9 +215,6 @@ pub(crate) fn custom_message_entry(
     CustomType::AsyncBashCompletion => {
       ChatEntry::ShellCompletion(Box::new(shell_completion_row(content, details)))
     }
-    // A detached job settled: the one notice line (its id and status);
-    // the output rode to the model, the transcript keeps the row the
-    // person can read at a glance.
     CustomType::JobSettled => ChatEntry::Status {
       text: text().lines().next().unwrap_or_default().to_owned(),
       kind: StatusKind::Info,
@@ -298,21 +246,9 @@ pub(crate) fn custom_message_entry(
             .collect()
         }),
     }),
-    // The RLM child status notices are child-originated mail -- the
-    // spawned subagent's exit status (a factory's children included) --
-    // so they render in the same quiet, counterpart-attributed
-    // `Agent message` class the children's own `agent_message` rows
-    // use (the operator's 2026-10-01 directive: "the factory child
-    // status notices should be like subagent messages not user
-    // messages"), not as turn-prompt rows. The notice text rides as
-    // the row body, so nothing is lost.
     CustomType::RlmChildFailure | CustomType::RlmChildTerminalNotice => {
       ChatEntry::AgentMessage(Box::new(rlm_child_status_row(content, details)))
     }
-    // Everything else - engine bookkeeping (`harness_digest`,
-    // `refinement_notice`, worker recovery) and unknown types - renders
-    // the generic panel, exactly like the TS live dispatch fallthrough
-    // (those types persist with `display: false` and render nothing).
     CustomType::Other(_) => panel(),
   })
 }
@@ -356,11 +292,6 @@ fn slash_row_entry(content: &UserContent, custom_type: &CustomType, details: &Va
     }
     ChatEntry::SlashCommand { text }
   } else {
-    // The outcome row is system output, never user text (the
-    // operator's 2026-09-25 bug report: the user-message box read as
-    // the "no active goal" reply being a user prompt): it renders in
-    // the status-row class, the severity driving the tone like the
-    // compaction and retry outcome rows.
     let kind = match details.get("severity").map(Severity::deserialize) {
       Some(Ok(Severity::Error)) => StatusKind::Error,
       Some(Ok(Severity::Warning)) => StatusKind::Warning,
@@ -373,10 +304,7 @@ fn slash_row_entry(content: &UserContent, custom_type: &CustomType, details: &Va
 /// TS `isCompactionOutcomeMessage` envelope: content string + a known
 /// reason/outcome pair; anything else is the malformed notice.
 fn compaction_outcome_entry(content: &UserContent, details: &Value) -> ChatEntry {
-  let outcome = details
-    .is_object()
-    .then(|| CompactionOutcome::deserialize(details).ok())
-    .flatten();
+  let outcome = CompactionOutcome::deserialize(details).ok();
   match (content, outcome) {
     (UserContent::Text(text), Some(CompactionOutcome { outcome, .. })) => ChatEntry::Status {
       text: text.clone(),
@@ -576,9 +504,6 @@ mod tests {
 
   #[test]
   fn non_display_rows_render_nothing() {
-    // Bookkeeping stays hidden (harness digests, refinement notices,
-    // worker recovery), and so do goal prompts: only the engine
-    // continuations on the allow-list show.
     for custom_type in [
       "harness_digest",
       "refinement_notice",
@@ -670,10 +595,6 @@ mod tests {
 
   #[test]
   fn bookkeeping_types_render_the_generic_box_when_displayed() {
-    // The TS live dispatch has no dedicated component for engine
-    // bookkeeping, so a stray display=true row falls through to the
-    // generic `CustomMessageComponent` box (in practice these persist
-    // with display=false and render nothing).
     for custom_type in [
       "harness_digest",
       "refinement_notice",
@@ -747,10 +668,6 @@ mod tests {
 
   #[test]
   fn agent_message_counterpart_falls_back_to_ids() {
-    // TS `formatAgentMessageParticipant`'s name leg: session name,
-    // then active session id, client id, session id, then "unknown".
-    // The relationship word never reaches the row (the arrow carries
-    // the direction, the operator's 2026-09-25 directive).
     let base = |from: serde_json::Value| {
       decoded(&json!({
           "role": "custom",
@@ -1014,9 +931,6 @@ mod tests {
         [ChatEntry::ShellCompletion(row)]
             if row.pid == Some(4371) && row.exit_code == Some(0)
     ));
-    // An invalid details block (TS `readShellCompletion` requires a
-    // positive pid, a string command, and an integer exit code) keeps
-    // the default finished row and the JSON content fallback.
     let entries = decoded(&json!({
         "role": "custom",
         "customType": "async_bash_completion",
@@ -1065,9 +979,6 @@ mod tests {
 
   #[test]
   fn agent_message_accepts_empty_string_details() {
-    // TS `isAgentSessionMessage` checks only `typeof id === "string"`
-    // and `typeof message === "string"`; empty strings still decode as
-    // agent-message rows.
     let entries = decoded(&json!({
         "role": "custom",
         "customType": "agent_message",

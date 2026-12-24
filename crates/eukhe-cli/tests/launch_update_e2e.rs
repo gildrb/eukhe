@@ -1,15 +1,6 @@
 // Harness fns are linear scripts.
 #![allow(clippy::too_many_lines)]
 
-//! Real-terminal e2e for the launch update check and `/restart`: an
-//! install laid out as install.sh lays it out runs an old version on a
-//! pty, a local release mirror (`EUKHE_RELEASES_URL`) serves a newer one,
-//! and the launch downloads, checks and stages it without switching the
-//! launcher. The notice shows; `/restart` switches the launcher and starts
-//! the new version on the same session, its transcript intact; a second
-//! `/restart` (nothing staged) starts the same build again. Launches the
-//! check must skip ask the mirror nothing.
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -363,9 +354,6 @@ fn a_launch_stages_the_new_release_and_restart_lands_on_it_with_the_session() {
     "the session's transcript, reopened",
   );
 
-  // The running build reports the new version: a second `/restart`
-  // (nothing staged) names the build it starts again, and the session
-  // still answers.
   client.submit("/restart");
   client.pty.wait_for_after(
     restarted,

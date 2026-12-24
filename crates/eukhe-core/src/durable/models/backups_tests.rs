@@ -1,7 +1,3 @@
-//! The `model.backups` chain's decisions: the trigger reads the dead ends
-//! and skips the transient, the quota reading reads the window resets,
-//! and the pick takes the first usable entry in chain order.
-
 use super::super::resolve_model_backup_references;
 use super::*;
 use crate::settings::SettingsManager;

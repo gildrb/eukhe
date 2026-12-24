@@ -1,7 +1,3 @@
-//! Port of pi-durable `search.ts`: BM25 tool search for code mode's
-//! `searchTools()` and the `tool_search` tool, a copy of the coding agent's
-//! tool search ranking.
-
 use std::collections::HashMap;
 
 const STOP_WORDS: [&str; 21] = [

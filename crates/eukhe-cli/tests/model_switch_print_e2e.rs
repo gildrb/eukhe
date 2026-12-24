@@ -1,11 +1,3 @@
-//! Changing models mid-session in print mode: three `-p` runs continue one
-//! session (`--continue`) on Anthropic Messages, then `OpenAI` Responses,
-//! then Anthropic Messages again, each run with a `bash` tool call and its
-//! result, against a loopback provider serving both APIs. Every request is
-//! held to its API's rules (tool ids and their pairing, only the target's
-//! own reasoning replayed natively), and the continued runs carry the
-//! session's thinking level to the new model.
-
 use std::path::Path;
 
 #[path = "support/eukhe.rs"]

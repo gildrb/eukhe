@@ -1,5 +1,3 @@
-//! Port of `test/cloudflare-workers-ai-system-one.test.ts`.
-
 use eukhe_types::pi_ai::{
   AnyModel, ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierStopReason, JsonValue,
   ModelType,

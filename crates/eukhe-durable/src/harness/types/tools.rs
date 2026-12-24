@@ -1,7 +1,3 @@
-//! Executable tools and the operations of one tool invocation (TS
-//! `ToolRegistration`, `ToolExecutionApi`, `ToolExecutionResult`,
-//! `NestedToolExecutionResult`, `ToolControl`).
-
 use std::any::Any;
 use std::fmt;
 use std::future::Future;

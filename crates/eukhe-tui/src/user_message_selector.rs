@@ -1,8 +1,3 @@
-//! The `/fork` user-message selector (TS `UserMessageSelectorComponent`):
-//! the session's user messages, one fork point per row, rendered through
-//! the shared menu grammar (the `>` marker rows, the `(n/m)` scroll row,
-//! the key-hint status row every picker renders with).
-
 use crate::config_selector::{list_window, selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{hint_row, key_hint, menu_row, no_match_row, scroll_row};

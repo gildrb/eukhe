@@ -1,11 +1,3 @@
-//! Ports of the `test/bedrock-*.test.ts` files (and `bedrock-utils.ts`).
-//! The TS tests mock `@aws-sdk/client-bedrock-runtime`; here a local server
-//! speaks the Bedrock HTTP and event-stream protocol instead, and the
-//! client-config assertions read [`client_config`], the configuration the
-//! TS module passes to `new BedrockRuntimeClient`.
-//!
-//! [`client_config`]: eukhe_ai::api::bedrock_converse_stream::client_config
-
 mod cache_write_1h_cost;
 mod convert_messages;
 mod credentials;

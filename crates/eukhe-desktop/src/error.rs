@@ -1,9 +1,3 @@
-//! Failures and step effects (port of omp `crates/natives/src/desktop/error.rs`).
-//!
-//! Every failure says whether input may have landed: [`Refusal`] means
-//! nothing was sent, [`Unverified`] means some input may have landed. The
-//! `Display` text is the model-facing message.
-
 use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;

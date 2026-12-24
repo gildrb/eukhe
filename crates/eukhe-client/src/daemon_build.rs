@@ -1,26 +1,3 @@
-//! The order of eukhe builds and the launcher's replacement verdict. A client compares its build with the build of the
-//! daemon on its socket, then keeps the daemon or replaces it.
-//!
-//! A version `X.Y.Z` (each number in decimal without leading zeros, as in
-//! `bend/semver.bend`, with at most 14 digits) is a release. A version
-//! `X.Y.Z-<suffix>` (a `-dev` build or an older-scheme build such as
-//! `0.9.9-main.46`) ranks below the releases of its series `X.Y`. Ranks
-//! order by major, minor, release before prerelease, and patch. Any other
-//! text has no rank and ranks below all versions; so does a version with a
-//! number of 15 digits or more, past the range of the compiled Bend core's
-//! numbers (2^48 - 1). Two builds with the same build id are the same
-//! build; two other builds of an equal rank are not in order.
-//!
-//! Only an interactive start replaces a daemon, and only a daemon of a
-//! lower rank. Thus a client never replaces a newer daemon, a background
-//! client never replaces a daemon, and two builds cannot replace each other
-//! in turn. The rule runs as its Bend model, `bend/replace.bend`, through
-//! the compiled core's entry `bend/ffi_replace.bend`; `laws/replace.bend`
-//! states `replace_never_downgrades_spec`, `replacement_terminates`,
-//! `background_never_replaces`, the `replace_after_*` laws, and pins the
-//! reading of a version (`replace_rank_reads_semver`) and the entry
-//! (`replace_ffi_relation`, `replace_ffi_verdict`).
-
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::Entry;
 use eukhe_types::daemon::{DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID};

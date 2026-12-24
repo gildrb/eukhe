@@ -1,11 +1,3 @@
-//! The ref registry (port of `AxRegistry` in omp
-//! `crates/natives/src/desktop/ax.rs`).
-//!
-//! An element keeps its ref across reads of its window while its role and
-//! label stay the same; a ref missing from two observations of its window in
-//! a row expires. An element read again with another role or label, or whose
-//! element from the last read is gone, gets a new ref.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 

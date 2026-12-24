@@ -1,6 +1,3 @@
-//! Port of `test/bedrock-redacted-reasoning.test.ts`. Blobs travel as base64
-//! (the wire form) where TS compares `Uint8Array`s.
-
 use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;

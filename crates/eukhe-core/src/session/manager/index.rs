@@ -1,5 +1,3 @@
-//! The entry index: by-id map, leaf, and active labels.
-
 use super::{FileEntry, HashMap, SessionManager};
 use eukhe_types::session::LabelEntry;
 

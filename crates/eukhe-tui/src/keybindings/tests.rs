@@ -12,7 +12,6 @@ fn cfg(entries: &[(&str, &[&str])]) -> KeybindingsConfig {
     .collect()
 }
 
-/// A manager over an agent dir whose `binds.cfg` is `script`.
 fn with_binds_cfg(script: &str) -> (tempfile::TempDir, KeybindingsManager) {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join("binds.cfg"), script).unwrap();
@@ -24,9 +23,6 @@ fn action(id: &str) -> Command {
   Command::Action { id: id.to_string() }
 }
 
-/// The definitions sharing a default key share its bind: a press of the
-/// key runs every one of their actions (the screen picks its own); an
-/// unbound key runs nothing.
 #[test]
 fn shared_default_keys_run_every_action() {
   let kb = KeybindingsManager::new();
@@ -91,8 +87,6 @@ fn evicts_defaults_claimed_as_added_user_binding() {
   );
 }
 
-/// Two legacy entries claiming one key both keep it: the imported bind
-/// runs both actions.
 #[test]
 fn legacy_entries_sharing_a_key_share_its_bind() {
   let kb = KeybindingsManager::with_user_bindings(&cfg(&[
@@ -204,9 +198,6 @@ fn migrate_keeps_current_name_when_both_exist() {
   );
 }
 
-/// The one-time import: with no `binds.cfg`, the legacy
-/// `keybindings.json` (legacy names migrated, malformed values dropped)
-/// is written as `binds.cfg`, and the JSON file stays in place.
 #[test]
 fn imports_keybindings_json_into_binds_cfg() {
   let dir = tempfile::tempdir().unwrap();
@@ -235,8 +226,6 @@ fn imports_keybindings_json_into_binds_cfg() {
   assert!(kb.matches("ctrl+l", "app.model.select"));
 }
 
-/// Once `binds.cfg` exists it is the only source: a changed
-/// `keybindings.json` is never imported again.
 #[test]
 fn never_reimports_once_binds_cfg_exists() {
   let dir = tempfile::tempdir().unwrap();
@@ -276,9 +265,6 @@ fn missing_or_malformed_legacy_file_loads_defaults() {
   }
 }
 
-/// Regression: a `binds.cfg` that exists but cannot be read (here: a
-/// directory) silently dropped every user bind, and a failed import write
-/// was discarded. Both are now warnings; the binds stay as before.
 #[cfg(unix)]
 #[test]
 fn unreadable_binds_cfg_and_failed_import_are_warnings() {
@@ -321,8 +307,6 @@ fn unreadable_binds_cfg_and_failed_import_are_warnings() {
     );
 }
 
-/// Every `binds.cfg` line binds, defines an alias, or is named by a
-/// warning; the good binds still apply.
 #[test]
 fn binds_cfg_lines_that_do_not_apply_are_warnings() {
   let (_dir, kb) = with_binds_cfg(
@@ -345,7 +329,6 @@ fn binds_cfg_lines_that_do_not_apply_are_warnings() {
   );
 }
 
-/// `/reload` re-reads `binds.cfg`.
 #[test]
 fn reload_picks_up_binds_cfg_changes() {
   let (dir, mut kb) = with_binds_cfg("bind ctrl+e \"action app.tools.expand\"\n");
@@ -360,8 +343,6 @@ fn reload_picks_up_binds_cfg_changes() {
   assert!(!kb.matches("ctrl+e", "app.tools.expand"));
 }
 
-/// The first bind of a key wins: a user bind shadows every default
-/// action of its key, and the actions keep their other keys.
 #[test]
 fn first_user_bind_wins_over_defaults() {
   let (_dir, kb) = with_binds_cfg(
@@ -387,9 +368,6 @@ fn empty_bind_disables_a_default() {
   assert_eq!(kb.key_text("app.tools.expand"), "");
 }
 
-/// A press runs its bind's commands in order, the aliases of `binds.cfg`
-/// expanded: the cvar commands for the daemon and the action for the
-/// client.
 #[test]
 fn press_runs_set_and_action() {
   let (_dir, kb) = with_binds_cfg(
@@ -412,8 +390,6 @@ fn press_runs_set_and_action() {
   assert!(kb.matches("f5", "app.tools.expand"));
 }
 
-/// The dictation actions have no default key; a `binds.cfg` bind gives
-/// each its key, and the alias form binds the same way.
 #[test]
 fn dictation_actions_bind_only_through_binds_cfg() {
   let defaults = KeybindingsManager::new();
@@ -446,8 +422,6 @@ fn dictation_actions_bind_only_through_binds_cfg() {
   );
 }
 
-/// An alias cycle or an unknown alias is reported by the press, and the
-/// key runs nothing (not even the action before the bad run).
 #[test]
 fn press_reports_cycle_and_runs_nothing() {
   let (_dir, kb) = with_binds_cfg(
@@ -486,8 +460,6 @@ fn effective_config_covers_every_definition() {
   );
 }
 
-/// The host formatter: the platform-neutral parts render the same
-/// everywhere, and `alt` takes the host's label.
 #[test]
 fn formats_key_text() {
   assert_eq!(format_key_text("ctrl+o"), "Ctrl+O");

@@ -1,36 +1,3 @@
-//! eukhe addition: the repetition guard of chat streams (`bend/infer.bend`
-//! §4, `guard`).
-//!
-//! A model caught in a loop emits the same line, or the same block of
-//! lines, over and over until its output budget runs out. Every chat stream
-//! `Models` dispatches is watched in one place, whatever its provider: the
-//! stream's text and thinking are read as chunks, and the chunk that makes
-//! the last `k` chunks periodic, with a period of at most `k / 4` chunks (at
-//! least 1: four full repetitions of the cycle), aborts the request and ends
-//! the stream with a
-//! [`StreamFailureKind::StreamRepeating`](eukhe_types::pi_ai::StreamFailureKind)
-//! error, which the caller's retry policy re-issues like a stall. Period 1
-//! is one chunk `k` times in a row.
-//!
-//! A chunk is one complete output line of a text or thinking block: the
-//! text up to (not including) a `\n`. A partial last line is not a chunk
-//! until its newline arrives, and a line that is empty or only whitespace
-//! is not a chunk. A line longer than [`MAX_CHUNK_BYTES`] ends a chunk at
-//! that length (on a character boundary), and the rest of the line starts
-//! the next one: a loop with no newline (`abab…`) is still cut, and a
-//! guard never buffers more than one partial chunk per block. Each content
-//! block keeps its own partial line, so interleaved blocks never merge
-//! lines; the complete lines of every block count in one sequence, in
-//! arrival order.
-//!
-//! The decision runs as the compiled core (`eukhe_bend::rules::infer_guard`,
-//! a stepper whose guard stays in the Bend heap; laws `infer_guard_feed_exact`
-//! and `infer_guard_steps`): this file cuts the deltas into chunks and gives
-//! each distinct chunk of an attempt an id (equal chunks, equal ids), which
-//! is all the guard reads. Both sides keep memory in proportion to the
-//! attempt's output: one id per distinct line here, one per line in the
-//! guard.
-
 use std::collections::HashMap;
 
 use eukhe_bend::rules::infer_guard::Guard;
@@ -104,10 +71,6 @@ impl RepetitionGuard {
     loop {
       let partial = self.partial.entry(content_index).or_default();
       let room = MAX_CHUNK_BYTES.saturating_sub(partial.len());
-      // The chunk ends at the newline when it fits in the room; a
-      // longer line is cut at the last character boundary within the
-      // room; a remainder that fits stays partial until its newline
-      // arrives.
       let (end, tail) = if let Some(end) = rest.find('\n').filter(|end| *end <= room) {
         (end, end + 1)
       } else if rest.len() > room {

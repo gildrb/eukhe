@@ -1,8 +1,3 @@
-//! Chat chrome: the chat state the status line reads, the activity dock's
-//! groups, the brand splash header, and the `/speed` footer. Ports the TS
-//! component `BrandSplashHeader` (interactive-mode.ts); the status line
-//! itself lives in `status_line`.
-
 use crate::style::Style;
 use crate::width::str_width;
 use crate::{Line, Span};
@@ -453,9 +448,6 @@ pub(crate) fn truncate_spans_to_width(spans: &[crate::Span], width: usize) -> Ve
   let mut remaining = width;
   for (index, span) in spans.iter().enumerate() {
     if remaining == 0 {
-      // The frame filled on a span boundary: the later spans still
-      // exist, so the ellipsis must land (a silent drop would hide
-      // content the reader cannot know about).
       if content_follows(spans, index) {
         land_marker(&mut out, width);
       }
@@ -480,11 +472,6 @@ pub(crate) fn truncate_spans_to_width(spans: &[crate::Span], width: usize) -> Ve
       break;
     }
     if consumed < str_width(&span.content) {
-      // The span could not fit whole: the ellipsis borrows its
-      // columns from the span's last kept characters -- a span that
-      // fills the edge exactly gives characters back, and a span
-      // too short to hold the ellipsis hands the cut to the spans
-      // before it, so the row always ends INSIDE the width.
       let ellipsis = str_width(crate::glyphs::ELLIPSIS);
       while consumed + ellipsis > remaining {
         match text.pop() {

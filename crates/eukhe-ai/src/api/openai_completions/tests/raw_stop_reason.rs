@@ -1,5 +1,3 @@
-//! Port of `openai-completions-raw-stop-reason.test.ts`.
-
 use serde_json::json;
 
 use super::support::{run_with_chunks, test_model, user_context};

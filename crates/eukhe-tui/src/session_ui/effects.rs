@@ -1,11 +1,3 @@
-//! The exactly-once effects surface of the session view: the session's
-//! ledger of steps a restart could not tell the outcome of and treated as
-//! not run (seeded from the attach snapshot's `unknownEffects`, then
-//! `unknown_effects_update`), and `/effects` (list) with `/effects
-//! ran|not-run <id>` (an optional correction after looking at the world).
-//! The run's end-of-run report lists the steps; the view asks nothing.
-//! A model request's row is the one notice: it says what stays counted.
-
 use eukhe_types::effects::{
   EffectKind, EffectResolution, ResolvedEffectReply, UnknownEffect, UnknownEffectsReply,
 };

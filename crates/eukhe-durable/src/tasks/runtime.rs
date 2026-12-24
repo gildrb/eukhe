@@ -1,9 +1,3 @@
-//! Operations of one task invocation (TS `TaskRuntime`, `RunningTask`,
-//! `NextTaskState`, `HookRunner`, and the harness `SettledTask`).
-//!
-//! The scheduler implements the erased [`TaskRuntimeBackend`] over JSON
-//! records; [`TaskRuntime`] is the typed view a phase handler receives.
-
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;

@@ -1,24 +1,3 @@
-//! `/accept`: the owner's view and change of a conversation's acceptance
-//! checks from any surface that sends text (the TUI, print and rpc mode,
-//! the daemon's prompt path).
-//!
-//! ```text
-//! /accept                    the checks, their verdicts, their strength, the blind attacks, the label
-//! /accept cmd [--expect <code>] [--timeout <seconds>] [--protect <path>]... [--strength <percent>] <command>
-//! /accept judge [--model <provider/id>] <condition>
-//! /accept until [--timeout <seconds>] [--strength <percent>] <command>
-//! /accept bend [--strength <percent>] [<entry>]   `bend <entry>` (PROOF.bend), its laws protected
-//! /accept intent [on|off]    the intent judge: the user's messages, judged on the final state
-//! /accept returns <n>        the most returns in a row to the worker
-//! /accept clear              drop every check
-//! ```
-//!
-//! A check is added to the current ones; the first check brings the
-//! intent judge with it (`/accept intent off` drops it). Any change starts
-//! a new revision, so every check has to pass again. `--strength` is the
-//! share of deliberate breaks of the changed code the check must catch
-//! before it certifies done (default 80; 0 waives it).
-
 use std::path::Path;
 
 use eukhe_durable::session::SessionResult;

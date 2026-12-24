@@ -1,6 +1,3 @@
-//! JS `Error` values thrown by the auth code, and the platform
-//! `AbortSignal.timeout()` the TS uses for request deadlines.
-
 use std::time::Duration;
 
 use eukhe_chord::context::{AbortController, AbortSignal};

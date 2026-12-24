@@ -1,13 +1,3 @@
-//! The model of every role (`eukhe_types::model_roles::ModelRole`): the
-//! role's own setting, else the all-roles model `modelRoles.all` (every
-//! role but speech and dictation), else the role's default (`Default`;
-//! the consumer's own chain: chat the startup chain, memory
-//! `auxiliaryModel` then the session model, main's worker the parent's
-//! model, …). The compiled core
-//! decides the source (`bend/model_roles.bend`); this module gathers the
-//! settings and reads the selector of the source it picked. Nothing here
-//! writes settings.
-
 use eukhe_bend::rules::model_roles::role_sources;
 use eukhe_bend::{expect_core, Entry};
 use eukhe_types::model_roles::ModelRole;

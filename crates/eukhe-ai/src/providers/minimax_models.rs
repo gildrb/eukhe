@@ -1,6 +1,3 @@
-//! Generated catalog of the `minimax` provider. Port of
-//! `providers/minimax.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

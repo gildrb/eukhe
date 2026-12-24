@@ -1,6 +1,3 @@
-//! Escape on the empty global view entered from a chat (agents-back or
-//! bare `/resume`) returns to that chat; a startup launch exits.
-
 use super::*;
 
 #[test]

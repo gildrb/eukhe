@@ -1,11 +1,3 @@
-//! The acceptance document of one conversation (`eukhe.acceptance`): the
-//! checks its owner set, each check's last verdict with its evidence, the
-//! pending claim, the returns in a row, how the last claim ended, and the
-//! verifier's last decision at a final answer (keyed by the generation
-//! task, so a rerun after a crash repeats it). The compiled core
-//! (`eukhe_bend::rules::verify`) decides every change; this file maps the
-//! document to the core's acceptance and back.
-
 use std::path::PathBuf;
 
 use eukhe_bend::rules::attack::Outcome;

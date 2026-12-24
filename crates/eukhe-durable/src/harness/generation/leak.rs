@@ -1,13 +1,3 @@
-//! Tool calls a model leaked into its visible text. Some models write a tool
-//! call as markup in the text, not in the native tool-call channel. [`scan`]
-//! finds this markup and rebuilds the calls. It reads five markup families
-//! ([`Markup`]), one family for each omp in-band scanner
-//! (`packages/ai/src/dialect/{hermes,qwen3,qwen-xml,kimi,deepseek}.ts`).
-//! Markup in quoted code (a fence or an inline code span) is not a leak: the
-//! model shows the markup in its answer (omp `utils/dsml-leak.ts`,
-//! `QUOTED_CODE_PATTERN`). The scan is pure. It borrows the text until it
-//! builds the result.
-
 use eukhe_ai::utils::json_parse::{parse_json_with_repair, JsonSyntaxError};
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
@@ -277,9 +267,6 @@ impl Markup {
         }
         Ok(close + TOOL_CALLS_CLOSE.len())
       }
-      // omp dialect/kimi.ts:155-222 (`#consumeSection`, `#consumeHeader`,
-      // `#consumeArgs`) and dialect/coercion.ts:128-132
-      // (`normalizeKimiFunctionName`).
       Self::Kimi => {
         let mut at = 0;
         loop {
@@ -319,9 +306,6 @@ impl Markup {
           at = body.len() - raw.len() + raw_end + KIMI_CALL_END.len();
         }
       }
-      // omp dialect/deepseek.ts:651-757 (`#consumeDsmlSection`,
-      // `#consumeDsmlInvoke`, `#consumeDsmlParam`), 851-863
-      // (`#matchDsmlOpen`) and 897-906 (`coerceDsmlValue`).
       Self::Dsml => {
         let mut rest = body;
         loop {

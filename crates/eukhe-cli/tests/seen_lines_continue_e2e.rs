@@ -1,12 +1,3 @@
-//! The lines the model saw outlive the process (regression: each headless
-//! `-p -c` turn starts an empty edit store, so the first edit of every
-//! turn was refused as anchoring to lines "never displayed" although the
-//! previous turn's edit had shown them). The real binary, an isolated
-//! HOME and the scripted faux provider: turn 1 (`-p`) reads and edits a
-//! file; turn 2 (`-p -c`) edits lines that edit showed, without a read,
-//! and the edit lands. A file changed on disk between the turns is refused
-//! as before.
-
 use std::path::Path;
 
 use serde_json::{json, Value};

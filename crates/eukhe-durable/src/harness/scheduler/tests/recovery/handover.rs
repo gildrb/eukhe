@@ -1,5 +1,3 @@
-//! TS `describe("definition handover")`.
-
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};

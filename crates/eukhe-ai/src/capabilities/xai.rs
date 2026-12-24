@@ -1,5 +1,3 @@
-//! The xAI dialect: tokenization (`POST /v1/tokenize-text`).
-
 use eukhe_types::pi_ai::JsonValue;
 use serde_json::json;
 

@@ -1,6 +1,3 @@
-//! `exec` and `cleanup` of `NativeExecutionEnv`: the `Shell` half of
-//! `env/node.ts`.
-
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;

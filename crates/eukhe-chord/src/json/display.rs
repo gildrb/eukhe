@@ -1,5 +1,3 @@
-//! `JSON.stringify` and JS `String(value)` renderings.
-
 use std::fmt::Write as _;
 
 use super::number::write_js_number;

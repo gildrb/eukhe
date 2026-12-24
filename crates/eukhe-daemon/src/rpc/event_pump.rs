@@ -1,9 +1,3 @@
-//! The connection's event pump over one session's main conversation: the
-//! durable agent events translated to session events, plus the
-//! `loop_update` frames of its loop and the `budget_update` frames of the
-//! session's budget. Frames go through the connection outputs, so a
-//! pending prompt response still precedes them.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;

@@ -1,5 +1,3 @@
-//! Port of `test/bedrock-cache-write-1h-cost.test.ts`.
-
 use eukhe_ai::api::bedrock_converse_stream::stream;
 use eukhe_types::pi_ai::CacheRetention;
 use serde_json::json;

@@ -1,6 +1,3 @@
-//! Generated catalog of the `radius` provider. Port of
-//! `providers/radius.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

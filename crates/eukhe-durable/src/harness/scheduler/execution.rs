@@ -1,8 +1,3 @@
-//! Running invocations off the line: phase handlers each preceded by a step
-//! on the line that applies the precedence rules (spec §5.1), the abort
-//! handler, handover to a replacement definition (spec §5.4), and the state a
-//! runtime commit writes.
-
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -384,9 +379,6 @@ impl Inner {
       Ok(current) => current,
       Err(error) => {
         self.end(invocation);
-        // The step writes the scheduler's own decision, a fault or a
-        // terminal record; a failure there would otherwise leave the
-        // task running, to be reserved and run again.
         self.fail_session(error);
         None
       }
@@ -512,9 +504,6 @@ impl Inner {
           current.id
         )));
       }
-      // A live child already holds the waiter (task-owned tasks are
-      // never background): waiting on it adds no edge. A terminal task
-      // has no edges.
       if live && !child {
         targets.push(*id);
       }

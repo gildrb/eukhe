@@ -1,11 +1,3 @@
-//! `fails rather than silently losing a requested spill` of
-//! `test/env-node.test.ts`.
-//!
-//! The TS test subclasses the environment so `createTempFile` returns a path
-//! in a missing directory. Rust has no subclassing; pointing `TMPDIR` at a
-//! missing directory makes the spill's temporary file fail the same way. That
-//! changes the process environment, so this test runs alone in its own binary.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::env::{
   ExecCommand, ExecutionErrorCode, NativeExecutionEnv, NativeExecutionEnvOptions, Shell,

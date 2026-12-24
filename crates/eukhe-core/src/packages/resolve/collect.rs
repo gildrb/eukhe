@@ -1,6 +1,3 @@
-//! Package resource collection: the manifest, convention-directory, and
-//! filter-pattern flows behind a package's contributed resources.
-
 use std::path::{Path, PathBuf};
 
 use crate::skills::diagnostics::ResourceDiagnostic;
@@ -31,9 +28,6 @@ impl PackageManager {
     for (index, resource_type) in RESOURCE_TYPES.into_iter().enumerate() {
       let entries = manifest.as_ref().and_then(|lists| lists[index].as_deref());
       let patterns = filter.and_then(|lists| lists[index].as_deref());
-      // A plain source with a manifest only exposes listed kinds.
-      // Object entries fall back for omitted kinds, and for empty
-      // manifest lists only when the user explicitly filters that kind.
       let files = match entries {
         None if manifest.is_some() && filter.is_none() => continue,
         Some(entries) if !entries.is_empty() || patterns.is_none() => {

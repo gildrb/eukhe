@@ -1,22 +1,4 @@
-//! Control-plane priority e2e (design R3): a supervisor booting over a
-//! sessions dir full of dead workers must keep the control plane
-//! (hello, list) responsive while the background recovery (descriptor
-//! adoption with a capped relaunch fan-out) is still running, and every
-//! queued recovery must complete. The starved shape this guards against —
-//! serving awaiting the recovery — would fail both halves: the hello and
-//! list answers would land only after the whole pass, past the latency
-//! bound, with every relaunched worker already up.
-//!
-//! Exercises `AF_UNIX` sockets and `kill -9` semantics.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -173,10 +155,6 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
   let daemon2 = spawn_supervisor(&socket, &agent_dir);
   let restart_supervisor_pid = daemon2.child.id();
 
-  // The control plane answers mid-recovery: hello within the latency
-  // bound while the pass is visibly unfinished (strictly fewer than
-  // twelve relaunched children). If serving ever awaited the recovery,
-  // this hello would land after the whole pass with all twelve up.
   let hello_start = Instant::now();
   let (mut client, hello) = Client::connect(&socket);
   let hello_latency = hello_start.elapsed();
@@ -206,13 +184,6 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
     "list starved behind the recovery: {list_latency:?}"
   );
 
-  // Queued recoveries complete: every dead descriptor is relaunched and
-  // registers within a bounded window. The wait is on registrations (the
-  // log line lands after the registry records the worker), not on child
-  // processes: a relaunched worker process exists before its create
-  // replay finishes, and a routed command for a not-yet-registered
-  // session correctly fails fast (plain-restart adoption is covered by
-  // the client's reconnect retry).
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let deadline = Instant::now() + Duration::from_mins(2);
   loop {

@@ -1,7 +1,3 @@
-//! POSIX path helpers of `node-watch.ts`: Node's `path.posix` `dirname` and
-//! `relative` as the watcher uses them, `ancestorsOf`, `isWithin`, and JS's
-//! default sort order.
-
 use std::cmp::Ordering;
 
 /// The separator of the POSIX paths the watcher works on (TS `sep`).

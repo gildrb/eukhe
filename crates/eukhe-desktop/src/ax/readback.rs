@@ -1,6 +1,3 @@
-//! Whether a written value reads back as sent (port of `text_readback` in
-//! omp `crates/natives/src/desktop/ax.rs`).
-
 use crate::error::{FieldReads, Readback};
 
 /// Whether a field hides its value.

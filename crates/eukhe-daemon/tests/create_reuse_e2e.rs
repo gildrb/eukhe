@@ -1,13 +1,3 @@
-//! The create-open reuse seam e2e: an open of a session file a live
-//! worker already serves answers the LIVE binding (multi-client attach)
-//! instead of launching a second worker over the same file — a launch the
-//! runtime session lease would reject with `Session is already active`
-//! (Kevin's reproducer: opening a saved session whose worker was already
-//! running). Also covers the lease owner id stamp (the rejection the seam
-//! cannot remove must still name the LIVE worker, never an id inherited
-//! from an ancestor environment) and the dead-worker rebind on the create
-//! path (the #2575 supersede, driven by an open of the superseded file),
-//! and the create's budget on an open of a live session.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -29,9 +19,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, poison_lease_owner: Option<&str
     "15000",
   );
   if let Some(owner) = poison_lease_owner {
-    // An ancestor's lease owner id (a CLI running inside a worker's
-    // environment): without the per-worker stamp every lease the
-    // daemon's workers write would name this stale id instead.
     command.env(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV, owner);
   }
   Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
@@ -128,9 +115,6 @@ fn create_over_a_live_worker_answers_the_live_binding() {
     .to_string();
   let session_file = session_file_of(&mut first_pane, &live_id, "s1");
 
-  // The reproducer: a second pane opens the SAME saved session. The
-  // daemon must answer the live binding (an attach), not reject the
-  // create with `Session is already active in <stale id>`.
   let mut second_pane = Client::connect_checked(&socket);
   second_pane.send_command(
     "c2",
@@ -213,13 +197,6 @@ fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
   let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
   let session_file = session_file_of(&mut client, &worker_id, "s1");
 
-  // The lease the live worker wrote for the session file. The lease key
-  // is a hash of the canonical path, but a file acquired before it
-  // existed is keyed by its raw path (the canonicalize fallback), so the
-  // test locates the lease by the owner's sessionPath instead of
-  // recomputing the key - by path identity, as the owner records the
-  // canonical spelling (macOS temp dirs sit behind `/var` ->
-  // `/private/var`).
   let canonical_file = std::fs::canonicalize(&session_file).expect("canonical session file");
   let leases_dir = agent_dir.join("session-leases");
   let owner: Value = std::fs::read_dir(&leases_dir)
@@ -415,9 +392,6 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
   );
   assert_eq!(text, "first scripted");
 
-  // Exactly one session serves the file: the single launch. The legacy
-  // `<id>.jsonl` opens as its imported `<id>/` storage, the session file
-  // the worker registers.
   first.send_command("l1", &json!({ "type": "list", "all": true }));
   let listed = first.read_response("l1");
   let sessions = listed["data"]["sessions"]

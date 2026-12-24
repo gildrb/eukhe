@@ -1,6 +1,3 @@
-//! Port of `test/zen.test.ts`: the `OpenCode` smoke test (one TS case per
-//! model) runs as one ignored test per provider over every model.
-
 mod common;
 
 use common::user;

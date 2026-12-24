@@ -1,12 +1,3 @@
-//! The blocks a tool result sends to a provider that takes only text in a
-//! result marked as an error (`bend/tool_result.bend`, entry
-//! `bend/ffi_tool_result.bend`; `laws/tool_result.bend`, spec
-//! `spec/harness/tool_result.bend`): Anthropic refuses a `tool_result`
-//! marked `is_error` that carries an image block, and the result stays in
-//! the transcript, so every later request of the session fails. An error
-//! result sends every text block unchanged and each image as one text
-//! line, in order; a successful result sends its blocks unchanged.
-
 use crate::wire::Writer;
 use crate::Entry;
 

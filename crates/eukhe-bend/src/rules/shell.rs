@@ -1,9 +1,3 @@
-//! The shell step (`bend/tools.bend` part 4, entry `bend/ffi_shell.bend`;
-//! `laws/shell.bend`): the effects of a step made of parts and whether it
-//! runs ([`verdict`]: every step runs but one that writes an own path).
-//! It encodes the facts Rust gathered, calls [`Entry::Shell`] and decodes
-//! the decision.
-
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
 use crate::wire::{Reader, WireError, Writer};

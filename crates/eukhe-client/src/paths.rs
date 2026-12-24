@@ -1,6 +1,3 @@
-//! The daemon socket a client connects to, resolved the way the `eukhe`
-//! CLI does, for hosts that link neither the CLI nor the daemon.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 

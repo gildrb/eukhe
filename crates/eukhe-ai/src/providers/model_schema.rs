@@ -1,5 +1,3 @@
-//! Port of pi-ai `src/providers/model-schema.ts`: model metadata `TypeBox` schemas.
-
 use crate::typebox::{Options, TSchema, Type};
 
 pub const THINKING_LEVELS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];

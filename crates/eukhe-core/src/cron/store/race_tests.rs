@@ -1,12 +1,3 @@
-//! Races of two processes on one jobs file (audit R1–R4). Two stores on
-//! one path stand for two processes (a CLI and the daemon, each with its
-//! own store); real threads run them at once. Each test checks an
-//! invariant a correct store keeps whatever the interleaving: a user
-//! mutation reads, decides and writes under the lock on the current file,
-//! and the lock of a live holder is never taken or released by another.
-//! The loops are bounded by [`RACE_BUDGET`], so a store that blocks or a
-//! failed assertion never hangs the test.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

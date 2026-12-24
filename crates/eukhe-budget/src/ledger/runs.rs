@@ -1,8 +1,3 @@
-//! Runs of a root account: a new run renews the account's limits from
-//! now and counts the spend since its start; the principal's limits for
-//! the current run replace them and keep its start; a plan share reached
-//! wraps the run up.
-
 use eukhe_bend::rules::limits::{self as limits_core, renew};
 use eukhe_types::budget::{
   BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase, BudgetReport, LimitSource, LimitValue,

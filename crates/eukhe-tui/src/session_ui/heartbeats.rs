@@ -1,6 +1,3 @@
-//! The heartbeats concern: the background catalog fetch and its update
-//! fold, the `/heartbeats` manager view's keys and management requests,
-//! and the `/heartbeat` command over the session's own heartbeat.
 use eukhe_types::heartbeat_command::{parse_heartbeat_command, ParsedHeartbeatCommand};
 
 use super::{
@@ -9,13 +6,8 @@ use super::{
   HeartbeatsPickerAction, Map, SessionUi, Value, UI_REQUEST_TIMEOUT_MS,
 };
 
-/// TS `DEFAULT_HEARTBEAT_DELIVERY_MODE`: the delivery a heartbeat without
-/// one uses.
 const DEFAULT_DELIVERY_MODE: &str = "steer";
 
-/// A landed heartbeat-catalog refresh for the `/heartbeats` view (TS
-/// `refreshHeartbeatCatalog`'s fetch result): the scoped, sorted rows, or
-/// the fetch error that keeps the last catalog (stale-while-revalidate).
 pub(crate) struct HeartbeatsUpdate {
   /// The refresh epoch this snapshot belongs to: a response older than
   /// the session's current epoch is stale and never overwrites a newer
@@ -26,13 +18,6 @@ pub(crate) struct HeartbeatsUpdate {
 }
 
 impl SessionUi {
-  /// `/heartbeat [status|pause|resume|stop|clear|[every <duration>]
-  /// [--steer|--follow-up] <instruction>]` (TS `handleHeartbeatCommand`):
-  /// view, set, pause, resume or clear THIS session's heartbeat over the
-  /// daemon's `heartbeat_get` / `heartbeat_set` / `heartbeat_update`.
-  /// A parse or daemon failure is the TS `showError` row; a view or a
-  /// change refreshes the heartbeat catalog the dock and `/heartbeats`
-  /// read (TS `refreshHeartbeatCatalog`).
   pub(crate) async fn handle_heartbeat_command(&mut self, args: &str, view: &mut AgentView) {
     let command = match parse_heartbeat_command(args) {
       Ok(command) => command,
@@ -122,9 +107,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One key press while the `/heartbeats` view is open: Esc/Ctrl+C/close
-  /// binding close it; Enter on the list opens the selected heartbeat's
-  /// action pane; Enter on an action runs the management request.
   pub(super) async fn apply_heartbeats_picker_action(
     &mut self,
     action: HeartbeatsPickerAction,
@@ -136,10 +118,6 @@ impl SessionUi {
       }
       HeartbeatsPickerAction::Close => {
         view.heartbeats_picker = None;
-        // The exit restores the dock's own group (the operator's
-        // 2026-09-26 panel-exit ruling): ESC/left lands back on
-        // the Heartbeats item, ready to re-open, not on the
-        // prompt bar.
         self.focus_activity_dock(view);
         self.dirty = true;
       }
@@ -155,11 +133,6 @@ impl SessionUi {
     }
   }
 
-  /// Run one heartbeat management request (TS `manageHeartbeat` ->
-  /// `agentConnection.manageHeartbeat`): the daemon owns the job; the
-  /// updated job (or the stop's removal) patches the open view locally,
-  /// a background refresh reconciles the catalog, and a failure
-  /// surfaces as the view's error row.
   async fn run_heartbeat_manage(
     &mut self,
     active_session_id: String,
@@ -179,9 +152,6 @@ impl SessionUi {
       .await
     {
       Ok(data) => {
-        // The daemon returns the updated job (a stop keeps the
-        // cancelled row's identity); a patch that cannot parse still
-        // leaves the actions pane, and the refresh reconciles.
         match data
           .get("heartbeat")
           .and_then(crate::heartbeats_picker::parse_heartbeat_job)
@@ -192,10 +162,6 @@ impl SessionUi {
             if let Some(picker) = view.heartbeats_picker.as_mut() {
               picker.apply_managed_job(job.clone(), stopped);
             }
-            // The activity dock follows the same patch the
-            // manager view applied (TS `manageHeartbeat`
-            // rewrites the catalog entry, not just the open
-            // manager).
             if stopped {
               self
                 .heartbeat_catalog
@@ -227,11 +193,6 @@ impl SessionUi {
     }
   }
 
-  /// Scope a fetched catalog to THIS session only (operator scoping:
-  /// nested sessions' heartbeats do not surface in the dock, the
-  /// panel, or the `/heartbeats` view -- a sanctioned divergence from
-  /// TS `scopeHeartbeatsToSession`, which also kept the RLM children's
-  /// jobs; the child ids stay empty here).
   fn scope_heartbeats(&self, heartbeats: Vec<HeartbeatEntry>) -> Vec<HeartbeatEntry> {
     scope_heartbeats(
       heartbeats,
@@ -241,18 +202,7 @@ impl SessionUi {
     )
   }
 
-  /// The open-time heartbeat-catalog fold: the first `heartbeats_list`
-  /// response scopes and sorts into the catalog synchronously with the
-  /// attach (bounded like every UI request), so the dock's heartbeat
-  /// rows ride the first content frame instead of popping in late. A
-  /// failed or timed-out fetch leaves the just-cleared catalog -- the
-  /// same empty-open state the background refresh's failure arm
-  /// produces, and the next `heartbeats_changed` event refills.
   pub(crate) async fn fetch_heartbeat_catalog(&mut self) {
-    // Advance the epoch so a refresh still in flight from before the
-    // attach (a `heartbeats_changed` burst's spawned fetch) never
-    // overwrites this fold with its older catalog: the epoch's
-    // staleness check drops it at fold time.
     self.heartbeat_refresh_epoch += 1;
     let Ok(data) = self
       .bounded_request(
@@ -272,14 +222,6 @@ impl SessionUi {
     self.heartbeat_catalog = heartbeats;
   }
 
-  /// Fire a background heartbeat-catalog refresh (TS
-  /// `refreshHeartbeatCatalog`): the fetch lands through the run loop's
-  /// channel into the open view; failures clear nothing -- the next
-  /// `heartbeats_changed` event retries. At most one refresh runs in
-  /// flight with one queued trailing refresh (daemon-wide broadcasts can
-  /// burst; stacked concurrent requests would load the supervisor), and
-  /// every response carries the epoch it was issued under so a stale
-  /// one never overwrites a newer catalog.
   pub(crate) fn spawn_heartbeat_refresh(&mut self) {
     if self.heartbeat_refresh_in_flight {
       self.heartbeat_refresh_queued = true;
@@ -312,10 +254,6 @@ impl SessionUi {
     });
   }
 
-  /// Fold a landed heartbeat-catalog refresh into the session: re-scope
-  /// and re-sort, keep the open view's selection, surface the fetch
-  /// error, and re-sync the activity dock (TS `applyHeartbeatCatalog` over
-  /// both the manager and the tray's `getTrayHeartbeatLabel`).
   pub(crate) fn apply_heartbeat_update(&mut self, update: HeartbeatsUpdate, view: &mut AgentView) {
     // The refresh slot frees whether the response landed, failed, or
     // timed out; a burst's queued refresh runs next.
@@ -329,10 +267,6 @@ impl SessionUi {
       }
       return;
     }
-    // TS stale-while-revalidate: a failed refresh keeps the last catalog
-    // (the dock keeps counting the heartbeats it knows; the daemon's
-    // scheduler keeps firing while its catalog read times out), and the
-    // failure surfaces only inside an open manager view.
     if let Some(error) = update.fetch_error {
       if let Some(picker) = view.heartbeats_picker.as_mut() {
         picker.set_fetch_error(Some(error.to_string()));
@@ -353,21 +287,8 @@ impl SessionUi {
     }
   }
 
-  /// Open the `/heartbeats` view over the CACHED catalog at once (TS
-  /// `showHeartbeatManager`'s mount): the keypress never waits on the
-  /// daemon -- a non-blocking refresh lands through the update channel,
-  /// and stale-while-revalidate keeps the mounted catalog on failure
-  /// (the error surfaces inside the open view only). The picker owns
-  /// the frame while it is open; its close hands the focus back to the
-  /// dock's own group (the operator's 2026-09-26 panel-exit ruling).
   pub(crate) fn open_heartbeats_view(&mut self, view: &mut AgentView) {
     self.subagents_focused = false;
-    // The view IS the dock's Heartbeates item: every entry path --
-    // the dock's Enter or the `/heartbeats` command -- leaves the
-    // panel's own group selected, so the close restores the
-    // Heartbeats dock item (the operator's 2026-09-26 panel-exit
-    // ruling; the command path would otherwise keep whatever group
-    // the dock held).
     self.activity_group = crate::chrome::ActivityGroup::Heartbeats;
     view.heartbeats_picker = Some(HeartbeatsPicker::new(
       self.heartbeat_catalog.clone(),
@@ -380,9 +301,6 @@ impl SessionUi {
   }
 }
 
-/// The dock's paused-heartbeat count over the scoped catalog: the count
-/// is label-independent (the dogfood repro: unlabeled agent heartbeats
-/// fire on schedule but a label-keyed count showed none of them).
 pub(super) fn paused_heartbeat_count(heartbeats: &[HeartbeatEntry]) -> usize {
   heartbeats
     .iter()
@@ -390,9 +308,6 @@ pub(super) fn paused_heartbeat_count(heartbeats: &[HeartbeatEntry]) -> usize {
     .count()
 }
 
-/// TS `showHeartbeat`: the session heartbeat's status block. Every
-/// daemon-supplied string is scrubbed of control characters
-/// (`parse_heartbeat_job`'s boundary) before it renders.
 fn heartbeat_status_text(heartbeat: &Value) -> String {
   let text = |field: &str| {
     heartbeat

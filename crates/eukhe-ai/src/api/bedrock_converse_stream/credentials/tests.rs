@@ -1,7 +1,3 @@
-//! Tests of the default credential and region providers: shared-file parsing,
-//! profile selection, every chain link against local mock servers, and the
-//! terminal errors (expected values verified against the JS SDK).
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};

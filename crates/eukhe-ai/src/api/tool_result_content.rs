@@ -1,12 +1,3 @@
-//! The blocks a tool result sends to Anthropic Messages and Bedrock
-//! Converse: Anthropic refuses a `tool_result` marked `is_error` that
-//! carries an image block ("all content must be type `text` if `is_error`
-//! is true"), and the result stays in the transcript, so every later
-//! request of the session would fail. The compiled core decides each block
-//! (`eukhe_bend::rules::tool_result`, `laws/tool_result.bend`): an error
-//! result's images go as the text line `[image omitted: error result]`,
-//! its text blocks as they are; a successful result keeps every block.
-
 use std::borrow::Cow;
 
 use eukhe_bend::rules::tool_result::{self, Block, Sent};

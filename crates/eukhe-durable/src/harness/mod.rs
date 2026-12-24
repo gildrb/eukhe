@@ -1,8 +1,5 @@
-//! The durable agent harness (`harness/`).
-
 pub mod types;
 
-// HarnessContracts modules.
 pub mod agent;
 pub mod define;
 pub mod effects;
@@ -14,7 +11,6 @@ pub(crate) mod tests;
 pub mod usage;
 pub(crate) mod util;
 
-// HarnessCore modules.
 pub(crate) mod context;
 #[expect(
   clippy::module_inception,
@@ -50,7 +46,6 @@ pub use tool::{
   ToolTaskInput, ToolTaskResult, ARGUMENT_REPAIRED, NESTED_RESULT_DOC, TOOL_TASK,
 };
 
-// HarnessObservation modules.
 pub mod events;
 pub mod task_graph;
 pub mod view;
@@ -62,7 +57,6 @@ pub use events::{
 pub use task_graph::{TaskGraph, TaskGraphNode, TaskGraphState, TaskGraphWatch};
 pub use view::{ConversationView, ConversationWatch};
 
-// HarnessCompaction modules.
 pub mod compaction;
 
 pub use compaction::{
@@ -70,7 +64,6 @@ pub use compaction::{
   SummaryRequest, COMPACTION_TASK,
 };
 
-// HarnessGeneration modules.
 pub mod generation;
 
 pub use generation::{

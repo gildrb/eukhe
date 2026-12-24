@@ -1,33 +1,3 @@
-//! Escape-sequence guard over the reader's event seam (TS `StdinBuffer`).
-//!
-//! crossterm owns the tty bytes and their parser, and its 0.28 reader
-//! commits a lone trailing `ESC` the moment an OS read ends on it:
-//! `Parser::advance` passes `more = read_count == TTY_BUFFER_SIZE`, so
-//! every partial-read tail parses `ESC` with no bytes after it, and
-//! `parse_event(b"\x1b", more=false)` yields an `Esc` press. The sequence
-//! that `ESC` opened then arrives in the next read and parses
-//! byte-by-byte as plain `Char` presses -- during a mouse drag that is the
-//! body of an SGR report (`[<64;20;5M`), the "random escape sequences"
-//! users have seen land inside the editor.
-//!
-//! TS never commits that early: `StdinBuffer` holds a trailing `ESC`
-//! until the next chunk either completes the sequence (within a 10 ms
-//! window) or proves it stood alone, and only complete sequences reach
-//! the key parser -- unknown ones are dropped, never typed. This module
-//! ports that discipline onto the events crossterm emits:
-//!
-//! - a bare `Esc` press is held for [`HOLD`] (TS `StdinBuffer.timeout`);
-//! - continuation bytes reassemble the sequence; a complete one is
-//!   classified before any text insertion: an SGR wheel report becomes
-//!   the scroll event crossterm's own single-read parse would have
-//!   produced (the fullscreen surfaces scroll on it), every other
-//!   SGR/X10/rxvt mouse report is consumed whole, recognized key
-//!   sequences synthesize their crossterm event, and everything else is
-//!   consumed (dropped);
-//! - a sequence still incomplete at the deadline is dropped whole -- the
-//!   editor never sees escape bytes as text;
-//! - a held `Esc` that nothing continues flushes as the key press.
-
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -88,11 +58,6 @@ impl SequenceGuard {
       });
       return Vec::new();
     };
-    // The hold expired before this event arrived: the held `ESC`
-    // already stood alone (TS's timer flushed it), so the flush goes
-    // out first and the event is a fresh input -- never a
-    // continuation (a late keystroke would otherwise arrive as
-    // Alt+<key>).
     if now >= pending.deadline {
       let mut out = pending.flush();
       out.extend(self.feed(event, now));
@@ -316,13 +281,6 @@ fn classify_key(bytes: &[u8], first: Option<&Event>) -> Option<Event> {
   match bytes {
     // crossterm's parse of a lone `ESC ESC`: one `Esc`.
     b"\x1b\x1b" => Some(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))),
-    // `ESC` + one character: crossterm re-parses the character's
-    // bytes and adds `ALT` -- a single byte for the ASCII and control
-    // forms, the whole UTF-8 character otherwise (its parser never
-    // splits a character across events, so a longer tail is always
-    // one character). `first` is the event that carried it. The
-    // sequence openers (`[`, `]`, `P`, `_`, `O`, a second `ESC`) are
-    // excluded here so they fall to their own arms below.
     [0x1b, byte, ..] if !matches!(byte, b'[' | b']' | b'P' | b'_' | b'O' | 0x1b) => match first {
       Some(Event::Key(key)) => {
         let mut key = *key;
@@ -546,12 +504,6 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
     KeyEventState::empty()
   };
   let (mut code, state_from_keycode) = match codepoint {
-    // The keypad block of the kitty functional range (crossterm
-    // `translate_functional_key_code`): its characters, Enter, and
-    // navigation decode exactly like the unsplit parse -- with the
-    // KEYPAD state it stamps on them -- instead of vanishing on a
-    // split read. TS maps the same block
-    // (keys.ts KITTY_FUNCTIONAL_KEY_EQUIVALENTS).
     57399..=57408 => (
       KeyCode::Char(char::from_u32(codepoint - 57399 + u32::from(b'0')).unwrap()),
       KeyEventState::KEYPAD,
@@ -588,10 +540,6 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
     0x09 if modifiers.contains(KeyModifiers::SHIFT) => (KeyCode::BackTab, KeyEventState::empty()),
     0x09 => (KeyCode::Tab, KeyEventState::empty()),
     0x7f => (KeyCode::Backspace, KeyEventState::empty()),
-    // The rest of the kitty functional range: no surface this reader
-    // feeds dispatches those keys (F13+, media and modifier
-    // reports -- TS drops them too), and a split report must not
-    // turn into a text character.
     c if (57344..=63743).contains(&c) => return None,
     c => (KeyCode::Char(char::from_u32(c)?), bare_char_state),
   };

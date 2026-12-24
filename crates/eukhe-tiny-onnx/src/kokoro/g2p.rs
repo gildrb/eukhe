@@ -1,9 +1,3 @@
-//! English grapheme to phoneme conversion for Kokoro, after misaki's
-//! `en.py` (<https://github.com/hexgrad/misaki>) without its POS tagger and
-//! neural fallback: the gold then silver lexicon, misaki's special cases of
-//! function words, its `-s`/`-ed`/`-ing` stemming, numbers spelled as
-//! words, and unknown words spelled letter by letter.
-
 use std::collections::HashMap;
 use std::path::Path;
 

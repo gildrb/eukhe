@@ -1,6 +1,3 @@
-//! A session's workspace snapshots over the daemon wire: `undo_turn` and
-//! `get_turn_diff` as typed requests.
-
 use anyhow::Result;
 use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::undo::{DiffScope, TurnDiffReply, UndoReply};

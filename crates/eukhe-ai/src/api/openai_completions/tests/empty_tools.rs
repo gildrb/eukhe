@@ -1,12 +1,3 @@
-//! Port of `openai-completions-empty-tools.test.ts`.
-//!
-//! Empty tools arrays must NOT be serialized as `tools: []`: some
-//! `OpenAI`-compatible backends (e.g. `DashScope` / Aliyun Qwen via
-//! compatible-mode) reject the request with `"[] is too short - 'tools'"`
-//! (HTTP 400). The TS fake `OpenAI` client captured `params` and the client
-//! constructor options; here the recorded HTTP request plays both roles
-//! (body = `params`, url = `baseURL`, headers = `defaultHeaders`).
-
 use serde_json::{json, Value as JsonValue};
 
 use super::support::{context, model, sse_fetch, stop_chunks};

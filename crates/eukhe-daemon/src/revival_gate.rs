@@ -1,49 +1,3 @@
-//! The boot-revival ownership gate: whether a dead worker's descriptor
-//! may be relaunched at a supervisor boot. #2584's busy-evidence filter
-//! answered "did the journal prove live work?"; this gate answers "is that
-//! proof still a genuine interruption THIS boot must heal?" — a stopped
-//! or already-condemned session must never come back as an active worker
-//! through the daemon's own automatic paths (the zombie-resurrection
-//! fix): a client reopen is the only legitimate way back.
-//!
-//! Four vetoes, in check order:
-//!
-//! 1. The give-up verdict. A descriptor the supervisor marked `failed`
-//!    (the 6-consecutive-failure cap) carries durable intent: this
-//!    supervisor already tried and gave up on reviving it. A later boot
-//!    re-runs that verdict, never the relaunch — otherwise every boot
-//!    re-storms the same dead slots (the 12:00→17:07 recurrence on the
-//!    rust-agent box).
-//! 2. The stop lifecycle's archived belt (#2592). A session whose durable
-//!    state is `archived` was stopped on purpose; the belt is the stop's
-//!    durable half. No automatic path may flip it back to `active` —
-//!    revival would erase the stop and re-register a dead session as a
-//!    live worker.
-//! 3. A live session lease. The runtime lease is the one ownership record
-//!    every daemon sharing the agent dir can read; a live holder (this
-//!    daemon's own surviving process, or another daemon's worker — the
-//!    two-daemons-one-store fleet) owns the session file. Spawning a
-//!    rival worker over it would either fail on the lease (the 6-strike
-//!    storm) or, without leases enabled, double-serve the file.
-//! 4. Stale busy evidence. A `busy` recovery record is interrupted-work
-//!    proof only while it is recent. A busy worker re-records it every
-//!    [`crate::timeouts::BUSY_REFRESH_MS`], so its age counts from the
-//!    last refresh, never from the start of a long run; a record older
-//!    than the max age
-//!    ([`crate::timeouts::Derived::revival_busy_evidence_max_age_ms`]) is
-//!    residue of an era that already ended, and a timestamp dated beyond
-//!    [`REVIVAL_CLOCK_SKEW_MS`] into the future is not freshness proof
-//!    either (clock rollback must not zero the age) — uncertainty
-//!    never revives. The law `revive_after_refresh` (`laws/revive.bend`, D1)
-//!    proves that a boot within [`crate::timeouts::REVIVAL_BOOT_WINDOW_MS`]
-//!    of a busy worker's crash revives it, however long its run took.
-//!
-//! The vetoes and their order are the compiled Bend model's
-//! (`bend/ffi_revive.bend` over bend/revive.bend `veto`; laws
-//! `revive_ffi_*`, `revive_veto_ages_as_model`): [`revival_veto`] gathers
-//! the facts (the descriptor's lifecycle, the session file's belt, the
-//! lease, the stamp, the clock) and acts on the answer.
-
 use std::path::Path;
 
 use eukhe_bend::wire::{WireError, Writer, NAT_MAX};
@@ -350,9 +304,6 @@ mod tests {
     let file = session_file(Some("active"));
     let recorded_at = iso_from_unix_ms(now_ms());
     let agent_dir = agent_dir();
-    // A lease whose owner is long dead is stale ownership, not a live
-    // one: the gate must not park genuinely interrupted work behind a
-    // dead holder's record.
     std::env::set_var(crate::lease::SESSION_LEASES_ENABLED_ENV, "1");
     let lease = crate::lease::acquire_runtime_session_lease(&file, &agent_dir);
     std::env::remove_var(crate::lease::SESSION_LEASES_ENABLED_ENV);

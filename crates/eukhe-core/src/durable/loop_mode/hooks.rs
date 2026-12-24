@@ -1,17 +1,3 @@
-//! The loop extension's `pi.generation` hooks.
-//!
-//! - `before_request`: a loop that waits for its prompt (armed or paused)
-//!   adopts the prompt the user sent after it started waiting: that turn
-//!   is the loop's next iteration.
-//! - `on_yield`: at a final answer the turn of the loop settled: the
-//!   compiled core decides (`bend/loop.bend`): run the condition command
-//!   and read its evidence, then start the next iteration as the answer's
-//!   continuation, or end the loop. Queued user input and unsettled
-//!   children or workflow runs hold the decision (the core answers
-//!   `Defer`; their run reaches its own final answer). An aborted or
-//!   failed run never reaches `on_yield`: the run-end observer tells the
-//!   loop (`observer.rs`).
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::loop_mode::{step, LoopAct, LoopEvent, TurnOutcome};
@@ -118,9 +104,6 @@ impl LoopHost {
     else {
       return Ok(None);
     };
-    // A rerun of the generation that already continued into an
-    // iteration: the core names the turn in flight, and it is this
-    // one. The continuation is repeated, nothing is decided again.
     if let Some(record) = doc.yield_record.filter(|record| record.task_id == task_id) {
       let (_, act) = step(&doc.state, &LoopEvent::Restart).map_err(|error| core_error(&error))?;
       return Ok(match act {

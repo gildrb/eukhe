@@ -1,12 +1,3 @@
-//! Callback results and disposers shared by replicated state, services, and
-//! facets.
-//!
-//! TS callbacks typed `() => void | Promise<void>` may finish synchronously,
-//! throw synchronously, or return a promise. [`Outcome`] keeps those three
-//! cases apart because Chord treats them differently: synchronous listeners
-//! run inline during publication, while a returned promise suspends a
-//! subscription queue until it settles.
-
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};

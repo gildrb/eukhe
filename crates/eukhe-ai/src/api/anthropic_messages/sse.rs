@@ -1,6 +1,3 @@
-//! Raw SSE decoding of the Anthropic Messages stream: TS `iterateSseMessages`
-//! and `iterateAnthropicEvents`.
-
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::JsonValue;
 

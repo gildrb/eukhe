@@ -1,7 +1,3 @@
-//! `fromProcess` of `@aws-sdk/credential-provider-process`: run the profile's
-//! `credential_process` through the shell (Node `child_process.exec`) and
-//! read its `Version: 1` JSON.
-
 use std::process::Stdio;
 
 use eukhe_types::pi_ai::JsonValue;

@@ -1,5 +1,3 @@
-//! The crash matrix: every phase against every kill target.
-
 use super::*;
 
 /// The threshold-compaction world: a window with room for a dozen padded
@@ -75,10 +73,6 @@ fn run_case(phase: Phase, target: Target) {
       message
     }
     Phase::MemoryNode => {
-      // The chat compactor builds a tree line only once a request
-      // shows it (the due mark): the long message is logged, a
-      // compaction scrolls it out of the transcript, and the next
-      // turn's request waits on its line while that call holds.
       let long = prompt("long", &[], NODE_PAD);
       run_turn(&mut client, &session_id, &long);
       prompts.push(long);
@@ -107,11 +101,6 @@ fn run_case(phase: Phase, target: Target) {
       message
     }
     Phase::Compaction => {
-      // Padded turns until one's preparation starts the compaction
-      // and its summarizer holds. A turn grows the context by less
-      // than the early threshold's margin, so the first crossing
-      // starts a background compaction: the turn runs on beside it
-      // and may answer before the summarizer request arrives.
       let events_from = client.len();
       let mut turn = 0;
       loop {
@@ -176,9 +165,6 @@ fn run_case(phase: Phase, target: Target) {
     }
   }
   drop(client);
-  // Reattach mid-turn: after a worker crash the supervisor relaunches the
-  // worker under the same active id; after a supervisor crash the client
-  // resumes the stored session (a revived worker is joined).
   let (mut client, session_id) = match target {
     Target::Worker => (reattach(&world, &session_id), session_id),
     Target::Supervisor | Target::Both => {
@@ -254,9 +240,6 @@ fn run_case(phase: Phase, target: Target) {
       }
     }
     Phase::Tool => {
-      // The cell ran once: a resumed run never runs a call again that
-      // may have partially run; it stores the interruption as the
-      // call's one result instead.
       let runs = std::fs::read_to_string(world.tool_runs_path()).expect("tool runs");
       assert_eq!(runs.lines().count(), 1, "{context}");
       let transcript = world.transcript();
@@ -282,9 +265,6 @@ fn run_case(phase: Phase, target: Target) {
       assert_eq!(after_tool, vec![Served::Complete], "{context}");
     }
     Phase::Compaction => {
-      // One summarizer call per summary window: a span past the
-      // summarizer's input budget is summarized in windows, so a run is
-      // a sequence of distinct calls.
       let summarizers = |entries: &[Logged]| {
         entries
           .iter()
@@ -301,11 +281,6 @@ fn run_case(phase: Phase, target: Target) {
         // the summary again from that first window.
         Target::Worker | Target::Both => {
           assert_eq!(served(&crashed_calls), vec![Served::Dropped], "{context}");
-          // The window is the request's conversation. What
-          // follows it may differ: the turn beside the background
-          // compaction may answer between the crash and the
-          // recovery, and its answer is then the recovered
-          // request's recent-state anchor.
           let window = |calls: &[(String, Served)]| {
             calls.first().map(|(text, _)| {
               let (conversation, _) = text
@@ -356,10 +331,6 @@ fn run_case(phase: Phase, target: Target) {
           .map(|entry| entry.served)
           .collect::<Vec<_>>()
       };
-      // The session's worker owns its own chat and runs its
-      // compactor on the supervisor's admission: a dead worker or a
-      // dead supervisor takes the held call along, and the next
-      // owner asks again, once.
       let expected = (vec![Served::Dropped], vec![Served::Complete]);
       assert_eq!((nodes(crashed), nodes(after)), expected, "{context}");
     }

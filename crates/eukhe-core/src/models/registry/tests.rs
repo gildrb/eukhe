@@ -1,5 +1,3 @@
-//! The model-registry unit battery: the in-memory catalog, the auth
-//! filters, the models.json merges, and the provider headers.
 use super::*;
 use crate::auth::manager::{AuthStorage, NoOAuth};
 use crate::auth::types::AuthStorageData;
@@ -11,9 +9,6 @@ fn auth_with(data: &serde_json::Value) -> AuthStorage {
   AuthStorage::in_memory(&data, Arc::new(NoOAuth))
 }
 
-/// Like [`auth_with`] but with ambient provider API-key variables ignored:
-/// the stored credential is the only source, so credential tests are
-/// hermetic on boxes that carry provider env vars.
 fn auth_without_env(data: &serde_json::Value) -> AuthStorage {
   let data = AuthStorageData(data.as_object().cloned().unwrap_or_default());
   AuthStorage::in_memory_without_env(&data, Arc::new(NoOAuth))
@@ -36,10 +31,6 @@ fn in_memory_loads_built_in_catalog() {
   assert!(registry.get_all().next().is_some());
 }
 
-/// TS `755-configured-max-tokens.test.ts`: built-in catalog models stay
-/// unmarked when no override configures `maxTokens` — the default 32000
-/// ceiling keeps applying to them (901 of the catalog's models declare
-/// more than 32000 and their request size must not change).
 #[test]
 fn built_in_catalog_models_stay_unmarked() {
   let registry = ModelRegistry::in_memory(auth_with(&serde_json::json!({})));
@@ -55,9 +46,6 @@ fn available_filters_by_configured_auth() {
   let registry = ModelRegistry::in_memory(auth);
   // Stored credential authorizes the provider.
   assert!(registry.has_configured_auth(&model("m", "anthropic")));
-  // An unconfigured provider (no stored cred, no env var, no models.json
-  // key) is auth-gated out. The name is deliberately obscure so ambient
-  // environment variables cannot authorize it.
   assert!(!registry.has_configured_auth(&model("m", "zz-no-provider")));
   // Available is a subset of all.
   let available = registry.get_available();
@@ -70,10 +58,6 @@ fn available_filters_by_configured_auth() {
 
 #[test]
 fn rlm_searchable_models_gate_one_stale_provider_across_its_models() {
-  // The per-provider status memo must answer every model of a
-  // provider with the same probe result: a stale provider's whole
-  // model list stays gated while a second authed provider keeps its
-  // models searchable.
   let mut auth = auth_without_env(&serde_json::json!({
       "anthropic": { "type": "api_key", "key": "sk-ant" },
       "openai": { "type": "api_key", "key": "sk-oai" }
@@ -83,9 +67,6 @@ fn rlm_searchable_models_gate_one_stale_provider_across_its_models() {
   let searchable = registry.get_rlm_searchable_models();
   assert!(searchable.iter().all(|model| model.provider != "anthropic"));
   assert!(searchable.iter().any(|model| model.provider == "openai"));
-  // `has_auth` is stale-aware (a marked credential is not
-  // "configured"), so the available set gates the stale provider's
-  // models too - the same semantics at the tip and with the memo.
   let available = registry.get_available();
   assert!(!available.iter().any(|model| model.provider == "anthropic"));
   assert!(available.iter().any(|model| model.provider == "openai"));
@@ -246,10 +227,6 @@ fn a_stored_copilot_credential_rewrites_its_models_base_url() {
   assert_eq!(grok.base_url, "https://copilot-api.company.ghe.com");
 }
 
-/// The registry over a `models.json` that defines the catalog's
-/// non-reasoning completions-API xai model (the compiled pi-ai xai models
-/// already ride the responses API, so the subscription switch is pinned on
-/// a completions entry the catalog ships).
 fn registry_with_completions_grok(auth: AuthStorage, dir: &tempfile::TempDir) -> ModelRegistry {
   let models_path = dir.path().join("models.json");
   std::fs::write(
@@ -291,14 +268,8 @@ fn a_stored_xai_subscription_switches_its_models_onto_responses() {
   let grok = completions_grok(&registry);
   assert_eq!(grok.api.as_str(), "openai-responses");
   assert_eq!(grok.base_url, "https://api.x.ai/v1");
-  // The catalog's xai model is non-reasoning: "off" is the only
-  // supported level whatever the subscription map nulls (the
-  // helper answers the non-reasoning branch first).
   let supported = eukhe_ai::models::registry_thinking_levels(grok);
   assert_eq!(supported, vec![ModelThinkingLevel::Off]);
-  // The compat is the shared-key-only object (TS
-  // `supportsLongCacheRetention: false`); the responses provider
-  // decodes it directly (its own test covers the decode).
   let compat = grok.compat.as_ref().expect("the compat rides the model");
   assert_eq!(
     compat.raw.get("supportsLongCacheRetention"),
@@ -306,11 +277,6 @@ fn a_stored_xai_subscription_switches_its_models_onto_responses() {
   );
 }
 
-/// TS `getXaiSubscriptionModel` fills only an absent `thinkingLevelMap`:
-/// a model that already declares addressable levels keeps them under
-/// the subscription — a blanket replacement collapsed a thinking-capable
-/// route onto the all-null "unverified controls" default arm (the
-/// `/effort` false refusal).
 #[test]
 fn a_subscription_model_keeps_its_own_thinking_level_map() {
   let mut grok = model("grok-build-0.1", "xai");
@@ -333,10 +299,6 @@ fn a_subscription_model_keeps_catalog_metrics() {
   );
 }
 
-/// The map that the subscription switch gave a model without one before
-/// the quirks rulebook held the ladders (a match over model ids), kept
-/// here only as the oracle of
-/// [`a_subscription_model_without_a_map_gets_the_former_map`].
 fn former_subscription_map(model_id: &str) -> eukhe_types::ai::ThinkingLevelMap {
   let null = || None;
   let value = |text: &str| Some(text.to_string());
@@ -372,10 +334,6 @@ fn former_subscription_map(model_id: &str) -> eukhe_types::ai::ThinkingLevelMap 
   map
 }
 
-/// Every xAI model id of the built-in catalog (its map removed), the ids
-/// that the former match named, and ids near them: the subscription
-/// switch gives each one the map that the former match gave it, for
-/// every level.
 #[test]
 fn a_subscription_model_without_a_map_gets_the_former_map() {
   let registry = ModelRegistry::in_memory(auth_with(&serde_json::json!({})));

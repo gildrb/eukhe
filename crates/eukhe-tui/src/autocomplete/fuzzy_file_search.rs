@@ -1,11 +1,3 @@
-//! The `@` fuzzy file search (TS `getFuzzyFileSuggestions` +
-//! `walkDirectoryWithFd`): fd's own `ignore`-crate walk -- `--type f
-//! --type d --follow --hidden --exclude .git` with fd's default
-//! gitignore rules -- run on one background thread, because a no-match
-//! walk of a large tree takes seconds. Dropping the [`FileSearch`]
-//! handle cancels the walk (TS kills fd on abort); the result lands on
-//! the receiver.
-
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,9 +134,6 @@ fn walk_directory(
         let Ok(entry) = entry else {
           return WalkState::Continue;
         };
-        // fd never prints the base directory itself, and only
-        // files and directories reach the results (broken links
-        // and loops arrive as errors and skip).
         if entry.depth() == 0 {
           return WalkState::Continue;
         }
@@ -193,10 +182,6 @@ fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestio
     Some(scoped) => (scoped.base_dir.clone(), scoped.query.clone()),
     None => (base.to_path_buf(), raw_query),
   };
-  // The fd pattern is the raw query as a regex (smart case), matched
-  // against the file name -- or the whole path, which fd holds
-  // absolute because the base is absolute, when the query contains a
-  // `/`. An empty query matches everything.
   let pattern = build_fd_path_query(&query);
   let full_path_mode = to_display_path(&query).contains('/');
   let regex = if pattern.is_empty() {

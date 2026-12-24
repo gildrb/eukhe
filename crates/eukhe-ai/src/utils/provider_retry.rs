@@ -1,8 +1,3 @@
-//! Interruptible client-side retries for provider HTTP requests.
-//!
-//! Mirrors the pinned `OpenAI`/Anthropic SDK retry policy while making the
-//! backoff sleep abortable; review when either SDK is upgraded.
-
 use std::future::Future;
 
 use eukhe_chord::context::AbortSignal;

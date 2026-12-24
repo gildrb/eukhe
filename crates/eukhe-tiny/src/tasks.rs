@@ -1,12 +1,3 @@
-//! The text roles' prompts and output parsing: the
-//! session title (`tiny`), a labeled judgment (`judge`), and a translation
-//! (`translate`). A request is a [`ChatRequest`] any worker (or, through
-//! [`remote_reply_text`], a provider model) serves; the parsing reads the
-//! reply back. The title recipe is omp's: a plain system prompt with no
-//! examples (few-shot contaminates sub-1B titles), the assistant turn
-//! prefilled with `<title>` and stopped at `</title>`, greedy, then
-//! [`normalize_title`] reconciles casing and length.
-
 use crate::protocol::{ChatMessage, ChatRequest, ChatRole};
 
 /// The title system prompt (no examples, no casing rule).

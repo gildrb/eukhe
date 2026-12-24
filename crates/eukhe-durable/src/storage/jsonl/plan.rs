@@ -1,9 +1,3 @@
-//! The rules of the commit log, decided by the compiled Bend core
-//! (`bend/log.bend`, entry `bend/ffi_log.bend`; laws `laws/log.bend`):
-//! what an open does with a file ([`tail`]), and the steps a storage does
-//! at open and per commit ([`Plan`]). [`super::JsonlStorage`] reads the
-//! facts and does the steps.
-
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{Entry, Error, Stepper};
 

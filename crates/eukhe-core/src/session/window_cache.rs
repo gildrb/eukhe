@@ -1,4 +1,3 @@
-//! Disposable, generation-certified session window snapshots.
 use super::window::{WindowReadStats, WindowStats};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -34,19 +33,7 @@ impl Generation {
     Ok(*self == Self::of(&file.metadata()?) && *self == Self::of(&std::fs::metadata(path)?))
   }
 }
-/// The snapshot format version: a sidecar serves only at exactly this
-/// version (any other version is rebuilt by the full walk). A served
-/// snapshot's older-path `WindowStats` already folds the child usage
-/// attributions — each targeted assistant row counts its cumulative
-/// aggregate — so the window's prefix totals match a full read. The
-/// sidecar is plain serde JSON without `deny_unknown_fields`: keys this
-/// format does not read are ignored on load.
 pub(super) const SNAPSHOT_VERSION: u32 = 7;
-// `retained_whole_file` (added after v7) is `#[serde(default)]` false:
-// older sidecars deserialize it as false and simply skip the
-// full-history fast paths until the next walk rewrites the sidecar —
-// the default is the conservative pre-change behavior, so v7 caches
-// stay servable (a version bump would force a full re-walk instead).
 
 #[derive(Clone, Serialize, Deserialize)]
 // The mirrored TS API shape is deliberate (the booleans are the
@@ -69,19 +56,13 @@ pub(super) struct Snapshot {
   pub compaction_count: usize,
   pub stats: WindowStats,
   pub first_user: Option<serde_json::Value>,
-  /// Whether the active branch already carries an
-  /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row: the
-  /// subscription warning's once-per-session-lifecycle gate, hydrated
-  /// from the walk. Older sidecars deserialize this as
-  /// `false` (the conservative default: the warning shows again rather
-  /// than being suppressed by a cache that predates the flag).
+  /// Whether the active branch already carries an [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row: the subscription warning's once-per-session-lifecycle gate, hydrated from the walk.
+  /// Older sidecars deserialize this as `false` (the conservative default: the warning shows again rather than being suppressed by a cache that predates the flag).
   #[serde(default)]
   pub anthropic_warning_shown: bool,
   pub non_bootstrap: bool,
-  /// The open's walk retained every file row (no compaction boundary
-  /// was found): the retained window covers the whole session file, so
-  /// the owning manager's entries hold every persisted row. Older
-  /// sidecars deserialize this as `false` (the conservative default).
+  /// The open's walk retained every file row (no compaction boundary was found): the retained window covers the whole session file, so the owning manager's entries hold every persisted row.
+  /// Older sidecars deserialize this as `false` (the conservative default).
   #[serde(default)]
   pub retained_whole_file: bool,
 }
@@ -95,9 +76,6 @@ fn live_snapshots() -> &'static Mutex<HashMap<PathBuf, Snapshot>> {
 }
 
 pub(super) fn load(path: &Path, file: &File, stats: &mut WindowReadStats) -> Option<Snapshot> {
-  // Clone out of the guard before the staleness check: the `if let`
-  // scrutinee guard would live through the block and self-deadlock on
-  // the eviction re-lock.
   let live = live_snapshots().lock().ok()?.get(path).cloned();
   if let Some(snapshot) = live {
     if snapshot.version == SNAPSHOT_VERSION && snapshot.generation.valid(file, path).ok()? {
@@ -118,7 +96,6 @@ pub(super) fn load(path: &Path, file: &File, stats: &mut WindowReadStats) -> Opt
     .insert(path.to_owned(), snapshot.clone());
   Some(snapshot)
 }
-/// Drop the in-process snapshot so a test exercises the on-disk sidecar.
 #[cfg(test)]
 pub(super) fn evict_live_snapshot(path: &Path) {
   if let Ok(mut snapshots) = live_snapshots().lock() {
@@ -146,12 +123,7 @@ pub(super) fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
 }
 
 /// Persist the live certified snapshot for `path` to the sidecar cache.
-///
 /// # Errors
-///
-/// Returns the sidecar write error when a live snapshot exists and saving
-/// it fails; a path without a live snapshot succeeds without touching the
-/// disk.
 pub fn flush(path: &Path) -> io::Result<()> {
   let snapshot = live_snapshots()
     .lock()
@@ -162,9 +134,8 @@ pub fn flush(path: &Path) -> io::Result<()> {
     None => Ok(()),
   }
 }
-/// Whether the caller holds the session's exclusive runtime lease: only a
-/// lease holder may serve its retained rows as the historical snapshot
-/// (no other writer can extend the file under it).
+/// Whether the caller holds the session's exclusive runtime lease: only a lease holder may
+/// serve its retained rows as the historical snapshot (no other writer can extend the file under it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppendOwnership {
   /// Caller retains the canonical session's exclusive runtime lease.

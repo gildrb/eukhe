@@ -1,12 +1,3 @@
-//! Subagents of a headless `--mode json -p` run: the scripted parent spawns
-//! a child from its kernel and ends its turn; the run starts a sandboxed
-//! daemon supervisor on demand (the isolated `EUKHE_DAEMON_SOCKET`), the
-//! child runs there on its own script (`EUKHE_FAUX_CHILD_SCRIPT`), its
-//! report comes back into the parent conversation and wakes it, and the
-//! parent's next scripted turn answers before the process exits. The
-//! child messages its headless parent like a daemon parent, and nothing
-//! the run started outlives it.
-
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};

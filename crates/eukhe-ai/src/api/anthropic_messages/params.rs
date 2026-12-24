@@ -1,7 +1,3 @@
-//! Request construction: TS `getCacheControl`, `getBetaFeatures`,
-//! `buildParams`, `convertMessages`, the per-message effort plan,
-//! `convertTools`, and the content/tool helpers they use.
-
 use std::borrow::{Borrow, Cow};
 use std::collections::HashSet;
 
@@ -370,9 +366,6 @@ fn convert_messages(
                 continue;
               }
               let text = sanitize_surrogates(&thinking.thinking);
-              // Where the model takes an empty signature, the
-              // two signed cases are one block: the signature to
-              // send is the block's, or the empty one.
               let empty_signature = settings.allow_empty_signature.then_some("");
               let signature = signature.or(empty_signature);
               blocks.push(match signature {
@@ -868,9 +861,6 @@ pub(crate) fn build_params(
   let model_compat = model_compat(model);
   let mid_convo_effort = supports_mid_convo_effort(model);
   let initial_system = get_initial_system_message(messages);
-  // eukhe addition: the shared prefix of the prompt and the session's tail
-  // go as blocks of their own, so the prefix's mark is the same in every
-  // session.
   let (system_prefix, system_tail) = split_system_prompt(
     initial_system,
     options.stream.system_cache_breakpoint.as_deref(),
@@ -952,9 +942,6 @@ pub(crate) fn build_params(
     }
     current_effort = current;
     let mut plan = plan_effort_controls(&converted.messages, records, current_effort.as_deref());
-    // `between_tools` is a 400 at `xhigh`/`max` effort, and the effort in
-    // force outlives a thinking toggle: the default adaptive request
-    // accepts every effort.
     thinking = thinking.filter(|thinking| {
       wire_type(thinking) != Some(ThinkingType::BetweenTools) || !effort_above_high(plan.top_level)
     });
@@ -1007,9 +994,6 @@ pub(crate) fn build_params(
   };
   let mut system = Vec::new();
   if is_oauth_token {
-    // Claude Code's billing attribution opens `system`, uncached; the
-    // client patches its `cch` into the serialized body. The identity
-    // block after it is too short to be worth a mark.
     let first_user_text = params
       .get("messages")
       .and_then(JsonValue::as_array)
@@ -1084,9 +1068,6 @@ pub(crate) fn build_params(
         json!({ "type": "enabled", "budget_tokens": budget, "display": display })
       };
       params.insert("thinking".into(), thinking);
-      // The level rides along as the effort where the model's thinking
-      // control takes one: the adaptive tag alone (MiniMax), or a
-      // budget model with `budget_effort` (Opus 4.5).
       let effort = options.effort.as_ref().filter(|effort| {
         !effort.is_empty()
           && if adaptive {
@@ -1104,9 +1085,6 @@ pub(crate) fn build_params(
         // its lowest setting and pins no effort.
         params.insert("thinking".into(), json!({ "type": "between_tools" }));
       } else if adaptive_only_thinking(model) && quirks.disabled_thinking() != Some(true) {
-        // An adaptive-only model rejects `disabled`; an
-        // omitted `thinking` is adaptive, so the lowest effort is
-        // pinned.
         params.insert("output_config".into(), json!({ "effort": "low" }));
       } else if thinking_level_map(model).and_then(|map| map.get(&ModelThinkingLevel::Off))
         != Some(&None)
@@ -1137,7 +1115,8 @@ pub(crate) fn build_params(
     );
   }
 
-  if let Some(models) = allowed_fallbacks(model) {
+  let fallbacks = allowed_fallbacks(model);
+  if let Some(models) = fallbacks {
     params.insert(
       "fallbacks".into(),
       JsonValue::Array(
@@ -1147,8 +1126,7 @@ pub(crate) fn build_params(
           .collect(),
       ),
     );
-  }
-  if allowed_fallbacks(model).is_none() && supports_default_fallback(model) {
+  } else if supports_default_fallback(model) {
     params.insert("fallbacks".into(), JsonValue::String("default".into()));
   }
 

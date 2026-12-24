@@ -1,6 +1,3 @@
-//! Clipboard registers: `CUT … [@name]` captures, register `PUT`s paste
-//! (omp `modes/hashline/clipboard.rs`).
-
 use super::{
   messages::{
     ambiguous_anonymous_paste_message, empty_register_paste_warning,

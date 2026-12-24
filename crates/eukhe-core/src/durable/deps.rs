@@ -1,6 +1,3 @@
-//! Shared types of the eukhe durable host: what a session opens with
-//! ([`SessionConfig`]) and the services its extensions share ([`HostDeps`]).
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;

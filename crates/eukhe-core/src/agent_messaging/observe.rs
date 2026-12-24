@@ -1,6 +1,3 @@
-//! The agent-observe half (TS `agent-observe.ts`): the family status and
-//! activity enums, the observe summary and preview types, the controller
-//! trait, the limit clamps, and the host-handler registration.
 use super::{host_handler, json, AgentFamilyRelationship, Future, HostRequestHandlers, Value};
 
 /// the agent has work in flight, `idle` for a resident-but-quiet session,
@@ -33,9 +30,8 @@ impl AgentFamilyStatus {
   }
 }
 
-/// What a resident session is doing right now (TS #2493
-/// `AgentObserveActivity`): a separate axis from the family lifecycle in
-/// [`AgentFamilyStatus`], absent for members with no live session.
+/// What a resident session is doing right now (TS #2493 `AgentObserveActivity`): a separate
+/// axis from the family lifecycle in [`AgentFamilyStatus`], absent for members with no live session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentObserveActivity {
   Tool,
@@ -193,19 +189,13 @@ pub trait AgentObserveController: Send + Sync {
 }
 
 /// Clamp an observe limit (default 8, range 1..=50).
-///
 /// # Errors
-///
-/// Returns an error when the limit falls outside 1..=50.
 pub fn normalize_observe_limit(limit: Option<u64>) -> anyhow::Result<usize> {
   clamp_integer(limit.unwrap_or(8), 1, 50, "agent_observe limit")
 }
 
 /// Clamp an observe preview width (default 800, range 80..=2000).
-///
 /// # Errors
-///
-/// Returns an error when the width falls outside 80..=2000.
 pub fn normalize_observe_max_chars(max_chars: Option<u64>) -> anyhow::Result<usize> {
   clamp_integer(
     max_chars.unwrap_or(800),

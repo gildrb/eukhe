@@ -13,7 +13,6 @@
 /// session; one thread per core multiplied its thread stacks, allocator
 /// heaps and tokenizer memos by the core count.
 pub const WORKER_RUNTIME_THREADS: usize = 4;
-
 mod config;
 pub mod durable_host;
 mod env;
@@ -48,8 +47,8 @@ pub(crate) use connection::{AuthOutcome, ConnectionSink, EventPump, OutboundFram
 mod create;
 mod interrupted_run;
 
+use create::active_session_id_of;
 pub(crate) use create::CreateParams;
-use create::{active_session_id_of, worker_server_capabilities};
 pub(crate) use summary::{
   emit_action_update_locked, emit_event_locked, emit_worker_event_with, model_identity,
   push_roster_delta, shown_model, RosterPushContext,

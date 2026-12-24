@@ -1,6 +1,3 @@
-//! Responses and outbound events: `DaemonResponse`, `DaemonErrorInfo`, session
-//! snapshot payloads, and the `DaemonOutbound` event union.
-
 #[cfg(test)]
 use super::rt;
 use super::{
@@ -8,10 +5,6 @@ use super::{
   DaemonEventSequence, DaemonProtocolInfo, DaemonReplayInfo, DaemonServerCapability, Deserialize,
   JsonMap, Serialize, SessionEvent, Value,
 };
-
-// ---------------------------------------------------------------------------
-// Responses and outbound events
-// ---------------------------------------------------------------------------
 
 /// `type: "response"`: success or failure outcome of one command.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

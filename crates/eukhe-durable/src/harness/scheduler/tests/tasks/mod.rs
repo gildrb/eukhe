@@ -1,7 +1,3 @@
-//! Port of `test/harness-tasks.test.ts`: the file's local helpers (`oneStep`,
-//! `gated`, `start`, `openRoot`, `markDurably`, `withSignal`) here, one
-//! submodule per `describe`.
-
 mod abort;
 mod close;
 mod phases;

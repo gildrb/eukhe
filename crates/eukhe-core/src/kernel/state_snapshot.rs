@@ -1,15 +1,3 @@
-//! Locations and result shapes for the kernel's persisted user namespace,
-//! which is revived when a session resumes. The kernel is otherwise spawned
-//! fresh on resume, leaving the model believing it still has access to
-//! variables/imports it defined earlier.
-//!
-//! Snapshotting is best-effort and per-variable: each top-level name is pickled
-//! with `dill` independently, so a single unpicklable object (open file,
-//! socket, GPU tensor, ...) is skipped and reported rather than aborting the
-//! whole snapshot.
-//!
-//! Ported from `core/kernel/state-snapshot.ts`.
-
 use std::path::{Path, PathBuf};
 
 /// Default ceiling on a snapshot payload. Over-cap variables are skipped + reported.

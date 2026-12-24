@@ -1,15 +1,7 @@
-//! `TypeBox` `Errors` (`schema/engine/*` `Error*` functions, `schema/errors.mjs`)
-//! with the `en_US` locale messages (`system/locale/en_US.mjs`).
-//!
-//! Every keyword is evaluated (`TypeBox` combines them with `&`, not `&&`), so
-//! all failures are reported in keyword order, up to `maxErrors` (8) per
-//! context; `allOf`/`anyOf`/`oneOf`/`$ref` operands collect into their own
-//! contexts first.
-
 use super::context::{CheckContext, ErrorContext, Reports, SchemaError};
 use super::engine::{
-  const_matches, hash, instance_entries, is_max_length, is_min_length, properties_pattern,
-  ref_target, type_mismatch, Engine, RefTarget, TypeMismatch,
+  const_matches, instance_entries, is_max_length, is_min_length, properties_pattern, ref_target,
+  type_mismatch, unique_items_pass, Engine, RefTarget, TypeMismatch,
 };
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
@@ -558,13 +550,12 @@ impl<'s> Engine<'_, 's> {
     if let Some(prefix) = prefix_items {
       ok &= self.error_items(cx, path, prefix, items)?;
     }
-    if keywords::unique_items(schema) == Some(true) {
-      let mut seen = std::collections::HashSet::new();
-      let unique = items.iter().all(|item| seen.insert(hash(item)));
-      ok &= cx
-        .reports
-        .require(unique, "uniqueItems", path, "must not have duplicate items");
-    }
+    ok &= cx.reports.require(
+      unique_items_pass(schema, items),
+      "uniqueItems",
+      path,
+      "must not have duplicate items",
+    );
     Ok(ok)
   }
 

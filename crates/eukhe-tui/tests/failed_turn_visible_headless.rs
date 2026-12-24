@@ -1,18 +1,3 @@
-//! Headless e2e for a turn that ends without an answer (the 2026-10-21
-//! incident): a provider failover re-routed the turn to a provider with no
-//! key, the run failed in half a second, and the chat showed NOTHING -- the
-//! retry give-up (`auto_retry_end` with a final error) popped the failed
-//! attempt's error row, expecting a `provider_retry_outcome` row that never
-//! came (the core discloses no row for a pre-request failure), and the
-//! `turn_end` backstop stayed silent because the give-up had marked the
-//! error as shown.
-//!
-//! The run replays the incident's exact wire sequence and checks the two
-//! guarantees: a working indicator is on screen from the Enter on (before
-//! the daemon answered anything), and the turn's end leaves exactly one
-//! visible error row naming the error and how the turn ended, with no
-//! loader.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 

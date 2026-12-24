@@ -1,10 +1,3 @@
-//! The hand-back of a split child given a list of items
-//! (`bend/work_list.bend`, entry `bend/ffi_work_list.bend`;
-//! `laws/work_list.bend`, spec `spec/agents/work_list.bend`): the child
-//! accounts for each item done or left; its hand-back is finished only when
-//! every item is done, else stopped, naming the items left in the parent's
-//! order. An item the child never accounted for is left.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

@@ -1,15 +1,3 @@
-//! The interpreter: runs a script step by step; every step runs unasked
-//! but one that writes an own path (the model's `verdict`, bend/tools.bend
-//! part 4, decided by the compiled core: `eukhe_bend::rules::shell`).
-//!
-//! A pipeline's commands run together, joined by OS pipes (bounded by the
-//! kernel's pipe buffer): an external command is a child process in its
-//! own process group, an own coreutil runs on a blocking thread. A command
-//! that ends closes its input, so the command that writes to it ends too
-//! (SIGPIPE for a program, status 141 for an own coreutil): `yes | head`
-//! ends. What reaches the script's stdout and stderr streams to the
-//! [`Sink`] as it is written; the shell keeps none of it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::future::Future;
@@ -535,12 +523,6 @@ impl Shell {
     let writes = parts
       .iter()
       .any(|part| part.own.contains(ShellEffect::Write));
-    // An operand, or the value of `--option=value`.
-    // A shallow `ls` names the entries of the directory it lists
-    // and reads nothing below them: a secret under a named
-    // directory (or under the working directory) is no read of the
-    // step. A descending command (`find`, `grep -r`, `rg`, `du`,
-    // `ls -R`) never lists shallow.
     let shallow = shallow_list(argv);
     let named = argv.iter().skip(1).filter_map(|word| {
       if word.starts_with('-') {
@@ -567,9 +549,6 @@ impl Shell {
       own_written = own_written.or(written);
     }
     if cwd_read {
-      // One resolution: the shallow test and the judgment must see
-      // the same real path (a second resolution could follow a link
-      // that moved).
       let cwd = resolve(&self.cwd);
       let judged = crate::paths::judge(paths, &cwd);
       parts.push(StepPart {
@@ -972,9 +951,6 @@ async fn command(
   };
   drop(report);
   let pid = child.id();
-  // The group is on the session worker's journal while it runs, so the
-  // worker's supervisor kills it when the worker dies without its
-  // teardown (the guard drops after `group`'s kill).
   let _running = pid.map(eukhe_types::platform::group_journal::RunningGroup::record);
   let mut group = GroupKill(pid.and_then(|pid| i32::try_from(pid).ok()));
   let waited = child.wait().await;

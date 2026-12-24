@@ -1,6 +1,3 @@
-//! Generated catalog of the `kimi-coding` provider. Port of
-//! `providers/kimi-coding.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

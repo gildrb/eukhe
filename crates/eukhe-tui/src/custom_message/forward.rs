@@ -1,10 +1,3 @@
-//! What main sent its worker (docs/interface.md, "Worker pane"): the
-//! user's own messages, byte for byte, as a task, context, or a redirect,
-//! with main's optional note. The worker's transcript shows it as the
-//! received `agent_message` row (`details.deliveryKind`), main's as its
-//! `worker_assign` / `worker_forward` tool card (the result's details);
-//! both render the same body so the user sees exactly what went.
-
 use crate::theme::ThemeColor;
 use serde_json::Value;
 

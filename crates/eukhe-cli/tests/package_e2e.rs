@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,19 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Package-manager e2e verifier: a fixture root (local package, npm shim,
-//! bare git repo with an ssh shim) plus a scripted corpus of `package`
-//! invocations run against BOTH the installed TypeScript `eukhe`
-//! binary (parity ground truth) and the Rust binary. Exit codes, stdout, and
-//! stderr must match after normalizing sandbox paths, version numbers, and
-//! commit hashes; the Rust sandbox state is additionally asserted directly
-//! (settings documents, install directories).
-//!
-//! No network is used: npm installs run against a bash shim wired through
-//! the `npmCommand` setting, and git sources clone through an ssh shim that
-//! maps `ssh://localhost/...` onto the local bare repo (the product only
-//! accepts https/ssh/git protocol URLs for git sources).
 
 use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -360,9 +337,6 @@ fn normalize_versions(text: &str) -> String {
           out.push('.');
         }
       } else {
-        // Non-version digit runs (hash fragments, numbers) are kept
-        // verbatim: trimming here would corrupt adjacent separators
-        // such as the `..` between git fetch commit ranges.
         out.push_str(&token);
       }
     } else {
@@ -526,9 +500,6 @@ fn package_manager_corpus_matches_ts_binary() {
     "TS transcript:\n{ts_transcript}\nRust transcript:\n{rust_transcript}"
   );
 
-  // Rust sandbox state assertions (the verifier half): the local package
-  // is the only configured entry, bound at its project-scope path, and the
-  // git/npm installs left the expected directories behind.
   let project_settings: serde_json::Value = serde_json::from_str(
     &std::fs::read_to_string(rust_sandbox.cwd.join(".eukhe").join("settings.json")).unwrap(),
   )

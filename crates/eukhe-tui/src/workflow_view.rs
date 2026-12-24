@@ -1,13 +1,3 @@
-//! The `/workflows` page: one panel per dynamic workflow run of the
-//! session (newest first) -- its name, size, agent counts, phases with
-//! their agents, and log tail -- on the activity pages' keyset: the
-//! arrows walk the agent rows, Enter opens the agents view, `c` asks to
-//! cancel the selected row's running run (`y` confirms), Esc closes.
-//!
-//! The view is presentation and selection only: the session UI polls the
-//! daemon's `workflow_activity` lane every 2 seconds while the page or
-//! the dock shows, and runs the cancel through `workflow_cancel`.
-
 use eukhe_types::workflow::{WorkflowAgentStatus, WorkflowRunSnapshot, WorkflowRunState};
 use serde::Deserialize;
 use serde_json::Value;
@@ -217,15 +207,15 @@ impl WorkflowView {
   }
 }
 
-/// The status glyph of an agent.
+/// The status glyph and color of an agent.
 #[must_use]
-pub fn agent_glyph(status: WorkflowAgentStatus) -> &'static str {
+pub fn agent_style(status: WorkflowAgentStatus) -> (&'static str, crate::theme::ThemeColor) {
   match status {
-    WorkflowAgentStatus::Queued => crate::glyphs::DOT_HALF,
-    WorkflowAgentStatus::Running => crate::glyphs::DOT_ON,
-    WorkflowAgentStatus::Done => crate::glyphs::DONE,
-    WorkflowAgentStatus::Cached => crate::glyphs::CACHED,
-    WorkflowAgentStatus::Failed => crate::glyphs::FAIL,
-    WorkflowAgentStatus::Cancelled => crate::glyphs::CANCELLED,
+    WorkflowAgentStatus::Queued => (crate::glyphs::DOT_HALF, crate::theme::ThemeColor::Dim),
+    WorkflowAgentStatus::Running => (crate::glyphs::DOT_ON, crate::theme::ThemeColor::Accent),
+    WorkflowAgentStatus::Done => (crate::glyphs::DONE, crate::theme::ThemeColor::Success),
+    WorkflowAgentStatus::Cached => (crate::glyphs::CACHED, crate::theme::ThemeColor::Success),
+    WorkflowAgentStatus::Failed => (crate::glyphs::FAIL, crate::theme::ThemeColor::Error),
+    WorkflowAgentStatus::Cancelled => (crate::glyphs::CANCELLED, crate::theme::ThemeColor::Warning),
   }
 }

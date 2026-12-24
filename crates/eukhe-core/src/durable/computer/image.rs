@@ -1,9 +1,3 @@
-//! The screenshot a model takes: none for a model without vision or while
-//! the user blocks images, else one scaled into the frame the model's
-//! provider keeps at its own size (its image tokenization rule in
-//! `eukhe_tokens`, then the model's own resize limits), so a pixel the
-//! model names is a pixel of the frame the desktop stored.
-
 use std::num::NonZeroU32;
 
 use eukhe_desktop::ImageCaps;

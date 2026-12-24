@@ -1,10 +1,3 @@
-//! Port of `test/storage-runtime-boundary.test.ts`.
-//!
-//! TS checks the import graph of each portable entry point for Node
-//! built-ins. The Rust equivalent is source-level: the portable modules must
-//! not reach the native adapters (`NativeExecutionEnv`, the
-//! `native` submodules), which own every OS-specific dependency.
-
 use std::path::Path;
 
 fn source(relative: &str) -> String {

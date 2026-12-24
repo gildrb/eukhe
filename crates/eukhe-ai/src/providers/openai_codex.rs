@@ -1,5 +1,3 @@
-//! The `openai-codex` provider. Port of `providers/openai-codex.ts`.
-
 use std::sync::Arc;
 
 use super::openai_codex_models::OPENAI_CODEX_MODELS;

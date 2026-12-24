@@ -1,13 +1,3 @@
-//! Themes for every Eukhe surface that paints a theme file: the bundled
-//! theme files (`themes/*.json`, beside their `theme-schema.json`), the
-//! files the theme sources reach, read and decoded ([`RawTheme`]), the
-//! complete [`Palette`] and the one theme name resolver ([`ThemeSources`])
-//! of the terminal UI and the HTML export. Every decision on what was read
-//! (validation, completion, the name a theme resolves to, the colors) runs
-//! in the compiled Bend core (`bend/theme/`, `bend/color.bend`;
-//! `laws/theme.bend`, Themes), passed in as
-//! [`ThemeRules`].
-
 mod color;
 mod palette;
 mod rules;

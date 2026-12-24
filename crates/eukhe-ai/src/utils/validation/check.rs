@@ -1,15 +1,7 @@
-//! `TypeBox` `Check` (`schema/engine/*` `Check*` functions): a boolean
-//! validation of a value against a schema.
-//!
-//! Node runs the JIT-compiled checker; it agrees with the interpreter except
-//! where [`Mode::Compiled`] says otherwise: the `additionalProperties` own-key
-//! count fast path, `not` discarding the inner context, and keywordless `$ref`
-//! targets (arrays, functions) passing.
-
 use super::context::CheckContext;
 use super::engine::{
-  can_additional_properties_fast, const_matches, hash, instance_entries, is_max_length,
-  is_min_length, is_multiple_of, properties_pattern, ref_target, type_mismatch, Engine, Mode,
+  can_additional_properties_fast, const_matches, instance_entries, is_max_length, is_min_length,
+  is_multiple_of, properties_pattern, ref_target, type_mismatch, unique_items_pass, Engine, Mode,
   RefTarget,
 };
 use super::format;
@@ -348,15 +340,7 @@ impl<'s> Engine<'_, 's> {
         return Ok(false);
       }
     }
-    if keywords::unique_items(schema) == Some(true) {
-      let mut hashes: Vec<u64> = items.iter().map(hash).collect();
-      hashes.sort_unstable();
-      hashes.dedup();
-      if hashes.len() != items.len() {
-        return Ok(false);
-      }
-    }
-    Ok(true)
+    Ok(unique_items_pass(schema, items))
   }
 
   /// One positional check: the item schema passes and the index is added.

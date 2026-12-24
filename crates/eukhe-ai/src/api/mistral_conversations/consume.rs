@@ -1,7 +1,3 @@
-//! Streaming core of the Mistral chat API: turns parsed SSE chunks into
-//! assistant message events. Section of the port of
-//! `api/mistral-conversations.ts` (`consumeChatStream`).
-
 use eukhe_types::pi_ai::{
   AssistantContentBlock, AssistantMessage, AssistantMessageEvent, IndexMap, JsonObject, JsonValue,
   Model, Partial, StopReason, TextContent, ThinkingContent, ToolCall,

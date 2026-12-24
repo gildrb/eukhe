@@ -1,10 +1,3 @@
-//! Detached-cell wake e2e (cause 1 of the stuck-session audit; ADR 0010):
-//! a real daemon, a real kernel on this checkout's runtime, a mock
-//! provider. The model runs a cell that sleeps past the runtime's blocking
-//! budget. The cell must not hold the turn: its call settles `detached`,
-//! the turn ends while the cell still runs, and the cell's end wakes the
-//! idle session with the `[job-settled ...]` report carrying its output.
-
 // Stack-resident futures by design; see readoption_wake_e2e.rs.
 #![allow(clippy::large_futures)]
 use std::fmt::Write as _;
@@ -93,9 +86,6 @@ fn reply(text: &str) -> [String; 2] {
 fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut content_length = 0usize;
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never takes a scripted answer.
   let mut request_line = String::new();
   if reader.read_line(&mut request_line)? == 0 {
     return Ok(());
@@ -118,9 +108,6 @@ fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
   }
   let mut body = vec![0u8; content_length];
   reader.read_exact(&mut body)?;
-  // The session's chat memory writes its lines through the same
-  // provider, in the background and without tools; those requests take
-  // no step of the session's script.
   let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
   let session_turn = request["tools"]
     .as_array()

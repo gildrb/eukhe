@@ -1,6 +1,3 @@
-//! One window's pixels through `ScreenCaptureKit` (port of omp
-//! `crates/natives/src/desktop/macos/capture.rs`).
-
 use super::ffi::capture::{self, CaptureFailure};
 use super::ffi::quartz;
 use super::windows;

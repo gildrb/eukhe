@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-empty-thinking-signature-compat.test.ts`.
-
 mod anthropic_support;
 
 use anthropic_support::{capturing_on_payload, model, take_payload};

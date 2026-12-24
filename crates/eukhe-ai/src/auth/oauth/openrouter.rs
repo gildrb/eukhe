@@ -1,11 +1,3 @@
-//! `OpenRouter` OAuth PKCE flow. Port of `auth/oauth/openrouter.ts`.
-//!
-//! `OpenRouter` exchanges an authorization code for a permanent, user-controlled
-//! API key rather than an expiring access/refresh token pair. The callback is
-//! handled by a one-shot loopback server on an ephemeral port, raced against a
-//! manual prompt so remote/headless sessions can paste the redirect URL when
-//! the browser cannot reach the loopback server.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
@@ -19,7 +11,7 @@ use super::callback_server::{
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::generate_pkce;
 use super::{first_param, query_pairs, shared};
-use crate::auth::errors::{js_error, timeout_signal};
+use crate::auth::errors::{error_or_cancelled, js_error, timeout_signal};
 use crate::auth::types::{
   AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
@@ -98,13 +90,14 @@ async fn exchange_authorization_code(
     Ok((response, body))
   };
   let (response, body) = exchange.await.map_err(|error| {
-    if signal.aborted() {
-      js_error("Login cancelled")
-    } else if timeout.aborted() {
-      js_error("OpenRouter OAuth token exchange timed out")
-    } else {
-      error
-    }
+    error_or_cancelled(
+      if timeout.aborted() {
+        js_error("OpenRouter OAuth token exchange timed out")
+      } else {
+        error
+      },
+      signal,
+    )
   })?;
 
   if !response.ok() {

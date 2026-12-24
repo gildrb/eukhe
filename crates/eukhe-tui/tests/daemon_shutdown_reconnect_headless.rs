@@ -1,14 +1,13 @@
-//! Announced shutdown must reattach by durable id, whether the turn is still
-//! streaming or ends in the same batch as the closing notice.
 mod commands;
 mod empty_session;
+
 mod headless;
 mod supervisor_wire;
+use supervisor_wire::{assistant_message, write_json, write_session_event};
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
@@ -169,36 +168,6 @@ fn success_response(id: &str, command: &str) -> Value {
       "success": true,
       "data": {},
   })
-}
-
-/// A streamed assistant message whose one text block is `text`.
-fn assistant_message(text: &str) -> Value {
-  json!({
-      "role": "assistant",
-      "content": [{ "type": "text", "text": text }],
-      "api": "scripted",
-      "provider": "scripted",
-      "model": "faux-1",
-      "usage": {
-          "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-      },
-      "stopReason": "stop",
-      "timestamp": 1,
-  })
-}
-
-/// One streamed session event, routed like the daemon's event pump routes
-/// it (the `session_event` envelope keyed by the active session).
-fn write_session_event(writer: &mut UnixStream, event: &Value) {
-  write_json(
-    writer,
-    &json!({
-        "type": "session_event",
-        "activeSessionId": "s1",
-        "event": event,
-    }),
-  );
 }
 
 #[test]

@@ -1,12 +1,3 @@
-//! The read/modify/write of one config document (`settings.json`,
-//! `mcp-connections.json`, `auth.json`): a writer reads the document on
-//! disk under its lock, classifies the read (missing, parsed or broken)
-//! and lets the compiled core decide what to write (`laws/config.bend`
-//! `rmw_refuses_broken`, `rmw_keeps_others`, `rmw_applies_change`,
-//! `rmw_keeps_place`, `save_ignores_loaded`): a document that cannot
-//! be read or parsed is never written; every other key keeps its value and
-//! its place.
-
 use std::fmt;
 
 use eukhe_bend::rules::config;

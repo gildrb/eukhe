@@ -1,26 +1,3 @@
-//! The bounded kernel-to-host protocol (model
-//! `bend/sandbox.bend`, `serve`): the host decides, the kernel executes.
-//!
-//! The stdout reader cuts the kernel's byte stream into frames
-//! ([`FrameSplitter`]) and asks the [`Gate`] about each one, in order. The
-//! gate is the one place that decides:
-//!
-//! - a host request within [`MAX_PROTOCOL_LINE_BYTES`], with a fresh id and
-//!   a type the host serves, is served: only such a frame reaches a handler,
-//!   and the handler's reply is its one reply;
-//! - a host request over the limit, of a type the host does not serve, or
-//!   with an id seen before, is refused: it gets one error reply at once
-//!   and does nothing (a seen id's reply has the status `duplicate`, which
-//!   the runtime drops: see [`Refusal::reply`]);
-//! - other events are served (they answer the host's own requests and
-//!   need no reply), and an oversized stream or display event is dropped
-//!   with a diagnostic;
-//! - a frame the host cannot answer (not UTF-8, not a protocol frame, or
-//!   oversized with no host-request header) is a [`ProtocolFault`]: the
-//!   stream is unrecoverable and the protocol repair replaces the kernel.
-//!
-//! The limits are the constants below.
-
 use std::collections::{HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::Arc;

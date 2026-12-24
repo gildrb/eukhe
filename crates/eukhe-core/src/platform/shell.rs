@@ -1,7 +1,3 @@
-//! Shell selection for the bash tool and the kernel's `bash()`.
-//!
-//! Explicit path, `/bin/bash`, `which bash`, `sh`.
-
 use std::path::Path;
 
 /// Shell program plus the fixed argument list used to run a command string.

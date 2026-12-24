@@ -1,7 +1,3 @@
-//! Window capture: from the pixmap a compositing manager keeps of the window
-//! (Composite), else from the screen under a server grab (port of omp
-//! `crates/natives/src/desktop/linux/x11/capture.rs`).
-
 use x11rb::connection::Connection;
 use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::xproto::{self, ConnectionExt as _, ImageFormat, ImageOrder, VisualClass};

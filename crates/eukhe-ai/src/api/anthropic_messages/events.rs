@@ -1,7 +1,3 @@
-//! Sending the request with provider retries, and folding the Anthropic
-//! stream events into the assistant message (the `for await` loop of TS
-//! `stream` and `mapStopReason`).
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

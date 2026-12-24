@@ -1,6 +1,3 @@
-//! "compaction edge cases" and "compaction pinning, silent overflow, and late
-//! policy changes".
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -160,9 +157,6 @@ async fn does_not_start_a_background_compaction_when_a_manual_one_was_admitted_d
 async fn starts_no_background_compaction_after_a_blocking_one_in_the_same_generation() {
   let chat = open(medium()).await;
   history(&chat).await;
-  // Blocking at 1500, background at 200: a request past the 2000-token
-  // window blocks, and the kept part stays above the background
-  // threshold.
   chat.set_policy(CompactionPolicy {
     background: BackgroundMargin::Tokens(1300.0),
     keep_recent_tokens: 400.0,
@@ -175,10 +169,6 @@ async fn starts_no_background_compaction_after_a_blocking_one_in_the_same_genera
   chat.harness.close(context()).await.unwrap();
 }
 
-// TS replaces `models.completeSimple` with a throwing function. Rust
-// `Models` cannot throw there; the closest observable fault is an uncaught
-// summarize error, here the negative `maxTokens` pinned from a policy
-// changed after preparation, which the phase rejects.
 #[tokio::test]
 async fn fails_the_run_with_model_error_when_its_blocking_compaction_faults() {
   let chat = open(small()).await;
@@ -1022,9 +1012,6 @@ async fn sends_the_request_when_a_blocking_compaction_finds_nothing_under_a_poli
     &chat.setup.registry,
     "policy",
     move |_, _| {
-      // Rendering runs after preparation read the policy; the compaction
-      // reads this one. Its keep window is capped at half the size where
-      // compaction starts, so the reserve moves that size out of reach.
       if !changed.swap(true, Ordering::SeqCst) {
         super::set_policy(
           &setup,

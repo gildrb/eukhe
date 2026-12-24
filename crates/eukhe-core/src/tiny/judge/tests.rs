@@ -4,11 +4,8 @@ use eukhe_types::pi_ai::ProviderId;
 
 use super::*;
 
-/// The conversation's chat model: on `acme`, which lists it as no
-/// classifier.
 const SESSION: &str = "acme/chat-1";
 
-/// `acme`'s classifier model.
 fn sorter() -> ClassifierModel {
   ClassifierModel {
     id: "sorter".into(),
@@ -24,8 +21,6 @@ fn sorter() -> ClassifierModel {
   }
 }
 
-/// A model collection with the `local` provider and `acme`, a keyless
-/// provider with one classifier model.
 fn models(agent_dir: &Path) -> Models {
   let models = create_models(CreateModelsOptions::default());
   add_local_provider(&models, agent_dir);

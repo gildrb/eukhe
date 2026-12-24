@@ -1,14 +1,3 @@
-//! The request path of the `openai` npm SDK (v7.19.0) that the
-//! OpenAI-family wire APIs use (`client.<resource>.create(params,
-//! { signal, timeout, maxRetries: 0 }).withResponse()` with `stream: true`):
-//! header assembly, URL building, the `fetch` call with its timeout and
-//! abort handling, `APIError` construction for non-2xx responses, and the
-//! server-sent-event decoding of `Stream.fromSSEResponse`.
-//!
-//! Not a TS module of pi-ai: pi-ai links the SDK. The SDK features pi-ai
-//! never uses (retries, which pi-ai runs through `retryProviderRequest`,
-//! non-streaming bodies, workload identity, logging) are not reproduced.
-
 mod sse;
 
 use std::collections::HashMap;
@@ -528,20 +517,19 @@ impl OpenAiClient {
 /// TS `makeStatusError(status, safeJSON(errText), errMessage, headers)`.
 fn status_error(status: u16, text: &str, headers: HeaderMap) -> ErrorObject {
   let parsed: Option<JsonValue> = serde_json::from_str(text).ok();
-  let message = match &parsed {
-    Some(value) if js_truthy(value) => None,
-    _ => Some(text),
-  };
-  // `{ error }` normalization, then `APIError.generate` reads `.error`.
-  let error = match parsed {
-    Some(value @ (JsonValue::Object(_) | JsonValue::Array(_))) => Some(
-      value
-        .get("error")
-        .filter(|inner| !inner.is_null())
-        .cloned()
-        .unwrap_or(value),
+  let (error, message) = match parsed {
+    Some(value @ (JsonValue::Object(_) | JsonValue::Array(_))) => (
+      Some(
+        value
+          .get("error")
+          .filter(|inner| !inner.is_null())
+          .cloned()
+          .unwrap_or(value),
+      ),
+      None,
     ),
-    Some(_) | None => None,
+    Some(value) if js_truthy(&value) => (None, None),
+    Some(_) | None => (None, Some(text)),
   };
   api_error(Some(status), error, message, Some(headers))
 }

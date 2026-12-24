@@ -1,11 +1,3 @@
-//! Port of `test/delta-apply-immutable.test.ts`.
-//!
-//! Mapped: `Object.freeze` inputs become plain values (immutable by type);
-//! the getter-trap read counter has no Rust counterpart (no accessors); the
-//! "copies a wide object once" check counted `Object.keys` calls, which in
-//! Rust is `Arc::make_mut` copying the object once per scope, so it checks
-//! the result and the untouched base instead.
-
 mod common;
 
 use common::{clone, j, ops};

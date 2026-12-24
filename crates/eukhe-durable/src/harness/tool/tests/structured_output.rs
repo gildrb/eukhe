@@ -1,5 +1,3 @@
-//! Port of `test/harness-structured-output.test.ts`.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::RegisterFauxProviderOptions;

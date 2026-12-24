@@ -1,5 +1,3 @@
-//! eukhe addition: llama.cpp `return_progress` / `prompt_progress`.
-
 use serde_json::json;
 
 use super::support::{capture_payload, run_with_chunks, test_model, user_context};

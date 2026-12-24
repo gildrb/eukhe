@@ -1,8 +1,3 @@
-//! Naming where a stale ref's element went: following a rebuilt table row,
-//! and the one element left with the ref's identity or role and label (port
-//! of `follow_row`, `refind_in` and `find_read_as` in omp
-//! `crates/natives/src/desktop/ax.rs`).
-
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 

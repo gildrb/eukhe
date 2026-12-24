@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::cast_possible_truncation,
@@ -11,32 +6,6 @@
   clippy::cast_precision_loss,
   clippy::too_many_lines
 )]
-
-//! Real-pty e2e for the kitty-probe window's early-typing contract: on a
-//! silent (never-answering) terminal the probe holds the process-global
-//! event-reader lock for its answer window, and keys typed inside the
-//! window park until the probe settles. The crossterm fork's patch
-//! (`read_supports_keyboard_enhancement_raw`) holds that lock only for
-//! short looks, so the app reader interleaves and early typing delivers
-//! while the probe listens. This e2e is the differential oracle with
-//! served-path assertions on every class:
-//! - the probe's query bytes must appear on the wire (the probe path was
-//!   taken — an env-hint short-circuit would make the timing vacuous),
-//! - the early key must RENDER inside the window (the delivery path was
-//!   taken — a key that never renders proves nothing), and
-//! - the answered classes must keep their contracts (the kitty answer
-//!   upgrades with the flags push; a DA1-only answer settles no-kitty
-//!   with NO flags push — the early-exit path).
-//!
-//! The once-per-process contract is asserted on the whole byte stream
-//! (exactly one query per child process). The exit classes (the standdown,
-//! the pop ordering, the release filtering) are covered by the exit-routes
-//! and release-handoff e2es and are deliberately not duplicated here.
-//! The pre-slice base delivers in-window keys at the ~250ms settle
-//! (VM jzcnfbdb4mjtig1e5atyaeur, b5bf28f1d: a key at query+10/50/120/200ms
-//! renders at 241.8/201.6/131.8/51.8ms p50 — the settle-coupled signature)
-//! so the 150ms bound is the red/green line, not a flake: a regression to
-//! the single-hold window fails it on every trial.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -120,17 +89,11 @@ fn early_typing_inside_the_probe_window_renders_before_the_settle() {
   };
   let mut harness = EarlyTypingHarness::start();
 
-  // Served-path assertion #1: the probe ran. A terminal classified by the
-  // env hints (kitty/ghostty/wezterm/dumb) skips the query, and the timing
-  // below would be vacuously fast.
   let t_query = harness
     .chunk_time_of(KITTY_QUERY)
     .expect("the kitty capability query is on the wire");
   harness.assert_query_count(1);
 
-  // The in-window key: 30ms after the query bytes, the single-hold window
-  // still parks it (the settle is 250ms out); the shared window delivers
-  // it at the reader's cadence.
   EarlyTypingHarness::sleep_until(t_query + Duration::from_millis(30));
   harness.write(EARLY_KEY);
   let latency = harness
@@ -184,10 +147,6 @@ fn a_kitty_terminal_upgrades_and_a_da1_terminal_settles_without_flags() {
   kitty.assert_query_count(1);
   kitty.finish();
 
-  // The DA1 class: a non-kitty terminal that answers device attributes
-  // proves liveness — the probe settles no-kitty at the answer (the
-  // early-exit path) and NEVER pushes the flags. Served-path: the DA1
-  // answer is written and the stream is audited for the absent push.
   let mut da1 = EarlyTypingHarness::start();
   let t_query = da1
     .chunk_time_of(KITTY_QUERY)
@@ -243,9 +202,6 @@ impl EarlyTypingHarness {
     .expect("open pty");
 
     let child = spawn_child(&socket, &pty.slave);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies with
-    // the child at teardown.
     std::mem::forget(dir);
     EarlyTypingHarness {
       child,

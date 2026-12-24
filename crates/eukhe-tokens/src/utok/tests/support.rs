@@ -1,6 +1,3 @@
-//! What the differential tests share: a deterministic string generator, so
-//! every scanner/regex comparison sees the same inputs from the same seed.
-
 /// splitmix64: tiny deterministic PRNG, no dev-dep needed.
 pub(crate) struct Rng(pub(crate) u64);
 

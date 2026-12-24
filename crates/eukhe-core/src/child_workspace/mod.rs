@@ -1,56 +1,14 @@
-//! Copy-on-write child workspaces (S3; model
-//! `bend/sandbox.bend`, `back`, and its per-path `plan`) and the hand-back
-//! of an agent tree's writing child by its scope (`bend/agent_tree.bend`,
-//! `overlay`).
-//!
-//! An isolated child works on its own copy of its parent's workspace. At
-//! its spawn the host copies the parent's tracked and untracked, not
-//! ignored files twice under the workspace root: `base/` (the workspace
-//! as the child found it) and `tree/` (the child's working directory).
-//! Each copy clones the file's extents where the filesystem can (btrfs,
-//! XFS, APFS); elsewhere it copies the bytes and logs that it did.
-//!
-//! At the child's end the host takes the child's changes back into the
-//! parent's workspace by the child's scope
-//! ([`ChildWorkspace::hand_back_scoped`]):
-//! - the child's patch: per unit ([`unit_of`]), whether the child added,
-//!   modified or removed a file in it (its copy against `base/`);
-//! - the core's `overlay` of that patch by the child's scope: a changed
-//!   path in a unit outside the scope, or in no unit, is never applied; the
-//!   child's version stays under `conflicts/`;
-//! - each path inside the scope takes the plan of its parent, base and
-//!   child contents ([`merge::plan`]): a path only the child changed gets
-//!   the child's content; a path both changed to the same content keeps
-//!   it; a path both changed differently keeps the parent's and is a
-//!   conflict, the child's version under `conflicts/`.
-//!
-//! The child's copy turns into a git repository of its own (`tree/.git`)
-//! when the child first runs git there ([`ChildWorkspace::git_view`]):
-//! its index and its one commit are `base/`, so `git status` and `git
-//! diff` show the child's changes since its start only. It holds no
-//! history, branch or remote of the parent's repository, and the patch
-//! never carries a `.git` path ([`files::walk`]).
-//!
-//! Each path is replaced in one rename, and the hand-back is idempotent: a
-//! path already taken reads as changed by both to the same content, so a
-//! hand-back a crash cut runs again from the start to the same result.
-//! Only its record (`handback.json`) ends it. The copies stay, so the
-//! child's check runs in its checkout after the integration, until
-//! [`ChildWorkspace::close`]: then `base/`, the copy and its repository
-//! go, and `tree/` becomes a symlink to the parent's workspace, so a child
-//! woken later works there.
-//!
-//! The copy keeps the parent's tool trust ([`trust`]): the mise config
-//! files the parent's workspace trusts are trusted in the copy too,
-//! through the environment of the child's commands ([`tool_env`]).
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
+use anyhow::Context as _;
 use eukhe_bend::rules::agent_tree::{self, Patch};
+use eukhe_jj as jj;
 use serde::{Deserialize, Serialize};
 
 mod check;
@@ -75,6 +33,25 @@ pub use units::{unit_of, unit_patch};
 use files::{Copied, Listing};
 use merge::Plan;
 
+/// The future of one jj operation, built on the blocking thread that runs
+/// it: jj-lib futures are `!Send`.
+type JjFuture<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>>>>;
+
+/// Run a jj operation on a blocking thread, on its own current-thread
+/// runtime: jj-lib futures are `!Send`, so they never cross a thread.
+async fn on_jj_thread<T: Send + 'static>(
+  operation: impl FnOnce() -> JjFuture<T> + Send + 'static,
+) -> anyhow::Result<T> {
+  tokio::task::spawn_blocking(move || {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+      .enable_all()
+      .build()
+      .context("building the jj runtime")?;
+    runtime.block_on(operation())
+  })
+  .await?
+}
+
 const MANIFEST: &str = "manifest.json";
 const HANDBACK: &str = "handback.json";
 /// The paths a hand-back finished, written after each one; a crash
@@ -83,6 +60,9 @@ const HANDBACK_PROGRESS: &str = "handback.progress.json";
 const BASE: &str = "base";
 const TREE: &str = "tree";
 const CONFLICTS: &str = "conflicts";
+/// The jj workspace checked out at `tree/`; `base/` is the repository's
+/// default workspace, holding the parent's files as the child found them.
+const CHILD_WORKSPACE: &str = "child";
 /// The most paths an isolated workspace copies: a parent working in a
 /// home directory without git must not clone it whole.
 pub const MAX_WORKSPACE_FILES: usize = 100_000;
@@ -120,11 +100,11 @@ pub enum WorkspaceMode {
   Isolated,
 }
 
-/// How the copies of a workspace were made.
+/// How the workspace's seed copy of the parent was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyReport {
-  /// The parent's paths copied.
+  /// The parent's paths copied into the seed.
   pub files: u64,
   /// Copies that copied no data (extent clones and symlinks).
   pub cloned: u64,
@@ -268,19 +248,21 @@ impl ChildWorkspace {
     git_view::make(&self.root, &self.root.join(BASE), &self.tree()).await
   }
 
-  /// Copy `parent`'s workspace into `base/` and `tree/`. Idempotent: a
-  /// workspace already created is kept, a create a crash cut starts
-  /// over.
+  /// Seed `base/` with `parent`'s workspace, import it into a private jj
+  /// repository, and check out the child's jj workspace at `tree/`.
+  /// Idempotent: a workspace already created is kept, a create a crash cut
+  /// starts over.
   ///
   /// `state` names Eukhe's own state directories (the agent dir, the
-  /// work root): the copy never holds one that lies inside `parent` (a
+  /// work root): the seed never holds one that lies inside `parent` (a
   /// parent working in the home directory holds `~/.eukhe`), whose
   /// files the daemon writes and renames while the copy runs.
   ///
   /// # Errors
   ///
   /// The parent's workspace has more than [`MAX_WORKSPACE_FILES`]
-  /// paths, or a path cannot be listed, read or copied.
+  /// paths, or a path cannot be listed, read or copied, or a jj step
+  /// fails.
   #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
   pub async fn create(&self, parent: &Path, state: &[&Path]) -> anyhow::Result<CopyReport> {
     self
@@ -309,31 +291,44 @@ impl ChildWorkspace {
       );
     }
     let trusted = trust::carried(mise, parent, &self.tree(), &paths).await;
-    let staging = staging_of(&self.root);
+    // A create a crash cut starts over: drop what an earlier run left.
+    files::if_present(fs::remove_dir_all(&self.root))?;
+    let base = self.root.join(BASE);
+    fs::create_dir_all(&base)?;
     let report = {
-      let (root, staging, parent) = (self.root.clone(), staging.clone(), parent.to_path_buf());
-      tokio::task::spawn_blocking(move || copy_in(&root, &staging, &parent, &paths)).await??
+      let (base, parent) = (base.clone(), parent.to_path_buf());
+      tokio::task::spawn_blocking(move || copy_in(&base, &parent, &paths)).await??
     };
+    let tree = self.tree();
+    on_jj_thread(move || {
+      Box::pin(async move {
+        jj::init(&base).await?;
+        jj::track_all(&base).await?;
+        jj::add(&base, CHILD_WORKSPACE, Some(&tree)).await?;
+        Ok(())
+      })
+    })
+    .await
+    .with_context(|| format!("seeding the jj workspace of {}", self.root.display()))?;
     let manifest = Manifest {
       parent: parent.to_path_buf(),
       copy: report,
       trusted,
     };
-    let root = self.root.clone();
-    tokio::task::spawn_blocking(move || seal(&staging, &root, &manifest)).await??;
+    write_json(&self.root.join(MANIFEST), &manifest)?;
     if report.copied > 0 {
       tracing::warn!(
           root = %self.root.display(),
           files = report.files,
           cloned = report.cloned,
           copied = report.copied,
-          "the filesystem cannot clone extents here: the child workspace is a plain copy"
+          "the filesystem cannot clone extents here: the child workspace's seed is a plain copy"
       );
     } else {
       tracing::info!(
           root = %self.root.display(),
           files = report.files,
-          "child workspace cloned"
+          "child workspace seeded into a jj checkout"
       );
     }
     Ok(report)
@@ -351,8 +346,11 @@ impl ChildWorkspace {
     if !self.has_copies() {
       anyhow::bail!("{} holds no child copy", self.root.display());
     }
-    let root = self.root.clone();
-    Ok(tokio::task::spawn_blocking(move || changes(&root.join(BASE), &root.join(TREE))).await??)
+    let tree = self.tree();
+    let status = on_jj_thread(move || Box::pin(async move { jj::status(&tree).await }))
+      .await
+      .with_context(|| format!("snapshotting the child workspace {}", self.root.display()))?;
+    Ok(status.changes)
   }
 
   /// Take the child's changes inside `scope` (a mask over `units`) back
@@ -391,14 +389,30 @@ impl ChildWorkspace {
     units: &[String],
     scope: &[bool],
   ) -> anyhow::Result<ScopedHandback> {
-    let (root, units, scope, owner) = (
+    if units.len() != scope.len() {
+      anyhow::bail!(
+        "a scope of {} entries over {} units",
+        scope.len(),
+        units.len()
+      );
+    }
+    workspace_parent(&self.root)?;
+    if let Some(done) = read_json::<ScopedHandback>(&self.root.join(HANDBACK))? {
+      return Ok(done);
+    }
+    let changed = self.changed().await?;
+    let (root, units, scope, owner, agent_dir) = (
       self.root.clone(),
       units.to_vec(),
       scope.to_vec(),
       owner.to_owned(),
+      agent_dir.to_path_buf(),
     );
-    let claims = crate::durable::claims::Claims::new(agent_dir, &owner);
-    tokio::task::spawn_blocking(move || hand_back_at(&root, &units, &scope, &claims)).await?
+    tokio::task::spawn_blocking(move || {
+      let claims = crate::durable::claims::Claims::new(&agent_dir, &owner);
+      hand_back_at(&root, &changed, &units, &scope, &claims)
+    })
+    .await?
   }
 
   /// End a handed-back workspace: drop the base and the child's copy,
@@ -464,15 +478,6 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// The directory a create of the workspace at `root` stages its copies
-/// in, renamed to `root` when complete: a workspace exists whole or not
-/// at all.
-fn staging_of(root: &Path) -> PathBuf {
-  let mut staging = root.as_os_str().to_os_string();
-  staging.push(".staging");
-  PathBuf::from(staging)
-}
-
 /// The directories of `dirs` that lie inside `parent`, relative to it: as
 /// named, or resolved (symlinks, `..`) when both resolve. A directory
 /// `parent` is, or lies in, is not inside it.
@@ -501,68 +506,24 @@ fn inside(parent: &Path, dirs: &[&Path]) -> Vec<PathBuf> {
   inside
 }
 
-/// Copy `paths` of `parent` into `staging`, after removing what an
-/// earlier create a crash cut left at `root` and `staging`.
-fn copy_in(
-  root: &Path,
-  staging: &Path,
-  parent: &Path,
-  paths: &BTreeSet<PathBuf>,
-) -> anyhow::Result<CopyReport> {
-  for dir in [root, staging] {
-    files::if_present(fs::remove_dir_all(dir))?;
-  }
-  let base_dir = staging.join(BASE);
-  let tree = staging.join(TREE);
-  fs::create_dir_all(&base_dir)?;
-  fs::create_dir_all(&tree)?;
+/// Copy `paths` of `parent` into `base`, the seed checkout of the jj
+/// repository under `root`.
+fn copy_in(base: &Path, parent: &Path, paths: &BTreeSet<PathBuf>) -> anyhow::Result<CopyReport> {
   let mut report = CopyReport {
     files: 0,
     cloned: 0,
     copied: 0,
   };
   for path in paths {
-    let base = base_dir.join(path);
-    // The child's copy clones the base, not the parent: when the
-    // parent sits on another filesystem only the base is a plain copy.
-    let source = parent.join(path);
-    let target = tree.join(path);
-    for (from, to) in [(&source, &base), (&base, &target)] {
-      match files::copy_entry(from, to)? {
-        Copied::Cloned => report.cloned += 1,
-        Copied::Plain => report.copied += 1,
-        // Gone since the listing, or a directory (a submodule).
-        Copied::Skipped => break,
-      }
+    match files::copy_entry(&parent.join(path), &base.join(path))? {
+      Copied::Cloned => report.cloned += 1,
+      Copied::Plain => report.copied += 1,
+      // Gone since the listing, or a directory (a submodule).
+      Copied::Skipped => {}
     }
   }
-  report.files = files::walk(&base_dir, Listing::All)?.len() as u64;
+  report.files = files::walk(base, Listing::All)?.len() as u64;
   Ok(report)
-}
-
-/// Write the manifest of the complete copies in `staging`, then rename
-/// `staging` to `root`.
-fn seal(staging: &Path, root: &Path, manifest: &Manifest) -> anyhow::Result<()> {
-  write_json(&staging.join(MANIFEST), manifest)?;
-  fs::rename(staging, root)?;
-  Ok(())
-}
-
-/// The paths the child added, modified or removed, relative to the
-/// workspace: every path of the base (ignored or not: the child may not
-/// drop a path a .gitignore of its own hides) and every path of the
-/// child's copy its .gitignore files do not ignore (its build output
-/// stays), whose content in the copy differs from the base's.
-fn changes(base: &Path, tree: &Path) -> io::Result<Vec<PathBuf>> {
-  let mut paths = files::walk(base, Listing::All)?;
-  paths.extend(files::walk(tree, Listing::NotIgnored)?);
-  let mut changed = Vec::new();
-  for path in paths {
-    if files::content(&base.join(&path))? != files::content(&tree.join(&path))? {
-      changed.push(path);
-    }
-  }
-  Ok(changed)
 }
 
 /// `path`'s place in `parent` cannot take the child's file: a directory
@@ -584,9 +545,11 @@ fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
   Ok(false)
 }
 
-/// The scoped hand-back of the workspace at `root`.
+/// The scoped hand-back of the workspace at `root` over the child's
+/// `changed` paths (from the jj workspace snapshot).
 fn hand_back_at(
   root: &Path,
+  changed: &[PathBuf],
   units: &[String],
   scope: &[bool],
   claims: &crate::durable::claims::Claims,
@@ -599,24 +562,16 @@ fn hand_back_at(
     Conflicts,
     Outside,
   }
-  if units.len() != scope.len() {
-    anyhow::bail!(
-      "a scope of {} entries over {} units",
-      scope.len(),
-      units.len()
-    );
-  }
   let parent = workspace_parent(root)?;
   if let Some(done) = read_json::<ScopedHandback>(&root.join(HANDBACK))? {
     return Ok(done);
   }
   let (base, tree) = (root.join(BASE), root.join(TREE));
-  let changed = changes(&base, &tree)?;
   let mut done: BTreeSet<String> = read_json::<Vec<String>>(&root.join(HANDBACK_PROGRESS))?
     .unwrap_or_default()
     .into_iter()
     .collect();
-  let patch = unit_patch(units, &changed);
+  let patch = unit_patch(units, changed);
   let overlay = agent_tree::overlay(&vec![None; units.len()], &patch, scope);
   let applies = |path: &Path| {
     unit_of(units, path)
@@ -633,7 +588,7 @@ fn hand_back_at(
   };
   let mut planned = Vec::with_capacity(changed.len());
   let mut targets = Vec::new();
-  for path in &changed {
+  for path in changed {
     let work = if applies(path) {
       let target = parent.join(path);
       let ours = files::content(&target)?;

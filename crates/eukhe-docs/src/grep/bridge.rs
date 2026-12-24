@@ -1,19 +1,3 @@
-//! Grep's rows against read's, and grep's tags on a file rewritten during
-//! the search.
-//!
-//! Rows: read's rows are the compiled core's decision over the scan of the
-//! file (`bend/doc_rows.bend`, law `rows_lines_are_read_rows`); grep's
-//! come from the search engine. Generated bodies of content bytes, `\r`,
-//! `\n` and `\r\n` (not empty), with or without a BOM, read with
-//! [`Documents::read`] and searched with the pattern `^`, show the same
-//! rows (the model's law `grep_line_is_read_line`, here on the real code).
-//!
-//! Tags (`bend/doc_tags.bend`, laws `tag_names_shown_text` and
-//! `grep_tag_fates`; the choice runs as the compiled core,
-//! `bend/ffi_doc_tags.bend`): a file holds version 1 when grep searches it
-//! and version 2 when grep records it ([`grep_with`]'s `between`); the tag
-//! and the rows name version 1, the searched text.
-
 use std::fmt::Write as _;
 use std::path::Path;
 

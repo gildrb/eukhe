@@ -1,5 +1,3 @@
-//! Port of `test/transform-messages-copilot-openai-to-anthropic.test.ts`.
-
 mod anthropic_support;
 
 use anthropic_support::{assert_match_object, model};

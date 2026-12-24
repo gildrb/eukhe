@@ -1,10 +1,3 @@
-//! The roster's seeding and hydration arms: the boot ledger seed that
-//! keeps passivated RLM children in the live roster, the create path's
-//! edge-only family seed, and the bounded background hydration that
-//! fills their durable display rows (the seed arms of TS
-//! `daemon-supervisor.ts`'s roster code; subscribe, worker deltas,
-//! pushes, and stop-passivation live in `supervisor_roster.rs`).
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,10 +42,6 @@ impl Supervisor {
   /// `roster_update` publish carries the seeded rows to every client
   /// that subscribed before it finished.
   pub(crate) fn spawn_roster_boot_seed(self: &Arc<Self>) {
-    // The boot seed rides the same ordering barrier as the
-    // registration seeds: spawn + register under the lock a
-    // subscribe drains (the handle is owned by the table; callers
-    // that need completion drain it exactly like the subscribe).
     self.track_roster_seed(|supervisor| {
       tokio::spawn(async move {
         supervisor.seed_roster_ledger().await;
@@ -71,30 +60,13 @@ impl Supervisor {
   /// walks the family here instead - registration answers on the
   /// client's open path, and the seed never blocks it.
   pub(crate) fn spawn_roster_registration_seed(self: &Arc<Self>, root: &Path) {
-    // The hydration and the deleted-descendant fold stay DETACHED
-    // inside the task: the tracked work is the lightweight seed (the
-    // ledger walk and the edge-only row writes), never the serial
-    // transcript reads or the ledger-wide bucket fold - a subscribe
-    // must not block on either (that would reintroduce the
-    // large-session open latency this PR removes).
     self.track_roster_seed(|supervisor| {
       let root = root.to_path_buf();
       tokio::spawn(async move {
         let seeded = supervisor.seed_roster_family_edges(&root).await;
         if !seeded.is_empty() {
-          // The bounded background hydration reads each newly
-          // seeded row's transcript once, detached: TS's
-          // `applyWorkerRosterSnapshot` hydrates per edge, but
-          // the ordering barrier only needs the rows
-          // themselves.
           drop(supervisor.spawn_seeded_hydration(seeded));
         }
-        // The newly resident root's family bills its deleted
-        // descendants, detached like the hydration: the fold
-        // reads the whole ledger and may cold-scan legacy
-        // transcripts, so it never rides the subscribe
-        // barrier. Its push applies on top of the snapshot, and
-        // the fold ticket orders it against concurrent folds.
         drop(tokio::spawn(async move {
           let refreshed = supervisor.refresh_deleted_descendant_usage().await;
           supervisor.push_roster_update(refreshed, Vec::new());
@@ -111,11 +83,6 @@ impl Supervisor {
     spawn: impl FnOnce(Arc<Self>) -> tokio::task::JoinHandle<()>,
   ) {
     if let Ok(mut pending) = self.pending_registration_seeds.lock() {
-      // Self-pruning: a daemon without subscribers must not
-      // accumulate one retained handle per registration (an
-      // eventual subscribe would drain the whole backlog).
-      // Finished handles drop here - a live seed is never
-      // prunable, and the barrier keeps every unfinished seed.
       pending.retain(|handle| !handle.is_finished());
       pending.push(spawn(Arc::clone(self)));
     }
@@ -241,9 +208,6 @@ impl Supervisor {
     let Some((edges, parent_by_child)) = self.seed_edges_and_parents().await else {
       return Vec::new();
     };
-    // The ledger handle for the per-write liveness revalidation
-    // (memoized by the supervisor: the same instance the edge
-    // snapshot read).
     let Ok(ledger) = self.rlm_spawn_ledger_for(None).await else {
       return Vec::new();
     };
@@ -398,10 +362,6 @@ impl SeededRosterEntry {
     let dirname = child
       .parent()
       .map_or_default(|dir| dir.to_string_lossy().to_string());
-    // The parent's persisted session id, by the same file-stem rule: a
-    // legacy `<id>.jsonl` and the `<id>/` storage its import becomes
-    // share it, so the link survives an import that happens after the
-    // row was seeded (the path link names whichever existed then).
     let parent_session_id = Path::new(&edge.parent)
       .file_stem()
       .map_or_default(|stem| stem.to_string_lossy().to_string());
@@ -1166,10 +1126,6 @@ pub(crate) mod tests {
     );
     register_root_worker(&supervisor, "w-root", &root_file).await;
     let mut events = supervisor.events.subscribe();
-    // The child transcript is corrupt (present, but no readable
-    // session info - a deleted transcript would drop the edge from
-    // the liveness walk): the family seed writes the edge-only row
-    // and the hydration keeps the marker.
     std::fs::write(&child_file, "not a session transcript\n").expect("corrupt child");
     let seeded = supervisor.seed_roster_family_edges(&root_file).await;
     assert_eq!(seeded.len(), 1);
@@ -1185,9 +1141,6 @@ pub(crate) mod tests {
     );
     let _ = drain_roster_pushes(&mut events);
 
-    // The transcript becomes readable: the next walk re-finds the
-    // unhydrated row and hands it to the hydration without
-    // republishing it.
     write_display_file(&child_file, "/the/real/cwd");
     let retry = supervisor.seed_roster_family_edges(&root_file).await;
     assert_eq!(retry.len(), 1, "the marked row is the candidate");
@@ -1232,9 +1185,6 @@ pub(crate) mod tests {
     let mut events = supervisor.events.subscribe();
 
     supervisor.spawn_roster_registration_seed(&root_file);
-    // The subscribe drain: awaiting the in-flight seed tasks exactly
-    // like handle_roster_subscribe does, so the pushes have landed
-    // before the assertions read them.
     drain_pending_seeds_for_tests(&supervisor).await;
     // Both publications remain ordered without polling or elapsed-time guesses.
     let membership = next_roster_push(&mut events).await;

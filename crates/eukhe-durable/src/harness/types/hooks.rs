@@ -1,9 +1,3 @@
-//! Hooks of the built-in tasks and what a hook may use (TS `HookApi`,
-//! `HookResult`, `GenerationHooks`, `ToolHooks`, `CompactionHooks`).
-//!
-//! A hook set is a struct of optional handlers (TS `Partial<HooksOf<K>>`);
-//! `hook(task, handlers)` registers one for a task's name.
-
 use std::fmt;
 use std::sync::Arc;
 

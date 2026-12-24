@@ -1,8 +1,3 @@
-//! Port of `test/openai-responses-terminal-event.test.ts`.
-//!
-//! TS mocks the `openai` SDK for the wrapper-stream cases; here the same
-//! events are served through the `fetch` option.
-
 mod openai_responses_support;
 
 use std::sync::{Arc, Mutex, PoisonError};

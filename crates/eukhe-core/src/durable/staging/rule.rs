@@ -1,16 +1,3 @@
-//! The staging rule, decided by the compiled Bend core (`bend/staging.bend`
-//! and `bend/listing.bend`, entry `bend/ffi_staging.bend`; laws
-//! `laws/staging.bend`, `laws/listing.bend`): the verdict of a publish, what
-//! the sweep does with each entry of a directory and with a judged
-//! leftover, and how the sessions directory is listed. The callers gather
-//! the facts (names, entry types, lock probes, modification times, cwds)
-//! and do the steps; each function here spells its request, calls
-//! [`Entry::Staging`] and reads the reply.
-//!
-//! Every request is eukhe's own (each number saturated at the wire's
-//! largest Nat), so a failed call can only mean an inconsistent build:
-//! [`eukhe_bend::expect_core`] reports it.
-
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};

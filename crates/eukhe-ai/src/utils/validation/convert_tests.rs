@@ -1,7 +1,3 @@
-//! `Value.Convert` on `TypeBox`-built tool schemas: `validateToolArguments`
-//! outputs of pi-ai 1.0.4 on `TypeBox` 1.3.27 under Node 26 for the same
-//! schemas built with `Type`, asserted verbatim.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Tool, ToolCall};
 use serde_json::json;
 

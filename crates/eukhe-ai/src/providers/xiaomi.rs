@@ -1,5 +1,3 @@
-//! The `xiaomi` provider. Port of `providers/xiaomi.ts`.
-
 use super::xiaomi_models::XIAOMI_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

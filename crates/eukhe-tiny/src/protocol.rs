@@ -1,9 +1,3 @@
-//! The worker protocol: one JSON object a line over the worker's Unix
-//! socket. A client writes a [`Request`] line; the worker answers each with
-//! exactly one [`Response`] line, in order. Prompt construction and output
-//! parsing stay in the client, so any worker that speaks these messages
-//! serves any client.
-
 use std::io;
 
 use serde::{Deserialize, Serialize};

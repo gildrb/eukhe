@@ -1,6 +1,3 @@
-//! Generation-certified active session windows. Cold reads scan metadata to root;
-//! warm reads touch only the canonical header and the retained transcript suffix.
-//! JSONL remains authoritative; historical consumers explicitly hydrate.
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -65,7 +62,6 @@ impl ReverseLines {
   }
 }
 
-/// The row `type`s the walk tells apart; every other type is `Other`.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 enum EntryKind {
@@ -86,7 +82,6 @@ enum EntryKind {
 }
 
 impl EntryKind {
-  /// Rows that only set the session's model, thinking level or tier.
   fn is_setting(self) -> bool {
     matches!(
       self,
@@ -95,7 +90,6 @@ impl EntryKind {
   }
 }
 
-/// The `customType`s the walk tells apart.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum CustomKind {
@@ -135,7 +129,6 @@ struct Envelope<'a> {
   custom_type: Option<CustomKind>,
 }
 
-/// A retained metadata row's fields the keep filter reads.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MetadataRow<'a> {
@@ -146,8 +139,6 @@ struct MetadataRow<'a> {
   custom_type: Option<CustomKind>,
 }
 
-/// A field read only when it is a string; any other JSON value is kept
-/// apart instead of failing the row.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum TextOrOther<'a> {
@@ -155,7 +146,6 @@ enum TextOrOther<'a> {
   Other(serde::de::IgnoredAny),
 }
 
-/// A child-usage attribution row's target and aggregate.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AttributionRow<'a> {
@@ -164,7 +154,6 @@ struct AttributionRow<'a> {
   aggregate_usage: Option<serde_json::Value>,
 }
 
-/// The newest row of each kind the keep filter retains.
 #[derive(PartialEq, Eq, Hash)]
 enum LatestKey<'a> {
   Kind(EntryKind),
@@ -241,10 +230,6 @@ pub struct WindowStats {
   pub cost: f64,
 }
 
-/// One older-path assistant row's spend-relevant usage: the walk records
-/// raw rows, and an attribution targeting the row replaces it with the
-/// cumulative aggregate before the totals sum (TS
-/// `applyChildUsageAttributions` over the discarded prefix).
 #[derive(Debug, Clone, Copy, Default)]
 struct OlderPathUsage {
   input: u64,
@@ -302,35 +287,14 @@ pub struct WindowedSessionStore {
   full: bool,
   snapshot: Snapshot,
   reads: WindowReadStats,
-  /// The retained typed rows and raw lines were handed to the owning
-  /// [`super::manager::SessionManager`] ([`Self::take_retained`]): the
-  /// window still folds appends into its snapshot stats and serves its
-  /// settings/metadata lookups, but its transcript context is the
-  /// manager's `file_entries` — keeping a second resident copy of the
-  /// retained bodies here measured as ~29.5MiB of wire-equivalent
-  /// duplication on the 10MiB canonical fixture (worker-rss census,
-  /// 2026-09-26), and every retained row is re-derivable from the
-  /// JSONL file itself.
+  /// The retained typed rows and raw lines were handed to the owning [`super::manager::SessionManager`] ([`Self::take_retained`]): the window still folds appends into its snapshot stats and serves its settings/metadata lookups, but its transcript context is the
+  /// manager's `file_entries` — keeping a second resident copy of the retained bodies here measured as ~29.5MiB of wire-equivalent duplication on the 10MiB canonical fixture (worker-rss census, 2026-09-26), and every retained row is re-derivable from the JSONL file itself.
   detached: bool,
 }
 
 impl WindowedSessionStore {
-  /// Return `None` for old schemas, torn rows, or ambiguous ancestry so callers
-  /// can use their ordinary full reader. No size or message-count admission cap.
-  ///
   /// # Errors
-  ///
-  /// Returns the underlying I/O error when the session file cannot be
-  /// opened or read, or when a retained metadata row cannot be re-parsed.
-  /// Old schemas, torn rows, and ambiguous ancestry yield `Ok(None)`, not
-  /// an error.
-  ///
   /// # Panics
-  ///
-  /// Two internal `expect`s cannot fire: retained window rows reach their
-  /// push only after a successful parse (an unparsable row returns
-  /// `Ok(None)` first), and the header `expect` runs only after the
-  /// deconstruction above proved it present.
   pub fn open(path: &Path) -> io::Result<Option<Self>> {
     let mut file = std::fs::File::open(path)?;
     let generation = Generation::of(&file.metadata()?);
@@ -375,19 +339,12 @@ impl WindowedSessionStore {
     let mut retained_start = 0;
     let mut compaction_count = 0;
     let mut non_bootstrap = false;
-    // The Anthropic subscription warning's once-per-session-lifecycle
-    // gate: set when the walk meets the marked-shown custom row (any
-    // position on the active branch hydrates it).
     let mut anthropic_warning_shown = false;
     let mut window_done = false;
     let mut seen = HashSet::new();
     let mut thinking = None;
     let mut tier = None;
     let mut model = None;
-    // The model in effect at the retained-window boundary (the newest
-    // `model_change` in the discarded prefix): the per-model usage fold
-    // seeds its timeline with this — not `model`, which ends up as the
-    // leaf's model.
     let mut boundary_model = None;
     let mut header = None;
     while let Some(line) = reader.next()? {
@@ -434,19 +391,8 @@ impl WindowedSessionStore {
         metadata_entries.push(text.to_owned());
       }
       if meta.kind == EntryKind::ChildUsageAttributed {
-        // Capture the aggregate wherever the row sits (retained or
-        // discarded region): an attribution targeting an older-path
-        // assistant is dropped from the retained metadata (its target
-        // never loads), and only this capture keeps the older stats
-        // from losing the attributed spend. The walk runs
-        // newest-first, so the FIRST aggregate seen per target is the
-        // last in file order — the cumulative aggregate the TS fold
-        // ends with.
         if let Ok(AttributionRow {
           target_id: Some(target),
-          // A malformed aggregate (null, a scalar) must not
-          // replace a valid row usage with zeros — the session
-          // store fold skips non-objects the same way.
           aggregate_usage: Some(aggregate @ serde_json::Value::Object(_)),
         }) = serde_json::from_str::<AttributionRow>(text)
         {
@@ -481,14 +427,6 @@ impl WindowedSessionStore {
                     .filter(|block| block.kind == BlockKind::ToolCall)
                     .count() as u64;
                 }
-                // Recorded per row, not summed inline: an
-                // attribution targeting this older assistant
-                // replaces its usage with the cumulative
-                // aggregate (TS
-                // `applyChildUsageAttributions` — assignment,
-                // not merge: a row that never carried usage
-                // still gets the aggregate inserted), and the
-                // totals sum the folded rows after the walk.
                 older_usage.push((
                   id.to_owned(),
                   message
@@ -541,11 +479,6 @@ impl WindowedSessionStore {
             if model.is_none() {
               model = Some((payload.provider.clone(), payload.model_id.clone()));
             }
-            // The retained-window boundary's timeline: the newest
-            // `model_change` in the discarded prefix (the first the
-            // backward walk meets past the boundary) is the model the
-            // window's early summarizer rows billed on — `model`
-            // tracks the leaf's model, not the boundary's.
             if window_done && boundary_model.is_none() {
               boundary_model = Some((payload.provider.clone(), payload.model_id.clone()));
             }
@@ -553,7 +486,23 @@ impl WindowedSessionStore {
           Some(FileEntry::Compaction { payload, .. }) if first_kept.is_none() => {
             first_kept = Some(payload.first_kept_entry_id.clone());
           }
-          _ => {}
+          Some(
+            FileEntry::Header { .. }
+            | FileEntry::Message { .. }
+            | FileEntry::ThinkingLevelChange { .. }
+            | FileEntry::ServiceTierChange { .. }
+            | FileEntry::Compaction { .. }
+            | FileEntry::BranchSummary { .. }
+            | FileEntry::Custom { .. }
+            | FileEntry::ChildUsageAttributed { .. }
+            | FileEntry::Label { .. }
+            | FileEntry::SessionInfo { .. }
+            | FileEntry::SessionState { .. }
+            | FileEntry::GitState { .. }
+            | FileEntry::CustomMessage { .. }
+            | FileEntry::Unknown { .. },
+          )
+          | None => {}
         }
       }
       if !window_done {
@@ -597,9 +546,6 @@ impl WindowedSessionStore {
             }
           }
         }
-        // The quota-park chain is scanned newest-first with resume
-        // entries ending episodes, so every park/resume row must
-        // survive the keep filter (not just the newest of a kind).
         EntryKind::Custom => {
           if row.custom_type.is_some_and(CustomKind::is_quota) {
             keep.insert(index);
@@ -621,12 +567,6 @@ impl WindowedSessionStore {
       .enumerate()
       .filter_map(|(index, row)| keep.contains(&index).then_some(row))
       .collect();
-    // Fold the older path before summing, oldest-first (the cost sum's
-    // float order matches the pre-fold walk): an attributed assistant
-    // reports its cumulative aggregate — the same fold the retained
-    // window applies at load — so the windowed stats carry the child
-    // spend attributed to pre-window assistants instead of losing it
-    // (`get_session_stats` sums these rows with the in-window walk).
     for (id, usage) in older_usage.iter().rev() {
       let folded = older_aggregates.get(id).unwrap_or(usage);
       older_path_stats.add_spend(folded);
@@ -766,9 +706,8 @@ impl WindowedSessionStore {
       detached: false,
     }
   }
-  /// Move the retained raw JSONL rows out (the daemon's `SessionFile`
-  /// build consumes them once; holding both the raw lines and the parsed
-  /// store doubles the load's resident peak).
+  /// Move the retained raw JSONL rows out (the daemon's `SessionFile` build consumes them
+  /// once; holding both the raw lines and the parsed store doubles the load's resident peak).
   pub fn take_raw_entries(&mut self) -> Vec<String> {
     std::mem::take(&mut self.raw_entries)
   }
@@ -778,13 +717,8 @@ impl WindowedSessionStore {
     std::mem::take(&mut self.snapshot.metadata)
   }
 
-  /// Move the retained typed rows AND raw JSONL lines out for a one-copy
-  /// adoption ([`super::manager::SessionManager::adopt_window`]): the
-  /// manager owns the parsed trees from here on, and the raw lines drop
-  /// (the JSONL file itself is the durable raw copy). The window keeps
-  /// its snapshot/settings/metadata state, so lookups and append-time
-  /// stats stay exact; a detached window's transcript context comes from
-  /// the owning manager's entries ([`Self::context`] asserts this).
+  /// Move the retained typed rows AND raw JSONL lines out for a one-copy adoption ([`super::manager::SessionManager::adopt_window`]): the manager owns the parsed trees from here on, and the raw lines drop (the JSONL file itself is the durable raw copy).
+  /// The window keeps its snapshot/settings/metadata state, so lookups and append-time stats stay exact; a detached window's transcript context comes from the owning manager's entries ([`Self::context`] asserts this).
   pub fn take_retained(&mut self) -> (Vec<FileEntry>, Vec<String>) {
     self.detached = true;
     (
@@ -805,11 +739,8 @@ impl WindowedSessionStore {
     self.full
   }
 
-  /// Whether the open's walk retained every file row (no compaction
-  /// boundary): the owning manager's entries — the retained trees the
-  /// walk handed over plus every append since — cover every persisted
-  /// row, so a historical read over the file would rebuild a subset of
-  /// what the manager already holds.
+  /// Whether the open's walk retained every file row (no compaction boundary): the owning manager's entries — the retained trees the walk handed over
+  /// plus every append since — cover every persisted row, so a historical read over the file would rebuild a subset of what the manager already holds.
   #[must_use]
   pub fn retained_whole_file(&self) -> bool {
     self.snapshot.retained_whole_file
@@ -834,9 +765,8 @@ impl WindowedSessionStore {
   pub fn compaction_count(&self) -> usize {
     self.snapshot.compaction_count
   }
-  /// Whether the active branch already carries the Anthropic subscription
-  /// warning's shown marker (the once-per-session-lifecycle gate's
-  /// hydrated read; [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`]).
+  /// Whether the active branch already carries the Anthropic subscription warning's shown marker (the
+  /// once-per-session-lifecycle gate's hydrated read; [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`]).
   #[must_use]
   pub fn anthropic_warning_shown(&self) -> bool {
     self.snapshot.anthropic_warning_shown
@@ -870,8 +800,6 @@ impl WindowedSessionStore {
     self.entries.push(entry);
   }
 
-  /// Also used by the manager after adoption: it owns the bodies, so
-  /// tracking its append never requires a second copy of the entry.
   pub(super) fn record_append(&mut self, entry: &FileEntry) {
     self.snapshot.non_bootstrap |= super::non_bootstrap(entry);
     self.snapshot.anthropic_warning_shown |= valid_warning_shown(entry);
@@ -935,26 +863,15 @@ impl WindowedSessionStore {
     self.full
   }
 
-  /// The model in effect at the retained-window boundary (the newest
-  /// `model_change` in the discarded prefix): the per-model usage fold
-  /// seeds its timeline with this — retained summarizer rows before the
-  /// branch's first in-window `model_change` billed on it. `None` on a
-  /// full-history load or a prefix without `model_change` rows.
+  /// The model in effect at the retained-window boundary (the newest `model_change` in the discarded prefix): the per-model usage fold seeds its timeline with this — retained summarizer rows before the branch's first in-window `model_change` billed on it.
+  /// `None` on a full-history load or a prefix without `model_change` rows.
   #[must_use]
   pub fn boundary_model(&self) -> Option<&(String, String)> {
     self.snapshot.boundary_model.as_ref()
   }
 
   /// Model context with settings resolved across the entire active ancestry.
-  ///
   /// # Panics
-  ///
-  /// Panics when this window handed its bodies to the owning manager
-  /// ([`Self::take_retained`]): a detached window serves lookups and
-  /// append-time stats only — its transcript context is the manager's
-  /// `file_entries` (the one-copy authority), never a re-walk of the
-  /// (absent) retained rows. `ensure_full_history` re-arms the bodies
-  /// and with them this constructor.
   #[must_use]
   pub fn context(&self) -> SessionContext {
     assert!(
@@ -964,16 +881,8 @@ impl WindowedSessionStore {
     super::context_for(&self.entries, Some(self.leaf_id()), Some(self))
   }
 
-  /// Hydrate off the async executor; I/O and task failures reach the caller.
-  /// This store is read-only: disk appends are included, while the selected
-  /// leaf remains pinned. Mutable stores must merge their own pending rows
-  /// rather than replacing their state with this snapshot.
-  ///
+  /// Hydrate off the async executor; I/O and task failures reach the caller. This store is read-only: disk appends are included, while the selected leaf remains pinned. Mutable stores must merge their own pending rows rather than replacing their state with this snapshot.
   /// # Errors
-  ///
-  /// Returns an error when reading the session file fails or the blocking
-  /// read task fails to join; an already-full store succeeds without
-  /// touching the disk.
   pub async fn ensure_full_history(&mut self) -> anyhow::Result<()> {
     if self.full {
       return Ok(());
@@ -987,10 +896,6 @@ impl WindowedSessionStore {
   }
 }
 
-/// Whether `entry` is the session's Anthropic subscription warning shown
-/// marker (the once-per-lifecycle gate's persisted row,
-/// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] with
-/// `data.shown == true`).
 fn valid_warning_shown(entry: &FileEntry) -> bool {
   let FileEntry::Custom { payload, .. } = entry else {
     return false;

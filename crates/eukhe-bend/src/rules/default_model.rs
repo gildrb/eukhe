@@ -1,6 +1,3 @@
-//! The saved default model's startup resolution (`bend/default_model.bend` entry
-//! `DefaultModel`).
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

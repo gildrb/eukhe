@@ -1,5 +1,3 @@
-//! Editor layout for rendering: layout lines, scroll window, cursor position.
-
 use super::text_utils::char_suffix;
 use super::{word_wrap_line, Editor, LayoutLine};
 use crate::width::str_width;
@@ -21,9 +19,6 @@ impl Editor {
     }
     for (i, line) in self.lines.iter().enumerate() {
       let is_current = i == self.cursor_line;
-      // The hidden bang prefix on line 0 renders as the prompt
-      // prefix: the display line starts after it (TS `layoutText`
-      // slices `line.slice(hiddenPrefixLength)` first).
       let hidden = self.line_start_col(i);
       let display = char_suffix(line, hidden);
       // Cursor positions are display-relative (TS

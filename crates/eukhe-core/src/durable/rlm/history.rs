@@ -1,18 +1,3 @@
-//! The conversation as kernel data (Recursive Language Models: the context
-//! lives in the REPL and the model reads it with code). Two read-only host
-//! requests per memory kind, each answered for the calling cell's
-//! conversation, each refused in the other kind with the reads that fit:
-//!
-//! - `history.entries` / `history.entry`: a session without chat memory
-//!   reads its durable transcript, fork-aware and whole: what a compaction
-//!   summarized away stays readable, and the compaction entries carry
-//!   their summaries.
-//! - `chat.view` / `chat.zoom`: a chat-memory session reads its memory as
-//!   the `zoom` tool does (the view's lines, a line's two halves, a message
-//!   whole). There is no search: the chat memory is read by zoom only.
-//!
-//! Every answer is a value for the cell; nothing enters the transcript.
-
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail};

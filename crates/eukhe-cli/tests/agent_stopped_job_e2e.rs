@@ -1,13 +1,3 @@
-//! A job the agent itself stopped never wakes the session: the real binary
-//! in print mode, an isolated HOME, the scripted faux provider
-//! (`EUKHE_FAUX_SCRIPT`), a real kernel and a 500 ms blocking budget.
-//!
-//! Before, the agent's own `handle.kill()` on a background `bash()` dev
-//! server settled as `[bash-done ... stopped-by:agent]` with "Resume your
-//! work using the result below.", which woke the session after its final
-//! answer into a turn that repeated the report; and a `jobs.cancel` that
-//! saw its job settle still delivered a `[job-settled ...]` notice.
-
 use std::path::Path;
 
 use serde_json::{json, Value};

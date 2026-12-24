@@ -1,5 +1,3 @@
-//! Skill discovery, validation, and prompt formatting. Port of core/skills.ts.
-
 mod check;
 pub mod diagnostics;
 pub mod discovery;

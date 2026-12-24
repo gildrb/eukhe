@@ -1,7 +1,3 @@
-//! The legacy-file load (read-only): parse a session file's entries and
-//! keep them only when the first row is a valid session header. A torn
-//! tail line is skipped by the parser; the file itself is never rewritten.
-
 use super::{parse_session_entries, FileEntry, Path};
 
 /// Load entries from a session file; empty when the file is missing,

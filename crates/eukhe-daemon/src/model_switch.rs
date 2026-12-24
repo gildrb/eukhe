@@ -1,12 +1,3 @@
-//! The live model/thinking switches: the worker arms for the daemon
-//! `set_model` and `set_thinking_level` commands (TS daemon-mode
-//! `case "set_model"` / `case "set_thinking_level"`). The hosted session's
-//! main conversation owns the switch (`pi.agent` through
-//! `Conversation::configure`); this module owns the wire contract:
-//! resolution through the session's model collection, the daemon model
-//! allowlist, the sign-in refusal, the settings defaults the TS session
-//! persists on a switch, and the response data.
-
 use std::path::Path;
 
 use eukhe_ai::auth::AuthOperationOptions;
@@ -82,9 +73,6 @@ impl Worker {
   /// provider is not signed in fails with the typed sign-in refusal.
   pub(crate) async fn handle_set_model(&self, payload: &Value) -> Result<Value, CommandFailure> {
     let hosted = self.ready_session()?;
-    // Worker commands dispatch concurrently: a model switch (the
-    // configure commit and the tier re-clamp) runs under the
-    // replacement gate so a session swap can never interleave with it.
     let _replacement_gate = self.replacement_gate.lock().await;
     let Some(provider) = payload.get("provider").and_then(Value::as_str) else {
       return Err(CommandFailure::plain("set_model requires a provider"));
@@ -100,11 +88,6 @@ impl Worker {
     let model = resolve_available_model(&hosted, provider, model_id).await?;
     self.apply_model(&hosted, &model, None, save).await?;
     if payload.get("allRoles").and_then(Value::as_bool) == Some(true) {
-      // The switch landed; an all-roles model that is not saved is
-      // a row of the session, like the default model. The roles it
-      // reaches lose their own global setting (the chat's own is the
-      // switch's save); a project's own setting still wins, which
-      // the client names.
       let deps = hosted.deps();
       let cleared: Vec<_> = all_roles_reach().into_iter().filter_map(own_decl).collect();
       let saved = SettingsManager::create(&deps.cwd, &deps.agent_dir)
@@ -112,10 +95,6 @@ impl Worker {
         .map(|()| Persisted::Applies);
       report_saved(deps, "the all-roles model", saved);
     }
-    // TS `session.setModel` re-clamps the tier for the switched model
-    // (`_clampServiceTierForModel`): a preference the new model does
-    // not support degrades to `default` and the `service_tier_changed`
-    // event follows the flip.
     self.clamp_service_tier_for_model();
     // The switched model reaches the roster surfaces immediately (the
     // TS handler schedules a roster flush after the switch).
@@ -261,10 +240,6 @@ impl Worker {
       .await?;
     // The tier re-clamp and the roster push read the mirror.
     hosted.events_delivered().await;
-    // The switch itself landed; a model that is not saved, or that the
-    // project sets over, is a row of the session. The manual override
-    // also resets the `model.backups` failover state: the sticky serving
-    // choice and every parked model go.
     if let Some(runtime) = hosted.deps().provider_runtime.get() {
       runtime.reset_model_failover();
     }

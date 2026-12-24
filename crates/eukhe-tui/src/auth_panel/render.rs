@@ -1,8 +1,3 @@
-//! The render surface (moved with its concern): the panel chrome, the
-//! progress block, the URL block with the OSC 8 wrap, the paste field,
-//! and the auth-actions row the provider selector's API-key prompt
-//! reuses.
-
 use super::{
   hint_row, key_hint, login_field_row, scrub_controls, search_field_plain_row, AuthPanel,
   CopyStatus, KeybindingsManager, Line, Modifier, PanelInput, PastePromptTone, PasteStyle, Span,
@@ -56,21 +51,6 @@ impl AuthPanel {
       lines.push(content_row(theme, width, ThemeColor::Muted, message));
     }
     if let Some(url) = &self.auth_url {
-      // The URL and the instructions are provider-supplied: control
-      // characters can never execute terminal control operations
-      // when rendered (the same hygiene every daemon-supplied row
-      // carries); a URL is additionally single-line, so newlines
-      // drop. The URL shows whole, never truncated: a cut link is a
-      // broken link once copied or opened on another machine. It
-      // renders as a soft-wrapped block, one logical line the
-      // terminal selects and copies across the wrap, and every piece
-      // is an OSC 8 hyperlink to the full URL whatever the
-      // capability gate says: a terminal's own URL detection can stop
-      // at the row end (seen over SSH: a Cmd-clicked Anthropic link
-      // ended before `redirect_uri`, and the authorize page refused
-      // it as "Missing redirect_uri parameter").
-      // The link text is the URL itself, so a terminal that ignores
-      // OSC 8 still shows it whole.
       let safe = scrub_controls(url).replace('\n', "");
       lines.extend(crate::soft_wrap::rows(
         " ",
@@ -106,10 +86,6 @@ impl AuthPanel {
         ];
         lines.push(crate::width::truncate_line(&bold_code, width, ""));
       } else {
-        // Provider instructions already describe the browser step
-        // (TS renders them in the text colour), wrapped whole: they
-        // carry the remote-login steps. TS `addMutedText` renders
-        // the default line muted.
         let tone = if self.auth_instructions.is_some() {
           ThemeColor::Text
         } else {
@@ -129,10 +105,6 @@ impl AuthPanel {
         field,
         ..
       } => {
-        // TS `addSectionSpacer`: the blank before the prompt
-        // rides only when content already rendered above (an
-        // empty panel's `startContent` blank already opened the
-        // body).
         if !self.progress.is_empty() || self.auth_url.is_some() {
           lines.push(Vec::new());
         }
@@ -141,32 +113,22 @@ impl AuthPanel {
           PastePromptTone::Text => ThemeColor::Text,
         };
         lines.extend(wrapped_content_rows(theme, width, prompt_tone, prompt));
-        let placeholder = match style {
-          PasteStyle::Visible => PASTE_PLACEHOLDER,
-          PasteStyle::Masked => TOKEN_PLACEHOLDER,
-        };
         match style {
-          // The login dialog's field is the plain prompt-bearing
-          // field (TS `MenuSearchInput` inline + plain, no
-          // enclosing rules).
           PasteStyle::Visible => lines.push(login_field_row(
             theme,
             width,
             field.value(),
             field.cursor(),
             true,
-            placeholder,
+            PASTE_PLACEHOLDER,
           )),
-          // A masked render never contains the secret: only the
-          // bullet projection rides the prompt-less plain field
-          // (TS `McpTokenPastePanelComponent`).
           PasteStyle::Masked => lines.push(search_field_plain_row(
             theme,
             width,
             &crate::glyphs::MASK.repeat(field.value().chars().count()),
             field.value().chars().count(),
             true,
-            placeholder,
+            TOKEN_PLACEHOLDER,
           )),
         }
         if let Some(notice) = &self.notice {
@@ -177,10 +139,6 @@ impl AuthPanel {
             notice,
           ));
         }
-        // TS `addInputField`'s inputSpacer: the blank row between
-        // the field and the actions (the actions row rides last
-        // while the URL block shows; a paste-only panel -- the MCP
-        // token surface -- keeps its own hint row instead).
         if self.auth_url.is_some() {
           lines.push(Vec::new());
         } else {
@@ -196,10 +154,6 @@ impl AuthPanel {
         }
       }
     }
-    // TS `showWaiting`: the waiting line joins above the actions row
-    // in the accent colour -- its `addSectionSpacer` blank rides only
-    // under already-rendered content (the empty arm's `startContent`
-    // blank is the panel's leading row already).
     if let Some(waiting) = &self.waiting {
       if self.progress_open
         || !self.progress.is_empty()
@@ -210,9 +164,6 @@ impl AuthPanel {
       }
       lines.push(content_row(theme, width, ThemeColor::Accent, waiting));
     }
-    // TS `getAuthActionsText`: the URL block's actions row rides last --
-    // the copy-key hint with the status of the last copy, the submit
-    // hint while the paste field is mounted, and the cancel hint.
     if self.auth_url.is_some() {
       lines.push(auth_actions_row(
         theme,
@@ -288,9 +239,6 @@ pub(crate) fn auth_actions_row(
     };
     parts.push(vec![theme.fg_span(tone, text.to_string())]);
   }
-  // TS `copyHint`: the copy keys (the plain text-entry keys drop out
-  // while the field is visible -- a typed key is field input), the
-  // description turning to "retry" after a failed copy.
   let mut copy_keys = keybindings.get_keys("app.clipboard.copyLoginUrl");
   if input_visible {
     copy_keys.retain(|key| !is_text_entry_keybinding(key));

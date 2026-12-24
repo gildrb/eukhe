@@ -1,10 +1,3 @@
-//! The seen-line guard (model `bend/doc_seen.bend`, laws in
-//! `laws/doc_seen.bend`, F11): an edit's anchors against the lines a tagged
-//! read displayed. [`check`] is the whole decision, one call of the
-//! compiled Bend core (`bend/ffi_doc_seen.bend`); the store lookups, the
-//! line widths it reads and the message it renders stay in
-//! [`super::patcher`].
-
 use std::collections::BTreeSet;
 
 use eukhe_bend::wire::{Reader, WireError, NAT_MAX};
@@ -102,14 +95,9 @@ pub(crate) fn runs(lines: &BTreeSet<u32>, anchors: &[u32]) -> Vec<Run> {
   let (Some(&first), Some(&last)) = (anchors.iter().min(), anchors.iter().max()) else {
     return Vec::new();
   };
-  let mut runs = Vec::<Run>::new();
-  for &line in lines.range(first..=last) {
-    match runs.last_mut() {
-      Some(run) if run.hi.checked_add(1) == Some(line) => run.hi = line,
-      Some(_) | None => runs.push(Run { lo: line, hi: line }),
-    }
-  }
-  runs
+  crate::seen_log::consecutive_runs(lines.range(first..=last).copied())
+    .map(|(lo, hi)| Run { lo, hi })
+    .collect()
 }
 
 /// Each anchor line with the width of that line of `text` (1-based; line

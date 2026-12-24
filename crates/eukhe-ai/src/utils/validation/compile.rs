@@ -1,11 +1,3 @@
-//! `TypeBox` `Compile(schema)` (`compile/validator.mjs`, `schema/build.mjs`).
-//!
-//! Compilation walks the schema the way `Build` does — every keyword, every
-//! `$ref` target once per lexical base — so it throws exactly where `TypeBox`'s
-//! code generation throws (invalid `pattern`/`patternProperties` regexps,
-//! invalid URLs, malformed `$ref` fragments, primitive `$ref` targets). Checks
-//! then run on the evaluation engine with the compiled checker's semantics.
-
 use super::context::{CheckContext, ErrorContext, SchemaError};
 use super::engine::{
   can_additional_properties_fast, in_operator_error, properties_pattern, ref_target, Engine, Mode,

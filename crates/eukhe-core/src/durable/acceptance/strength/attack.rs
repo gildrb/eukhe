@@ -1,14 +1,3 @@
-//! Blind attacks on the checks (layer 2): an attacker, a model request
-//! that never sees the worker's transcript, reads the user's messages, the
-//! checks and the code the task changed, and answers wrong code for one
-//! changed file with a witness (a command and the stdout the task requires
-//! of it). The attack runs in a scratch copy of the workspace: the wrong
-//! code against every gauged check, then the witness, whose stdout alone is
-//! compared; a separate judge decides whether the required output is what
-//! the task asks. The compiled
-//! core (`eukhe_bend::rules::attack`) decides the outcome; a survivor keeps
-//! done from being certified (`spec/README.md` S8).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -166,12 +155,19 @@ fn mark(
   got: &str,
   note: String,
 ) -> AttackMark {
+  let (path, witness, required) = attack.map_or_default(|attack| {
+    (
+      attack.path.clone(),
+      attack.witness.clone(),
+      attack.required.clone(),
+    )
+  });
   AttackMark {
     outcome,
     at: probe.at,
-    path: attack.map_or_default(|attack| attack.path.clone()),
-    witness: attack.map_or_default(|attack| attack.witness.clone()),
-    required: attack.map_or_default(|attack| attack.required.clone()),
+    path,
+    witness,
+    required,
     got: cut(got, MAX_GOT_CHARS),
     note,
     attacked_at: now_millis(),
@@ -287,14 +283,6 @@ async fn attack(
     }
   }
   drop(copy);
-  // The witness runs the same way on both versions, each in a fresh
-  // copy. What it shows is its stdout, the output the task requires of a
-  // command; its stderr (an interpreter's warning, a log line) is not
-  // compared: a witness that means stderr says `2>&1`. It shows the wrong
-  // code wrong when the code under test prints the required output and
-  // the wrong code another; it shows the code under test wrong when that
-  // prints another, whatever the wrong code prints (the worker's own
-  // lookup table prints what the attacker's does).
   let wrong = match witness_run(budget, &probe, &found.witness, Some(&found), cx).await? {
     Ok(ran) => ran,
     Err(note) => return Ok(unrun(&probe, Some(&found), note)),

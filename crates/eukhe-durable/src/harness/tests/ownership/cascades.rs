@@ -1,5 +1,3 @@
-//! TS `describe("ownership")`.
-
 use super::*;
 
 #[tokio::test]
@@ -831,9 +829,6 @@ async fn applies_marks_found_through_an_edge_loaded_after_reopen_once_a_failed_c
     )
     .await
     .unwrap();
-  // The failed cascade commit fails the Harness. `closed` settles once its
-  // invocations have ended, and the owner's abort handler ignores its
-  // signal: let it return.
   world.open("abort.owner", Ending::Completed);
   assert!(matches!(
     opened.harness.closed().await,

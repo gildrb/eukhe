@@ -1,7 +1,3 @@
-//! Compact operation batches between two immutable revisions
-//! (`delta/diff.ts`). Container identity (shared `Arc`s) anchors array
-//! alignment, as object identity does in TS.
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;

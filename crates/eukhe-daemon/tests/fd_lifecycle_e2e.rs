@@ -1,17 +1,4 @@
-//! End-to-end fd-lifecycle audit against the real `eukhe-daemon` supervisor:
-//! spawn the supervisor, run create/prompt/kill session cycles, and sample
-//! the process's open fds per cycle so any monotonically growing fd class in
-//! the supervisor (worker transports, journals, logs, event channels) is
-//! caught as a regression.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -123,15 +110,10 @@ const DAEMON: &str = env!("CARGO_BIN_EXE_eukhe-daemon");
 
 fn spawn_daemon(mut launcher: Command, socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
-    supervisor_args(daemon_env(&mut launcher), socket, agent_dir)
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
-      .env(
-        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-        "15000",
-      ),
+    supervisor_args(daemon_env(&mut launcher), socket, agent_dir).env(
+      eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+      "15000",
+    ),
     socket,
     Duration::from_secs(10),
   )
@@ -200,9 +182,6 @@ fn supervisor_fd_count_stable_across_session_cycles() {
   )
   .expect("write script");
 
-  // Warm-up cycle: the first launch may populate lazy caches (provider
-  // registries, journal files); the steady-state baseline is what the
-  // cycle set must hold.
   let mut counts: Vec<usize> = Vec::new();
   for cycle in 0..=CYCLES {
     let create_id = format!("c{cycle}");
@@ -265,9 +244,6 @@ fn supervisor_fd_count_stable_across_session_cycles() {
     let killed = client.read_response(&format!("k{cycle}"));
     assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-    // The kill settles asynchronously: the worker process exits and the
-    // roster/list drops the row. Only sample the supervisor once both
-    // are observed, so a slow reap cannot fake stability.
     wait_until(Duration::from_secs(10), || {
       fd_snapshot(pid).is_empty() || worker_pid(&agent_dir, &socket, &session_id).is_none()
     });
@@ -322,9 +298,6 @@ fn worker_fd_count_stable_across_prompts() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // The durable faux provider consumes one scripted response per model
-  // request and fails past the end (the old scripted engine repeated
-  // its last answer), so the script carries one answer per prompt.
   let script_path = dir.path().join("script.json");
   let responses = vec![serde_json::json!({ "text": "turn answer" }); PROMPTS];
   std::fs::write(
@@ -380,9 +353,6 @@ fn worker_fd_count_stable_across_prompts() {
         fd_classes(&worker_fds),
         supervisor_fds.len(),
       );
-      // The turn's roster pushes each dial their own supervisor-link
-      // socket and may still be in flight after the reply; a leaked
-      // fd never drains, a push's socket does.
       let baseline = *baseline.get_or_insert(worker_fds.len());
       wait_until(Duration::from_secs(10), || {
         fd_snapshot(pid).len() <= baseline + FD_SLACK
@@ -390,10 +360,6 @@ fn worker_fd_count_stable_across_prompts() {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Worker fd table across connection churn (the EMFILE class)
-// ---------------------------------------------------------------------------
 
 fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Instant) {
   use std::io::Read as _;
@@ -551,10 +517,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Restart loop: no orphan workers, stable fds, terminal cleanup
-// ---------------------------------------------------------------------------
-
 /// The supervisor's restart loop must not leak worker processes when the
 /// create replay keeps failing (a corrupt session store): each failed
 /// relaunch kills the worker it spawned, the failure budget is exhausted,
@@ -605,9 +567,6 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
 
   let baseline = fd_snapshot(supervisor_pid);
 
-  // Corrupt the durable session storage's commit log, then kill the
-  // worker: every create replay from here fails (a complete malformed
-  // line in `main.jsonl` is a storage corruption the open rejects).
   std::fs::write(
     std::path::Path::new(&session_file).join("main.jsonl"),
     "not valid jsonl\n",

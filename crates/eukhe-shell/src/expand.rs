@@ -1,8 +1,3 @@
-//! Word expansion: parameters (`$NAME`, `${NAME}`, `$?`), a leading `~`,
-//! field splitting of unquoted parameters on blanks, and pathname
-//! expansion of unquoted `*`, `?`, `[`. A pattern that matches nothing
-//! stays as written, as in bash.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;

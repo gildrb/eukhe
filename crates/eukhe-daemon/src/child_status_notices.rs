@@ -1,13 +1,3 @@
-//! The daemon-only provenance of RLM child status notices: the reserved
-//! custom kinds only the daemon's own notice producer writes.
-//!
-//! Wire trust boundary (the queue-fold anti-spoof, 2026-09-25): a
-//! caller-supplied `customMessage` on `prompt`/`steer`/`follow_up` — and a
-//! custom row restored through `restore_actions` — is answered LOUDLY
-//! whenever it claims either reserved kind; the row never parks, so
-//! [`crate::worker::is_rlm_child_status_item`]'s classification sees only
-//! daemon-authentic kinds.
-
 use serde_json::Value;
 
 /// The custom kinds ONLY the daemon's notice producer creates (eukhe-core

@@ -1,6 +1,3 @@
-//! Node's POSIX `path` functions, `os.homedir()`, `os.tmpdir()`, and
-//! `url.fileURLToPath()`, as `env/node.ts` uses them.
-
 use percent_encoding::percent_decode_str;
 
 /// The segments of `path` after removing `.`, empty segments, and resolving

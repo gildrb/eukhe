@@ -1,25 +1,3 @@
-//! `eukhe.acceptance`: verified completion on the durable Harness. "Done"
-//! is a claim; the harness reports it as success only when every
-//! acceptance check was confirmed on the final state.
-//!
-//! The acceptance of a conversation lives in its `eukhe.acceptance`
-//! document: the checks its owner set (a command with an expected exit
-//! code, a condition a judge (a separate model request) decides on
-//! evidence, a loop's until-condition, the task's intent a judge decides from
-//! the user's own messages), each check's last verdict with what the
-//! harness observed, the pending claim and the returns in a row. A
-//! verdict judges one state: the newest effect, the newest user message
-//! and the workspace's fingerprint (`workspace.rs`). The owner (the
-//! user's `/accept`, an SDK client's [`set_acceptance`] or the daemon's
-//! `set_acceptance` command, the CLI's `--accept-*` flags, a parent's
-//! spawn) sets the checks; the worker claims (a final answer) and can
-//! read its checks
-//! (`acceptance.get`), never change them; the verifier (the
-//! `pi.generation` `on_yield` hook) gathers the evidence, records the
-//! verdicts and reports the result. Every decision is the compiled core's
-//! (`eukhe_bend::rules::verify`, `laws/verify.bend`).
-//! [`watch_acceptance_updates`] feeds the `acceptance_update` event.
-
 mod command;
 mod docs;
 mod evidence;
@@ -46,7 +24,9 @@ pub use command::{format_acceptance_status, uncertified_line};
 pub(crate) use docs::ACCEPTANCE_DOC;
 pub use evidence::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};
 pub use ops::{acceptance_exit_code, acceptance_state, seed_acceptance, set_acceptance};
-pub(crate) use ops::{autonomous_checks, checks_at, protected_files, AnswerChecks};
+pub(crate) use ops::{
+  autonomous_checks, checks_at, missing_requirement, protected_files, AnswerChecks,
+};
 pub(crate) use report::{answer_judge, read_work_left};
 pub use report::{read_final_answer, session_judge, AnswerReading};
 pub(crate) use verifier::describe;

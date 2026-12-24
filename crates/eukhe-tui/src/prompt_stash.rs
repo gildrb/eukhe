@@ -1,14 +1,3 @@
-//! Client-owned prompt stash store (TS `prompt-stash-state.ts`): the
-//! per-session editor-draft stash one TUI process shares across its chat
-//! views.
-//!
-//! A draft left behind on a session switch belongs to the session it was
-//! typed in. The store keeps it (the marker text plus the pasted images its
-//! markers reference) keyed by the session's stable id; a chat that opens
-//! that session again finds it and puts it back into the editor. A session
-//! that already holds an unrestored draft keeps it queued behind the new
-//! head, so a chain of switches never drops an older draft.
-
 use std::collections::HashMap;
 
 use crate::editor::EditorPasteSnapshot;
@@ -209,10 +198,6 @@ mod tests {
 
   #[test]
   fn take_head_restores_a_manual_stash_and_promotes_the_queue() {
-    // TS `restorePromptStashIfEditorEmpty`'s manual arm (the
-    // `app.prompt.stash` key): the head returns whatever its restore
-    // semantics -- a manual stash (restore_on_open unset) restores
-    // here, while `take_head_restore_on_open` leaves it waiting.
     let mut store = PromptStashStore::default();
     let state = store.for_session("a");
     state.stash = Some(draft("manual draft", false));
@@ -233,9 +218,6 @@ mod tests {
 
   #[test]
   fn an_auto_head_queues_a_manual_stash_behind_it() {
-    // TS `stashDraftForAgentsView`'s ordering with a manual stash
-    // held: the agents-view exit's auto head queues in front, the
-    // manual draft keeps its key-only semantics behind it.
     let mut store = PromptStashStore::default();
     let state = store.for_session("a");
     state.stash = Some(draft("manual draft", false));
@@ -291,9 +273,6 @@ mod tests {
 
   #[test]
   fn stashed_paste_snapshot_round_trips_with_the_text() {
-    // TS `PromptStash.pasteSnapshot`: a collapsed draft keeps its
-    // id/content registry through the stash, so the restored marker
-    // still expands on submit.
     let mut store = PromptStashStore::default();
     let state = store.for_session("a");
     let content = (0..20)

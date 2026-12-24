@@ -1,5 +1,3 @@
-//! Text extraction from message content and system-message rendering.
-
 use std::borrow::Cow;
 
 use eukhe_types::pi_ai::{ContentBlockText, SystemContent, SystemMessage, UserContent};

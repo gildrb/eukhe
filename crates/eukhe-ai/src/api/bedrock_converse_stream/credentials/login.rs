@@ -1,8 +1,3 @@
-//! `aws login` profiles: `fromLoginCredentials` of
-//! `@aws-sdk/credential-provider-login` (cached console-session credentials,
-//! refreshed through the Signin `CreateOAuth2Token` operation with a `DPoP`
-//! proof).
-
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use eukhe_types::pi_ai::{JsonObject, JsonValue};

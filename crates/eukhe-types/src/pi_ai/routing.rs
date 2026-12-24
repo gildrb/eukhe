@@ -1,6 +1,3 @@
-//! Gateway routing preferences: `OpenRouter` provider routing and Vercel AI
-//! Gateway routing. Field names are the upstream API's `snake_case` keys.
-
 use serde::{Deserialize, Serialize};
 
 use super::string_enum::string_enum;

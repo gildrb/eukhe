@@ -1,13 +1,3 @@
-//! Image-marker handling for the input editor.
-//!
-//! Pasted images are represented in the editor as `[image #N]` markers
-//! while the bytes are held in a registry keyed by N. The markers present
-//! in the submitted text decide which images are attached to the prompt,
-//! so deleting a marker drops its image and restoring it (undo, history)
-//! brings it back as long as the bytes are still in the registry.
-//!
-//! The contract is the TS interactive mode's `image-markers.ts`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::text_shapes::TextShape;

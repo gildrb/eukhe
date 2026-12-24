@@ -1,7 +1,3 @@
-//! The reply composer family (TS `toggleReplyTarget`/`sendReply`/the
-//! armed key routing): the arm and its headline, the guards, the submit
-//! paths, the view commands, and the hint rows.
-
 use super::*;
 use crate::agents_view::rename::{Rename, RenameTarget};
 use crate::agents_view::reply::{KillRequest, ReplySent};
@@ -239,10 +235,6 @@ async fn the_follow_up_queues_and_streaming_steers() {
     streaming.pending_reply.take().expect("the send").behavior,
     Some(StreamingBehavior::Steer)
   );
-  // The saved target resumes: the config drops the cwd, or overrides
-  // it with the notice when the saved directory is gone (the catalog
-  // row's cwd points at a path that does not exist -- the submit
-  // resolves the CURRENT summary from the records).
   let mut saved = mode_with_anchor(None, Vec::new());
   let mut row = saved_catalog_row("/x/saved.jsonl", "saved-1", "a saved session");
   row["cwd"] = serde_json::json!("/nonexistent-reply-e2e");
@@ -295,9 +287,6 @@ fn view_commands_route_and_reject() {
     matches!(&mode.composer, Composer::Reply(reply) if reply.editor.get_text() == "/tree"),
     "the rejected command keeps its draft"
   );
-  // /name with no args: the usage warning, the draft stays (the
-  // restored old draft clears first -- the editor kept the rejected
-  // command, TS's restore).
   mode.handle_key("ctrl+u");
   for ch in "/name".chars() {
     mode.handle_key(ch.to_string().as_str());

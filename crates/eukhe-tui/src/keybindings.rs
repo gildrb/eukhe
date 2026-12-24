@@ -1,15 +1,3 @@
-//! Global key binds with TS DEFAULT_* defaults.
-//!
-//! Port of `packages/tui/src/keybindings.ts` + `coding-agent/src/core/keybindings.ts`,
-//! on the console-variable command language (`eukhe_types::cvar`). The
-//! defaults below are the TS product's DEFAULT_* tables verbatim; each
-//! default key runs `action <id>`. The user's `bind` and `alias` lines live
-//! in `<agentDir>/binds.cfg` and come before the defaults: the first bind
-//! of a key wins, and an empty bind (`bind ctrl+o ""`) runs nothing. A
-//! legacy `keybindings.json` (TS parse semantics: legacy names migrate,
-//! malformed values drop, an empty array disables a binding) is imported
-//! once into a new `binds.cfg`.
-
 use eukhe_bend::rules::cvar::Presses;
 use eukhe_types::cvar::{parse_script, Aliases, Binds, Command, ExpandError};
 use std::borrow::Cow;

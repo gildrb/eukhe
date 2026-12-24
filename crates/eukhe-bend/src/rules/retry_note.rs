@@ -1,9 +1,3 @@
-//! The note at the end of a retry's request (`bend/retry_note.bend`, entry
-//! `bend/ffi_retry_note.bend`; `laws/retry_note.bend`): the text that names
-//! the retry's attempt, what went wrong with the noted reply, and what the
-//! model should do instead. [`text`] encodes the attempt and the cause,
-//! calls [`Entry::RetryNote`] and decodes the text.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

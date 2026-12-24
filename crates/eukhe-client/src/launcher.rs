@@ -1,22 +1,3 @@
-//! Starting the daemon a client connects to (TS `ensureDaemonRunning`).
-//!
-//! A [`ProcessLauncher`] owns one supervisor command (an executable and its
-//! arguments: `eukhe --mode daemon --daemon-socket <p>` for the CLI,
-//! `<path>/eukhe-daemon supervisor --socket <p> --agent-dir <d>` for a host
-//! that bundles the engine) and the socket that supervisor binds. A start
-//! probes the socket, keeps or replaces the daemon it finds (the verdict of
-//! [`crate::daemon_build`]), spawns the command detached (or tied to the
-//! caller's life: [`ProcessLauncher::tied_to_caller`]) when no daemon
-//! serves, and waits until the new daemon greets.
-//!
-//! Only an interactive start ([`ProcessLauncher::ensure_interactive`]) frees
-//! a socket: it replaces an older daemon once no session on it holds work
-//! in flight (a daemon this build cannot attach to is waited for, with one
-//! line saying what it runs), and hands a holder that must go to the
-//! caller's [`SocketTakeover`]. A background start
-//! ([`ProcessLauncher::ensure_background`], the [`DaemonLauncher`] seam)
-//! never replaces a daemon.
-
 use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -131,9 +112,6 @@ impl SocketTakeover for NoTakeover {
     match *self {}
   }
 
-  // The type has no value, so the body never runs and awaits nothing;
-  // the `std::future::ready` form this lint suggests is an unreachable
-  // call (`match *self {}` diverges before it).
   #[allow(clippy::unused_async_trait_impl)]
   async fn stop_holder(&self, _socket_path: &Path, _why: &str) -> Result<()> {
     match *self {}
@@ -593,11 +571,6 @@ impl ProcessLauncher {
   async fn await_spawned(&self, client: Build<'_>, mut supervisor: Child) -> Result<Launched> {
     let socket_path = self.socket_path.as_path();
     let deadline = Instant::now() + Duration::from_millis(DAEMON_STARTUP_TIMEOUT_MS);
-    // The startup stderr, read to its end on a detached thread (the
-    // supervisor never stalls on a full pipe, and a supervisor that
-    // hangs never holds up this process's exit), keeping its last
-    // bytes: a failing start prints its error last. The end comes when
-    // the supervisor exits or, serving, points its stderr elsewhere.
     let mut startup_output = match supervisor.stderr.take() {
       Some(mut stderr) => {
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -626,9 +599,6 @@ impl ProcessLauncher {
       None => None,
     };
     loop {
-      // A supervisor that exits while nothing serves fails at once
-      // with its own output; a concurrent launcher's daemon is used
-      // only when the exited supervisor reported the socket in use.
       if let Some(status) = supervisor.try_wait().ok().flatten() {
         let output = read_startup_output(startup_output.take()).await;
         return self.finish_exited(client, status, &output).await;
@@ -662,10 +632,6 @@ impl ProcessLauncher {
             return self.finish_exited(client, status, &output).await;
           }
           if let Protocol::Compatible = protocol {
-            // A concurrent launcher of another build may have won
-            // the socket: it serves, so use it (the notice names
-            // it). Only the supervisor this start spawned is the
-            // caller's own.
             let ready = DaemonReady::using(client, daemon_client.daemon_build());
             let ours = daemon_client
               .hello()
@@ -675,15 +641,9 @@ impl ProcessLauncher {
             daemon_client.close();
             return Ok(Launched {
               ready,
-              // The spawned process lost the socket and exits on
-              // its own (its stdin pipe, if any, closes with the
-              // handle).
               spawned: ours.then_some(supervisor),
             });
           }
-          // A concurrent launcher won the socket with a build whose
-          // protocol matches ours at connect time but failed the
-          // schema check: re-probe before deciding.
           daemon_client.close();
         }
       }
@@ -806,9 +766,6 @@ impl ProcessLauncher {
     let answer = ask_idle_shutdown(client).await;
     client.close();
     match answer {
-      // Not asked (it would stop whatever its sessions do), or asked
-      // and it did not agree (busy, or already stopping for another
-      // client): the daemon stays.
       IdleAnswer::NotOffered | IdleAnswer::Refused => Ok(IdleStop::Busy),
       // No answer: the daemon may stop before it answers, so the
       // socket decides.

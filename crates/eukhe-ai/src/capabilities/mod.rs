@@ -1,24 +1,3 @@
-//! The provider capability surface: the typed operations a provider's own
-//! API offers besides chat streaming.
-//!
-//! Each [`Capability`] is one operation: count the input tokens of a
-//! request, list the provider's models, embed text, generate an image,
-//! tokenize text, query account usage, run a provider-native web search,
-//! and compact a conversation remotely. Whether a model's provider has an
-//! operation, and which endpoint dialect ([`Dialect`]) serves it, is data in
-//! the quirks rulebook: the directive named like the capability
-//! (`count_tokens`, `list_models`, ...) gives the dialect per host or model
-//! (`quirks/rulebook.json`). [`capabilities_of`] reads it.
-//!
-//! An operation of a capability the model's provider lacks fails with
-//! [`CapabilityError::Unsupported`]. It never falls back to another provider
-//! or to a local count: a caller that wants the local count asks for it
-//! (`utils::context_tokens`, the model's real tokenizer).
-//!
-//! The operations run through [`Models`](crate::models::Models), which
-//! resolves the provider's auth like a chat request
-//! (`models/capabilities.rs`). Each dialect lives in its own module.
-
 use std::fmt;
 
 use eukhe_types::pi_ai::{JsonValue, Modality};

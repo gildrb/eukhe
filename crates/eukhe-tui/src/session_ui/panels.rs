@@ -1,7 +1,3 @@
-//! The panels concern: the activity dock and its group views, the
-//! roster-driven subagent summary, the info panel, and the
-//! retry-episode collapse (TS `activityBar` composition + panel keys).
-
 use super::{
   mpsc, paused_heartbeat_count, tray_loop_label, AgentView, AgentsUpdate, BashActivityUpdate,
   ChatViewUpdate, CommandCatalogUpdate, DaemonCommand, DockFocusSource, FactoryUpdate,
@@ -81,18 +77,11 @@ impl SessionUi {
     // The title's spend is the family rollup the agents view bills
     // the session's row, refreshed on every roster push.
     view.chrome.cost_usd = crate::subagents::family_cost(&self.roster, &identity);
-    // The session's own roster row carries its quota park and what it
-    // waits on: the row above the composer names the wake time, or
-    // the work, while it lasts.
     view.quota_park = self
       .own_summary()
       .and_then(|summary| summary.get("quotaPark"))
       .and_then(|park| <crate::activity::QuotaPark as serde::Deserialize>::deserialize(park).ok());
     view.waiting_on = self.own_waiting_on();
-    // The pinned agents block reads the same feeds the dock counts;
-    // it is rebuilt here, on the update, so a frame only renders it.
-    // The fixed clock anchor makes a rebuild over the same feeds equal
-    // to the last one (no repaint for nothing).
     let (anchor, anchor_ms) = crate::agents_panel::clock_anchor();
     let bash = crate::bash_view::parse_bash_activities(&self.bash_activities);
     view.agents_panel = crate::agents_panel::AgentsPanel::build(
@@ -164,31 +153,15 @@ impl SessionUi {
     // The loop's label reads the clock: a duration limit counts down
     // on every dock refresh.
     let loop_label = tray_loop_label(&self.loop_view.status, crate::agents_view_state::now_ms());
-    // The dock's bash indicator counts only runs actively running
-    // right now (operator scoping): finished runs stay as rows inside
-    // the bash view, never in the indicator. The feed is the
-    // current session's kernel registry -- nested subagents' kernels
-    // are separate and never appear here.
     let bash_rows = crate::bash_view::parse_bash_activities(&self.bash_activities);
     let bash_running = bash_rows
       .iter()
       .filter(|activity| activity.running())
       .count();
-    // The dock's factory indicator counts live runs only -- the
-    // view's one liveness rule (`FactoryRunSnapshot::is_live`: a
-    // live state, or children still in flight -- a `done` run whose
-    // resident children still run keeps its count like its panel
-    // and its stop control). Fully terminal runs stay as panels
-    // inside the factory page, never in the indicator -- the bash
-    // group's running-only scoping, one lane over.
     let factory_runs = crate::factory_view::parse_factory_runs(&self.factory_graph)
       .iter()
       .filter(|run| run.is_live())
       .count();
-    // The dock's subagent count is the live running count only:
-    // idle and dead registry rows (passivated children the ledger
-    // still seeds) never bloat the indicator -- they render in the
-    // scoped agents view.
     crate::chrome::ActivityDock {
       subagents_running_direct: self.subagent_counts.running_direct,
       subagents_running_nested: self.subagent_counts.running_nested,
@@ -200,9 +173,6 @@ impl SessionUi {
         .own_waiting_on()
         .map_or(0, |waiting| waiting.jobs.len()),
       factory_runs,
-      // The group renders exactly while the daemon advertises the
-      // lane: the factory's opt-in gate (a daemon without the
-      // factory lane never mounts the group).
       factory_group: self.factory_activity_supported(),
       workflow_runs: crate::workflow_view::running_runs(&self.workflow_lane.runs),
       workflow_group: self.workflow_activity_supported(),
@@ -218,23 +188,11 @@ impl SessionUi {
     source: &DockFocusSource,
     view: &mut AgentView,
   ) -> bool {
-    // The tray override label blocks the hand-off (TS
-    // `focusSubagentSummary`'s `getTrayOverrideLabel()` gate): the
-    // armed Ctrl+C exit hint, or the streaming follow-up hint over a
-    // non-empty draft -- the override covers the streaming arm, so no
-    // separate draft check is needed.
     if self.tray_override(view).is_some() {
       return false;
     }
     match source {
       DockFocusSource::PromptDown => {
-        // The prompt's Down always enters the dock, whatever its
-        // counts (the operator's 2026-10-01 consistency ruling: an
-        // all-zero dock, or one with only shells running, must stay
-        // reachable -- TS `SubagentSummaryLine.isSelectable()` gated
-        // this on existing subagents, a sanctioned divergence). The
-        // grab lands on the row's first group; Left/Right walk the
-        // rest.
         self.activity_group = crate::chrome::ActivityGroup::Subagents;
       }
       DockFocusSource::Shortcut => {}
@@ -268,9 +226,6 @@ impl SessionUi {
   pub(super) fn open_dock_group_view(&mut self, view: &mut AgentView) {
     match self.activity_group {
       crate::chrome::ActivityGroup::Subagents => {
-        // The same gate as before: a run that cannot open the
-        // scoped agents view shows the note instead of leaving
-        // the session view.
         if self.return_to_agents_view {
           self.open_scoped_agents_view(view);
         } else {

@@ -1,13 +1,3 @@
-//! The chat memory on the wire (Rust-native, advertised by the
-//! [`MEMORY_CAPABILITY`] server capability): the `get_memory` reply that
-//! `/memory` prints, and the ephemeral `memory_update` session event the
-//! compactor's progress shows as. The chat's owner sends the same
-//! [`MemoryUpdate`] to its clients over the chat's `lock` socket, so one
-//! definition serves the owner, the daemon and the interactive client.
-//!
-//! Every update is display only: a client never logs it into the chat or
-//! sends it to a model.
-
 use serde::{Deserialize, Serialize};
 
 /// The server capability that advertises `get_memory` and the

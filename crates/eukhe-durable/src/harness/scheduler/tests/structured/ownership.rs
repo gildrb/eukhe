@@ -1,5 +1,3 @@
-//! `describe("task ownership")`.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::from_json;

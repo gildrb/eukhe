@@ -1,7 +1,3 @@
-//! Session-tree node model: the flat `get_session_tree` wire nodes parsed
-//! into typed entries, and the parent/child tree the `/tree` view navigates
-//! (TS `buildSessionTreeFromFlatNodes` + `SessionTreeFlatNode`).
-
 use std::collections::HashMap;
 
 use eukhe_types::session::FileEntry;
@@ -116,9 +112,6 @@ pub fn build_tree(flat: Vec<TreeNodeData>) -> Vec<TreeNode> {
       })
     })
     .collect();
-  // One child-index list per node, resolved before any node is taken out
-  // of its slot (a child attaches to the LAST parent occurrence, matching
-  // the TS map-insertion order).
   let child_indices: Vec<Vec<usize>> = {
     let mut lists = vec![Vec::new(); slots.len()];
     for (index, slot) in slots.iter().enumerate() {
@@ -145,10 +138,6 @@ pub fn build_tree(flat: Vec<TreeNodeData>) -> Vec<TreeNode> {
         == index
     })
     .collect();
-  // A node enters the worklist once (from its one parent slot or the
-  // root list), so the walk terminates on any input, parent cycles
-  // included (cycle members are never roots and never enter the
-  // worklist).
   let mut built: Vec<Option<TreeNode>> = (0..slots.len()).map(|_| None).collect();
   let mut work: Vec<BuildStep> = roots.iter().rev().copied().map(BuildStep::Enter).collect();
   while let Some(step) = work.pop() {
@@ -226,10 +215,6 @@ mod tests {
 
   #[test]
   fn deep_chain_builds_and_tears_down_iteratively() {
-    // A linear session nests one level per entry; the operator's tree
-    // ran tens of thousands deep, and a per-level build (or teardown)
-    // overflows the runtime stack. A size far past any thread stack
-    // makes the regression deterministic on every thread.
     let depth = 50_000;
     let mut flat: Vec<TreeNodeData> = Vec::with_capacity(depth);
     let mut parent: Option<String> = None;
@@ -255,9 +240,6 @@ mod tests {
 
   #[test]
   fn parent_cycle_never_reaches_the_tree() {
-    // `a` and `b` point at each other, so neither is a root and both
-    // stay out of the tree (TS keeps cycle members out of the roots
-    // the same way); a clean sibling root survives.
     let flat = vec![
       node("a", Some("b"), "2024-01-01T00:00:00.000Z"),
       node("b", Some("a"), "2024-01-01T00:00:01.000Z"),

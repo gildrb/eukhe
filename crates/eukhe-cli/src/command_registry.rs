@@ -1,5 +1,3 @@
-//! Command specs and help formatting, ported from `cli/command-registry.ts`.
-
 use crate::config::APP_NAME;
 use crate::table::pad_end;
 
@@ -519,6 +517,82 @@ of the current directory.",
         "--json                   Print JSON",
         "--daemon-socket <PATH>   The daemon the session runs in",
     ]),
+    CommandSpec::new(
+        &["workspace"],
+        "workspace <add|list|status|merge|undo|remove> ...",
+        "Parallel checkouts of one repository as jj workspaces",
+    )
+    .description(
+        "Each workspace is its own checkout of the repository, sharing one jj repo: `add` creates \
+one from the current files (uncommitted edits included); `add`, `status` and `merge` snapshot the \
+working copy into its commit, so there is no commit step; `merge` merges another workspace's \
+changes into this one without blocking (conflicting files keep both sides with conflict markers); \
+`undo` restores the previous operation and checks every workspace out at it; `remove` forgets a \
+workspace and deletes its directory. `list` shows the recorded working-copy commit. The first add \
+initializes a jj repo at the repository root, colocated with git when the root has a .git \
+directory (adding .jj/ to its exclude file).",
+    )
+    .examples(&[
+        "workspace add agent",
+        "workspace list",
+        "workspace status",
+        "workspace merge agent",
+        "workspace undo",
+        "workspace remove agent",
+    ]),
+    CommandSpec::new(
+        &["workspace", "add"],
+        "workspace add <name> [--path <dir>]",
+        "Create a workspace checkout from the current state",
+    )
+    .description(
+        "The new workspace starts from the current workspace's files, uncommitted edits included \
+(the .gitignore files' excluded paths stay out). Without --path it lives at <repo>-<name> beside \
+the repository root.",
+    )
+    .options(&["--path <dir>  Directory of the new checkout"]),
+    CommandSpec::new(
+        &["workspace", "list"],
+        "workspace list",
+        "List the repository's workspaces",
+    )
+    .description(
+        "One line per workspace: whether it is the current one (*), its name, its working-copy \
+commit and its directory.",
+    ),
+    CommandSpec::new(
+        &["workspace", "status"],
+        "workspace status",
+        "Snapshot the current workspace and list what changed",
+    )
+    .description(
+        "Changes appear in the working-copy commit with no commit step; lists each changed path \
+and each path in conflict.",
+    ),
+    CommandSpec::new(
+        &["workspace", "merge"],
+        "workspace merge <name>",
+        "Merge another workspace into the current one without blocking",
+    )
+    .description(
+        "A conflicting path does not stop the merge: both sides stay in the file with conflict \
+markers, the path is listed as a conflict, and editing the file resolves it on the next snapshot.",
+    ),
+    CommandSpec::new(
+        &["workspace", "undo"],
+        "workspace undo",
+        "Undo the repository's last operation and restore every workspace's files",
+    )
+    .description(
+        "Restores the state before the last operation in one operation and checks every \
+workspace out at it.",
+    ),
+    CommandSpec::new(
+        &["workspace", "remove"],
+        "workspace remove <name>",
+        "Forget a workspace and delete its directory",
+    )
+    .description("The default workspace and the current workspace are never removed."),
     CommandSpec::new(&["usage"], "usage [--json]", "Show the plan quota of each login")
         .description(
             "Reads each stored login's plan usage from its provider (Anthropic, ChatGPT, GitHub \

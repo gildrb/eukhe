@@ -1,10 +1,3 @@
-//! The S9 local-model commands: `translate` (role `translate`), `say`
-//! (role `speech`), `transcribe` (role `dictation`), and the hidden
-//! `tiny-worker` entry the tiny client spawns. A role resolves to the first
-//! available model of its chain (`eukhe_core::tiny`); with none it fails
-//! naming the chain and the download command. Speech and dictation are
-//! local only; a translate chain may end on the default provider model.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

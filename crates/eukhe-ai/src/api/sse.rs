@@ -1,7 +1,3 @@
-//! SSE fields and byte lines shared by the two line-oriented providers.
-//! CR and LF never split a UTF-8 code point. Decode each line only once,
-//! after its terminator or the end of the body.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
   /// A trailing CR ends a line immediately. Keep raw lines for diagnostics.

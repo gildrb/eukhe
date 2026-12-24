@@ -1,10 +1,3 @@
-//! Thrown values and assistant-message diagnostics.
-//!
-//! TS throws `unknown`; Rust carries a thrown value as [`Thrown`], the same
-//! shared error type as an abort reason, so abort reasons flow through
-//! unchanged. A JS `Error` with a `name`/`code` is an [`ErrorObject`]; a
-//! thrown non-`Error` value (a string, a number, ...) is a [`ThrownValue`].
-
 use std::error::Error;
 use std::sync::Arc;
 

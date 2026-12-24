@@ -1,10 +1,3 @@
-//! A split child's work list: the items its parent names (`rlm.split`
-//! `items`), the child's account of each (`rlm.items`, kept in the child's
-//! own `eukhe.rlm.items` document and read back with its run's outcome),
-//! and the hand-back the parent's watch reads from the two through the
-//! compiled core (`eukhe_bend::rules::work_list`): finished only when every
-//! item is accounted done, else stopped with the items left.
-
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};

@@ -1,6 +1,3 @@
-//! Generated catalog of the `google` provider. Port of
-//! `providers/google.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,5 +1,3 @@
-//! The `google-vertex` provider. Port of `providers/google-vertex.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

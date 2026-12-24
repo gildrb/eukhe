@@ -1,14 +1,3 @@
-//! X11 input routes (port of omp `crates/natives/src/desktop/linux/x11/input.rs`
-//! and `x11/mpx.rs`).
-//!
-//! - Background: an XI2 MPX master pair of the session's own. XTEST on a
-//!   connection whose client pointer is that pair moves its pointer and types
-//!   on its keyboard (`XISetFocus`), never the user's; core events are off,
-//!   so window managers never see it. omp drives the pair with uinput slaves;
-//!   XTEST reaches it without `/dev/uinput` or udev hotplug.
-//! - Takeover: activates the target, sends core XTEST, then hands focus and
-//!   the pointer back.
-
 use std::time::Duration;
 
 use x11rb::connection::Connection;
@@ -138,12 +127,16 @@ fn find_pair(
   )
 }
 
-/// The XTEST event type of a button or key edge.
-fn edge_type(press: bool, down: u8, up: u8) -> u8 {
-  if press {
-    down
-  } else {
-    up
+#[derive(Clone, Copy)]
+enum Edge {
+  Press,
+  Release,
+}
+
+fn edge_type(edge: Edge, down: u8, up: u8) -> u8 {
+  match edge {
+    Edge::Press => down,
+    Edge::Release => up,
   }
 }
 
@@ -167,10 +160,10 @@ impl Xtest<'_> {
     self.send(xproto::MOTION_NOTIFY_EVENT, 0, at)
   }
 
-  fn button(&self, press: bool, button: u8) -> Result<(), XError> {
+  fn button(&self, edge: Edge, button: u8) -> Result<(), XError> {
     self.send(
       edge_type(
-        press,
+        edge,
         xproto::BUTTON_PRESS_EVENT,
         xproto::BUTTON_RELEASE_EVENT,
       ),
@@ -179,9 +172,9 @@ impl Xtest<'_> {
     )
   }
 
-  fn key(&self, press: bool, code: Keycode) -> Result<(), XError> {
+  fn key(&self, edge: Edge, code: Keycode) -> Result<(), XError> {
     self.send(
-      edge_type(press, xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT),
+      edge_type(edge, xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT),
       code.0,
       (0, 0),
     )
@@ -235,8 +228,8 @@ impl<'a> Gesture<'a> {
     self.delivery.before_press(self.sent)?;
     self.sent = Sent::Some;
     match input {
-      Down::Key(code) => self.xtest.key(true, code),
-      Down::Button(button) => self.xtest.button(true, button),
+      Down::Key(code) => self.xtest.key(Edge::Press, code),
+      Down::Button(button) => self.xtest.button(Edge::Press, button),
     }
     .map_err(|error| landed(&error))?;
     self.down.push(input);
@@ -245,8 +238,8 @@ impl<'a> Gesture<'a> {
 
   fn send_release(&self, input: Down) -> Result<(), XError> {
     match input {
-      Down::Key(code) => self.xtest.key(false, code),
-      Down::Button(button) => self.xtest.button(false, button),
+      Down::Key(code) => self.xtest.key(Edge::Release, code),
+      Down::Button(button) => self.xtest.button(Edge::Release, button),
     }
   }
 

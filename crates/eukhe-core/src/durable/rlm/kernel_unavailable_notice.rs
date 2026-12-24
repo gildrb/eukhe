@@ -1,30 +1,3 @@
-//! A session whose Python kernel cannot start: the open-time probe, and the
-//! kernel-unavailable notification.
-//!
-//! The kernel runs on one pinned Python that Eukhe fetches itself the
-//! first time it is needed. At open, the probe
-//! ([`crate::kernel::kernel_unavailable`]) finds it on disk (a few
-//! `stat`s, no network) or starts the fetch. Only when the kernel
-//! definitively cannot start (the `rlm/` directory is missing,
-//! or the pinned Python is not on disk and the fetch failed: the machine is
-//! offline) does the session offer no `python` tool, so the model never
-//! spends a call on a cell that can only fail; its system prompt says the
-//! session has no Python REPL. Every open probes again: once the machine
-//! is online, the next open fetches the Python and offers the tool.
-//!
-//! The user is told by a notification, not by a session entry: the
-//! session reports the text ([`crate::durable::HostDeps::kernel_unavailable_notice`],
-//! the daemon's connection state carries it), and the interactive client
-//! shows it once per install state ([`eukhe_types::kernel_notice`]). A
-//! session of an install without the kernel is therefore as empty as any
-//! other new session. A print run writes the text once on stderr, every
-//! run: it has no later view to show it in. Json and rpc mode show
-//! nothing (their stream's host decides), and no headless run touches the
-//! interactive client's marker. The Python backend is dropped after a
-//! definitive failed probe, and the first-launch Python warning is raised
-//! on interactive launches only; its text goes to the UI's startup
-//! notifications, never into the session.
-
 use std::path::Path;
 
 use crate::kernel::transport::KernelTransport;

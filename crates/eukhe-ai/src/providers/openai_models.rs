@@ -1,6 +1,3 @@
-//! Generated catalog of the `openai` provider. Port of
-//! `providers/openai.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,17 +1,3 @@
-//! The S9 roles: each role's settings from its cvars (the role's model
-//! through [`crate::models::roles`]: `modelRoles.<role>`, else
-//! `modelRoles.all` for every role but speech and dictation;
-//! `retry.fallbackChains.<role>`, `providers.tiny*`), the resolution of a
-//! role to one model of its chain, and the run of a text role's request
-//! on the picked model: a local catalog model through the shared tiny
-//! worker ([`eukhe_tiny::TinyClient`]), the session's provider model
-//! through the one-shot `complete_simple` path.
-//!
-//! A task uses the first available model of its chain and only that one:
-//! a failing local model never falls through to another (a local primary
-//! is a no-billing boundary); with none available the outcome is
-//! [`Pick::Unavailable`].
-
 use eukhe_ai::utils::text::MessageContent;
 use std::fmt;
 use std::path::{Path, PathBuf};

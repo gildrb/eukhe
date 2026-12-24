@@ -1,6 +1,3 @@
-//! The theme rules end to end: the bundled files paint the model's shipped
-//! tables, and names resolve over real files through the compiled core.
-
 use std::path::Path;
 
 use eukhe_theme::{

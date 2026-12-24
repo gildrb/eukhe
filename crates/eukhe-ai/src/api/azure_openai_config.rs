@@ -1,7 +1,3 @@
-//! Azure `OpenAI` endpoint and deployment resolution, shared by the
-//! `azure-openai-responses` API and the Azure provider's
-//! `openai-completions` wrapper. Port of `api/azure-openai-config.ts`.
-
 use serde_json::{Map, Value};
 
 use crate::types::ProviderEnv;

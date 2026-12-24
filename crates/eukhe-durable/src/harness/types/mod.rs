@@ -1,10 +1,3 @@
-//! Harness types (`harness/types.ts`).
-//!
-//! TS interfaces that other parts of the harness implement (`Submission`,
-//! `ConversationHandle`, `ToolExecutionApi`, `RegistryReader`, the settings
-//! source) are object-safe traits used as `Arc<dyn Trait>`. Thrown values
-//! are [`SessionError`](crate::session::SessionError)s.
-
 mod agent;
 mod conversation;
 mod data;

@@ -1,18 +1,3 @@
-//! Stopping the discovered daemons (TS `cli/daemon-ps.ts` reap/shutdown
-//! half): the pure action planners, the safe re-probing executors, and the
-//! three command drivers (`status`/`doctor`/`shutdown` output).
-//!
-//! Divergences from TS, deliberate:
-//! - TS's `stopHiddenSupervisors` loop kills duplicate daemons it finds
-//!   listening on one socket path (a handoff-era artifact); the Rust
-//!   supervisor's socket lease makes two owners of one path impossible, so
-//!   the loop is not ported.
-//! - TS's `acquireDaemonShutdownAdmission` (supervisor-ownership
-//!   coordination during update handoffs) has no Rust counterpart yet.
-//! - The supervisor-ownership registry rule of the TS state-root matcher is
-//!   not ported; a named socket (`--daemon-socket` or `EUKHE_DAEMON_SOCKET`)
-//!   or agent dir scopes the invocation instead (see the module docs).
-
 use std::path::Path;
 
 use crate::styling::Sgr;
@@ -488,9 +473,6 @@ mod tests {
 
   #[test]
   fn shutdown_report_json_pins_the_failure_shape() {
-    // Every failure path funnels into this report (TS prints
-    // `{stopped, failed}`); the shape is the `--json` contract, so a
-    // survived SIGKILL must surface as a `failed` reason entry.
     let mut outcomes = StopReport::default();
     outcomes.record(
       Path::new("/tmp/r6-shape.sock"),

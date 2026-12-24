@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,18 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Verifier integration test of the bounded protocol:
-//! an oversized host request gets an error reply and the session keeps
-//! working; a host request of a type the host does not serve gets an
-//! error reply without reaching a handler; an oversized line with no
-//! host-request header poisons the child and lands in protocol repair
-//! instead of buffering until OOM (TS #2423 `MAX_PROTOCOL_LINE_CHARS` +
-//! the `oversized protocol line` repair test).
-//!
-//! A fake runtime (a small executable script, not the real one) answers the
-//! ready handshake and serves each request as its code says — so the
-//! repair's replacement child serves the follow-up cell.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -182,9 +167,6 @@ async fn oversized_unterminated_protocol_line_poisons_and_repairs() {
     "unexpected error: {error:#}"
   );
 
-  // The poisoned child is replaced by the protocol repair; the follow-up
-  // cell (the replacement also speaks the fake protocol) serves normally
-  // with a plain ok done frame.
   let follow = manager.execute("42", ExecuteOptions::default()).await;
   let follow = follow.expect("follow-up execute must not fail");
   assert_eq!(follow.status, ExecuteStatus::Ok);
@@ -220,13 +202,6 @@ async fn normal_protocol_lines_still_stream_through_the_bounded_reader() {
 
 #[tokio::test]
 async fn multi_mib_blank_protocol_line_is_read_in_linear_time() {
-  // A 31 MiB blank line arrives in pipe reads of at most 64 KiB; rescanning
-  // the buffered prefix per read would scan >= 8 GB. Blank lines skip
-  // parse_event, so the fixed path pays only the one-pass scan.
-  // The bound is on this process's CPU time, not the wall clock: the
-  // wall time also counts the fixture writing the 31 MiB and every
-  // moment a loaded box deschedules the reader, while a rescan costs
-  // reader CPU (seconds of it) whatever the load.
   let manager = manager(fake_runtime_path());
   manager
     .start(KernelStartOptions::default())

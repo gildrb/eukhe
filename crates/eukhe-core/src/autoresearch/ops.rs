@@ -1,10 +1,3 @@
-//! The autoresearch operations of the `autoresearch` skill and the
-//! `/autoresearch` command. Each locks the store of the current branch,
-//! steps the Lab, logs what it accepted, and only then carries out the
-//! effect the Lab answered (write-ahead). The replies are JSON for the
-//! skill, which formats them for the model; metric values are the Lab's
-//! exact decimals, as text.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};

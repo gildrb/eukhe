@@ -11,9 +11,6 @@ fn json(text: &str) -> Value {
   serde_json::from_str(text).expect("fixture json")
 }
 
-/// The info rows the panel windows over: every rendered row pads to
-/// exactly the render width (wide glyphs never overflow a row) and
-/// wraps tighter at a narrow terminal instead of truncating content.
 #[test]
 fn client_text_rows_wrap_and_pad_to_the_width() {
   let theme = Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
@@ -22,9 +19,6 @@ fn client_text_rows_wrap_and_pad_to_the_width() {
     vec![raw_span("  ")],
     vec![dim("prefix "), raw_span("wide 界 words words")],
   ];
-  // Sane terminal widths (at a degenerate width-1 terminal a wide
-  // glyph cannot fit a row, so exact-width padding is a width-2+
-  // property).
   for width in [7, 23, 80] {
     let rendered = render_client_text(&rows, &theme, width);
     // The TS `Spacer(1)` leading blank rides first, unpadded;
@@ -278,23 +272,8 @@ fn context_tree_full_shape_matches_ts() {
             "Current: 1,250,000 / 131,072 (95.4%)",
         ]
     );
-  // The per-model breakdown STAYS OFF here: the root and sub-1
-  // carry buckets, but the two billed children without them would
-  // leave lines that do not add up to the displayed total -- a
-  // partial breakdown degrades to the plain TS totals.
 }
 
-/// The operator's cost question end to end: a session that switches
-/// models mid-conversation (sol -> opus, the switch's first request
-/// re-caching the whole history) plus a subagent on a third model.
-/// Every node's row carries its model, and the Cost section breaks
-/// the total down per model, most expensive first. The fixture's
-/// cost blocks are the provider-computed records (sol turn:
-/// 100kx$4/M + 2kx$20/M = $0.44; the opus switch burst:
-/// 5kx$5/M + 1kx$25/M + 104k cache-writex$6.25/M =
-/// $0.70; the opus cache-hit turn: 500x$5/M + 800x$25/M +
-/// 110k cache-readx$0.5/M = $0.0775; the glm subagent:
-/// $0.023).
 #[test]
 fn context_tree_shows_per_model_costs_across_a_switch() {
   let tree = json(
@@ -386,10 +365,6 @@ fn context_bar_color_follows_the_percent() {
   // 0.5 percent); the token cells are default-foreground.
 }
 
-/// The collapse boundary: a tree of exactly the row budget (root + 9
-/// runners) renders the full TS shape -- every row in tree order, no
-/// summary row, no expand hint. The runner usages are deliberately
-/// unsorted, so a leaked ranking would reorder the rows.
 #[test]
 fn context_tree_ten_rows_render_the_full_shape() {
   let tree = json(
@@ -496,13 +471,6 @@ fn context_tree_ten_rows_render_the_full_shape() {
   );
 }
 
-/// The collapsed shape: a fleet tree of 13 agent rows (root + 12
-/// workers) renders its ten highest-usage rows -- the root first, then
-/// the workers by own spend -- folds the three cheapest into the `...`
-/// summary row (their spend fills the token and cost cells, so the
-/// table still adds up), and names the `/context all` command that
-/// renders the whole tree. The trailing totals still cover all 13
-/// agents.
 #[test]
 fn context_tree_collapses_over_the_budget_to_top_usage_rows() {
   let tree = json(
@@ -630,8 +598,6 @@ fn context_tree_collapses_over_the_budget_to_top_usage_rows() {
   );
 }
 
-/// The expanded shape (`/context all`): the same 13-agent tree renders
-/// every row in tree order -- no ranking, no summary row, no hint.
 #[test]
 fn context_tree_all_renders_every_row() {
   let tree = json(
@@ -760,11 +726,6 @@ fn context_tree_all_renders_every_row() {
   );
 }
 
-/// The ranking is pure spend: an orchestrator that offloaded everything
-/// to 10 scouts falls out of its own top rows. The summary row folds the
-/// root in ("1 more agent"), the utilization bar leaves the table with
-/// it, and the trailing `Context` section still reports the root's
-/// window.
 #[test]
 fn context_tree_collapse_can_fold_the_root_into_the_summary() {
   let tree = json(

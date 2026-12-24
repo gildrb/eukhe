@@ -1,5 +1,3 @@
-//! Table scan order, and task and submission record cases.
-
 use eukhe_chord::json::JsonValue;
 use serde_json::json;
 

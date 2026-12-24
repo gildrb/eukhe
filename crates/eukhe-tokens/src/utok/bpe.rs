@@ -1,28 +1,3 @@
-//! Core byte-pair encoding engine over rank tables (tiktoken algorithm).
-//!
-//! A [`RankTable`] maps token byte sequences to ranks; merge priority is
-//! rank order, so no merges list exists. Tables parse from the UTOK1
-//! container (see `data/families.json` for the format) after zstd
-//! decompression in [`tables`](crate::utok::tables).
-//!
-//! Input is encoding-generic: [`BpeEncoding::count`]/[`encode`]
-//! (`BpeEncoding::encode`) take `&[U: Unit]`. Pre-tokenization scans the
-//! units natively; each piece is then UTF-8-encoded into a reused buffer
-//! for the byte-keyed rank table (`str` input skips that copy entirely,
-//! non-UTF-8 flavors narrow ASCII runs 1:1). Steady state performs no
-//! per-call allocation beyond one scratch buffer for non-UTF-8 flavors.
-//!
-//! Counting goes through a per-thread [`PieceMemo`]: the merge-loop count
-//! of every 2..=15-byte piece the merge loop counts, so a repeat costs one
-//! probe instead of a merge run.
-//!
-//! Per-flavor native rank-table views (`HashMap<Box<[u16]>, u32>` etc.)
-//! were considered and measured out: with the ASCII narrow path, u16
-//! input already runs at 81-97% of the str path per codepoint (M4 Max,
-//! english/CJK), so a second table per flavor (2x memory, plus a
-//! ragged-token eligibility rule for tokens that split codepoints) buys
-//! almost nothing. Revisit only with profile evidence.
-
 use std::{
   cell::RefCell,
   cmp::Reverse,
@@ -247,11 +222,6 @@ impl RankTable {
     let ranks = u32::from_le_bytes(n);
     let n = ranks as usize;
     p = rest;
-    // Size `short` to its real population: dead slots and pair/long
-    // tokens would otherwise round a sparse table up a power of two. A
-    // sparse subset table (Jev's base set: 49k short tokens over 200k
-    // ranks) still keeps half the container's slots: it answers mostly
-    // misses, which at a ~0.75 load cost Jev ~12% of its count time.
     let short_count = {
       let mut entries = p;
       (0..n)
@@ -370,9 +340,6 @@ impl RankTable {
     if piece.len() > Self::LONG_PIECE {
       return Self::merge_long(piece, rank_of, emit);
     }
-    // parts[k] = (start offset, rank of merging part k with part k+1).
-    // Two sentinels keep `parts[i + 3].0` in-bounds when recomputing
-    // the rank of the pair formed after a merge at the end.
     let mut parts: Vec<(usize, u32)> = Vec::with_capacity(piece.len() + 1);
     let mut min_rank: (u32, usize) = (u32::MAX, usize::MAX);
     for (i, pair) in piece.array_windows::<2>().enumerate() {
@@ -385,9 +352,6 @@ impl RankTable {
     parts.push((piece.len() - 1, u32::MAX));
     parts.push((piece.len(), u32::MAX));
 
-    // Rank of merging part `k` with part `k+1` once parts `i` and
-    // `i+1` have conceptually fused (called before the `remove`, so
-    // the fused pair spans parts[k].0 .. parts[k + 3].0).
     let get_rank = |parts: &[(usize, u32)], k: usize| -> u32 {
       if k + 3 < parts.len() {
         rank_of(&piece[parts[k].0..parts[k + 3].0])
@@ -424,10 +388,6 @@ impl RankTable {
   fn merge_long(piece: &[u8], rank_of: impl Fn(&[u8]) -> u32, mut emit: impl FnMut(usize, usize)) {
     const NONE: usize = usize::MAX;
     let len = piece.len();
-    // Parts are named by their start offset. `next[s]` is the start of
-    // the part after `s` (`len` past the last), `prev[s]` the start of the
-    // part before it, and `rank[s]` the rank of merging `s` with its
-    // successor (`u32::MAX` when impossible or once `s` was merged away).
     let mut next: Vec<usize> = (1..=len).collect();
     let mut prev: Vec<usize> = (0..len).map(|s| s.checked_sub(1).unwrap_or(NONE)).collect();
     let mut rank = vec![u32::MAX; len];
@@ -560,9 +520,6 @@ fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> &'a [u8] {
   buf.reserve(piece.len());
   let mut i = 0;
   while i < piece.len() {
-    // ASCII runs narrow 1:1 without the decode/encode round-trip
-    // (dominant for code/English u16 input, cf. xutf's ASCII kernels;
-    // the trivial loop autovectorizes).
     if let Some(b) = piece[i].ascii() {
       buf.push(b);
       i += 1;

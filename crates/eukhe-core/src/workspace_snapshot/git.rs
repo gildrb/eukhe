@@ -1,7 +1,3 @@
-//! Git enumeration for workspace snapshots: one bounded `git status` run
-//! yields the worktree delta (tracked modifications and deletions, plus
-//! nonignored untracked paths) and the HEAD commit.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

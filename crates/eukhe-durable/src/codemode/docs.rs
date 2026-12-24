@@ -1,8 +1,3 @@
-//! The code mode call's documents (pi-durable `codemode.ts`
-//! `CodemodeRunDoc`, `CodemodeJournalDoc`, `CodemodeStoreDoc`): its start
-//! data and outcome, the journal of the results its script got, and the
-//! values scripts keep per conversation.
-
 use eukhe_chord::json::JsonValue;
 use serde::{Deserialize, Serialize};
 

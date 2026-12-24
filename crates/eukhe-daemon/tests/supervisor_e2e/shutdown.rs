@@ -1,6 +1,3 @@
-//! The supervisor process-exit paths - the shutdown command and the SIGTERM
-//! graceful drain.
-
 use super::process_table::{child_pids_of, process_alive};
 use super::*;
 

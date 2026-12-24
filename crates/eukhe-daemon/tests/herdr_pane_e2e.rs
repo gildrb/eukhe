@@ -1,16 +1,3 @@
-//! The built-in Herdr connector e2e: the session-scoped pane reporting
-//! proven against the TS boot-context bug class. The harness boots the
-//! real supervisor — and so its worker children — inside a HOSTILE
-//! Herdr ambient env (`w0:boot`, the pane the daemon itself "runs in"),
-//! while the session's pane identity travels on the create payload only.
-//! Every report on the fake pane-state socket must carry the payload
-//! pane, never the boot pane, across the whole lifecycle: idle at the
-//! create (with the session file reference and the resume argv), working
-//! at the turn start, idle at the settle, and the release as the kill's
-//! last write. The env-less session stays silent (no boot-context bleed
-//! — the TS daemon's shared-process failure mode cannot recur here) until
-//! its attach adopts the pane identity (adopt-if-absent).
-
 // Pedantic-gate dispositions (fleet-uniform ruling; see create_join_e2e).
 #![allow(clippy::large_futures)]
 #![allow(
@@ -52,15 +39,9 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, herdr_socket: &Path) -> Dae
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // THE HOSTILE BOOT CONTEXT: a Herdr pane identity in the daemon's
-      // own process env. If the reporter ever read the ambient env (the
-      // TS bug class), every report would carry `w0:boot`.
       .env("HERDR_ENV", "1")
       .env("HERDR_SOCKET_PATH", herdr_socket)
       .env("HERDR_PANE_ID", "w0:boot")
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit runs
-      // on this short window instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -379,9 +360,6 @@ fn an_envless_session_stays_silent_until_its_attach_adopts_the_pane() {
     requests.lock().unwrap()
   );
 
-  // ATTACH carrying the pane identity: the session adopts it
-  // (adopt-if-absent — the reporter was disabled, never bound to
-  // another pane) and force-publishes its current state.
   let attached = client.request(
     "attach-b",
     &json!({

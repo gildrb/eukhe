@@ -1,7 +1,3 @@
-//! Image generation over `OpenRouter`'s chat completions endpoint (port of
-//! `src/api/openrouter-images.ts`), sent through the `openai` SDK request
-//! path ([`super::openai_sdk`]) with SDK retries disabled.
-
 use crate::utils::js::js_truthy;
 use std::sync::Arc;
 

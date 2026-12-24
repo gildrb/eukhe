@@ -1,19 +1,3 @@
-//! Hashline edits: `[path#TAG]` sections of line-anchored `PUT`/`CUT`/`REM`/`MV`
-//! ops, ported from omp (`crates/edit/src/modes/hashline`, `session.rs`).
-//!
-//! [`apply_hashline`] parses a payload, stages every section in memory
-//! (all-or-nothing), gives every write to the host's [`EditWriter`] in one
-//! call (checked all before any is written), records the written text as
-//! the new snapshot, and renders omp's result
-//! text: `[path#NEWTAG]`, a compact preview of the edited lines, and a
-//! `Warnings:` block.
-//!
-//! eukhe has no block resolver (tree-sitter, tool-surface design, Phase 5),
-//! so block ops (`N*`) are rejected with omp's no-resolver message.
-
-// Line numbers, line counts, and edit indices are `u32` like omp's; a text
-// with more than `u32::MAX` lines cannot be held in memory, so the narrowing
-// `usize` casts are bounded.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -284,9 +268,6 @@ pub fn apply_hashline(
   }
   .into_iter();
   drop(requests);
-  // What became of each staged file; the reply is the core's choice
-  // (`answer` of bend/doc_commit.bend). The engine knows only whether a
-  // write landed: the warning's kind does not enter the reply.
   let fates: Vec<_> = staged
     .iter()
     .map(|file| match file.op {

@@ -1,17 +1,3 @@
-//! Carrying out the compiled core's answers: one commit per decision (the
-//! event's facts in, the core's next state and act out, the state written
-//! in that commit), the condition command, and the iteration's submission.
-//!
-//! Exactly once across a crash: the state of an iteration is written
-//! before its prompt is sent; a prompt sent as a submission carries the
-//! request id `loop:<loop>:<iteration>` (a second submit names the same
-//! submission), and a prompt sent as the continuation of a final answer is
-//! recorded with the answering generation task, so a rerun of that task
-//! repeats the continuation instead of deciding again.
-//!
-//! Nothing here pauses a loop: a submission the session refuses, and a
-//! turn a take-up finds over without an answer, are failed turns.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::path::PathBuf;
 use std::sync::Arc;

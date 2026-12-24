@@ -1,16 +1,3 @@
-//! `before_compact`: eukhe's own summary of a durable compaction (the old
-//! engine's `compact_session::execute_compaction` over the Harness's
-//! `CompactionRequest`): the old summarizer prompts and serializer
-//! (`compaction_utils`), the auxiliary-model routing (`auxiliaryModel`,
-//! TS #2411), the previous summary's update mode, the recent-state anchor
-//! (TS #2385), and the `[compaction-summary]` wrapper.
-//! The summary text deltas stream to the session's
-//! [`SummaryDeltaSink`](super::HostDeps) while the summarizer answers.
-//!
-//! Chat-memory roots decline: their next turn starts fresh from the
-//! settled view, so the context a summary would replace is dropped anyway
-//! (the threshold skip).
-
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -112,9 +99,6 @@ async fn decide(
   }
   let (read_files, modified_files) = compute_file_lists(&file_ops);
 
-  // The model: the conversation's agent model, routed through
-  // `auxiliaryModel` when that is set and usable (TS #2411). A set
-  // selector that is not used shows the session why.
   let agent = conversation.agent(cx).await?;
   let Some(model) = agent.model.as_ref().and_then(|reference| {
     deps
@@ -168,14 +152,6 @@ async fn decide(
   let signal = cx.abort_signal();
   options.options.stream.request.signal.clone_from(&signal);
 
-  // The summary windows, counted with the summarizer's tokenizer: the
-  // whole conversation in one call when it fits the summarizer's input
-  // budget, else windows that each fit it, each folding into the summary
-  // carried out of the one before. A window that is one message above the
-  // budget (an oversized paste) is clamped to it. A summarizer that still
-  // overflows (its provider accepts less than the catalog window) halves
-  // what was sent and plans that window again, until the budget falls
-  // below the floor.
   let tokenizer = model_tokenizer(&model);
   // The head supplies model messages only (user, assistant, tool result),
   // so the history is already in the form convert_to_llm would return.
@@ -195,9 +171,6 @@ async fn decide(
   };
   let mut carried = previous;
   while let Some(window) = pending.pop_front() {
-    // A budget probe, not a raw count: a window whose bytes already fit
-    // needs neither the exact count nor the clamp; one past the budget
-    // hands back the exact count the proportional clamp divides by.
     let (text, fit) = window.checked.unwrap_or_else(|| {
       let text = serialize_conversation(&window.messages);
       let fit = tokenizer.check_token_budget(&[&text], window.budget);
@@ -228,9 +201,6 @@ async fn decide(
       "compact.summarizer_request",
       &json!({ "maxTokens": max_tokens }),
     );
-    // Stream the summarizer, forwarding every text delta to the live
-    // summary sink. Only the last window's text is the summary a
-    // client accumulating deltas must hold.
     let forward_sink = deps
       .summary_delta
       .as_ref()
@@ -256,9 +226,6 @@ async fn decide(
     // The failure label ("Summarization failed"): an error
     // stop bubbles out of the hook and fails the compaction task.
     if reply.stop_reason == StopReason::Error {
-      // Halve what was sent, not the budget it was planned against:
-      // the window the cheap fit path never counted pays for its
-      // exact size here.
       let sent_tokens = if fit.exact {
         fit.tokens
       } else {
@@ -279,9 +246,6 @@ async fn decide(
     carried = Some(reply.content.content_text("\n").into_owned());
   }
   let summary_text = carried.unwrap_or_default();
-  // The parts the live stream never carried (the file-operations block
-  // never flows through the summarizer) flush through the sink so a
-  // client accumulating deltas holds the committed text.
   if let Some(sink) = &deps.summary_delta {
     let file_block = format_file_operations(&read_files, &modified_files);
     if !file_block.is_empty() {

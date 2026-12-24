@@ -1,10 +1,3 @@
-//! Parsing of ipython execution `details` for the cell card, a port of the
-//! data-reading half of TS `ipython-cell.ts`: the details record
-//! (status, timing, error name, sent messages, bash summary), the
-//! background-shell handle repr, literal shell launches, and the
-//! agent-message-receipt suppressions that keep already-summarized output
-//! off the cell rows.
-
 use eukhe_types::daemon::{WaitingJob, WaitingJobKind};
 use eukhe_types::job::JobId;
 use serde_json::Value;

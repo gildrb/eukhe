@@ -1,16 +1,3 @@
-//! The request path of the `@google/genai` npm SDK (v2.21.0) that the
-//! Google wire APIs use (`new GoogleGenAI(options)` followed by
-//! `client.models.generateContentStream(params)`): client option resolution
-//! (Gemini API vs Vertex AI, express mode, base URLs and API versions),
-//! header assembly, authentication (API key or Application Default
-//! Credentials), the request-body transforms, `ApiError` construction for
-//! non-2xx responses, and the server-sent-event stream decoding.
-//!
-//! Not a TS module of pi-ai: pi-ai links the SDK. SDK features pi-ai never
-//! reaches (automatic function calling with callable tools, MCP tools,
-//! retry options, request timeouts, file uploads, live/websocket APIs) are
-//! not reproduced.
-
 mod auth;
 mod response;
 mod transform;
@@ -502,10 +489,6 @@ fn has_header(headers: &[(String, String)], name: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod mock {
-  //! The mocked `@google/genai` module (TS `vi.mock("@google/genai")`):
-  //! records `GoogleGenAI` constructor calls and answers
-  //! `generateContentStream` with canned chunks. Installing the mock takes
-  //! a process-wide test lock, so mock-using tests run one at a time.
 
   use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

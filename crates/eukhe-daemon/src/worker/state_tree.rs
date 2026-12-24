@@ -1,11 +1,3 @@
-//! The session state tree on the wire: `get_state_tree` and
-//! `subscribe_state_tree` answer the whole tree or the records after a
-//! client cursor, `get_state_rewind_plan` answers what a rewind to a cursor
-//! does, and after each commit that adds records one `state_tree_update`
-//! frame carries them to the supervisor. The supervisor sends the frame
-//! only to the connections that subscribed (`subscribe_state_tree`); it
-//! is not a session event and takes no event sequence.
-
 use std::sync::{Arc, Mutex, Weak};
 
 use eukhe_core::durable::{EukheSession, TreeCursor};

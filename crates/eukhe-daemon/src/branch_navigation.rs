@@ -1,27 +1,3 @@
-//! Session-tree navigation commands: the worker-side handlers for
-//! `get_session_tree`, `get_user_messages_for_forking`,
-//! `set_session_entry_label`, `navigate_tree`, `fork`, and
-//! `abort_branch_summary` over the durable session.
-//!
-//! The tree is the session's user-facing conversations ([`tree`]). Moving
-//! the leaf (`navigate_tree`) makes another conversation the main one: the
-//! conversation that already ends at the new leaf, else a fork of the
-//! target's conversation at it (`fork_main_conversation`). The moved-to
-//! conversation is shown on the wire (`Worker::show_conversation`); the
-//! storage, the session id, and the session's kernel stay (the kernel
-//! follows the main conversation). `fork` of a persisted session writes
-//! the fork into a new storage that replaces the live session (the
-//! session-navigation replacement flow); an in-memory session forks in
-//! place. Branch summaries are `eukhe.branch-summary` entries written into
-//! the moved-to conversation ([`summary`]); labels live in the
-//! `eukhe.daemon.labels` document ([`labels`]).
-//!
-//! A move or fork takes the session back to an earlier point of its
-//! history: it stops every running job that the session state tree at that
-//! point does not hold, and the response names them:
-//! `stoppedJobs` ended within the wait, `stoppingJobs` got the kill and
-//! had not ended yet.
-
 mod labels;
 mod summary;
 #[cfg(test)]
@@ -366,9 +342,6 @@ impl Worker {
   pub(crate) async fn handle_navigate_tree(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let _replacement_gate = self.replacement_gate.lock().await;
-    // The navigation withdraws the queued inputs, may run a branch
-    // summary, and admits the inputs again: it holds the run gate for
-    // all of it, so an idle shutdown never stops it halfway.
     let _admission = crate::worker::RunAdmission::enter(&self.core).await;
     let request = NavigateRequest::parse(payload);
     Ok(Some(
@@ -405,10 +378,6 @@ impl Worker {
     };
     let withdrawn = self.interrupt_main(&main, cx).await?;
 
-    // The abandoned-branch summary (TS `generateBranchSummary` over
-    // `collectEntriesForBranchSummary`).
-    // The auxiliary-model notice travels with the completed summary,
-    // shown in the conversation the user sees once the move settles.
     let mut branch_summary = None;
     if request.summarize {
       let old_leaf = tree.leaf().map(|id| id.to_string());

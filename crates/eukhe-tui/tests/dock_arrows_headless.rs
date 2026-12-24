@@ -1,63 +1,32 @@
-//! Headless e2e for the activity dock's arrow traversal (the operator's
-//! 2026-09-26 muscle-memory directive): a mock supervisor serves scripted
-//! heartbeat rows when the plan asks for them, and the plan drives the
-//! dock with the same key path a user's arrows take (alt+a to focus,
-//! left/right to step, enter to open the focused section's view).
-//!
-//! Verifies the contract: every rendered section is exactly one press
-//! away in both directions — an empty section (0 subagents, 0 heartbeats,
-//! 0 shells) is still visited, never skipped, and the cycle wraps — and
-//! entering a section opens its view, whose existing empty state reads
-//! the pane grammar ("No running or paused heartbeats" for heartbeats,
-//! "No background commands" for shells). With nothing mounted at all,
-//! the all-zero dock still renders (the operator's 2026-09-28 directive)
-//! and its Subagents group opens the scoped agents view's empty state.
-//! The TS dock has no section traversal at all (`subagent-summary-line.ts`
-//! handles confirm/cancel only and renders nothing when its counts are
-//! zero), so this surface is the documented Rust divergence.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use std::os::unix::net::UnixListener;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::agents_view::AgentsViewScope;
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::{json, Value};
 
 struct MockSupervisor {
   listener: UnixListener,
-  /// The `heartbeats_list` catalog to answer with (`None` serves the
-  /// empty catalog — the 0-heartbeats dock).
   heartbeats: Option<Value>,
 }
 
@@ -69,8 +38,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it goes quiet (bounded, so the
-  /// plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -151,8 +118,6 @@ impl MockSupervisor {
   }
 }
 
-/// One session heartbeat row: the session's own job, so it scopes into
-/// the dock's heartbeats section and its view.
 fn canary_heartbeats() -> Value {
   json!({
       "heartbeats": [
@@ -171,34 +136,26 @@ fn canary_heartbeats() -> Value {
   })
 }
 
-/// One alt+a key event (the dock's focus hand-off, `app.subagents.focus`).
 fn alt_a() -> KeyEvent {
   KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT)
 }
 
-/// One right-arrow key event (the dock's next-section step).
 fn right() -> KeyEvent {
   KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)
 }
 
-/// One left-arrow key event (the dock's previous-section step).
 fn left() -> KeyEvent {
   KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)
 }
 
-/// One plain Enter key event (the focused section's open).
 fn enter() -> KeyEvent {
   KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
 }
 
-/// One Esc key event (`tui.select.cancel`: the open view closes and the
-/// focus returns to the editor).
 fn escape() -> KeyEvent {
   KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
 }
 
-/// Run the headless plan against a fresh mock supervisor and return the
-/// captured frames.
 fn run_plan(
   steps: Vec<HeadlessStep>,
   heartbeats: Option<Value>,
@@ -227,17 +184,6 @@ fn run_plan(
   outcome
 }
 
-/// The dock's arrow traversal with every section empty: the zero-count
-/// sections (0 subagents, 0 heartbeats, 0 shells) are each visited in
-/// order — right through the empty heartbeats and shells sections, then
-/// left back through them to the subagents section. Each visited
-/// section opens its own view, whose existing empty state reads the
-/// pane grammar. The panel-exit ruling (2026-09-26) keeps the dock
-/// focused on the closed section's own item, so the walk needs no
-/// re-grab press between the sections. Left from the subagents section
-/// no longer wraps to the row's last section (the operator's 2026-09-28
-/// ask): it opens the scoped agents view — the run hands the pane to the
-/// agents surface and ends (the pure `step` tests keep pinning the wrap).
 #[test]
 fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
   let steps = vec![
@@ -283,10 +229,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
     // the reverse walk's last stop before the row's first section.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(100),
-    // Left from the subagents selection no longer wraps to the
-    // row's last section: it opens the scoped agents view (the
-    // operator's 2026-09-28 ask), the run hands the pane to the
-    // agents surface, and the plan ends there.
     HeadlessStep::Key(left()),
     HeadlessStep::WaitMs(300),
   ];
@@ -316,12 +258,6 @@ fn dock_arrows_visit_each_empty_section_in_order_both_directions() {
   );
 }
 
-/// The same traversal with a section carrying rows: the heartbeats
-/// section lists its heartbeat and the arrows take the identical press
-/// count in the identical order — filling a section never moves another.
-/// The panel-exit ruling (2026-09-26) keeps the dock focused on the
-/// closed section's own item, so the walk needs no re-grab press
-/// between the sections.
 #[test]
 fn dock_arrows_visit_the_same_sections_when_one_has_rows() {
   let steps = vec![
@@ -379,16 +315,6 @@ fn dock_arrows_visit_the_same_sections_when_one_has_rows() {
   assert!(!outcome.return_to_agents_view);
 }
 
-/// Left from the subagents selection opens the agents view (the
-/// operator's 2026-09-28 ask, reported as "right now nothing
-/// happens"): with the dock focused and the selection on the subagents
-/// section — its landing spot — one left press takes the same route as
-/// Enter and clicking the group (the scoped agents view handoff), so
-/// the pane leaves the session for the agents surface. The TS dock has
-/// no left/right handling at all (`subagent-summary-line.ts` handles
-/// confirm/cancel only), so this is the documented Rust divergence;
-/// the editor's `agents back` (left on an empty draft) is the same
-/// muscle-memory rule on the adjacent surface.
 #[test]
 fn left_from_the_subagents_selection_opens_the_agents_view() {
   let steps = vec![
@@ -416,11 +342,6 @@ fn left_from_the_subagents_selection_opens_the_agents_view() {
   );
 }
 
-/// The all-zero dock (the operator's 2026-09-28 directive): with no
-/// subagents, heartbeats, or shells, the status line shows no
-/// activity segment; alt+a takes the focus and shows the zero counts, and
-/// Enter on the Subagents group opens the scoped agents view -- whose
-/// empty roster is the view's own `No sessions yet.` state.
 #[test]
 fn an_all_zero_dock_renders_and_opens_the_empty_scoped_agents_view() {
   let steps = vec![

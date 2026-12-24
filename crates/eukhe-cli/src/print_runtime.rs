@@ -1,8 +1,3 @@
-//! The headless runtimes: print/json (single-shot prompts -> answer over an
-//! `eukhe_core::durable::EukheSession`, the pi-durable print pattern:
-//! submit, wait for the submission, wait for the conversation to go idle),
-//! the RPC mode's session factory, and the ACP daemon create.
-
 use std::borrow::Cow;
 use std::future::Future;
 use std::io::IsTerminal;
@@ -100,9 +95,6 @@ pub struct PrintRuntime;
 
 impl crate::mode::Runtime for PrintRuntime {
   fn run(&self, options: &RunOptions) -> Result<i32, MissingSubsystem> {
-    // `model list` takes the full runtime path in every mode and exits
-    // (TS main: listModels runs after session assembly, before any mode
-    // transport, and exits 0).
     if options.list_models.is_some() {
       crate::list_models::run(options);
       return Ok(0);
@@ -113,9 +105,6 @@ impl crate::mode::Runtime for PrintRuntime {
       AppMode::Print | AppMode::Json => with_print_runtime(options, |options, lease| {
         Box::pin(print_mode_main(options, lease))
       }),
-      // The interactive TUI attaches through the daemon (spawning a
-      // supervisor when none is running); the daemon mode runs the
-      // supervisor in-process.
       AppMode::Interactive => {
         crate::interactive_mode::run_interactive_mode(options).map_err(HeadlessModeError::Daemon)
       }
@@ -465,12 +454,6 @@ async fn run_prompts(
   print_run_reports(opened.reports.take(), json_mode);
   let (exit, result) = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
   let exit = task_exit(opened, &conversation, &result, exit, since, json_mode, cx).await?;
-  // "Done" is a claim: with acceptance checks the run exits 0 only when
-  // each is confirmed on the final state (`laws/verify.bend`) and done is
-  // certified (`laws/strength.bend`, `laws/attack.bend`): a run whose
-  // checks passed without being shown to catch broken code, or that also
-  // passed a blind attack's wrong code, is done but not certified and
-  // exits 3 (`UNJUDGED_CODE`). The label goes to stderr in both modes.
   let acceptance = acceptance_state(harness, conversation.id(), cx).await?;
   if !acceptance.checks.is_empty() {
     eprintln!("{}", format_acceptance_status(&acceptance)?);
@@ -604,15 +587,9 @@ async fn run_exit(
   }
   let mut run_detail = None;
   let mut primary_message = None;
-  // The selection of a run whose command failed never ran: the exit's
-  // cause already says so, and its task is never judged (the core asks
-  // only an answered run).
   let mut result = HeadlessTerminalResult::default();
   if !facts.command_failed {
     (facts.run, run_detail) = watch.last_run(opened, cx).await?;
-    // Text mode prints the primary (a settled answer to stdout) and the
-    // trailing compaction outcomes and warnings to stderr; a failed
-    // primary's text goes to stderr in both modes.
     result = select_terminal_result(conversation, cx).await?;
     if let Some(primary) = &result.primary {
       facts.primary = primary.kind();
@@ -661,13 +638,6 @@ async fn run_exit(
     }
   }
   watch.finish().await;
-  // The session's budget as the run leaves it: one stderr line in both
-  // modes, and in json mode the report as the stream's last
-  // `budget_update`, when the run has a limit or the budget ended or
-  // refused it; a run until finished keeps stderr and the TS stream as
-  // they were. The budget ended the run after the agent's final answer
-  // when its phase left work and that answer, from the reserve, is the
-  // agent's last delivered reply.
   let gate = session.budget();
   let (budget, final_answer) =
     tokio::task::spawn_blocking(move || (gate.report(), gate.final_answer_delivered()))
@@ -816,7 +786,7 @@ async fn task_exit(
 
 /// The text of the run's final answer from its selected terminal entry.
 fn final_answer(result: &HeadlessTerminalResult) -> Option<Cow<'_, str>> {
-  let HeadlessPrimary::Answer(content) = result.primary.as_ref()? else {
+  let Some(HeadlessPrimary::Answer(content)) = result.primary.as_ref() else {
     return None;
   };
   let text = content.content_text("");
@@ -891,14 +861,18 @@ fn run_stop(opened: &HeadlessSession, now_ms: u64) -> RunStop {
 /// text saying how the session continues; `None` when the failed primary
 /// already printed it).
 fn unanswered_line(stop: &RunStop, detail: Option<&str>) -> Option<String> {
-  let reason = detail.map_or_default(|detail| format!(": {detail}"));
   match stop {
-        RunStop::Ended => detail.map(|_| format!("eukhe: the run ended without an answer{reason}")),
-        RunStop::Parked { until_ms } => Some(format!(
-            "eukhe: the provider's usage limit holds until {}, past the run's wait limit, and parked the session{reason}",
-            eukhe_daemon::util::iso_from_unix_ms(*until_ms)
-        )),
+    RunStop::Ended => {
+      detail.map(|detail| format!("eukhe: the run ended without an answer: {detail}"))
     }
+    RunStop::Parked { until_ms } => {
+      let reason = detail.map_or_default(|detail| format!(": {detail}"));
+      Some(format!(
+        "eukhe: the provider's usage limit holds until {}, past the run's wait limit, and parked the session{reason}",
+        eukhe_daemon::util::iso_from_unix_ms(*until_ms)
+      ))
+    }
+  }
 }
 
 /// The state of a run the budget ended after the agent's final answer from
@@ -935,10 +909,6 @@ async fn drive_prompts(
   let harness = session.harness();
   let config = &options.config;
   let quiescent = || wait_quiescent(opened, watch, config.wait_limit, cx);
-  // The `-p` invocation is one headless run: its first message starts
-  // it, filled with what its `/b` prefix asks (the `--budget-*` flags
-  // were set as the session's standing limits); a later message sets
-  // what its prefix asks on that run.
   let first = prompts(options).next().map_or("", |(prompt, _)| prompt);
   let mut first = Some(begin_message(session.budget(), false, first).await?);
   // With limits off, a plan window past the reserve line is told once on
@@ -954,9 +924,6 @@ async fn drive_prompts(
       )
     );
   });
-  // Each report of a child's hand-back check (its start, each interval
-  // while it runs, its end): its status line on stderr, and in json mode
-  // a `check_update` event.
   let json_mode = options.app_mode == AppMode::Json;
   watch_reports(session.checks(), move |check| {
     let text = check.text();
@@ -965,10 +932,6 @@ async fn drive_prompts(
       print_event(&SessionEvent::CheckUpdate { check, text });
     }
   });
-  // The CLI autonomous flags turn the run on for the main conversation
-  // (no status row), with the intent check when no `--accept-*` check
-  // is given; a run without flags keeps the session's state (`/auto`
-  // rewrites it live).
   if let Some(autonomous) = &config.autonomous {
     configure_autonomous(
       harness,
@@ -990,12 +953,6 @@ async fn drive_prompts(
       Some(rest) => rest,
       None => begin_message(session.budget(), true, prompt).await?,
     };
-    // TS `_finishSubmissionNormalization` order: skill commands expand
-    // first (`/skill:<name>` into its `<skill>` block), prompt
-    // templates second. Print mode records the expansion: the user
-    // message the model sees is the one the transcript shows. The
-    // server-side request hook (`durable::skill_expand`) is a no-op
-    // afterwards - the expanded text carries no `/skill:` token.
     let resources = &session.deps().resources;
     let (prompt, _) = eukhe_core::skills::expand_skill_command(&prompt, &resources.skills);
     let prompt = eukhe_core::skills::expand_prompt_template(&prompt, &resources.prompts);
@@ -1006,11 +963,6 @@ async fn drive_prompts(
         return Ok(PromptsEnd::CommandFailed(error));
       }
     } else {
-      // The session is busy here only with a run its open resumed
-      // (a `-c` after a crash) or a turn a settled job woke: the
-      // prompt steers that run, so the model reads it with the
-      // work in progress instead of after a finished run, which
-      // made it check the settled work again.
       let submission = conversation
         .submit(
           InputSubmissionDraft {

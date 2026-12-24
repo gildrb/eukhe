@@ -1,6 +1,3 @@
-//! Port of `api/constrained-sampling.ts`: strict JSON-schema conversion and
-//! grammar constrained-sampling resolution for tool declarations.
-
 use std::collections::HashSet;
 
 use eukhe_bend::wire::Writer;

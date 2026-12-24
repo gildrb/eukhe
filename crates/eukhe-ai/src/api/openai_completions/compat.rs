@@ -1,7 +1,3 @@
-//! Compatibility resolution: the quirks rulebook's host settings
-//! overridden by the explicit `model.compat` (TS `detectCompat` /
-//! `getCompat`).
-
 use crate::quirks::{Lookup, Quirks};
 use crate::types::{IndexMap, ProviderId};
 

@@ -1,14 +1,3 @@
-//! The worker's run-start gate (its decisions run as the compiled Bend
-//! core, `bend/ffi_launcher.bend`; see `crate::work_gate`). An idle
-//! shutdown quiesces it: an idle worker closes the gate, and every run
-//! start waits at a closed gate. Each run start passes the gate with a
-//! [`RunAdmission`]; while one lives, a quiesce answers busy, so a run that
-//! passed the gate before it closed is never lost to the stop.
-//!
-//! The gate opens again on `worker_release`, or by itself after the
-//! quiesce hold ([`timeouts::Derived::quiesce_hold_ms`]): a worker whose
-//! supervisor died while it decided does not stay quiesced.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

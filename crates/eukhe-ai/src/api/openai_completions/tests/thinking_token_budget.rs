@@ -1,5 +1,3 @@
-//! Port of `openai-completions-thinking-token-budget.test.ts`.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

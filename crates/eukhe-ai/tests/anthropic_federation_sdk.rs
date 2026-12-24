@@ -1,8 +1,3 @@
-//! Port of `test/anthropic-federation-sdk.test.ts`: the module's SDK-side
-//! federation against a fake fetch, checking how often the workload
-//! identity token exchange happens
-//! (<https://github.com/earendil-works/pi/issues/10177>).
-
 mod anthropic_support;
 
 use std::io::Write as _;

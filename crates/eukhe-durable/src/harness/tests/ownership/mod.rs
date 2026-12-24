@@ -1,11 +1,3 @@
-//! Port of `test/harness-ownership.test.ts`: shared helpers of the TS file
-//! live here; each TS `describe` is one submodule.
-//!
-//! The TS module-level `gates` and `runs` maps (cleared in `afterEach`) are
-//! per-test [`World`] state shared with the task handlers through `Arc`; the
-//! temp directories of `afterEach` are [`tempfile::TempDir`]s dropped with
-//! each test.
-
 mod cascades;
 mod owned_conversations;
 

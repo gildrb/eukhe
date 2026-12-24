@@ -1,8 +1,3 @@
-//! The run loop's edge to the terminal status reports
-//! (`crate::terminal_status`): reads the session each iteration, writes
-//! only the reports that change what the terminal holds, and leaves the
-//! terminal as the exit needs.
-
 use crate::clipboard::OscSink;
 use crate::session_ui::SessionUi;
 use crate::terminal_status::{child_records, Family, Leave, Reporter};

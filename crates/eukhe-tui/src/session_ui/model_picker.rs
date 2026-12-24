@@ -1,34 +1,22 @@
-//! The model concern: the `/model` hub's open/key handling and its role
-//! writes, the model catalog's TTL-gated refresh and landed-catalog fold,
-//! and the model/thinking-level application paths.
 use super::{
-  streaming_tray_hint, AgentView, ChatEntry, CurrentModel, CycleDirection, DaemonCommand, Duration,
-  Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied, SessionUi, SetModelOutcome,
-  StatusKind, SwitchScope, UI_REQUEST_TIMEOUT_MS,
+  streaming_tray_hint, AgentView, CurrentModel, CycleDirection, DaemonCommand, Duration, Map,
+  ModelPicker, ModelPickerOptions, ModelSelectionApplied, SessionUi, SetModelOutcome, SwitchScope,
+  UI_REQUEST_TIMEOUT_MS,
 };
 use crate::client_settings::{all_roles_note, ModelRoleSource};
-use crate::glyphs::WARN;
 use crate::model_hub::{local_choice_items, HubTarget, ModelHub, ModelHubAction, RoleRow};
 use eukhe_types::ai::{CatalogModel, ModelInput, ModelThinkingLevel};
 use eukhe_types::model_roles::{ModelRole, ModelRoleGroup};
 use serde_json::Value;
 
-/// How long a fetched model catalog stays fresh (TS
-/// `MODEL_CATALOG_REFRESH_TTL_MS`); a `/model` open past it refreshes
-/// again in the background.
 const MODEL_CATALOG_REFRESH_TTL: std::time::Duration = std::time::Duration::from_mins(1);
 
-/// A landed `get_model_catalog` refresh: the full catalog (each entry with
-/// its served levels and tiers) and the providers with configured auth
-/// (TS `AgentConnectionModelCatalog`).
 pub(crate) struct ModelCatalogUpdate {
   pub models: Vec<eukhe_types::ai::CatalogModel>,
   pub configured_providers: std::collections::HashSet<String>,
 }
 
 impl ModelCatalogUpdate {
-  /// The catalog of a `get_model_catalog` (or `refresh_models`) answer;
-  /// a part that does not read is empty.
   pub(crate) fn of_answer(value: &Value) -> Self {
     let models: Vec<eukhe_types::ai::CatalogModel> = value
       .get("models")
@@ -52,24 +40,16 @@ impl ModelCatalogUpdate {
   }
 }
 
-/// What lands on the run loop's catalog channel.
 pub(crate) enum CatalogLanding {
-  /// A `get_model_catalog` answer.
   Fetched(ModelCatalogUpdate),
-  /// A `refresh_models` answer: the report's lines and the catalog after
-  /// the refresh.
   Refreshed {
     lines: Vec<String>,
     catalog: ModelCatalogUpdate,
   },
-  /// A `refresh_models` request that failed.
   RefreshFailed(String),
 }
 
 impl SessionUi {
-  /// The catalog entry for the current model (the `/tier` completions
-  /// need its served tiers, the image check its input): the
-  /// provider-aware match of [`find_current_model_entry`].
   pub(super) fn current_model_entry(
     &self,
     view: &AgentView,
@@ -82,9 +62,6 @@ impl SessionUi {
     )
   }
 
-  /// Open the `/model` hub (TS `showModelSelector` -> the model hub) on
-  /// its rows, or at `target`'s model step. A stale catalog refreshes in
-  /// the background and lands in the open hub.
   pub(crate) async fn open_model_hub(&mut self, view: &mut AgentView, target: Option<HubTarget>) {
     let rows = self.model_role_rows(view);
     view.model_hub = Some(ModelHub::new(
@@ -94,13 +71,12 @@ impl SessionUi {
     if let Some(target) = target {
       self.open_role_models(target, view).await;
     }
-    if self.model_refresh_due(false) {
+    if self.model_refresh_due() {
       self.spawn_model_catalog_refresh();
     }
     self.dirty = true;
   }
 
-  /// The session's model as a `provider/id` selector (empty: none).
   fn session_model_selector(view: &AgentView) -> String {
     match (
       view.chrome.model_provider.as_deref(),
@@ -112,9 +88,6 @@ impl SessionUi {
     }
   }
 
-  /// The hub's rows: the live session model for `chat`, every other
-  /// role as the settings resolve it (its own setting, the all-roles
-  /// model, or its fallback), then the all-roles model.
   fn model_role_rows(&self, view: &AgentView) -> Vec<RoleRow> {
     let session = Self::session_model_selector(view);
     let unavailable = |target| RoleRow {
@@ -146,9 +119,6 @@ impl SessionUi {
     rows
   }
 
-  /// Open `target`'s model step in the hub: the model picker over the
-  /// models a chat-group role (or the all-roles model) accepts, the
-  /// choice list of a local role.
   async fn open_role_models(&mut self, target: HubTarget, view: &mut AgentView) {
     let local = match target {
       HubTarget::Role(role) => match role.group() {
@@ -187,8 +157,6 @@ impl SessionUi {
     }
   }
 
-  /// The selector `target` is set to in the settings (`None` for `chat`,
-  /// whose current model is the session's).
   fn target_selector(&self, target: HubTarget, view: &AgentView) -> Option<String> {
     let settings = self.client_settings.as_ref()?;
     match target {
@@ -198,10 +166,6 @@ impl SessionUi {
     .and_then(|value| value.selector)
   }
 
-  /// The model picker of a chat-group role or the all-roles model.
-  /// `chat` opens over the session (its model current, its scoped list,
-  /// its effort); every other target over the models it accepts, its
-  /// setting current.
   async fn role_picker(&mut self, target: HubTarget, view: &mut AgentView) -> ModelPicker {
     // One row of the viewport carries the hub's title.
     let viewport_rows = picker_viewport_rows(view.terminal_rows())
@@ -211,9 +175,6 @@ impl SessionUi {
       let current = self.current_model(view);
       let state = self.connection_state(view).await;
       let thinking_level = self.picker_initial_thinking_level(current.as_ref(), state.as_ref());
-      // TS `getScopedModelState`: the session's scoped list as
-      // `provider/id` keys; the picker resolves them against its
-      // loaded catalog.
       let scoped_models: Vec<String> = state
         .as_ref()
         .and_then(|state| state.get("scopedModels"))
@@ -262,13 +223,6 @@ impl SessionUi {
     })
   }
 
-  /// The tray override label (TS `getTrayOverrideLabel`): the Ctrl+C
-  /// exit hint while armed, else -- while the agent streams and a draft
-  /// sits in the editor -- the streaming follow-up hint
-  /// (`<followUp> to queue message`). The inline pickers never reach
-  /// this from the key path (they own the whole dispatch before the
-  /// editor, TS `isInlinePickerOpen`), and the dock render skips the
-  /// tray while one is mounted.
   pub(crate) fn tray_override(&self, view: &AgentView) -> Option<String> {
     if self.ctrl_c_hint_visible() {
       let key = self.keybindings.key_label_or("app.clear", "Ctrl+C");
@@ -281,7 +235,6 @@ impl SessionUi {
     )
   }
 
-  /// One key press while the `/model` hub is open.
   pub(super) async fn apply_model_hub_action(
     &mut self,
     action: ModelHubAction,
@@ -300,11 +253,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Assign a picked model to `target`, then show the rows again. `chat`
-  /// switches the live session (the daemon saves it as the default; an
-  /// unauthenticated provider routes to the sign-in flow); the all-roles
-  /// model switches the live session too and the daemon saves it as
-  /// `modelRoles.all`; every other role is saved globally.
   async fn assign_model_role(
     &mut self,
     target: HubTarget,
@@ -339,8 +287,6 @@ impl SessionUi {
     self.show_model_roles(view);
   }
 
-  /// Save a picked model as `role` globally, with the effort the user
-  /// moved (an untouched effort keeps the saved one).
   fn save_model_role(
     &mut self,
     role: ModelRole,
@@ -383,9 +329,6 @@ impl SessionUi {
     );
   }
 
-  /// Unset `target` globally: a role falls back to the all-roles model
-  /// or its default chain; without the all-roles model every role
-  /// without its own falls back to its default.
   fn clear_model_role(&mut self, target: HubTarget, view: &mut AgentView) {
     let label = target.label();
     let Some(settings) = self.client_settings.clone() else {
@@ -424,7 +367,6 @@ impl SessionUi {
     self.show_model_roles(view);
   }
 
-  /// Re-read the hub's rows and show the roles.
   fn show_model_roles(&self, view: &mut AgentView) {
     let rows = self.model_role_rows(view);
     if let Some(hub) = view.model_hub.as_mut() {
@@ -433,11 +375,6 @@ impl SessionUi {
     }
   }
 
-  /// The session's current model, resolved against the picker catalog
-  /// with the same provider-aware match as [`Self::current_model_entry`]
-  /// (the daemon state reports the id and, when known, the provider; a
-  /// same-id entry under another provider is a different model and never
-  /// wins the picker's `current` marker or selection).
   fn current_model(&self, view: &AgentView) -> Option<CurrentModel> {
     let entry = self.current_model_entry(view)?;
     Some(CurrentModel {
@@ -446,10 +383,6 @@ impl SessionUi {
     })
   }
 
-  /// Fire a background `get_model_catalog` refresh (TS
-  /// `getModelSelectorRefreshPromise` + `getConnectionAvailableModels`):
-  /// the response lands through the run loop's channel, and failures
-  /// leave the current snapshot alone.
   pub(crate) fn spawn_model_catalog_refresh(&self) {
     let client = self.client.clone();
     let active_session_id = self.active_session_id.clone();
@@ -463,10 +396,6 @@ impl SessionUi {
         })
         .await
       else {
-        // TS startup fetches fail silently (`getModelCandidates`
-        // catches); the menu-open refresh surfaces the error only
-        // while the menu is open, and the picker catalogs stay as
-        // they are.
         return;
       };
       let _ = updates.send(CatalogLanding::Fetched(ModelCatalogUpdate::of_answer(
@@ -475,19 +404,13 @@ impl SessionUi {
     });
   }
 
-  /// Whether the catalog refresh is due (TS `getModelSelectorRefreshPromise`:
-  /// forced, never fetched, or older than the TTL).
-  pub(crate) fn model_refresh_due(&self, force: bool) -> bool {
-    force
-      || match self.models_fetched_at {
-        None => true,
-        Some(fetched) => fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL,
-      }
+  pub(crate) fn model_refresh_due(&self) -> bool {
+    match self.models_fetched_at {
+      None => true,
+      Some(fetched) => fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL,
+    }
   }
 
-  /// Fold a landed catalog refresh into the session and an open hub's
-  /// model picker (TS `applyConnectionModelCatalog` + the menu's
-  /// `updateModels`).
   pub(crate) fn apply_model_catalog(&mut self, update: ModelCatalogUpdate, view: &mut AgentView) {
     self.model_catalog = update.models;
     self.model_configured_providers = update.configured_providers;
@@ -518,11 +441,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// The picker's effort seed (TS `showConfigurationMenu`'s `thinkingLevel`
-  /// option): the session's live level for a reasoning current model,
-  /// else the settings default (`"medium"` when unset). The state is the
-  /// caller's single connection-state read (the same one that feeds the
-  /// scoped list).
   fn picker_initial_thinking_level(
     &self,
     current: Option<&CurrentModel>,
@@ -550,16 +468,6 @@ impl SessionUi {
       .or(Some(eukhe_types::ai::ModelThinkingLevel::Medium))
   }
 
-  /// Apply a picked model (TS `applySelectedModel` + the
-  /// `completeModelSelection` status row): the daemon `set_model` command
-  /// switches the live session -- the agent, the provider target, and the
-  /// session's settings default follow -- then the client refreshes its
-  /// model label and records the `Model: <id>` status row. With
-  /// [`SwitchScope::AllRoles`] the daemon also saves the model as the
-  /// all-roles model for every LLM role, and a row names it (with the
-  /// project settings that still run a role on another model). The typed
-  /// provider-unauthenticated refusal is the sign-in route (`NeedsSignIn`);
-  /// every other failure surfaces as the error note.
   pub(super) async fn try_set_model(
     &mut self,
     provider: &str,
@@ -592,9 +500,6 @@ impl SessionUi {
         self.refresh_model_label(provider, model_id, view).await;
         self.note(&format!("Model: {model_id}"), view);
         if scope == SwitchScope::AllRoles {
-          // Every LLM role runs on it now (the daemon cleared
-          // their own global settings); a setting the project
-          // keeps is named once, with the edit that clears it.
           let selector = format!("{provider}/{model_id}");
           let overrides = self
             .client_settings
@@ -612,23 +517,12 @@ impl SessionUi {
           return SetModelOutcome::NeedsSignIn;
         }
         // TS `showError`: the ! Error row with the error tone.
-        view.push_entry(ChatEntry::Status {
-          text: format!("{WARN} Error: {error:#}"),
-          kind: StatusKind::Error,
-        });
-        self.dirty = true;
+        self.error_row(&format!("{error:#}"), view);
         SetModelOutcome::Failed
       }
     }
   }
 
-  /// TS `handleModelCycle` (the `app.model.cycleForward`/`cycleBackward`
-  /// actions, defaults ctrl+p / shift+ctrl+p and alt+m / shift+alt+m): cycle within the session's
-  /// scoped list when one is set, else the available catalog. A `null`
-  /// answer is TS's "no other model"; the switch status names the
-  /// provider (`Model: provider/id`, unlike the picker's `Model: <id>`),
-  /// and the create-config runtime selection follows the cycled model so
-  /// a `/new` session starts on it.
   pub(super) async fn cycle_model(&mut self, direction: CycleDirection, view: &mut AgentView) {
     let cycled = self
       .bounded_request(
@@ -659,9 +553,6 @@ impl SessionUi {
           return;
         };
         let (provider, model_id) = (provider.to_string(), model_id.to_string());
-        // The create path's runtime config carries the cycled model,
-        // so `/new` starts on it (the same bookkeeping
-        // `try_set_model` keeps).
         self.model_selection.provider = Some(provider.clone());
         self.model_selection.model = Some(model_id.clone());
         self.refresh_model_label(&provider, &model_id, view).await;
@@ -675,11 +566,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Apply a thinking level (TS `applyThinkingLevel`): the daemon
-  /// `set_thinking_level` command switches the session's level (durable
-  /// row and settings default included), then the client records the
-  /// `Thinking level: <level>` status row and the tray's `model:effort`
-  /// label follows the effective level.
   pub(super) async fn apply_thinking_level(&mut self, level: &str, view: &mut AgentView) {
     let switched = self
       .bounded_request(
@@ -696,22 +582,11 @@ impl SessionUi {
       Ok(_) => self.show_thinking_level(level, view).await,
       Err(error) => {
         // TS `showError`: the ! Error row with the error tone.
-        view.push_entry(ChatEntry::Status {
-          text: format!("{WARN} Error: {error:#}"),
-          kind: StatusKind::Error,
-        });
-        self.dirty = true;
+        self.error_row(&format!("{error:#}"), view);
       }
     }
   }
 
-  /// The `app.thinking.cycleForward`/`cycleBackward` actions (defaults
-  /// shift+tab / shift+alt+tab): the daemon `cycle_thinking_level`
-  /// command applies the next (or previous) level of the ladder the
-  /// session's model offers, with wrap. A `null` answer means that the
-  /// model offers fewer than two levels: nothing changed, and a short
-  /// note says so. Otherwise the applied level shows like an `/effort`
-  /// switch.
   pub(super) async fn cycle_thinking_level(
     &mut self,
     direction: CycleDirection,
@@ -744,15 +619,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Show a level that the daemon applied: the tray's `model:effort`
-  /// label follows the effective level, then the
-  /// `Thinking level: <level>` status row records it. The daemon clamps
-  /// a request (TS `setThinkingLevel` emits the effective level; the
-  /// Rust daemon answers no such event), so the client reads the state
-  /// again. A failed read falls back to the applied level, never the
-  /// previous model's stale suffix (TS `applyThinkingLevel` patches the
-  /// level into the connection state; the `thinking_level_changed`
-  /// event corrects it later).
   async fn show_thinking_level(&mut self, level: &str, view: &mut AgentView) {
     let state = self
       .bounded_request(
@@ -772,19 +638,6 @@ impl SessionUi {
     self.note(&format!("Thinking level: {level}"), view);
   }
 
-  /// Refresh the chrome model label after a live switch (TS
-  /// `applySelectedModel` reads the state and patches the footer via
-  /// `applyModelSwitchUiState`): the state's model wins, and a state
-  /// that omits it falls back to the picked model (`state.model ??
-  /// fallbackModel`) -- the switch already succeeded, so the label must
-  /// move even when the worker's summary cannot re-resolve the model.
-  /// The provider follows the same ladder (the state's `model.provider`
-  /// over the picked provider): the picker resolves the current model by
-  /// provider plus id, so a same-id entry under another provider must
-  /// never own the `current` marker after the switch. The tray's effort
-  /// suffix follows the same read: a switch clamps the level (a model
-  /// without the old level re-resolves it), and a model without
-  /// reasoning renders the bare id.
   async fn refresh_model_label(
     &mut self,
     picked_provider: &str,
@@ -815,11 +668,6 @@ impl SessionUi {
       view.chrome.model_provider = Some(model_provider);
       view.chrome.thinking_suffix = crate::chrome::tray_thinking_suffix(&data);
     } else {
-      // The picked model's effort is unknown when the read fails:
-      // a stale suffix would pair the new model with the old
-      // model's level (a combination TS never renders), so the
-      // bare id wins. The switch itself carried the picked
-      // provider, so the provider moves even here.
       view.chrome.model_id = Some(picked_model_id.to_string());
       view.chrome.model_provider = Some(picked_provider.to_string());
       view.chrome.thinking_suffix = None;
@@ -828,10 +676,6 @@ impl SessionUi {
   }
 }
 
-/// The catalog models `target` (a chat-group role or the all-roles model)
-/// accepts: an image-input model for `image`; the levels a model offers
-/// only where the role keeps a reasoning effort (`chat`, `memory`), so no
-/// other target shows the thinking strip.
 fn role_catalog(target: HubTarget, catalog: &[CatalogModel]) -> Vec<CatalogModel> {
   let takes_thinking = match target {
     HubTarget::Role(ModelRole::Chat | ModelRole::Memory) => true,
@@ -864,17 +708,12 @@ fn role_catalog(target: HubTarget, catalog: &[CatalogModel]) -> Vec<CatalogModel
     .collect()
 }
 
-/// The picker's viewport row budget (TS `showConfigurationMenu` passes
-/// `min(20, rows - 3)` and `ConfigurationMenuComponent` subtracts one more
-/// row for its hint).
 pub(crate) fn picker_viewport_rows(terminal_rows: u16) -> usize {
   let terminal_rows = terminal_rows as usize;
   let menu_rows = 20.min(terminal_rows.saturating_sub(3).max(1));
   menu_rows.saturating_sub(1).max(1)
 }
 
-/// Parse the compactor's exact `provider/model-id` setting for picker
-/// current-model matching. Model IDs may contain additional slashes.
 fn current_model_from_selector(selector: &str) -> Option<CurrentModel> {
   let (provider, model_id) = selector.split_once('/')?;
   if provider.is_empty() || model_id.is_empty() {
@@ -886,15 +725,6 @@ fn current_model_from_selector(selector: &str) -> Option<CurrentModel> {
   })
 }
 
-/// The catalog entry the session's current model resolves to (TS's
-/// `modelsAreEqual` key: provider plus id). The daemon reports the
-/// provider next to the id; when it does, ONLY the session's own
-/// provider's entry matches -- two providers can carry the same id
-/// (a models.json provider and openrouter can both list `z-ai/glm-5.3`), and the
-/// first same-id entry in the catalog is a different model. A missing
-/// provider (older daemons) falls back to the id alone, and a provider
-/// whose entry the catalog lacks resolves nothing rather than another
-/// provider's same-id model.
 fn find_current_model_entry<'a>(
   catalog: &'a [eukhe_types::ai::CatalogModel],
   provider: Option<&str>,
@@ -930,11 +760,6 @@ mod tests {
     .expect("mock model deserializes")
   }
 
-  /// The operator's duplicate-id repro: a session on
-  /// `local-inference/z-ai/glm-5.3` must resolve the local-inference
-  /// entry even though openrouter's same-id entry sits FIRST in the
-  /// catalog -- the id-only find the picker previously used adopted
-  /// openrouter's row as the current model.
   #[test]
   fn the_provider_disambiguates_duplicate_ids() {
     let catalog = vec![
@@ -949,9 +774,6 @@ mod tests {
     );
   }
 
-  /// A known provider NEVER adopts another provider's same-id model: a
-  /// catalog without the session's own entry resolves nothing, and the
-  /// picker shows no current row rather than the wrong provider's.
   #[test]
   fn a_known_provider_never_adopts_another_providers_same_id() {
     let catalog = vec![entry("openrouter", "z-ai/glm-5.3")];
@@ -962,8 +784,6 @@ mod tests {
     );
   }
 
-  /// Older daemons report no provider: the id alone resolves, keeping
-  /// the pre-provider behavior for them.
   #[test]
   fn a_missing_provider_falls_back_to_the_id() {
     let catalog = vec![

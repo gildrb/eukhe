@@ -1,20 +1,3 @@
-//! The daemon-owned RLM spawn ledger: one append-only JSONL file per sessions
-//! dir recording spawn, rename, and delete admissions. Family topology
-//! (parent/child edges, depths, names) is read back from this file instead of
-//! being re-derived from session files, so historical and non-resident
-//! children stay roster-visible after passivation. Mirrors the record
-//! grammar, bounds, and legacy-registry seeding of the TS
-//! `modes/daemon/rlm-ledger.ts`; unlike TS, replay logs and skips a
-//! malformed line instead of failing the whole read.
-//!
-//! Writers: the supervisor appends at admission moments (spawn at child
-//! create, rename at subagent rename, delete at subagent delete). Readers:
-//! every roster surface that must show non-resident children (`list --all`,
-//! the saved-session catalog). Appends are single small `O_APPEND` writes
-//! whose atomicity we rely on for cross-process interleaving; reads re-read
-//! the whole file behind a stat guard, so staleness is bounded to in-flight
-//! appends.
-
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -30,13 +13,6 @@ use crate::lease::canonical_session_path;
 use crate::session_usage::SessionUsageSummary;
 use crate::util::now_iso;
 
-// The read-back machinery (the wire record grammar, the line parser, the
-// replay state + stat-identity cache records, the edge join keys, the
-// path canonicalizers, and the `live_edges` liveness resolver with its
-// session-artifacts index) moved to the child module at the same tree
-// position (rlm_ledger::replay); the use-binding keeps the facade
-// impl's bare-name resolution (the `replay`/`new`/`rlm_ledger_path`/
-// `edge_is_live`/`live_edges` callers).
 mod replay;
 
 use replay::{
@@ -44,14 +20,6 @@ use replay::{
   LivePathResolver, ReplaySnapshot, ReplayState,
 };
 
-// The legacy-registry concern (the pre-ledger per-parent registry
-// reader, its bounded header-line probe, and the per-child display
-// sidecar entry + atomic writer) moved to the child module at the same
-// tree position (rlm_ledger::legacy_registry); the re-exports keep the
-// facade's paths stable (rlm_roster.rs and
-// supervisor/{adoption,worker_lifecycle}.rs), the pub(crate) binding
-// keeps the seed caller resolving, and the cfg(test) binding keeps the
-// tests glob resolving without a non-test unused import.
 mod legacy_registry;
 
 pub(crate) use legacy_registry::read_legacy_registry;
@@ -61,10 +29,6 @@ pub use legacy_registry::{
   read_rlm_subagent_display, write_rlm_subagent_display, DisplayStatus, DisplayTag,
   LegacyRlmSubagentEntry, RlmSubagentDisplayEntry,
 };
-
-// The test mass (the ledger battery) moved to the child module at the
-// same tree position (rlm_ledger::tests); the #[cfg(test)] decl rides
-// at the facade tail.
 
 /// Ledger files live under `<agent-dir>/rlm-ledger/`, one per sessions dir.
 pub const RLM_LEDGER_DIR: &str = "rlm-ledger";
@@ -163,9 +127,6 @@ impl RlmSpawnLedger {
   ) -> Self {
     Self {
       path: rlm_ledger_path(agent_dir, sessions_dir),
-      // The artifact tree the path resolver walks anchors to the
-      // canonical agent dir (the same realpath form the sessions
-      // dir takes), so resolved edges carry one path form.
       agent_dir: canonicalize_dir(agent_dir),
       canonical_sessions_dir: canonicalize_dir(sessions_dir),
       seed_attempted: AtomicBool::new(false),
@@ -318,15 +279,6 @@ impl RlmSpawnLedger {
     usage: Option<&crate::session_usage::SessionUsageSummary>,
   ) -> Result<()> {
     let child_path = canonical_session_path(Path::new(child));
-    // The writer never records what the reader refuses: replay
-    // rejects a negative or NaN usage cost outright, which would
-    // drop the whole tombstone record. That includes negative
-    // zero - `is_sign_negative()` is how replay reads it, and
-    // `>= 0.0` alone would have passed `-0.0` through. A session
-    // file may carry such a cost (the file's own summary read
-    // preserves it), so a snapshot the reader would reject rides as
-    // absent - the tombstone still lands bare (the historical-gap
-    // zero).
     let usage = usage
       .filter(|usage| usage.cost.is_finite() && !usage.cost.is_sign_negative())
       .map(serde_json::to_value)
@@ -434,15 +386,6 @@ impl RlmSpawnLedger {
       if live_paths.contains(&child) || snapshot_by_path.contains_key(&child) {
         continue;
       }
-      // A tombstoned path that still has a catalog row bills
-      // through that row instead (the rollup sums the child row
-      // AND the parent bucket, so billing both would double the
-      // spend): the flat catalog scans this ledger's sessions dir,
-      // so the row exists exactly while the file sits directly in
-      // it. Real RLM children persist under session-artifacts,
-      // where the flat catalog never lists them - the RLM delete
-      // keeps that transcript and no row anywhere bills it, so the
-      // bucket is the only surface that keeps its spend.
       let child_file = Path::new(&child);
       if is_session(child_file)
         && child_file.parent() == Some(self.canonical_sessions_dir.as_path())
@@ -454,9 +397,6 @@ impl RlmSpawnLedger {
       children_by_parent.entry(parent).or_default().push(child);
     }
     let add = |mut left: SessionUsageSummary, right: &SessionUsageSummary| {
-      // Saturating: the bucket feeds billable rollups — a huge
-      // snapshot must not panic in debug or wrap to an underbill in
-      // release (the same convention as every other usage sum).
       left.input_tokens = left.input_tokens.saturating_add(right.input_tokens);
       left.output_tokens = left.output_tokens.saturating_add(right.output_tokens);
       left.cost += right.cost;
@@ -465,17 +405,11 @@ impl RlmSpawnLedger {
     let tombstone_usage = |path: &str| -> SessionUsageSummary {
       match snapshot_by_path.get(path).copied().flatten() {
         Some(snapshot) => snapshot.clone(),
-        // The legacy fallback is the same own-usage fold, read
-        // through the resumable scan: a repeat bucket fold on a
-        // surviving legacy transcript is one stat per child.
         None => crate::session_store::read_session_info(Path::new(path))
           .and_then(|info| info.usage)
           .unwrap_or(ZERO_USAGE),
       }
     };
-    // A claimed path has one parent, so no two siblings can queue
-    // the same descendant. First visit schedules children; second
-    // visit folds them in ledger order, ignoring any cycle back-edge.
     let mut contribution: HashMap<&str, SessionUsageSummary> = HashMap::new();
     let mut on_stack = HashSet::new();
     let mut stack = Vec::new();
@@ -720,10 +654,6 @@ impl RlmSpawnLedger {
         } => {
           if let Some(edge) = state.amendment_target(&child_id, &child) {
             edge.deleted = Some(reason);
-            // The snapshot is sticky: a re-tombstone without a
-            // usage block (an idempotent retry, a bulk path
-            // tombstone) never clears a captured snapshot; a
-            // fresh capture replaces it (last writer wins).
             if let Some(usage) = usage {
               edge.deleted_usage = Some(usage);
             }
@@ -763,9 +693,6 @@ impl RlmSpawnLedger {
     if file.metadata()?.len() == 0 {
       file.write_all(self.meta_line()?.as_bytes())?;
     } else {
-      // A crash can leave the final record torn short of its
-      // newline: start on a fresh line so this record never glues
-      // onto it.
       let mut last = [0u8; 1];
       file.seek(SeekFrom::End(-1))?;
       file.read_exact(&mut last)?;
@@ -814,9 +741,6 @@ impl RlmSpawnLedger {
         if !visited.insert(child_path.clone()) {
           continue;
         }
-        // A registry depth < 1 (legacy 0-depth entries exist in real
-        // data) is unwritable under the spawn invariants; derive
-        // parent depth + 1 instead of skipping the edge.
         let child_depth = if entry.rlm_depth >= 1 {
           entry.rlm_depth
         } else {

@@ -1,11 +1,3 @@
-//! Deliberate breaks of one changed line (mutants): a flipped comparison,
-//! a swapped boolean operator or literal, a number off by one, a dropped
-//! negation, a dropped statement. The operators know the language of the
-//! file where that is cheap (Rust, TypeScript and JavaScript, Python,
-//! Bend: the Bend skill's token and call operators); any other text file
-//! gets the operators that need no grammar and a dropped line. Strings
-//! and comments are never touched.
-
 /// The language of a file, by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lang {

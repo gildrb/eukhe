@@ -1,12 +1,8 @@
-//! The `/workflows` page rows: per run a header, the phase list with the
-//! agents under each phase, and the log tail; then the error line and
-//! the key hint.
-
 use eukhe_types::workflow::{
   WorkflowAgent, WorkflowAgentStatus, WorkflowPhaseState, WorkflowRunSnapshot, WorkflowRunState,
 };
 
-use super::{agent_glyph, Cursor, WorkflowView};
+use super::{agent_style, Cursor, WorkflowView};
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::scrub_controls;
 use crate::theme::{Theme, ThemeColor};
@@ -28,25 +24,16 @@ fn state_text(state: &WorkflowRunState) -> (String, ThemeColor) {
   }
 }
 
-fn agent_color(status: WorkflowAgentStatus) -> ThemeColor {
-  match status {
-    WorkflowAgentStatus::Queued => ThemeColor::Dim,
-    WorkflowAgentStatus::Running => ThemeColor::Accent,
-    WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached => ThemeColor::Success,
-    WorkflowAgentStatus::Failed => ThemeColor::Error,
-    WorkflowAgentStatus::Cancelled => ThemeColor::Warning,
-  }
-}
-
 fn agent_row(theme: &Theme, agent: &WorkflowAgent, selected: bool, indent: &str) -> Line {
   let marker = if selected {
     crate::glyphs::POINTER
   } else {
     " "
   };
+  let (glyph, color) = agent_style(agent.status);
   let mut row = vec![
     Span::raw(format!("{indent}{marker} ")),
-    theme.fg_span(agent_color(agent.status), agent_glyph(agent.status)),
+    theme.fg_span(color, glyph),
     Span::raw(" "),
   ];
   let label = theme.fg_span(ThemeColor::Text, scrub_controls(&agent.label));

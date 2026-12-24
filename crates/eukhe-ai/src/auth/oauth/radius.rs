@@ -1,9 +1,3 @@
-//! Radius gateway OAuth flow. Port of `auth/oauth/radius.ts`.
-//!
-//! Radius is a pi-messages gateway. OAuth client APIs live on the configured
-//! gateway; only the interactive browser authorization endpoint is discovered.
-//! Model catalog loading is owned by the Radius provider.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;

@@ -1,7 +1,3 @@
-//! The web app's files, embedded in the binary (plain HTML, CSS, JS,
-//! fonts and icons: no build step, no Node toolchain). `build.rs`
-//! generates the table from every file under `web/`.
-
 /// One embedded file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Asset {

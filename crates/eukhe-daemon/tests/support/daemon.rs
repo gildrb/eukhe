@@ -1,5 +1,3 @@
-//! The one place the e2e tests build an `eukhe-daemon` process.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::path::Path;

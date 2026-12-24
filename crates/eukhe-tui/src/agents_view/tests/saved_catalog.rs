@@ -1,6 +1,3 @@
-//! The saved-catalog data path: progressive streaming, identity upserts,
-//! and the carried seed the load flags.
-
 use super::*;
 
 /// The streamed catalog lands progressively: a buffered row flushes

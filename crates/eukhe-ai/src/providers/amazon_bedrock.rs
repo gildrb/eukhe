@@ -1,5 +1,3 @@
-//! The `amazon-bedrock` provider. Port of `providers/amazon-bedrock.ts`.
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -184,19 +182,14 @@ impl ApiKeyAuth for BedrockAuth {
         .and_then(|env| env.get("AWS_PROFILE"))
         .cloned();
       // TS `??`: an empty stored profile still wins over the env lookup.
-      let profile = match &stored_profile {
-        Some(profile) => Some(profile.clone()),
-        None => env("AWS_PROFILE").await?,
+      let (profile, source) = match &stored_profile {
+        Some(profile) => (Some(profile.clone()), "stored credential"),
+        None => (env("AWS_PROFILE").await?, "AWS_PROFILE"),
       };
       if profile.is_some_and(|profile| !profile.is_empty()) {
         let stored_env = credential
           .as_ref()
           .and_then(|credential| credential.env.clone());
-        let source = if stored_profile.is_some_and(|profile| !profile.is_empty()) {
-          "stored credential"
-        } else {
-          "AWS_PROFILE"
-        };
         return Ok(Some(result(source, stored_env)));
       }
       if env(AWS_ACCESS_KEY_ID_ENV).await?.is_some()

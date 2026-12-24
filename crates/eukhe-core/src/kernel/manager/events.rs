@@ -1,6 +1,3 @@
-//! Event dispatch: kernel protocol events routed to streams, display updates,
-//! and background output buffers.
-
 use super::{
   lock, parse_attachment_display, parse_sent_agent_message, ActiveExecution, Arc, Event,
   ExecuteStatus, Guarded, Inner, KernelBashCommands, KernelError, OutputSink, StreamName, Value,
@@ -55,25 +52,22 @@ impl Inner {
           };
           let activity_id = obj.get("id").and_then(Value::as_str).unwrap_or_default();
           let pid = obj.get("pid").and_then(Value::as_i64).unwrap_or_default();
-          let active = obj.get("active").and_then(Value::as_bool);
+          let Some(active) = obj.get("active").and_then(Value::as_bool) else {
+            return;
+          };
           if activity_id.len() == 32
             && activity_id.chars().all(|c| c.is_ascii_hexdigit())
             && pid > 0
-            && matches!(active, Some(true | false))
           {
             let mut settled = false;
             {
               let mut g = lock(&self.guarded);
-              if active == Some(true) {
+              if active {
                 g.background_bash_handles
                   .entry(activity_id.to_string())
                   .or_insert(pid as i32);
               } else if g.background_bash_handles.get(activity_id) == Some(&(pid as i32)) {
                 g.background_bash_handles.remove(activity_id);
-                // The last live handle settled: the completion
-                // notice for it is already admitted, so owed
-                // continuations may resume. The settlement is
-                // recorded on the map before the callback runs.
                 settled = g.background_bash_handles.is_empty();
               }
             }
@@ -589,10 +583,6 @@ mod tests {
     deliver_activity(&manager, activity).await;
     assert!(manager.has_background_work());
     assert_eq!(fired.load(Ordering::SeqCst), 0);
-    // Malformed or mismatched releases never settle the track (the
-    // TS validation rows): a zero/negative pid, a missing active flag,
-    // an unknown id, and an unrelated display payload all leave the
-    // handle live.
     for release in [
       json!({ "id": "a".repeat(32), "pid": 0, "active": false }),
       json!({ "id": "a".repeat(32), "pid": -1, "active": false }),
@@ -704,9 +694,6 @@ mod tests {
     )
     .await;
     assert!(manager.has_background_work());
-    // The settlement is recorded on the map either way; the callback's
-    // panic lands in the diagnostics tail instead of unwinding through
-    // the event path or the teardown.
     deliver_activity(
       &manager,
       json!({ "id": "a".repeat(32), "pid": 42, "active": false }),

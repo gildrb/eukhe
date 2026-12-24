@@ -1,7 +1,3 @@
-//! The live-event decoder: the `TurnUpdate` vocabulary, the
-//! `event_to_update` fold (one typed session event -> the transcript
-//! update), the loader-note partial decode, and the message helpers (moved
-//! with their concern).
 use super::{assistant_value_to_entries, ChatEntry};
 use eukhe_types::acceptance::AcceptanceState;
 use eukhe_types::ai::{
@@ -23,11 +19,12 @@ pub enum TurnUpdate {
   RunStarted,
   /// `turn_start`: the run's next model request began.
   TurnStarted,
-  /// `session_info_changed`: the session display name (cleared when the
-  /// event carries none).
-  SessionInfoChanged { name: Option<String> },
-  /// `service_tier_changed`: the session's effective service tier.
-  ServiceTierChanged { tier: ServiceTier },
+  SessionInfoChanged {
+    name: Option<String>,
+  },
+  ServiceTierChanged {
+    tier: ServiceTier,
+  },
   /// `message_start` with a user message.
   UserMessage(String),
   /// `message_start`/`message_update`/`message_end` with an assistant
@@ -57,8 +54,9 @@ pub enum TurnUpdate {
     result: ToolOutput,
     is_error: bool,
   },
-  /// `turn_end`: one model request of the run settled, and how.
-  TurnEnded { outcome: TurnOutcome },
+  TurnEnded {
+    outcome: TurnOutcome,
+  },
   /// A `custom`-role message the transcript renders.
   CustomRow(ChatEntry),
   /// The `provider_retry_outcome` row: the ONE line a provider failure
@@ -96,7 +94,9 @@ pub enum TurnUpdate {
   /// compaction model is generating. The chunks accumulate onto the live
   /// loader's state; the settling `compaction_end` clears the streamed
   /// block when its durable summary row lands.
-  CompactionSummaryDelta { delta: String },
+  CompactionSummaryDelta {
+    delta: String,
+  },
   /// `compaction_end`: the compaction settled. Success carries the result
   /// (summary + token counts); skip/failure carries the error message and
   /// its severity (TS shows those for `manual` runs).
@@ -156,8 +156,9 @@ pub enum TurnUpdate {
     exclude_from_context: bool,
     run: BashRun,
   },
-  /// `bash_output` (the user-bash slot): one streamed output chunk.
-  BashOutput { chunk: String },
+  BashOutput {
+    chunk: String,
+  },
   /// `bash_end` (the user-bash slot): the settled run.
   BashEnd {
     exit_code: Option<i64>,
@@ -196,9 +197,9 @@ pub enum TurnOutcome {
 pub enum RetryStartReason {
   /// Ordinary quick retry on the current provider.
   Quick,
-  /// Provider-failover switch: the failed turn re-routes to
-  /// `backup_model` ("provider/model-id").
-  Backup { backup_model: String },
+  Backup {
+    backup_model: String,
+  },
 }
 
 /// Decode one session event.
@@ -415,10 +416,6 @@ fn assistant_update(
   }
 }
 
-/// How a `turn_end` settled: its terminal assistant message's stop reason
-/// (an answer that called tools continues unless the run failed after those
-/// tools: the turn's error, the tool round cap), else the bare turn error of a
-/// request that failed without a message.
 fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<String>) -> TurnOutcome {
   match answer.map(|answer| &answer.message) {
     Some(AgentMessage::Assistant(message)) => message_outcome(message, error),
@@ -426,9 +423,6 @@ fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<String>) -> TurnOutco
   }
 }
 
-/// How a turn whose terminal assistant message is `message` settled: the
-/// live `turn_end` and the transcript rebuild read it the same way. A turn
-/// error overrides continuing after tool use.
 pub(crate) fn message_outcome(message: &AssistantMessage, error: Option<String>) -> TurnOutcome {
   match message.stop_reason {
     StopReason::ToolUse => error.map_or(TurnOutcome::Continues, TurnOutcome::Failed),
@@ -525,9 +519,6 @@ pub fn content_text(content: &UserContent) -> String {
 #[must_use]
 pub fn message_value_to_entries(message: &AgentMessage) -> Vec<ChatEntry> {
   match message {
-    // TS `addMessageToChat`'s user case: a text that IS a skill block
-    // renders the skill-invocation card (+ the trailing argument text
-    // as its own user block); every other text renders the user block.
     AgentMessage::User(user) => user_display_text(&user.content).map_or_default(|text| {
       crate::custom_message::skill_invocation_entries(&text)
         .unwrap_or_else(|| vec![ChatEntry::User { text }])
@@ -548,7 +539,6 @@ pub fn message_value_to_entries(message: &AgentMessage) -> Vec<ChatEntry> {
   }
 }
 
-/// The compaction summary row (TS `CompactionSummaryMessageComponent`).
 fn compaction_summary_entry(summary: &CompactionSummaryMessage) -> ChatEntry {
   ChatEntry::CompactionSummary {
     summary: summary.summary.clone(),

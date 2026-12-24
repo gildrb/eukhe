@@ -1,6 +1,3 @@
-//! serde integration: `Serialize`/`Deserialize` for [`JsonValue`] and the
-//! typed-record conversions [`to_json`] / [`from_json`].
-
 use std::fmt;
 use std::sync::Arc;
 

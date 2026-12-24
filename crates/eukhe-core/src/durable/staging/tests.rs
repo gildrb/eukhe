@@ -1,5 +1,3 @@
-//! The sweep of import and fork staging directories left behind.
-
 use std::fs::{File, FileTimes};
 use std::time::Duration;
 

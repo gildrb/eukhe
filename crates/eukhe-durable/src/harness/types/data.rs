@@ -1,5 +1,3 @@
-//! Data-only types of `harness/types.ts` that durable records reference.
-
 use serde::{Deserialize, Serialize};
 
 pub use eukhe_types::daemon::CompactionReason;

@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,14 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end containment tests for the daemon-discovery commands.
-//!
-//! Every daemon lives in a test-created fixture directory. A discovery scan
-//! or `shutdown --force` run from a *different* fixture root must never see
-//! or stop it — nor any other live daemon on the machine (this sandbox runs
-//! next to the real mission daemon; its sockets must never surface in a
-//! report).
 
 use eukhe_types::platform::transport::connect_std;
 use std::path::{Path, PathBuf};
@@ -79,10 +61,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, tmp_dir: &Path) -> Daemon {
   for key in SCRUB_ENV {
     command.env_remove(key);
   }
-  // A supervisor killed at teardown must not leak its session workers
-  // into later test binaries: the worker's supervisor-lost exit (TS
-  // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-  // instead of the 5-minute default.
   command.env(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -147,9 +125,6 @@ fn interactive_launcher_detaches_supervisor_from_client_session() {
   for key in SCRUB_ENV {
     client.env_remove(key);
   }
-  // A supervisor killed at teardown must not leak its session workers
-  // into later test binaries: the worker's supervisor-lost exit runs on
-  // this short window instead of the 5-minute default.
   client.env(
     eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
     "15000",
@@ -231,12 +206,6 @@ impl Drop for DetachedDaemon {
     if socket_stops_accepting(&self.socket, Duration::from_secs(10)) {
       return;
     }
-    // The shutdown was accepted but the supervisor never exited. The
-    // supervisor owns its own session (the property under test), so the
-    // process-group kill takes any session workers with it.
-    // The pid comes from the shutdown handshake above; this test's own
-    // fixture supervisor. Ignored as before: the socket poll below is
-    // the check.
     let pid = nix::unistd::Pid::from_raw(pid);
     let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
     let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
@@ -438,9 +407,6 @@ fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
   let fixture_a = tempfile::tempdir().expect("fixture A");
   let fixture_b = tempfile::tempdir().expect("fixture B");
   let agent_a = fixture_a.path().join("agent");
-  // The socket must sit inside A's state root (the agent dir) so root-A
-  // discovery is expected to own it; anything at the fixture root itself
-  // is outside the root by the TS state-root rules.
   let socket_a = agent_a.join("daemon.sock");
   let mut daemon = spawn_daemon(&socket_a, &agent_a, &fixture_a.path().join("tmp"));
 
@@ -454,9 +420,6 @@ fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
   );
   assert_eq!(stdout(&status).trim(), "[]");
 
-  // `shutdown --force --json` from root B: succeeds, reports nothing, and
-  // reports no socket outside fixture B (a containment regression would
-  // surface this sandbox's live ambient daemons here — or kill them).
   let shutdown = run_cli(fixture_b.path(), &["shutdown", "--force", "--json"]);
   assert_eq!(
     shutdown.status.code(),
@@ -639,9 +602,6 @@ fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
   wait_until_stopped(&flag_socket, &mut flag_daemon);
   assert_default_running(&mut default_daemon, "flag-scoped shutdown");
 
-  // Positive control: the unscoped invocation does reach the default
-  // daemon through the same HOME seam, so its survival above is the
-  // scope's doing.
   let shutdown = run_cli_scoped(root, &[], &["shutdown", "--force", "--json"]);
   assert_eq!(
     force_shutdown_paths(&shutdown),

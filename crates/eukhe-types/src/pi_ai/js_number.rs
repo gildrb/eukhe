@@ -1,9 +1,3 @@
-//! Serde helpers that print `f64` fields the way JavaScript `JSON.stringify`
-//! prints numbers where serde can express it: integral values below 2^53 as
-//! integers (`0`, not `0.0`), every other finite value through `serde_json`'s
-//! shortest round-trip form. Non-finite values serialize as `null`, like
-//! `JSON.stringify(NaN)`.
-
 use serde::Serializer;
 
 /// Largest magnitude below which an integral `f64` is printed as an integer.

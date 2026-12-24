@@ -1,6 +1,3 @@
-//! Screenshot frames: what a delivered image shows, and the map from its
-//! pixels to global points (port of omp `crates/natives/src/desktop/frame.rs`).
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Refusal};

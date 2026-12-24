@@ -1,8 +1,3 @@
-//! Port of `openai-completions-response-model.test.ts`.
-//!
-//! Router/virtual ids (e.g. `OpenRouter` `auto`) keep `model` pinned to the
-//! requested id and surface the routed concrete id on `response_model`.
-
 use serde_json::json;
 
 use super::support::{model, run_with_chunks, user_context};

@@ -1,17 +1,3 @@
-//! Dictation into the editor draft: a key records
-//! the microphone into a 16 kHz mono WAV file, the `dictation` role turns
-//! the file into text, and the text goes into the draft at the cursor.
-//!
-//! Two actions start a take: `app.stt.pushToTalk` records while the key is
-//! held (the terminal sends the key again at each auto-repeat; a gap ends
-//! the hold), and `app.stt.toggle` records until its next press. Neither
-//! has a default key. A take runs in its own task: recording, then
-//! transcribing. Esc aborts the task; the temporary WAV file goes with it.
-//!
-//! The capture is a recorder program (`pw-record`, `parec` or `arecord`;
-//! on macOS `sox` or `ffmpeg`) that writes raw 16-bit samples to its
-//! stdout. No audio library links into the build.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;

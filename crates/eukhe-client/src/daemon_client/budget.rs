@@ -1,9 +1,3 @@
-//! A session's budget over the daemon wire: `get_budget`, `set_budget`,
-//! `add_budget` and `audit_budget` as typed requests. The budget's changes
-//! arrive on the event stream as `budget_update` session events
-//! ([`DaemonClientEvent::SessionEvent`](super::DaemonClientEvent)), and an
-//! attach snapshot carries the budget as `state.budget`.
-
 use anyhow::{Context, Result};
 use eukhe_types::budget::{BudgetAmounts, BudgetReport, RunLimits};
 use eukhe_types::daemon::{

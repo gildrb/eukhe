@@ -1,8 +1,3 @@
-//! Offline verification of a staged snapshot: every manifest claim is
-//! checked against the staged blobs and the blob set against the
-//! manifest, so an incomplete or tampered staging area fails loudly
-//! before it is uploaded anywhere.
-
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
@@ -99,10 +94,6 @@ fn read_manifest(path: &Path) -> Result<SnapshotManifest, SnapshotError> {
   };
   let metadata =
     std::fs::symlink_metadata(path).map_err(|error| reject(format!("unreadable: {error}")))?;
-  // A FIFO (or a device) named as the manifest would otherwise
-  // pass the length check — a FIFO reports length zero — and block
-  // the open until a writer appears; anything but a regular file is
-  // a malformed staging area.
   if !metadata.is_file() {
     return Err(reject("manifest is not a regular file".to_string()));
   }
@@ -283,10 +274,6 @@ fn verify_blobs(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(), S
     if !metadata.is_file() {
       return Err(reject(format!("blob {sha256} is not a regular file")));
     }
-    // Every entry's size claim is checked against the blob; the
-    // expensive content hash runs once per digest — a manifest that
-    // shares one blob across many paths cannot amplify it into a
-    // re-hash per path.
     if metadata.len() != *bytes {
       return Err(reject(format!(
         "blob {sha256} for {list} {path:?} is {} bytes, manifest says {bytes}",

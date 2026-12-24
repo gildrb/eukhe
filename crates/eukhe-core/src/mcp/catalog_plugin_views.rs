@@ -1,10 +1,3 @@
-//! Cards for the service-catalog view: the shared projection of resolved
-//! catalog services and user-declared MCP servers (port of the view half of
-//! `packages/coding-agent/src/core/mcp/service-catalog.ts`:
-//! `buildPluginViews`, `buildConnectionViews`, search/filter/paging).
-//! Pure data assembly over the auth snapshot and connection records; no
-//! secrets ever leave this module.
-
 use std::collections::HashMap;
 
 use super::catalog_schema::{AuthStrategy, SetupStatus};
@@ -471,9 +464,6 @@ pub fn build_connection_views(
       }
       continue;
     }
-    // One inventory row per account, each with the SAME centralized,
-    // honestly-computed status (credential binding + expiry + record) —
-    // never a raw record.status that could claim a stale Connected.
     for account in account_states_for(service, inputs.credentials, inputs.records) {
       connected.insert(account.connection_id.clone());
       let label = if account.connection_id == service.service_id {

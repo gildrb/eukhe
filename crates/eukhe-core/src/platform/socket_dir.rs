@@ -1,8 +1,3 @@
-//! The check a socket dir passes before a bind ([`prepare_socket_dir`],
-//! whose verdict is the compiled core's: `bend/fsmode.bend`, law
-//! `socket_dir_owned`). Daemon sockets and the chat lock endpoints bind
-//! only in a dir that passes it.
-
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 
@@ -42,11 +37,6 @@ pub fn prepare_socket_dir(dir: &Path) -> Result<SocketDir> {
       return Err(error).with_context(|| format!("inspect the socket dir {}", dir.display()))
     }
   };
-  // A dir this process's uid owns whose group or other write bits are
-  // set is self-healed (`chmod go-w`) before the check: the run dir is
-  // eukhe's own, and a service that reset its mode (a NAS home share,
-  // say) must not wedge every later start. Anything not owned by this
-  // uid is left alone; that refusal stands.
   let mut found = found;
   if let Some(metadata) = found.as_ref().filter(|found| {
     found.is_dir() && !found.file_type().is_symlink() && found.uid() == current_uid()

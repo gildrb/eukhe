@@ -1,13 +1,3 @@
-//! Descriptive session-open failures (operator-directed product
-//! improvement): when a session refuses to open because another holder
-//! owns it, the error names the holder and suggests what to do next.
-//!
-//! The TS refusal (`SessionAlreadyActiveError`) stops at the holder id:
-//! "Session is already active in {id}: {path}". The Rust product keeps
-//! that first line byte-identical (the print-mode e2e and the daemon wire
-//! shape both pin it) and appends the holder's identity and next steps --
-//! a sanctioned divergence documented per the #289 precedent.
-
 use serde_json::Value;
 use std::fmt::Write;
 use std::path::Path;
@@ -49,9 +39,6 @@ pub fn holder_from_roster(rows: &[Value], session_path: &Path) -> Option<Session
         .filter(|name| !name.is_empty())
         .map(single_line),
       cwd: row.get("cwd").and_then(Value::as_str).map(single_line),
-      // Live roster rows carry `model` as `{id, provider}` (the
-      // worker's `get_state` summary); a display string is accepted
-      // for the mock/older shapes.
       model: row
         .get("model")
         .and_then(model_label)
@@ -65,9 +52,6 @@ pub fn holder_from_roster(rows: &[Value], session_path: &Path) -> Option<Session
 /// collapse to spaces so a renamed session (or any roster-controlled
 /// value) cannot inject lines into the refusal text.
 fn single_line(value: &str) -> String {
-  // Every control character flattens (not only line breaks): a
-  // roster-controlled value cannot smuggle ANSI/OSC sequences into the
-  // refusal text.
   value
     .chars()
     .map(|c| if c.is_control() { ' ' } else { c })
@@ -204,13 +188,6 @@ pub fn decorate_interactive_refusal(
         None if owner.starts_with("another process") => format!(
             "The holder is {owner} - It unlocks when that process exits - Browse live sessions: eukhe agents"
         ),
-        // A session-id holder the roster cannot see (a leftover worker of a
-        // dead daemon holding the runtime lease, or another daemon's
-        // worker on a shared agent dir): "retry shortly" would be a false
-        // promise - no worker on THIS daemon will ever answer that id - so
-        // the guidance names what the holder can be and the two real ways
-        // around it (the holder's exit unlocks the file; a daemon boot
-        // reaps same-socket leftovers, clearing the stale lease).
         None => format!(
             "Holder: session {owner} (no worker on this daemon serves it - another daemon's worker or a leftover process holds the file) - Restarting this daemon reaps same-socket leftovers - The file unlocks when that process exits"
         ),

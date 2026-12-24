@@ -1,6 +1,3 @@
-//! Generated catalog of the `github-copilot` provider. Port of
-//! `providers/github-copilot.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

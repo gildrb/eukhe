@@ -1,18 +1,3 @@
-//! Session registry: the supervisor's roster of resident session workers,
-//! their durable identities, and worker self-registration records.
-//!
-//! The registry is the supervisor's core state under the thin-supervisor
-//! architecture: which sessions exist, where each worker's socket is, and
-//! how clients select them. Process supervision (spawn/restart/health) and
-//! client command routing live in `supervisor.rs`; later migration stages
-//! move routing out while the registry stays.
-//!
-//! Two paths build registry entries: the supervisor's own launch/adoption
-//! flows, and session-worker self-registration
-//! (`DaemonCommand::WorkerRegister`) - the path that rebuilds the roster
-//! after a supervisor restart. A per-worker adoption gate serializes the two
-//! so a worker is never adopted twice concurrently.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -294,11 +279,6 @@ impl ResidentWorker {
     epoch: u64,
     cmd_tx: tokio::sync::mpsc::Sender<WorkerRequest>,
   ) {
-    // The epoch recheck runs UNDER the channel lock: a stale connect
-    // that passed the pre-lock check while a newer connection was
-    // installing must never overwrite the newer channel (the
-    // check-then-act window between the liveness read and the mutex
-    // acquisition is exactly the race the guard exists for).
     let mut guard = self.cmd_tx.lock().await;
     if !self.connection_is_current(epoch) {
       return;
@@ -602,11 +582,6 @@ impl SessionRegistry {
     let target = canonical_session_file_string(session_file);
     let mut matches = Vec::new();
     for resident in self.list().await {
-      // The boot-reconciliation quarantine: an unreconciled
-      // persisted identity never serves a by-file reuse (a create
-      // over the superseded file must launch fresh, and a create
-      // over the worker's own file answers the lease refusal —
-      // never this worker on the wrong session).
       if resident.identity_quarantined() {
         continue;
       }

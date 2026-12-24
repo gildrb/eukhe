@@ -1,8 +1,3 @@
-//! What a session commit writes and publishes for one staged document
-//! (`bend/doc_plan.bend`, entry `bend/ffi_doc_plan.bend`;
-//! `laws/doc_plan.bend`). [`content`] and [`publishes`] encode their
-//! question, call [`Entry::DocPlan`] and decode the answer.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

@@ -1,9 +1,3 @@
-//! `chat`: the chat memory from the command line -- the view the agent sees,
-//! its status, the browse page, and history imports. Reading never takes
-//! ownership of the chat (a short-lived command must not run the
-//! compactor); an import opens the memory in-process without starting or
-//! replacing a daemon.
-
 use std::path::PathBuf;
 
 use crate::public_command::{finish, parse_subcommand, run_parsed, ArgumentError, CommandOptions};

@@ -1,6 +1,3 @@
-//! Finite JSON numbers with JS `Number` semantics and `Number.prototype.toString`
-//! formatting.
-
 use std::fmt;
 
 /// Largest integer `n` such that every integer in `[-n, n]` is exactly a double

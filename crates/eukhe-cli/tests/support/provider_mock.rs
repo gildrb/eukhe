@@ -1,12 +1,3 @@
-//! A loopback provider for the model-switch suites: one port serves
-//! Anthropic Messages (`POST /v1/messages`) and `OpenAI` Responses
-//! (`POST /v1/responses`) streams. A prompt gets the dialect's reasoning
-//! (a signed thinking block, an encrypted reasoning item) and one `bash`
-//! tool call; the request that carries the tool's result gets reasoning
-//! and a text answer; a request without tools (the title) gets a text
-//! answer and stays out of the log. Every logged request body carries its
-//! dialect, and the checks below hold a body to its dialect's rules.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::collections::HashMap;

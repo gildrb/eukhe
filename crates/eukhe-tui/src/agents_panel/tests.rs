@@ -10,7 +10,6 @@ use super::*;
 use crate::activity::park_label;
 use crate::theme::ColorMode;
 
-/// The test clock: 2026-10-21T10:00:00Z.
 const NOW: &str = "2026-10-21T10:00:00.000Z";
 
 fn ms(iso: &str) -> u64 {
@@ -25,7 +24,6 @@ fn root() -> SessionIdentity {
   SessionIdentity::new(Some("s1".to_string()), Some("sess-1".to_string()), None)
 }
 
-/// A subagent row of the session `s1` (or of `parent`'s live id).
 fn child(id: &str, name: &str, status: &str, parent: &str, extra: &Value) -> Value {
   let mut summary = json!({
       "sessionId": format!("{id}-sess"),
@@ -46,10 +44,6 @@ fn child(id: &str, name: &str, status: &str, parent: &str, extra: &Value) -> Val
   entry
 }
 
-/// A representative family: a worker running a tool (with its context
-/// use, spend, and note), its nested child waiting on a retry, a quiet
-/// worker, a parked worker, an idle worker (not shown), and a queued
-/// child run.
 fn roster() -> Vec<Value> {
   vec![
     json!({ "agentId": "s1", "status": "running",
@@ -148,8 +142,6 @@ fn built(anchor: Instant) -> AgentsPanel {
   AgentsPanel::build(&roster(), &root(), &sources(&[]), anchor, ms(NOW))
 }
 
-/// Main's worker stays listed while idle or paused, says so, and does
-/// not count as running; a running worker is an ordinary working row.
 #[test]
 fn the_worker_row_shows_running_paused_or_idle() {
   let worker = |id: &str, state: WorkerRunState| SessionWorker {
@@ -222,10 +214,6 @@ fn the_worker_row_shows_running_paused_or_idle() {
   }
 }
 
-/// Every running family member maps to its row, nested in tree order:
-/// the tool and its start, the retry wait, the context use, the spend,
-/// the park, the queued child, and the last word heard; an idle member
-/// has no row.
 #[test]
 fn running_agents_map_to_their_rows() {
   let anchor = Instant::now();
@@ -340,17 +328,12 @@ fn running_agents_map_to_their_rows() {
   );
 }
 
-/// A rebuild over the same feeds equals the last build: a frame loop
-/// that rebuilds on every iteration repaints only on a real change.
 #[test]
 fn a_rebuild_over_the_same_feeds_is_equal() {
   let anchor = Instant::now();
   assert_eq!(built(anchor), built(anchor));
 }
 
-/// Only a working agent past the threshold reads as quiet: a retry wait
-/// and a park wait on purpose, an agent never heard from has no clock,
-/// and `0` turns the signal off.
 #[test]
 fn quiet_agents_are_the_working_ones_past_the_threshold() {
   let panel = built(Instant::now());
@@ -410,8 +393,6 @@ fn workflow(name: &str, state: WorkflowRunState) -> WorkflowRunSnapshot {
   }
 }
 
-/// Running shells, the session's running jobs, and running workflow runs
-/// are jobs; finished ones are not.
 #[test]
 fn running_shells_session_jobs_and_workflow_runs_are_jobs() {
   let shells = [
@@ -462,7 +443,6 @@ fn running_shells_session_jobs_and_workflow_runs_are_jobs() {
   );
 }
 
-/// A running session job started at 09:47:57, 12m 03s before [`NOW`].
 fn session_job(id: &str, kind: WaitingJobKind, label: &str) -> WaitingJob {
   WaitingJob {
     id: JobId::new(id).expect("a job id"),
@@ -472,9 +452,6 @@ fn session_job(id: &str, kind: WaitingJobKind, label: &str) -> WaitingJob {
   }
 }
 
-/// A turn waiting on a detached cell shows the block: the title counts
-/// the job and its row names the cell, its label and its running time
-/// (it once showed nothing: `0 agents`, and only `Executing` above).
 #[test]
 fn a_running_session_job_shows_the_block() {
   let session_jobs = [
@@ -504,7 +481,6 @@ fn a_running_session_job_shows_the_block() {
   );
 }
 
-/// The block shows while anything runs and the setting leaves it on.
 #[test]
 fn the_block_shows_while_anything_runs() {
   let agents = built(Instant::now());
@@ -569,10 +545,6 @@ fn texts_from(
   .collect()
 }
 
-/// The rows say what each agent does: the phase and how long it runs,
-/// its model and level, the tool and its time, the retry countdown, the
-/// quiet time, the context use, the spend, the note; collapsed, the block
-/// shows three rows and counts the rest.
 #[test]
 fn the_rows_render_and_collapse() {
   let anchor = Instant::now();
@@ -614,11 +586,6 @@ fn the_rows_render_and_collapse() {
   );
 }
 
-/// The "N more" row names only keys that expand the block from where the
-/// keys go: the expand key while the dock holds the focus; from the
-/// editor (where a space is text) the focus key first; nothing while the
-/// dock refuses the focus. It once said `space: expand` from the editor,
-/// where Space only typed a space.
 #[test]
 fn the_more_row_names_only_keys_that_work() {
   let anchor = Instant::now();
@@ -644,8 +611,6 @@ fn the_more_row_names_only_keys_that_work() {
   );
 }
 
-/// The expand key opens a collapsed block and folds a full one; the
-/// setting's words parse, anything else reads as the default.
 #[test]
 fn the_mode_toggles_and_parses() {
   assert_eq!(
@@ -672,8 +637,6 @@ fn the_mode_toggles_and_parses() {
   );
 }
 
-/// A node of the session's agent tree: `role`, `scope`, `path`, with
-/// `extra` as in [`child`].
 fn node(
   id: &str,
   status: &str,
@@ -688,9 +651,6 @@ fn node(
   child(id, &format!("tree-{id}"), status, parent, &fields)
 }
 
-/// A root split into two halves (the right one split again) with a help
-/// leaf, listed in roster order help, right, left: running nodes, a
-/// finished, a failed, and a cancelled one.
 fn tree_roster() -> Vec<Value> {
   let running = |created: &str| {
     json!({
@@ -755,9 +715,6 @@ fn tree_roster() -> Vec<Value> {
   ]
 }
 
-/// The tree draws with connectors, left before right and the help leaf
-/// last; each row names its status (the activity indicator while it
-/// runs, the outcome and run time once settled), role, scope, and spend.
 #[test]
 fn a_split_tree_renders_one_row_per_node() {
   let anchor = Instant::now();
@@ -789,8 +746,6 @@ fn a_split_tree_renders_one_row_per_node() {
   );
 }
 
-/// A settled node stays, with its outcome and run time, while any node
-/// of its tree runs; a tree with no running node leaves the block.
 #[test]
 fn settled_nodes_stay_while_their_tree_runs() {
   let anchor = Instant::now();
@@ -861,9 +816,6 @@ fn settled_nodes_stay_while_their_tree_runs() {
   );
 }
 
-/// A scope takes at most its columns: the paths that fit and a count of
-/// the rest; a first path too wide keeps its tail; the workspace root
-/// reads as `.`.
 #[test]
 fn a_scope_shortens_to_fit() {
   let scope =

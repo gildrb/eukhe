@@ -1,7 +1,3 @@
-//! `src/utils/*`: transcript, token counts, retry, overflow, validation, JSON,
-//! streaming, and provider helpers. Every module is public, like the TS
-//! package's `./utils/*` export.
-
 pub mod abort;
 pub mod abort_signals;
 pub mod assistant_message_frame;

@@ -1,5 +1,3 @@
-//! The `openrouter` provider. Port of `providers/openrouter.ts`.
-
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{Api, IndexMap};

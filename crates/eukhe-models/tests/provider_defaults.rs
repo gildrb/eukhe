@@ -1,6 +1,3 @@
-//! The quirks rulebook's provider defaults against the catalogs: each
-//! default names a model of its provider.
-
 use std::collections::BTreeSet;
 
 use eukhe_models::transports;

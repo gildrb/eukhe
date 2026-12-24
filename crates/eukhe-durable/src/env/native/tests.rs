@@ -1,7 +1,3 @@
-//! Port of `test/env-node-spill.test.ts`. The TS test mocks
-//! `createWriteStream` to make every spill write slow and backpressured; the
-//! port slows spill writes through the crate-internal [`SpillHook`].
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -31,10 +27,6 @@ async fn keeps_inherited_stdio_open_past_the_exit_grace_period_while_a_spill_wri
     write_delay: SPILL_WRITE_DELAY,
     writes: Arc::clone(&writes),
   });
-  // The shell exits after the first chunk crosses the spill threshold and
-  // backpressures the spill. A background descendant retains stdout and
-  // writes after the post-exit grace period. Without the pending-spill
-  // guard, settlement destroys stdout before that descendant output is read.
   let command = "printf '%020d' 0 | tr 0 a; (sleep 0.2; printf '%01000d' 0 | tr 0 b) &";
 
   let output = Arc::new(Mutex::new(String::new()));

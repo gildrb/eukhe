@@ -1,9 +1,3 @@
-//! The inline panel frame of the `/model` picker: bordered search field,
-//! effort rows, scroll indicator, selection detail, key hint, one blank
-//! line below the hint (the operator's 2026-09-24 spacing directive).
-//! Geometry is the TS `ModelSelectorComponent` inline path (menu-panel.ts
-//! primitives).
-
 use eukhe_types::ai::{Model, ModelThinkingLevel};
 use eukhe_types::JsNumber;
 use std::fmt::Write;
@@ -38,11 +32,6 @@ pub(super) fn render(
   picker.render_width = width;
   picker.visible_items = picker.list_layout();
 
-  // TS model-selector v0.9.7: the headerHelpContainer (the scope row,
-  // :794-807) mounts before the search input, so the scope row renders
-  // ABOVE the search field -- one leading space on the row, the active
-  // side accented, then the dim toggle key and muted description,
-  // truncated with "...".
   let mut lines = Vec::new();
   if picker.has_scoped_models() {
     let muted = |text: &str| theme.fg_span(ThemeColor::Muted, text.to_string());
@@ -111,10 +100,6 @@ pub(super) fn render(
   }
 
   lines.push(hint_line(theme, width, kb));
-  // One blank line of spacing below the shortcuts (the operator's
-  // 2026-09-24 directive on the `/model` view: the hint is the
-  // frame's last content row, a single blank rides under it -- never
-  // a rule).
   lines.push(Vec::new());
   lines
 }

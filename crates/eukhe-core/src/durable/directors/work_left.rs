@@ -1,23 +1,3 @@
-//! The work-left Director: a final answer that leaves task work the agent
-//! itself can still do continues the run. Nobody watches a run; an answer
-//! that asks for leave to do part of the task, offers to do the rest, or
-//! asks how to go on would stop it until a person comes back. What needs
-//! the user (a login, a decision, a physical action), what the agent
-//! declined for a stated reason, assumptions and next steps for the user
-//! are no such work: the run never goes on into them.
-//!
-//! Its extension installs after the one whose `on_yield` hook runs the
-//! Director stack (`durable/registry.rs`): the first continuation wins, so
-//! it decides only at a final answer the Director stack, the autonomous
-//! run and the loop did not continue. The decision is the compiled core's
-//! (`eukhe_bend::rules::work_left`, model `bend/work_left.bend`): this
-//! module gathers the facts (a driver, queued input, whether the run
-//! acted, the session's budget, the progress check, the Director loop's
-//! steps left), asks the work-left judge when the core asks
-//! (`acceptance::read_work_left`: one request, no tools, the answer
-//! alone), and records the decision in `eukhe.directors` keyed by the
-//! generation, so a rerun after a crash repeats it.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -250,9 +230,6 @@ impl WorkLeftHost {
                 text: left_continuation(&items),
               }
             }
-            // A reading is given: the core asks no more
-            // (`work_left_asks_iff_unread`); an unread answer
-            // never continues.
             Step::Yield | Step::Ask => WorkLeftOutcome::Yield,
           };
           state.work_left = Some(WorkLeftRecord {

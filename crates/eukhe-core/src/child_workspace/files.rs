@@ -1,7 +1,3 @@
-//! The file operations of a child workspace: which paths it holds, the
-//! content of one path, and copies that share extents where the
-//! filesystem can.
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -215,17 +211,17 @@ pub(super) enum Listing {
   NotIgnored,
 }
 
-/// The files and symlinks under `dir`, relative to it; `.git` is never
-/// listed.
+/// The files and symlinks under `dir`, relative to it; `.git` and `.jj`
+/// are never listed.
 pub(super) fn walk(dir: &Path, listing: Listing) -> io::Result<BTreeSet<PathBuf>> {
   walked(dir, listing, Vec::new()).collect()
 }
 
 /// The files and symlinks under `dir` as the walk finds them, relative to
-/// it; `.git` is never listed, nor anything under a path of `left_out`
-/// (relative to `dir`). An entry gone while the walk reads it (removed or
-/// renamed by another process) is not listed; `dir` itself gone is an
-/// error.
+/// it; `.git` and `.jj` are never listed, nor anything under a path of
+/// `left_out` (relative to `dir`). An entry gone while the walk reads it
+/// (removed or renamed by another process) is not listed; `dir` itself
+/// gone is an error.
 pub(super) fn walked(
   dir: &Path,
   listing: Listing,
@@ -241,7 +237,7 @@ pub(super) fn walked(
   }
   let root = dir.to_path_buf();
   builder.filter_entry(move |entry| {
-    entry.file_name() != ".git"
+    !matches!(entry.file_name().to_str(), Some(".git" | ".jj"))
       && !entry
         .path()
         .strip_prefix(&root)

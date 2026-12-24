@@ -1,10 +1,3 @@
-//! Run helpers shared by admission, generation, compaction, and scheduler
-//! cleanup (TS `generation.ts`: `startRun`, `createGeneration`, `handOver`,
-//! `convertPartial`, `appendAssistant`; `compaction.ts`: `createCompaction`).
-//! They live with `pi.live` so admission and conversations do not depend on
-//! the built-in task modules; the built-in definitions come from the
-//! registry's [`crate::harness::types::BuiltinTasks`].
-
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason};

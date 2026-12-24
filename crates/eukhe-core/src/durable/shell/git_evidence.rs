@@ -1,13 +1,3 @@
-//! The evidence of a `bash` call whose script is one `git push` or one
-//! `git commit` (spec O9). Before the script runs, the call records the
-//! ref the command moves and the commit that ref holds once it ran
-//! ([`GitStep`], in the call's task through
-//! [`ToolExecutionApi::probe`](eukhe_durable::harness::types::ToolExecutionApi::probe),
-//! durable before it returns). A restart that finds the call cut looks at
-//! that ref ([`probe`]): it holds the commit the command pushed or made,
-//! the step landed; anything else tells nothing (a hook may have run), so
-//! a git step is never seen clean.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;

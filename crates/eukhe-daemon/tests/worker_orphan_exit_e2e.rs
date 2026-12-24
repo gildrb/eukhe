@@ -1,11 +1,3 @@
-//! Worker orphan-exit e2e (TS `exitIfSupervisorOrphanedForTooLong`
-//! parity): a session worker whose supervisor socket never answers must
-//! exit on the supervisor-lost window instead of lingering forever - even
-//! with session work in flight that can never settle - and a worker whose
-//! supervisor is reachable must survive the same window. Leaked workers
-//! from earlier e2e suites starve later test binaries on the shared
-//! mission box, so the exit is load-bearing for test hygiene too (the
-//! eukhe-daemon/eukhe-cli spawn helpers arm it with a short window).
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -90,11 +82,6 @@ fn orphaned_worker_exits_when_the_supervisor_socket_never_answers() {
     wait_exit(&mut worker.child, Duration::from_secs(15)),
     "the orphaned worker exited on the supervisor-lost window"
   );
-  // The TS graceful exit owns its socket file: on Linux the orphan exit
-  // removes it, so a respawn does not wait out the stale-socket path.
-  // Off Linux a refused connect cannot prove the listener closed (a full
-  // backlog refuses too): the exit keeps the file and the next start on
-  // the path reclaims it.
   #[cfg(target_os = "linux")]
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&dir.path().join("worker.sock")),
@@ -162,9 +149,6 @@ fn worker_with_a_reachable_supervisor_survives_the_lost_window() {
   let listener = UnixListener::bind(&supervisor_socket).expect("bind supervisor socket");
   let mut worker = spawn_worker(dir.path(), &supervisor_socket);
   wait_socket_file(&dir.path().join("worker.sock"), Duration::from_secs(15));
-  // Past the first availability check (1.5s) with margin: the reachable
-  // supervisor resets the absence timer every check, so the same zero
-  // window that exits the orphan case must leave this worker alive.
   std::thread::sleep(Duration::from_secs(4));
   let exited = worker.child.try_wait().expect("poll worker").is_some();
   assert!(
@@ -352,9 +336,6 @@ fn orphaned_worker_with_a_never_ending_run_exits_within_the_bound() {
   supervisor.child.kill().expect("SIGKILL supervisor");
   let _ = supervisor.child.wait();
 
-  // Bound: the 5s check cadence finds the socket gone, and the next check
-  // past two 1s windows exits (~10s); the budget covers slow boxes and
-  // stays far below the hour the turn would take.
   let deadline = Instant::now() + Duration::from_secs(90);
   while live_start_time(worker_pid).as_ref() == Some(&start_time) {
     assert!(

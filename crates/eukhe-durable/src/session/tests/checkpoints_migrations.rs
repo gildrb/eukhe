@@ -1,8 +1,3 @@
-//! Port of `test/session-checkpoints-migrations.test.ts`.
-//!
-//! Checkpoint predicates and migrations are plain `fn` pointers, so each test
-//! records their calls in statics local to the test.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

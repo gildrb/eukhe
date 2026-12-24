@@ -1,23 +1,3 @@
-//! RPC stdio mode: headless operation with JSON commands on stdin and
-//! JSON responses and events on stdout (TS `modes/rpc/rpc-mode.ts`).
-//!
-//! One connection drives one live durable session (`EukheSession`, its
-//! main conversation). Commands arrive as JSON lines and answer one
-//! ordered stream of response and event frames: the response `data`
-//! channel distinguishes an absent key from JSON `null`, a `prompt`
-//! response is written before the turn's stream events (events landing
-//! while the response is pending are buffered and flushed after it, TS
-//! `promptResponsePending`), prompts serialize on a stdin-order chain (TS
-//! `promptCommandTail`) while other commands run concurrently, and stdin
-//! close settles the running turn before the process exits. SIGTERM exits
-//! 143 and SIGHUP 129 (TS signal exit codes).
-//!
-//! The in-process transport serves the session directly, exactly like the
-//! TS in-process connection: the scheduling and agent-messaging surfaces
-//! answer their TS in-process "requires daemon mode" errors, and `observe`
-//! sees no other active sessions (the in-process session hosts no family)
-//! — the daemon-attached transport serves those for real.
-
 mod budget_commands;
 pub mod commands;
 pub mod error;
@@ -85,9 +65,6 @@ impl LineWriter {
       while let Some(frame) = rx.recv().await {
         if let Ok(mut line) = serde_json::to_string(&frame) {
           line.push('\n');
-          // A broken stdout pipe has no reader left to tell;
-          // the frames retire so the exit drains never wait on
-          // it.
           let _ = stdout.write_all(line.as_bytes()).await;
           let _ = stdout.flush().await;
         }
@@ -237,14 +214,7 @@ fn spawn_signal_handlers(session: &Arc<RpcSession>, writer: &LineWriter) {
         return;
       };
       stream.recv().await;
-      // Fire the shutdown broadcast FIRST: a replacement mid-settle
-      // refuses instead of holding the lease across the model's
-      // runtime, so the exit never queues behind
-      // new_session/switch_session/fork.
       session.fire_shutdown();
-      // Serialize with any in-flight replacement: the lease holds
-      // until the exit, so the abort and the close target the
-      // session that is live NOW.
       let _replacement = session.replacement_lease().await;
       if let Err(error) = session.abort().await {
         eprintln!("eukhe-daemon: rpc signal abort failed: {error}");
@@ -259,9 +229,6 @@ fn spawn_signal_handlers(session: &Arc<RpcSession>, writer: &LineWriter) {
 /// The stdin loop: parse every line, dispatch commands concurrently
 /// (prompts serialize on the stdin-order chain), and settle on EOF.
 async fn serve_stdin(state: Arc<commands::RpcState>) -> i32 {
-  // TS `promptCommandTail`: prompt commands chain on their stdin-order
-  // predecessor — the chain hands each prompt the previous prompt's
-  // completion, so execution and response order follow the read order.
   let mut prompt_tail: Option<tokio::sync::oneshot::Receiver<()>> = None;
   // The in-flight handlers EOF waits for (TS `pendingInputHandlers`).
   let mut pending = tokio::task::JoinSet::new();

@@ -1,12 +1,3 @@
-//! What one agent is doing, typed: the working indicator's one vocabulary.
-//!
-//! [`TurnPhase`] names where a running turn is, from the user's Enter until
-//! the turn ends. [`AgentActivity`] adds what a session is between turns:
-//! parked on a provider usage reset, or still running background work.
-//! [`AgentActivity::indicator`] is the one mapping a surface renders: the
-//! root session's row above the composer, and any per-agent live panel the
-//! same way (build an [`AgentActivity`] per agent, render its indicator).
-
 use std::time::Instant;
 
 use crate::chat::format_working_elapsed;

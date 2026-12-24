@@ -1,6 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28) - this target's own
-// crate root: the same bounded-boundary disposition as src/lib.rs
-// (large_futures/too_many_lines/the cast family; details there).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -9,30 +6,7 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// The whole target drives /bin/sh interpreter wrappers and unix-only
-// file permissions, so it stays off the windows cross-check (the same
-// gate the sibling kernel targets carry).
 #![cfg(unix)]
-
-//! Verifier integration tests for the startup memo's generation contract
-//! and the provisioner's mid-boot lifecycle edges (all on the
-//! single-threaded `#[tokio::test]` runtime, whose scheduler runs a whole
-//! wake chain - park, publish, clear, taker - in one drain; the fixtures
-//! therefore observe state at drain boundaries and never rely on sleeping):
-//!
-//! - a settled boot's publisher clears only the memo generation it
-//!   installed (TS `ensure()`'s `managerPromise === startup` guard): a
-//!   boot doomed by a mid-flight `kill()` settles against a NEWER memo
-//!   armed underneath it and must leave that memo alone;
-//! - `kill()` before publication leaves no resident kernel (TS `kill()`
-//!   clears `managerPromise`; the doomed boot's own settle kills its
-//!   kernel instead of parking it);
-//! - `dispose()` during a boot owns that boot: it waits the in-flight
-//!   startup, and the disposed boot settles without parking a kernel
-//!   (the atomic settle/publish's invariant).
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -121,9 +95,6 @@ async fn stale_publisher_cannot_clear_a_newer_startup_memo() {
       ..Default::default()
     },
   );
-  // Boot one, doomed by a kill before publication. Its interpreter is
-  // held at gate0 (its handshake cannot complete until the fixture opens
-  // the gate), so the kill lands mid-boot by construction.
   let doomed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -270,9 +241,6 @@ async fn dispose_during_boot_settles_it_without_parking() {
       ..Default::default()
     },
   );
-  // The interpreter is held at gate0, so the dispose below lands
-  // mid-boot by construction - the boot cannot settle before the
-  // fixture lets it.
   let boot = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -284,9 +252,6 @@ async fn dispose_during_boot_settles_it_without_parking() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  // dispose() waits the held boot's settle, so it runs as its own task;
-  // the drain below lets it arm (disposed, abort signal) before the
-  // boot's handshake can complete.
   let dispose = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.dispose(None).await }
@@ -348,9 +313,6 @@ async fn kill_during_the_re_armed_boot_leaves_no_resident_kernel() {
       ..Default::default()
     },
   );
-  // F1's self-heal: a panicking progress callback kills the boot before
-  // the interpreter spawns; the memo settles and the next ensure boots
-  // fresh (the panic-cleanup ordering #3257 added).
   let progress: eukhe_core::kernel::bootstrap::KernelBootstrapProgressHandler =
     Arc::new(|_| panic!("progress callback panic"));
   let error = tokio::time::timeout(
@@ -434,9 +396,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
       ..Default::default()
     },
   );
-  // Boot A spawns its interpreter held at gate0 (its handshake cannot
-  // complete until the fixture opens the gate, so its settle timing is
-  // under the test's control, never a timing race).
   let doomed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -468,10 +427,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
   .expect("the doomed generation's joiner replayed A's stage");
   // The kill invalidates A's memo generation while A is still settling.
   provisioner.kill();
-  // Boot B (the newer generation) registers a live progress listener
-  // and reaches its first stage - which precedes its own interpreter
-  // spawn, so the stage is observable while B's handshake is held at
-  // gate1.
   let (stage_tx, stage_rx) = tokio::sync::oneshot::channel();
   let stage_tx = Arc::new(Mutex::new(Some(stage_tx)));
   let b_stages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -493,9 +448,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
     .expect("the newer boot reached its first stage")
     .expect("stage signal");
   assert_eq!(first_stage, "Starting Python kernel...");
-  // NOW the doomed boot settles (gate0 opens its handshake): whatever
-  // it does to the shared progress state, the newer generation's
-  // listener and replay stage must survive it.
   std::fs::write(gates.join("gate0"), "").unwrap();
   let settled = tokio::time::timeout(Duration::from_secs(30), doomed)
     .await
@@ -524,11 +476,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
     .expect("a late joiner must replay the active boot's stage")
     .expect("replay signal");
   assert_eq!(replayed, "Starting Python kernel...");
-  // The killed generation's shared progress state died with the kill:
-  // its joiner heard nothing after the kill (its one entry is the
-  // pre-kill replay), and the newer boot's handler heard exactly its
-  // own first stage - no stale replay of the killed boot's stage in
-  // between.
   assert_eq!(
     *a_stages.lock().unwrap(),
     vec!["Starting Python kernel...".to_string()],
@@ -550,9 +497,6 @@ async fn doomed_settle_keeps_the_newer_boot_listener_state() {
     a_settled.is_err(),
     "a joiner of a killed boot must settle as a failure"
   );
-  // Release the newer boot: it settles, serves, and the absolute spawn
-  // count stays pinned - the doomed boot and the newer one, nothing
-  // else.
   std::fs::write(gates.join("gate1"), "").unwrap();
   let manager = tokio::time::timeout(Duration::from_secs(30), newer)
     .await
@@ -625,9 +569,6 @@ async fn kill_during_the_retry_backoff_pins_the_spawn_count() {
       ..Default::default()
     },
   );
-  // Boot A's first attempt spawns and holds BEFORE its failure: the
-  // fixture owns the failure timing through the gate, never the
-  // backoff window.
   let doomed = tokio::spawn({
     let provisioner = provisioner.clone();
     async move { provisioner.ensure(None, None).await }
@@ -867,9 +808,6 @@ async fn dispose_after_a_kill_waits_the_doomed_boot() {
       ..Default::default()
     },
   );
-  // Boot A spawns its interpreter held at gate0. The doomed ensure stays
-  // on this task, polled once to arm the boot, so its readiness at the
-  // dispose's return is a fact rather than a scheduling race.
   let mut doomed = std::pin::pin!(provisioner.ensure(None, None));
   assert!(
     futures::poll!(doomed.as_mut()).is_pending(),
@@ -941,11 +879,6 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
   })
   .await
   .expect("the fixture interpreter spawned");
-  // The stop arms its gate in the synchronous prefix of its first poll,
-  // and every later boot waits that gate before the permit and the
-  // spawn. Poll it once on the test thread so the arm is guaranteed -
-  // no scheduling assumption - and assert the wait state instead of
-  // discarding it.
   let mut stop = Box::pin(provisioner.stop_kernel(None));
   assert!(
     futures::future::poll_immediate(stop.as_mut())
@@ -953,10 +886,6 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
       .is_none(),
     "the stop armed and is waiting for the boot it targets"
   );
-  // kill() invalidates A's generation; a fresh ensure arms a NEWER memo
-  // in the synchronous prefix of ITS first poll (guaranteed the same
-  // way), and a second kill() then invalidates that newer generation
-  // while its boot still waits.
   provisioner.kill();
   let mut boot_b = Box::pin(provisioner.ensure(None, None));
   assert!(
@@ -966,9 +895,6 @@ async fn a_kill_while_the_boot_waits_the_stop_gate_spawns_no_interpreter() {
     "the fresh boot armed its memo and is waiting"
   );
   provisioner.kill();
-  // Release A: its handshake completes, its settle tears it down, the
-  // stop's gate opens, and B's wait ends. The liveness check fails B
-  // before the interpreter spawn, so the count stays at one.
   std::fs::write(gates.join("gate0"), "").unwrap();
   std::fs::write(gates.join("gate1"), "").unwrap();
   let settled_a = tokio::time::timeout(Duration::from_secs(30), boot_a)

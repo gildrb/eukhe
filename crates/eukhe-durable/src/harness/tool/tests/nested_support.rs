@@ -1,8 +1,3 @@
-//! Helpers shared by the nested tool call tests (ports of the local helpers
-//! of `test/harness-structured-output.test.ts`,
-//! `test/harness-nested-tools.test.ts`, and
-//! `test/harness-nested-tools-restart.test.ts`).
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

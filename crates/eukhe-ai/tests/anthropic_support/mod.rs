@@ -1,7 +1,3 @@
-//! Test helpers for the `anthropic-messages` tests: a `fetch` mock that
-//! records requests and answers with canned SSE bodies (the TS tests' fake
-//! SDK clients and `fetch` spies), plus model and context builders.
-
 #![allow(dead_code)] // Each test binary uses a subset.
 
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1,5 +1,3 @@
-//! Port of `test/openai-responses-cache-affinity-e2e.test.ts`.
-
 mod common;
 
 use eukhe_ai::providers::all::get_builtin_model;

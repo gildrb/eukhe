@@ -1,6 +1,3 @@
-//! The worker launch budget: connect probes, the connect deadline,
-//! the auth floor, and the env override.
-
 /// Worker connect budget: socket probes, connect, and the auth handshake
 /// all share this deadline from spawn time (TS `WORKER_CONNECT_TIMEOUT_MS`:
 /// 30s). A worker that never comes up fails the

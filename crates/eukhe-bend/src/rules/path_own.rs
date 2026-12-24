@@ -1,12 +1,3 @@
-//! The own paths (`bend/path_own.bend`, entry `bend/ffi_path_own.bend`;
-//! `laws/path_own.bend`): the agent can't write eukhe's own config and
-//! credentials, the session record or a protected file of a check under
-//! acceptance (spec/README.md I3). The caller names those places as own
-//! rules over real paths, resolves the path an access touches and asks its
-//! class here, given the path policy's class of it: a write an own rule
-//! names is [`Class::Own`] (refused); anything else keeps that class. Every
-//! path component crosses as an id (equal names, equal ids).
-
 use eukhe_types::path_policy::{OwnRule, PathClass, RealPath};
 
 use super::path_policy::{read_class, Names};

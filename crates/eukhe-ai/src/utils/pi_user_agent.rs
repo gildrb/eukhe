@@ -1,5 +1,3 @@
-//! The `pi (<platform> <release>; <arch>)` user agent.
-
 use std::sync::LazyLock;
 
 /// Node `os.platform()` for the supported platforms.

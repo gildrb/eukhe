@@ -1,5 +1,3 @@
-//! The `zai-coding-cn` provider. Port of `providers/zai-coding-cn.ts`.
-
 use super::zai_coding_cn_models::ZAI_CODING_CN_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

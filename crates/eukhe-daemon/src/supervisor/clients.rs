@@ -1,5 +1,3 @@
-//! Client connections: the per-connection task - read loop, dispatch,
-//! and the parsed-command execution surface.
 use super::{
   broadcast, current_protocol_info, daemon_closing_shutdown_event, json, local_reply,
   parse_supervisor_command_line, response_failure, response_line, response_success, subscribers,
@@ -52,13 +50,6 @@ pub(crate) fn client_command_payload(
   let type_name = command.wire_name();
   let mut payload = serde_json::to_value(command)?;
   payload["clientId"] = json!(client_id);
-  // The supervisor always attaches slim, like the TS supervisor's
-  // `attachClient`: summary and messages travel inside the snapshot.
-  // The client's OWN normalized capability set rides alongside as
-  // `clientCapabilities`: the worker echoes it into the attach
-  // result's `client.capabilities`, so the response the supervisor
-  // relays by bytes already carries the echo the supervisor used to
-  // patch into the parsed tree.
   if let DaemonCommand::Attach { capabilities, .. } | DaemonCommand::Reattach { capabilities, .. } =
     command
   {
@@ -194,9 +185,6 @@ impl Supervisor {
       .lock()
       .unwrap()
       .remove(&connection_id);
-    // After the connection left the live set: the admission slots it
-    // held free, and its waits end (a closed worker connection — a
-    // finished request or a dead worker — gives its slots back).
     self.provider_admission.close_connection(&connection_id);
     // The headless parents this connection registered left with it.
     self.headless_connection_closed(&connection_id).await;
@@ -212,11 +200,6 @@ impl Supervisor {
     effective_client_id: Arc<std::sync::Mutex<String>>,
   ) -> Result<()> {
     let (reader, mut writer) = stream.split();
-    // The factory lane's advertisement gate reads the settings file
-    // (metadata plus a locked read on a cache miss) — off the
-    // executor thread, the same spawn_blocking posture as the daemon's
-    // other settings reads. The read stays fresh per connection, so a
-    // `/factory on` toggle surfaces on the next client start.
     let agent_dir = self.options.agent_dir.clone();
     let factory_capabilities = tokio::task::spawn_blocking(move || {
       crate::factory_activity::advertised_server_capabilities(&agent_dir)
@@ -250,18 +233,9 @@ impl Supervisor {
     let mut reader = BufReader::new(reader);
     let mut line = String::new();
     let mut events = self.events.subscribe();
-    // Session events ride this per-connection queue (the subscriber
-    // registry resolves delivery at publish time, TS `handleWorkerFrame`
-    // parity); broadcast-class events keep the ring above.
     let (targeted_tx, mut targeted_rx) = tokio::sync::mpsc::channel::<subscribers::EventLine>(
       crate::backpressure::TARGETED_EVENT_QUEUE_CAPACITY,
     );
-    // Connection state shared with the per-command dispatch tasks: the
-    // envelope-overridden client id and the attached-session handle
-    // (attach/detach keep the registry and the session list consistent;
-    // the registry insertion is the delivery boundary).
-    // The state tree subscriptions ride the same targeted queue, under
-    // their own registry: only `subscribe_state_tree` adds a session.
     let tree_subscriptions =
       subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx.clone());
     let attached = subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx);
@@ -271,26 +245,9 @@ impl Supervisor {
     // Per-connection pause-lease state (wave b8): the connection id
     // lease keys embed, the detach epoch, and the detaching sessions.
     let connection = Arc::new(crate::input_pause_lease::ClientConnectionState::new());
-    // Completed dispatches flow back through this channel so the loop
-    // keeps writing: a long command (a turn, a compaction) must not
-    // block this client's events or its other commands, like the TS
-    // daemon's async command handlers. Bounded at
-    // [`crate::backpressure::CLIENT_OUTBOUND_CAPACITY`]: a client that
-    // reads nothing stalls only its own dispatch tasks once the queue
-    // fills — memory stays bounded per connection — while every other
-    // client and worker is unaffected.
     let (dispatch_tx, mut dispatch_rx) = tokio::sync::mpsc::channel::<(Vec<Outbound>, bool)>(
       crate::backpressure::CLIENT_OUTBOUND_CAPACITY,
     );
-    // One dispatch slot per concurrent command. The read arm is armed
-    // only while a slot is free — at the bound the loop stops reading
-    // the client's socket (the client's own send buffer carries its
-    // input: transport-level flow control instead of unbounded task
-    // spawn), while the dispatch and event arms keep draining, so the
-    // running tasks free their slots and the loop always re-arms the
-    // reader. A spawned task holds its slot until its response bundle
-    // has been handed to the queue, so a task parked on a full
-    // outbound queue still counts against this connection's bound.
     let dispatch_slots = Arc::new(tokio::sync::Semaphore::new(
       crate::backpressure::CLIENT_DISPATCH_CONCURRENCY,
     ));
@@ -307,10 +264,6 @@ impl Supervisor {
               if trimmed.is_empty() {
                   continue;
               }
-              // The arm's guard proved a slot free (this loop is
-              // the only slot acquirer, and slots only free while
-              // the loop is between iterations), so the non-blocking
-              // take always succeeds.
               let dispatch_slot = Arc::clone(&dispatch_slots)
                   .try_acquire_owned()
                   .expect("the read arm's guard held a dispatch slot");
@@ -320,10 +273,6 @@ impl Supervisor {
               let tree_subscriptions = Arc::clone(&tree_subscriptions);
               let connection = Arc::clone(&connection);
               let dispatch_tx = dispatch_tx.clone();
-              // The stream clone a mid-handler streaming command
-              // (list_saved_sessions) writes its progress frames
-              // through: the SAME channel the response later takes,
-              // so the frames stay strictly ordered ahead of it.
               let stream_tx = dispatch_tx.clone();
               let connection_id = connection_id.clone();
               tokio::spawn(async move {
@@ -339,30 +288,14 @@ impl Supervisor {
                       )
                       .await;
                   if dispatch_tx.send((lines, stop)).await.is_err() && stop {
-                      // The initiating connection left before its response
-                      // was selected. Only the shutdown's owning
-                      // connection runs the descriptor-deleting stop pass.
                       supervisor.ensure_shutdown_if_owner(&connection_id).await;
                   }
-                  // The slot frees only once the bundle is in the
-                  // queue: a task parked on a full outbound queue
-                  // still counts against this connection's bound.
                   drop(dispatch_slot);
               });
           }
           targeted = targeted_rx.recv() => {
-              // A session event routed by the subscriber registry at
-              // publish time: the delivery decision already ran, the
-              // frame only writes (the queue preserves per-session
-              // publish order). The arm polls ahead of the response
-              // arm, so an event published before a response bundle
-              // is queued is written first - the worker's own
-              // event-before-response socket order survives the hop.
               if let Some(line) = targeted {
                   if let Err(error) = write_raw_line(&mut writer, &line).await {
-                      // An event-write failure must not strand an
-                      // accepted shutdown: if this connection owns
-                      // the stop, it still starts the pass.
                       self.ensure_shutdown_if_owner(&connection_id).await;
                       return Err(error);
                   }
@@ -390,11 +323,6 @@ impl Supervisor {
                   }
               }
               if stop {
-                  // The initiating client's response and daemon_closing
-                  // lines are flushed above; only now may the stop pass
-                  // end the runtime. The accept loop stays up until
-                  // begin_shutdown sets accept_exit, so worker stops
-                  // cannot be cut short by another inbound connection.
                   self.ensure_shutdown_started().await;
                   break;
               }
@@ -418,21 +346,11 @@ impl Supervisor {
                       };
                       if let Some(payload) = payload {
                           if let Err(error) = write_line(&mut writer, &payload).await {
-                              // An event-write failure must not strand an
-                              // accepted shutdown: if this connection owns
-                              // the stop, it still starts the pass.
                               self.ensure_shutdown_if_owner(&connection_id).await;
                               return Err(error);
                           }
                       }
                   }
-                  // A lagged receiver means the shared event ring
-                  // ([`crate::backpressure::EVENT_RING_CAPACITY`])
-                  // dropped this many events for THIS connection:
-                  // the loss itself is the broadcast's defined
-                  // backpressure, but it must never stay invisible
-                  // (finding 4a) — the daemon log records which
-                  // client lost how much.
                   Err(broadcast::error::RecvError::Lagged(skipped)) => {
                       self.log_line(&format!(
                           "client {connection_id} lagged on the event ring: {skipped} events dropped"
@@ -443,17 +361,7 @@ impl Supervisor {
           }
       }
     }
-    // A shutdown command may have been accepted just before this client
-    // disconnected (or its response write failed). Only the connection
-    // that accepted the shutdown may run the stop pass from this
-    // fallback: another client disconnecting in the response window
-    // must not preempt the acknowledgement.
     self.ensure_shutdown_if_owner(&connection_id).await;
-    // Detach from every attached session on disconnect (a TUI exit does
-    // not stop the session; the worker keeps running). The registry
-    // entries go first — no session event may be enqueued for a
-    // connection whose loop has exited — then the worker-side detach
-    // routes run as before.
     attached.detach_all(&self.editor_subscribers);
     attached.detach_all(&self.session_subscribers);
     tree_subscriptions.detach_all(&self.state_tree_subscribers);
@@ -473,11 +381,6 @@ impl Supervisor {
           .await;
       }
     }
-    // The disconnect's pause-lease cleanup (TS socket `cleanup`):
-    // in-flight acquisitions invalidate and every lease the
-    // connection held releases on its worker. Every waiting prompt
-    // admission cancels so its in-flight prompt fails with the TS
-    // cancellation error.
     self.release_all_client_pauses(&connection).await;
     connection.prompt_admissions.cancel_all_waiting();
     Ok(())
@@ -522,9 +425,6 @@ impl Supervisor {
     let deadline = tokio::time::Instant::now() + OWNED_WORKER_DISCONNECT_GRACE;
     let task = tokio::spawn(async move {
       tokio::time::sleep_until(deadline).await;
-      // Clear this timer's own handle first, so a later arm can only
-      // abort a sleeping timer, never a stop in progress. A newer arm's
-      // handle in the slot means this timer was replaced (and aborted).
       {
         let mut slot = timer_resident.owner_cleanup.lock().unwrap();
         if slot.as_ref().map(tokio::task::AbortHandle::id) != Some(tokio::task::id()) {
@@ -583,9 +483,6 @@ impl Supervisor {
 
   /// Handle one client command line: returns outbound lines in order and
   /// whether this client connection should stop.
-  // One more dispatch-context input than the lint's budget: the
-  // per-connection stream sender rides the same context bundle
-  // `execute_parsed_command` takes (its own allow below).
   #[allow(clippy::too_many_arguments)]
   async fn dispatch_client(
     self: &Arc<Self>,
@@ -600,11 +497,6 @@ impl Supervisor {
     let envelope = match parse_supervisor_command_line(line) {
       Ok(envelope) => envelope,
       Err(error) => {
-        // TS has two failure spellings: envelope/protocol failures
-        // answer `command: "parse"` (`failure(salvageDaemonCommandId,
-        // "parse", ...)`), while a known envelope holding an unknown
-        // or malformed command type echoes that type
-        // (`failure(command.id, command.type, ...)`).
         let (id, salvaged_type) = salvage_failure_fields(line);
         let type_name = if matches!(
           error,
@@ -626,12 +518,6 @@ impl Supervisor {
       }
     };
     let command_id = envelope.id.clone();
-    // THE REQUEST'S OWN CLIENT ID, captured at parse time (the bots'
-    // finding): `effective_client_id` is per-connection state a later
-    // command on the same connection can overwrite while this
-    // dispatch is still running, and the shutdown attribution must
-    // name the client that SENT the shutdown, not whoever spoke next.
-    // An envelope without a clientId rides the connection's sticky id.
     let request_client_id = envelope
       .client_id
       .clone()
@@ -639,10 +525,6 @@ impl Supervisor {
     if let Some(client_id) = envelope.client_id.clone() {
       *effective_client_id.lock().unwrap() = client_id;
     }
-    // The prompt-admission registration (wave b9, TS parse-time):
-    // a prompt/prompt_and_wait carrying an admissionId reserves it
-    // before dispatch; duplicates and empty ids answer the TS parse
-    // errors with `command: "parse"`.
     let admission = match connection
       .prompt_admissions
       .register_prompt(&envelope.command)
@@ -661,11 +543,6 @@ impl Supervisor {
       }
     };
     let type_name = envelope.command.wire_name().to_string();
-    // Terminal shutdown admission gate: once the shutdown command has
-    // flipped `shutting_down`, no later client command may reach a
-    // worker (the stop pass may already be retiring it). The command
-    // that started the shutdown passed this point before it set the
-    // gate, so its own response path is unaffected.
     if self.shutting_down.load(Ordering::SeqCst) {
       return (
         vec![Outbound::Line(response_line(&response_failure(
@@ -760,9 +637,6 @@ impl Supervisor {
         local_reply(&response)
       }
       DaemonCommand::Restart { .. } | DaemonCommand::Shutdown { .. } => {
-        // `ifIdle`: the supervisor decides, atomically with the
-        // stop, that no session holds work; a busy daemon refuses
-        // and nothing stops (see `idle_shutdown`).
         if let DaemonCommand::Shutdown {
           if_idle: Some(true),
           ..
@@ -784,17 +658,6 @@ impl Supervisor {
             }
           }
         }
-        // WHO asked (the twice-killed fleet's field diagnosis: a
-        // stop seen from the outside was unattributable until the
-        // wire was reconstructed): the request's client id and
-        // command id land in the daemon log the moment the drain
-        // commits, so the client that stopped the daemon - the
-        // installer, an agent session, a person - is nameable
-        // from the log alone. The id is the REQUEST's own (parse-
-        // time capture, not the connection's mutable effective
-        // id), and both values are newline-stripped: the log is
-        // line-structured, and a client-chosen id carrying \n
-        // must not forge attribution lines (the bots' finding).
         let logged_client = request_client_id.replace(['\n', '\r'], " ");
         let logged_command = command_id.replace(['\n', '\r'], " ");
         self.log_line(&format!(
@@ -811,20 +674,9 @@ impl Supervisor {
           std::sync::Arc::new(closing.clone()),
         ));
         lines.push(closing);
-        // Answer first, then shut down: the connection loop writes
-        // these lines before it awaits begin_shutdown, so a healthy
-        // client receives the response and daemon_closing before the
-        // stop pass can end the process. A stalled write is bounded
-        // by the watchdog below. The shutdown gate flips
-        // synchronously here — before the response is written — so
-        // no create dispatched after the shutdown can slip past it
-        // and launch a worker the stop pass would miss.
         *self.shutdown_owner.lock().unwrap() = Some(connection_id.to_string());
         self.shutting_down.store(true, Ordering::SeqCst);
         self.schedule_shutdown_start(connection_id.to_string());
-        // A committed idle shutdown held the replacement gate until
-        // here: the launches that waited now see the shutdown gate
-        // and refuse. (A no-op for any other stop.)
         self.replacement_gate.open();
         (lines, true)
       }
@@ -873,9 +725,6 @@ impl Supervisor {
       DaemonCommand::SubscribeStateTree {
         active_session_id, ..
       } => {
-        // The subscription starts before the worker reads the tree
-        // for the reply: every record after the reply's cursor
-        // reaches this connection. A failed read ends it again.
         tree_subscriptions.attach(&self.state_tree_subscribers, active_session_id);
         let client_id = effective_client_id.lock().unwrap().clone();
         let (lines, stop) = self
@@ -973,9 +822,6 @@ impl Supervisor {
             false,
           ),
           Err(error) => {
-            // A typed worker rejection carries its wire info to
-            // the client (the TS `serializeDaemonError` shape);
-            // untyped failures stay the bare string.
             let (message, error_info) = match error.downcast_ref::<TypedCreateRejection>() {
               Some(rejection) => (
                 rejection.message.clone(),
@@ -998,9 +844,6 @@ impl Supervisor {
       DaemonCommand::GetDirectWorkerTransport {
         active_session_id, ..
       } => {
-        // Direct-attach ticket: the supervisor issues a single-use
-        // grant for a registered session and hands the client the
-        // worker's own socket; it stays out of the streaming path.
         let response = self
           .handle_get_direct_worker_transport(&command_id, &type_name, active_session_id)
           .await;
@@ -1029,9 +872,6 @@ impl Supervisor {
         audience,
         ..
       } => {
-        // Worker-to-worker peer ticket: a single-use `worker`
-        // grant pushed into the target worker's memory, so the
-        // delivery itself bypasses this route plane.
         let response = self
           .handle_get_worker_peer_transport(
             &command_id,
@@ -1102,11 +942,6 @@ impl Supervisor {
         reply(result)
       }
       DaemonCommand::AbortCompaction { .. } => {
-        // The abort supervision: the supervisor answers the abort
-        // itself. The TS daemon-mode `abortCompaction` is an
-        // in-process call that always replies instantly; a wedged
-        // worker must not turn the abort into its own 30s route
-        // timeout and a loader that never clears.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_abort_compaction(command, &client_id, attached, &command_id, &type_name)
@@ -1136,11 +971,6 @@ impl Supervisor {
       DaemonCommand::Detach {
         active_session_id, ..
       } => {
-        // Detach carries the pause-lease bookkeeping (wave b8):
-        // mark the detaching sessions and bump the epoch BEFORE the
-        // routed detach, then release the client's leases for the
-        // marked sessions once it answered (TS supervisor detach
-        // arm ordering).
         let client_id = effective_client_id.lock().unwrap().clone();
         let attached_ids = attached.session_ids();
         let marked = Self::begin_detach_pause_bookkeeping(
@@ -1158,9 +988,6 @@ impl Supervisor {
             Some(stream),
           )
           .await;
-        // A selector that resolves to nothing detaches nothing and
-        // still answers success (TS `detachClient` no-ops an id
-        // the client was never attached to).
         if outcome.0.first().is_some_and(|line| {
           line.get("success").and_then(Value::as_bool) == Some(false)
             && line
@@ -1193,10 +1020,6 @@ impl Supervisor {
         target_active_session_id,
         ..
       } => {
-        // Reattach clears the detach marks for the reattached
-        // sessions (TS reattach arm): a reattached session may
-        // acquire pauses again. The route itself stays the
-        // generic one (streamed attach included).
         let client_id = effective_client_id.lock().unwrap().clone();
         let outcome = self
           .route_client_command(
@@ -1218,9 +1041,6 @@ impl Supervisor {
       DaemonCommand::AgentMessagesStatus {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less `agent_messages_status` (TS supervisor
-        // arm): the first live worker answers, else the TS
-        // empty-status object.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_agent_messages_status_broadcast(command, &client_id, &command_id, &type_name)
@@ -1248,9 +1068,6 @@ impl Supervisor {
       DaemonCommand::DeleteSavedSession {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less `delete_saved_session` (wave b11): the
-        // supervisor's catalog delete (a selector routes to the
-        // owning worker's arm).
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_delete_saved_session(command, &client_id, &command_id, &type_name)
@@ -1287,9 +1104,6 @@ impl Supervisor {
           .await
       }
       DaemonCommand::HeartbeatManage { .. } => {
-        // `heartbeat_manage` (wave b10, TS supervisor arm): passive
-        // jobs are managed against their durable store, live ones
-        // route to their worker.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_heartbeat_manage_catalog(command, &client_id, attached, &command_id, &type_name)
@@ -1377,9 +1191,6 @@ mod tests {
       let stream: Box<dyn TransportStream> = Box::new(server_side);
       tokio::spawn(async move { supervisor.handle_client(stream).await })
     };
-    // The greeting arrives before the loop reads: consume it, then send
-    // a shutdown envelope (clientId + command id riding the protocol-7
-    // envelope).
     let (client_read, mut client_write) = client_side.into_split();
     let mut client = BufReader::new(client_read);
     let mut hello = String::new();
@@ -1399,10 +1210,6 @@ mod tests {
       .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
       .await
       .expect("send the shutdown envelope");
-    // The drain commits synchronously with the log line (the gate
-    // flips before the response is even written), so the log is the
-    // wait point; the response and daemon_closing follow on their own
-    // schedule.
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let log = loop {
       let log = std::fs::read_to_string(&log_path).unwrap_or_default();
@@ -1454,9 +1261,6 @@ mod tests {
       hello.contains("\"type\":\"daemon_hello\""),
       "the greeting: {hello}"
     );
-    // The greeting is written BEFORE the loop subscribes to the
-    // event ring, so the flood must wait for the subscription to
-    // exist — sends into a receiver-less ring are dropped.
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while supervisor.events.receiver_count() == 0 {
       assert!(
@@ -1465,11 +1269,6 @@ mod tests {
       );
       tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // Flood the ring well past its capacity with frames too big for
-    // the client's socket buffer: the connection loop parks in its
-    // event write, its receiver falls out of the ring's live window,
-    // and the parked write only completes once the drain frees the
-    // buffer again.
     let capacity = crate::backpressure::EVENT_RING_CAPACITY;
     let padding = "x".repeat(2048);
     let flood = capacity + 2048;
@@ -1481,12 +1280,6 @@ mod tests {
         })),
       ));
     }
-    // Drain the parked connection while watching for the log line: the
-    // loop unparks as the reader frees the socket buffer, its next
-    // event read reports the dropped span, and the loss lands in the
-    // daemon log. The quiet counter only bounds an idle connection,
-    // never a live one (a slow runner may pace the backlog, so the
-    // drain continues as long as the log line has not landed).
     let mut buffer = vec![0u8; 64 * 1024];
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let log = loop {
@@ -1515,10 +1308,6 @@ mod tests {
     connection.abort();
   }
 
-  // One real connection speaking for `client_id`, driven through its
-  // first response so the envelope id is the connection's effective
-  // id before it closes. "Closed" = drop the write half (EOF) and
-  // await the connection task, which runs the disconnect cleanup.
   async fn connect_as(
     supervisor: &Arc<Supervisor>,
     client_id: &str,
@@ -1675,9 +1464,6 @@ mod tests {
       supervisor.registry.get("w-owned").await.is_some(),
       "the reconnecting owner keeps its worker"
     );
-    // Phase 5: the last connection closes with no timer pending, so a
-    // fresh grace runs: the worker keeps running a grace-minus-a-
-    // second past the disconnect, then stops.
     drop(c_write);
     c.await.expect("connection c's task").unwrap();
     tokio::time::advance(OWNED_WORKER_DISCONNECT_GRACE.saturating_sub(Duration::from_secs(1)))

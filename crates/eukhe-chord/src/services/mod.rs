@@ -1,5 +1,3 @@
-//! Replicated state and services (port of `services/*`).
-
 pub(crate) mod consumer;
 pub(crate) mod dispatch;
 pub(crate) mod errors;

@@ -1,6 +1,3 @@
-//! The owner's entry points: the actor thread's command channel, and the
-//! task serving the other processes on the `lock` socket.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -38,9 +35,6 @@ impl Drop for OwnerHandle {
       // A panicked actor has nothing left to finish.
       let _ = actor.join();
     }
-    // Free the path for the next owner at once; a socket that is no
-    // longer this owner's is left alone. A short endpoint `lock` links
-    // to stays: the next owner replaces it.
     if self.identity.is_some()
       && eukhe_types::platform::socket_identity(&self.lock) == self.identity
     {
@@ -205,9 +199,6 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
         }
         let replies = replies.clone();
         let stream = tasks.spawn(async move {
-          // The actor takes commands in order: whatever the client
-          // asks after this acknowledgement comes after the
-          // subscription.
           let mut reply = Reply::Subscribed;
           loop {
             let frame = ReplyFrame {

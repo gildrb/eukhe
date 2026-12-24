@@ -1,12 +1,3 @@
-//! Port of `test/bedrock-error-metadata.test.ts`. The SDK failures the TS
-//! test fakes are produced by the local server: a non-2xx response, an
-//! exception frame, an error frame, a connection drop.
-//!
-//! "modeled mid-stream exception": the TS mock throws a bare object; the real
-//! SDK (verified against `@aws-sdk/client-bedrock-runtime` 3.1127) throws a
-//! modeled `ThrottlingException`, whose code is known, so the diagnostic also
-//! carries `errorCode`.
-
 use eukhe_ai::api::bedrock_converse_stream::stream;
 use eukhe_types::pi_ai::{AssistantMessage, CacheRetention, StopReason};
 use serde_json::{json, Value};

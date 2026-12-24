@@ -1,14 +1,3 @@
-//! A workspace's stamp: the stat of each path it lists (the tracked and
-//! the untracked, not ignored files, as a child's copy lists them; eukhe's
-//! `.eukhe` directory left out), read without a byte of content. The
-//! stamps before and after a check or a job name the paths written in
-//! between: a result judged one tree state only when none was.
-//!
-//! Cost: one `git ls-files` and one `lstat` per path (no hashing); a
-//! workspace without git, and a child's copy (whose own repository its
-//! first git makes), is walked, and past [`MAX_WORKSPACE_FILES`] paths it
-//! gets no stamp.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -63,9 +52,6 @@ impl TreeStamp {
   /// Stamp the workspace at `dir`.
   #[tracing::instrument(level = "debug")]
   pub(crate) async fn take(dir: &Path) -> Self {
-    // A child's copy is walked, never listed by git: the repository
-    // the child's first git makes there (`.git`, which the walk skips)
-    // changes no stamp of it.
     let git = match ChildWorkspace::copy_at(dir) {
       Some(_) => None,
       None => files::git_paths(dir).await,

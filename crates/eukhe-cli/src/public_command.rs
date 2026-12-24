@@ -1,5 +1,3 @@
-//! Public command routing, ported from `cli/public-command.ts`.
-
 use crate::daemon_discovery;
 use std::collections::HashSet;
 
@@ -135,9 +133,15 @@ pub(crate) fn usage_failure_line(
   error: impl std::fmt::Display,
   guidance: impl std::fmt::Display,
 ) -> i32 {
-  eprintln!("Error: {error}");
-  eprintln!("{guidance}");
+  print_failure(error, Some(guidance));
   2
+}
+
+fn print_failure(message: impl std::fmt::Display, hint: Option<impl std::fmt::Display>) {
+  eprintln!("Error: {message}");
+  if let Some(hint) = hint {
+    eprintln!("{hint}");
+  }
 }
 
 /// Run a parsed command or report its argument error with the command's help path.
@@ -287,10 +291,7 @@ pub(crate) fn exit_code_for(error: &anyhow::Error) -> i32 {
 }
 
 fn failure(code: i32, message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
-  eprintln!("Error: {}", message.as_ref());
-  if let Some(hint) = hint {
-    eprintln!("{hint}");
-  }
+  print_failure(message.as_ref(), hint);
   handled_with_exit(code)
 }
 
@@ -350,9 +351,6 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
   let args = with_command_alias(rotate_global_flags_before_command(args, &public, &removed));
 
   if args.first().map(String::as_str) == Some("help") {
-    // A bare `help` shows the top-level help; a path resolves to that
-    // command's help, or fails as a usage error naming the unknown
-    // segment.
     return print_requested_help(&extract_help_command_path(&args, 1).unwrap_or_default());
   }
 
@@ -429,6 +427,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
     "usage" => crate::usage_command::run_usage_command(rest),
     "undo" => crate::undo_command::run_undo_command(crate::undo_command::Which::Undo, rest),
     "diff" => crate::undo_command::run_undo_command(crate::undo_command::Which::Diff, rest),
+    "workspace" => crate::workspace_command::run_workspace_command(rest),
     "chat" => crate::chat_command::run_chat_command(rest),
     "gateway" => crate::gateway_command::run_gateway_command(rest),
     "dashboard" => crate::dashboard_command::run_dashboard_command(rest),
@@ -738,12 +737,10 @@ fn has_positional_arguments(args: &[String]) -> bool {
 
 fn has_conflicting_attach_option(args: &[String]) -> bool {
   args.iter().any(|arg| {
-    arg == "--resume"
-      || arg == "-r"
-      || arg.starts_with("--resume=")
-      || arg == "--continue"
-      || arg == "-c"
-      || arg == "--fork"
+    matches!(
+      arg.as_str(),
+      "--resume" | "-r" | "--continue" | "-c" | "--fork"
+    ) || arg.starts_with("--resume=")
   })
 }
 
@@ -808,11 +805,6 @@ mod incident_dispatch_tests {
 
   #[test]
   fn routes_the_incident_command_with_parsed_window_options() {
-    // The routed dispatch parses the options, resolves the window
-    // once, and runs the command (over whatever logs exist under the
-    // agent dir -- the fixture-backed coverage lives in the incident
-    // module's own tests); a routed run never fails with a usage
-    // error.
     let result = handle_public_command(&args(&[
       "incident",
       "--since",

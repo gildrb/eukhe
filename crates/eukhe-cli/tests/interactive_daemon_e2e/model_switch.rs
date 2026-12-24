@@ -1,10 +1,3 @@
-//! Changing models mid-session in the TUI: the `/model` picker (daemon
-//! `set_model`) moves the session from Anthropic Messages to `OpenAI`
-//! Responses, the cycle key (daemon `cycle_model` within the scoped
-//! models) moves it back, and each segment runs a `bash` tool call and
-//! its result against a loopback provider serving both APIs. Every
-//! request is held to its API's rules, at the session's thinking level.
-
 use super::*;
 
 #[path = "../support/provider_mock.rs"]

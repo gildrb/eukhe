@@ -1,11 +1,3 @@
-//! The daemon-ensure concern: the CLI's supervisor command
-//! (`eukhe --mode daemon --daemon-socket <p>`, run by
-//! [`eukhe_client::launcher::ProcessLauncher`], which probes the socket and
-//! applies the replacement verdict), how long the supervisor it starts
-//! lives ([`SupervisorLife`]), the `eukhe shutdown` hint its errors name,
-//! and the CLI's socket takeover (stopping this user's eukhe supervisor
-//! that holds the socket).
-
 use std::future::Future;
 
 use anyhow::Context as _;

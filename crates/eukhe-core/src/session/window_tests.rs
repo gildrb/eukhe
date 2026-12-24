@@ -19,12 +19,6 @@ fn fixture() -> String {
   rows.into_iter().map(|row| row.to_string() + "\n").collect()
 }
 
-/// An attribution targeting a discarded-prefix (older-path) assistant:
-/// the older-path stats must carry the assistant's cumulative aggregate
-/// (TS `applyChildUsageAttributions` over the whole file), not its raw
-/// row — otherwise the child spend attributed to a pre-window assistant
-/// vanishes from the windowed `get_session_stats` while a full open
-/// counts it.
 #[test]
 fn older_path_stats_fold_child_usage_attributions() {
   let dir = tempfile::tempdir().unwrap();
@@ -76,10 +70,6 @@ fn older_path_stats_fold_child_usage_attributions() {
   assert!((stats.cost - 0.165).abs() < 1e-9);
 }
 
-/// The walk keeps a target's LAST cumulative aggregate for the fold
-/// even when more attributions follow it in file order: the walk runs
-/// newest-first, so the FIRST aggregate seen per target is the last
-/// one written — the cumulative aggregate the TS fold ends with.
 #[test]
 fn older_path_stats_keep_a_targets_last_aggregate() {
   let dir = tempfile::tempdir().unwrap();
@@ -118,10 +108,6 @@ fn older_path_stats_keep_a_targets_last_aggregate() {
   assert!((stats.cost - 0.198).abs() < 1e-9);
 }
 
-/// A MALFORMED aggregate (null, a scalar) must not replace a valid row
-/// usage with zeros: the capture gate accepts objects only, so the raw
-/// row stays the counted bill — the same skip the session-store fold
-/// applies to a non-object aggregate.
 #[test]
 fn older_path_stats_skip_malformed_aggregates() {
   let dir = tempfile::tempdir().unwrap();
@@ -154,12 +140,6 @@ fn older_path_stats_skip_malformed_aggregates() {
   assert!((stats.cost - 0.125).abs() < 1e-9);
 }
 
-/// The boundary model the per-model usage fold seeds its timeline with:
-/// the newest `model_change` in the discarded prefix — NOT the leaf's
-/// model. A post-compaction switch inside the retained window must not
-/// re-label the boundary's early summarizer spend (the Bugbot/Macroscope
-/// window-seed round: seeding with the leaf's model billed the boundary
-/// rows on the wrong side of the switch).
 #[test]
 fn boundary_model_is_the_prefixs_newest_model_change_not_the_leafs() {
   let dir = tempfile::tempdir().unwrap();
@@ -254,9 +234,6 @@ fn blank_rows_and_uncompacted_context_are_warm() {
     }
 }
 
-/// An old session's goal rows (`thread_goal_state`, one of them malformed)
-/// on and off the branch leave the window as it is: the compactions count
-/// and the settings hydrate; nothing reads the rows.
 #[test]
 fn legacy_goal_rows_leave_the_window_and_its_physical_metadata() {
   let dir = tempfile::tempdir().unwrap();
@@ -278,13 +255,6 @@ fn legacy_goal_rows_leave_the_window_and_its_physical_metadata() {
   }
 }
 
-/// The Anthropic subscription warning's once-per-session-lifecycle marker
-/// hydrates from the discarded prefix (operator
-/// directive 2026-09-29): the walk parses on-path custom rows beyond the
-/// retained window, so a resume of a long session reads the marker without
-/// paying a full-file parse — and the cached sidecar serves it warm. The
-/// matcher is honest about the payload: a row with `data.shown` false is
-/// not a marker.
 #[test]
 fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
   let dir = tempfile::tempdir().unwrap();
@@ -293,9 +263,6 @@ fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
     .lines()
     .map(|line| serde_json::from_str(line).unwrap())
     .collect();
-  // Put the marker deep in the discarded prefix, on the active chain
-  // (u0 parents to the marker,
-  // the marker parents to the settings row).
   rows[2]["parentId"] = json!("marked");
   rows.insert(
         2,
@@ -320,9 +287,6 @@ fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
   assert!(!store.anthropic_warning_shown());
 }
 
-/// A `custom` row with the marker's type but `data.shown` false is not the
-/// marker: the gate's payload check keeps a future un-show payload (or a
-/// foreign row borrowing the type) from suppressing the warning.
 #[test]
 fn an_unshown_marker_row_never_hydrates_the_gate() {
   let dir = tempfile::tempdir().unwrap();
@@ -515,9 +479,6 @@ fn reverse_reader_preserves_long_lines_and_unterminated_tail() {
 
 #[test]
 fn windowed_context_is_byte_identical_to_the_cold_parse() {
-  // The resumed worker's first model request is built from this context:
-  // the windowed open (cold scan and sidecar-warm alike) must reproduce
-  // the full parse byte for byte.
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("byte-parity.jsonl");
   let body: String = fixture()
@@ -556,11 +517,6 @@ fn windowed_context_is_byte_identical_to_the_cold_parse() {
   }
 }
 
-/// One-copy adoption oracle: after `adopt_window`, the manager's
-/// `active_context` must be byte-identical to an un-adopted window's
-/// `context()` over the same file (cold walk and sidecar-warm alike) —
-/// the detach changes WHO holds the retained rows, never WHAT the
-/// served context is.
 #[test]
 fn adopted_context_matches_unadopted_window_byte_for_byte() {
   let dir = tempfile::tempdir().unwrap();
@@ -576,9 +532,6 @@ fn adopted_context_matches_unadopted_window_byte_for_byte() {
         .collect();
   std::fs::write(&path, &body).unwrap();
   for phase in ["cold", "warm"] {
-    // The reference opens FIRST in the cold pass (the adopted open in
-    // the same pass warms the sidecar, which is fine — the parity is
-    // about WHO holds the rows, not which side hit the cache).
     let reference = WindowedSessionStore::open(&path).unwrap().unwrap();
     assert_eq!(
       reference.read_stats().cache_hit,
@@ -613,9 +566,6 @@ fn adopted_context_matches_unadopted_window_byte_for_byte() {
   }
 }
 
-/// The detached window keeps its snapshot/settings/metadata surfaces,
-/// and its transcript context moves to the owning manager — `context()`
-/// on a detached window is a programming error, caught loudly.
 #[test]
 #[should_panic(expected = "detached window's transcript context")]
 fn detached_window_serves_lookups_but_not_its_own_context() {
@@ -641,10 +591,6 @@ fn detached_window_serves_lookups_but_not_its_own_context() {
   let _ = window.context();
 }
 
-/// Post-adoption mutations keep the served context current: a live
-/// child-usage attribution whose target is a RETAINED assistant folds
-/// into the manager's own entry (the one-copy authority once the
-/// window's bodies are detached).
 #[tokio::test]
 async fn adopted_manager_live_attribution_reaches_the_served_context() {
   let dir = tempfile::tempdir().unwrap();
@@ -715,8 +661,6 @@ async fn adopted_manager_live_attribution_reaches_the_served_context() {
   );
 }
 
-/// A no-compaction fixture: the walk retains every row, so the window
-/// covers the whole file (`retained_whole_file`).
 fn full_history_fixture() -> String {
   let mut rows = vec![
     json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
@@ -733,10 +677,6 @@ fn full_history_fixture() -> String {
   rows.into_iter().map(|row| row.to_string() + "\n").collect()
 }
 
-/// The historical snapshot over a full-history window serves the retained
-/// rows without the file: with the sole-writer lease held, deleting the
-/// session file cannot fail the snapshot (the fast path never touches the
-/// path), and the served entries are the historical read's exact result.
 #[tokio::test]
 async fn full_history_snapshot_serves_retained_rows_without_the_file() {
   let dir = tempfile::tempdir().unwrap();
@@ -776,9 +716,6 @@ async fn full_history_snapshot_serves_retained_rows_without_the_file() {
   );
 }
 
-/// Without the sole-writer lease another writer may have appended out of
-/// band, so the gate stays closed and the historical read still serves
-/// whatever the file gained.
 #[tokio::test]
 async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
   use std::io::Write as _;
@@ -802,9 +739,6 @@ async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
   );
 }
 
-/// A compaction boundary window discards a prefix by design: the fast
-/// path must never claim coverage, and the historical read must keep
-/// serving the pre-window rows even under the lease.
 #[tokio::test]
 async fn boundary_window_snapshot_keeps_the_historical_read() {
   let dir = tempfile::tempdir().unwrap();

@@ -1,50 +1,30 @@
-//! Headless e2e for the slash-menu panel's top border (the operator's
-//! 2026-09-26 directive): the dropdown opens with the one full-width
-//! muted rule every inline menu panel opens with (TS `MenuPanel.render`,
-//! the rule that separates a panel from the transcript above), drawn
-//! directly above the menu rows — so an open slash-command menu reads as
-//! a panel, not as loose transcript rows.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod mock_supervisor;
+mod supervisor_wire;
+use headless::options;
+use supervisor_wire::write_json;
+
 use mock_supervisor::MockSupervisor;
 
 mod empty_session;
-mod headless;
 use empty_session::attach_data;
-mod supervisor_wire;
-use supervisor_wire::write_json;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
-use headless::options;
 use serde_json::json;
 
 impl MockSupervisor {
-  /// Serve one connection: attach an empty session, then answer the
-  /// loop's requests.
   fn serve(self) {
     let (stream, mut writer) = self.accept(&[]);
 
@@ -153,8 +133,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
   outcome.frames
 }
 
-/// The menu's selected row: the `>` marker before a command name (the
-/// editor's own `> ` prompt row is followed by the typed `/`).
 fn is_selected_menu_row(line: &str) -> bool {
   line
     .trim_start()
@@ -163,10 +141,6 @@ fn is_selected_menu_row(line: &str) -> bool {
     .is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
-/// Typing `/` opens the slash-command panel with its top border: the
-/// full-width muted rule renders directly above the selected marker row —
-/// no blank row between them — so the panel reads as open against the
-/// transcript above it.
 #[test]
 fn slash_menu_opens_with_the_top_border_rule() {
   let steps = vec![

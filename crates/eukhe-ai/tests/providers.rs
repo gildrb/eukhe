@@ -1,5 +1,3 @@
-//! Port of `test/providers.test.ts`.
-
 mod common;
 
 use std::collections::{HashMap, VecDeque};

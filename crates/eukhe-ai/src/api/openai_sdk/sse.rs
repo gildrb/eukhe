@@ -1,8 +1,3 @@
-//! `Stream.fromSSEResponse` of the `openai` SDK: line decoding, SSE record
-//! decoding, `[DONE]`, JSON parsing, and `APIError` for error payloads.
-//! Aborting the request signal ends the stream silently (the SDK swallows
-//! transport abort errors).
-
 use bytes::Bytes;
 use eukhe_chord::context::AbortSignal;
 use futures::stream::BoxStream;

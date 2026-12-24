@@ -1,13 +1,3 @@
-//! Port of `test/classifier-models.test.ts`.
-//!
-//! "rejects chat models at the classifier entry point at runtime" casts a
-//! chat model to a classifier model; Rust's `Models::classify` takes a
-//! `&ClassifierModel`, so the closest Rust-observable equivalent checks the
-//! runtime narrowing `classify` performs. The `fetch` halves of the Jev
-//! routing cases and of "routes `OpenAI` GPT-6 Luna through the Decisions API
-//! with images" are deferred to the `typesafe-system-one` and
-//! `openai-decisions` modules (the mock `fetch` helpers are crate-private).
-
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

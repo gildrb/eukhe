@@ -4,7 +4,6 @@ fn provider(base: &str) -> CombinedAutocompleteProvider {
   CombinedAutocompleteProvider::from_registry(std::path::PathBuf::from(base))
 }
 
-/// The suggestions of a synchronous lookup (every source except `@`).
 fn ready(lookup: Option<SuggestionLookup>) -> Suggestions {
   match lookup {
     Some(SuggestionLookup::Ready(suggestions)) => suggestions,
@@ -84,10 +83,6 @@ fn hidden_commands_drop_rows_from_the_menu() {
   );
 }
 
-/// TS #2144 `getServiceTierCompletions`: the `/tier` argument position
-/// offers the injected items, filtered by the typed term, with the
-/// current tier marked in the description; other commands fall
-/// through to path completion.
 #[test]
 fn tier_argument_completions_list_filter_and_mark_current() {
   let mut provider = provider("/tmp");
@@ -185,12 +180,6 @@ fn path_completion_lists_directories_first() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Dot entries list only for an explicit dot-prefix anchor (the
-/// operator's 2026-09-25 directive): a directory browse (`./`, `src/`,
-/// `..`, the empty root prefix) must not surface the cwd's dotfiles --
-/// the old forced pass listed the whole cwd and a `.claude` directory
-/// rode first -- while a typed dot prefix (`.h`, `./.cl`) still
-/// completes hidden paths.
 #[test]
 fn dotfiles_list_only_for_a_dot_prefix_anchor() {
   let outer = tempfile::TempDir::new().expect("temp dir");
@@ -219,9 +208,6 @@ fn dotfiles_list_only_for_a_dot_prefix_anchor() {
   // the same class of listing.
   assert_eq!(values("src/"), ["src/module.rs"]);
   assert_eq!(values(""), ["src/", "main.rs"]);
-  // A bare `.` is the dot-name browse (the bash `.`-then-Tab): the
-  // dot entries list. A bare `..` searches a `..` filename prefix
-  // (TS basename parity), so nothing matches and no menu opens.
   assert_eq!(values("."), [".claude/", ".hidden"]);
   assert!(provider
     .get_suggestions(&["..".to_string()], 0, 2, true)
@@ -230,18 +216,10 @@ fn dotfiles_list_only_for_a_dot_prefix_anchor() {
   // entries list again.
   assert_eq!(values("./.cl"), ["./.claude/"]);
   assert_eq!(values(".h"), [".hidden"]);
-  // A trailing `.` after a separator is the same explicit dot-name
-  // browse (`src/.`, `~/.` are the natural next keystrokes after a
-  // directory browse when completing a hidden name).
   assert_eq!(values("src/."), ["src/.local"]);
   assert_eq!(values("./."), ["./.claude/", "./.hidden"]);
 }
 
-/// The `@` fuzzy file search (the ported fd walk): nested matches list
-/// with fd's semantics -- hidden entries included, `.git` pruned --
-/// the scoped `@src/par` form walks `src` and keeps the typed scope
-/// in the display, and applying a file item leaves the trailing
-/// space the TS `@` branch adds.
 #[test]
 fn at_prefix_lists_nested_fuzzy_matches() {
   let outer = tempfile::TempDir::new().expect("temp dir");
@@ -288,9 +266,6 @@ fn at_prefix_lists_nested_fuzzy_matches() {
   assert_eq!(result.cursor_col, 31);
 }
 
-/// `@` at prompt start lists the family's agents ahead of the file
-/// matches; later in the prompt (or quoted) it stays a file mention.
-/// Applying an agent leaves the space before the message.
 #[test]
 fn at_prompt_start_offers_agents_ahead_of_files() {
   let outer = tempfile::TempDir::new().expect("temp dir");
@@ -406,11 +381,6 @@ fn empty_items_render_the_shared_no_match_row() {
   assert_eq!(text, "  No matching commands");
 }
 
-/// Every overlay row clamps to the render width: the menu rows pad to
-/// it and the status rows (scroll indicator, no-match) truncate to
-/// it, so a narrow dropdown never emits a row wider than its dock (the
-/// overlay renders the rows straight into the editor dock, and an
-/// unclamped `(n/m)` would overwrite the adjacent terminal cells).
 #[test]
 fn narrow_renders_never_exceed_the_frame_width() {
   let mut described = item("cmd0");
@@ -454,7 +424,6 @@ fn best_match_prefers_exact_then_prefix() {
   assert_eq!(state.best_match_index("zzz"), None);
 }
 
-/// A `skill:` entry as the daemon `get_commands` response carries it.
 fn skill_entry(name: &str, description: &str, scope: &str) -> serde_json::Value {
   serde_json::json!({
       "name": name,
@@ -524,12 +493,6 @@ fn skill_commands_suggest_for_the_typed_prefix_and_inline_references() {
   );
 }
 
-/// The submit-side contract the mid-line menu feeds: every `/skill:` token
-/// the provider knows expands (the engine's `<skill>` protocol, resolver
-/// supplied by the submit path), unknown and non-skill tokens stay
-/// literal. The token scan itself is eukhe-types'
-/// `slash_commands::skill_invocations`, tested there; this pins the
-/// provider-listed names as the resolver.
 #[test]
 fn provider_skill_names_resolve_the_mid_text_expansion() {
   let provider = provider_with_skill("/tmp");
@@ -558,10 +521,6 @@ fn provider_skill_names_resolve_the_mid_text_expansion() {
 
 #[test]
 fn skill_command_completes_into_the_argument_position() {
-  // A skill invocation always wants the user's request text (a bare
-  // submission would expand into the protocol with no task), so the
-  // completion lands in the argument position: the trailing space
-  // stays and the cursor sits after it, ready for the request.
   let provider = provider_with_skill("/tmp");
   let item = item("skill:brainstorm");
   let result =
@@ -572,10 +531,6 @@ fn skill_command_completes_into_the_argument_position() {
 
 #[test]
 fn skill_completions_apply_through_the_slash_path() {
-  // TS `applyCompletion` finds skill items over the whole command
-  // list, so a menu-confirmed skill keeps the leading `/` and stays
-  // a command submission (the file path would drop it) -- landing in
-  // the argument position like the direct slash completion.
   let provider = provider_with_skill("/tmp");
   let item = item("skill:brainstorm");
   let result =
@@ -648,9 +603,6 @@ fn source_tag_ladder_matches_ts() {
     }
     value
   };
-  // Builtins keep their own tag; auto/local/cli take the scope
-  // prefix; an unknown scope reads temporary; an npm source appends
-  // its spec.
   assert_eq!(
     autocomplete_source_label(&source_info("builtin", None)).as_deref(),
     Some("#builtin")

@@ -1,9 +1,3 @@
-//! Transcript messages: system, user, assistant, and tool-result messages,
-//! plus the deferred-response handle and assistant diagnostics.
-//!
-//! Each message struct serializes its own `role` tag first; [`Message`]
-//! serializes untagged and deserializes by dispatching on `role`.
-
 use std::sync::Arc;
 
 use indexmap::IndexMap;

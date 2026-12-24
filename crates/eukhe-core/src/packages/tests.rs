@@ -1,7 +1,3 @@
-//! Integration tests for npm and git package flows against local fixtures:
-//! a bash "npm" shim (no network) and a bare git repo cloned over the
-//! filesystem. These exercise the real child-process sequences the CLI runs.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -495,9 +491,6 @@ fn git_ref_checkout_installs_the_pinned_revision() {
 
 #[test]
 fn checkout_fallback_only_serves_a_binary_inside_the_checkout() {
-  // Regression: the compile-time checkout root served bundled skills and
-  // the kernel runtime to ANY binary, so a shipped binary read whatever
-  // sat at the build machine's path on the user's machine.
   let temp = tempfile::tempdir().unwrap();
   let checkout = temp.path().join("checkout");
   let inside = checkout.join("target").join("debug");

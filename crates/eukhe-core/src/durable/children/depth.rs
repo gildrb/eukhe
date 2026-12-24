@@ -1,7 +1,3 @@
-//! The session's runtime RLM depth bound (`set_rlm_max_depth`): kept in the
-//! `eukhe.rlm.max-depth` conversation document so the bound a user set
-//! survives a restart.
-
 use crate::durable::autonomous::{conversation_of, read_doc};
 use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::context::Context;

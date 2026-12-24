@@ -1,14 +1,3 @@
-//! Where the model of every model role comes from (`bend/model_roles.bend`,
-//! entry `bend/ffi_model_roles.bend`; `laws/model_roles.bend`): a role's
-//! own setting when it is set; else the all-roles setting
-//! (`modelRoles.all`) when it is set and the role takes a chat model
-//! (every role but speech and dictation); else the role's default. The
-//! table answers every role once, in `ModelRole::ALL` order.
-//!
-//! The selectors on the wire are opaque ids: a role's own setting is its
-//! index in `ModelRole::ALL` plus 1, the all-roles setting is 0, so the
-//! reply names which setting each role takes.
-
 use eukhe_types::model_roles::ModelRole;
 
 use crate::wire::{WireError, Writer};

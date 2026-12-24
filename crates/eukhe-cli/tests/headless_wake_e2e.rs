@@ -1,11 +1,3 @@
-//! Headless parity (REPORT.md, finish drill): the real binary, an isolated
-//! HOME, and the scripted faux provider (`EUKHE_FAUX_SCRIPT`). A `bash`
-//! script outlives the blocking budget (500 ms here) and detaches; the
-//! model ends its turn promising to report. The settled job wakes the
-//! session into another turn in print mode (which exits only once the
-//! session is quiescent) and in RPC mode; and a run that ends as
-//! `model_error` exits non-zero in both print output modes.
-
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;

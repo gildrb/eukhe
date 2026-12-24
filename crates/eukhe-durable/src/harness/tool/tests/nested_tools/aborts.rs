@@ -1,5 +1,3 @@
-//! Nested calls a caller leaves running, aborts, cancels, or reattaches to.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 

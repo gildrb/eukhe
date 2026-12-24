@@ -1,11 +1,3 @@
-//! The installer's layout change, done as install.sh does it: a new payload
-//! `<root>/eukhe-<version>` from a stage directory beside it, then the
-//! launcher replaced by rename. Until that rename the launcher still execs
-//! the running payload, so a failure at any earlier step, or a crash, leaves
-//! the install as it was. A payload placed but not yet switched to is a
-//! staged update (`/restart` switches to it). The previous payload stays for
-//! a daemon that still runs it.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

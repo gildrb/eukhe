@@ -1,10 +1,3 @@
-//! Rust-observable equivalents of `test/delta-tracker/retention.test.ts`.
-//!
-//! The TS scenarios run a worker with `--expose-gc` and watch `WeakRef`s.
-//! Here the same retention contracts are checked deterministically: a weak
-//! reference to a container's `Arc` allocation is dead exactly when nothing
-//! (tracker, change, prepared, draft handle, registry) still owns it.
-
 use std::sync::Arc;
 
 use super::{track, Tracker};

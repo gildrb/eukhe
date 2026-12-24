@@ -1,12 +1,3 @@
-//! The local OAuth callback server.
-//!
-//! One fresh listener per candidate port (a failed bind cannot reuse a
-//! socket), on the registered redirect ports; the login flow races the
-//! browser callback against a manual paste. Every callback-route hit
-//! settles one outcome (the code, or why it cannot complete the login)
-//! for the flow to take; the slot re-arms once taken. The served pages
-//! keep the TS product's success/error wording.
-
 use crate::html::escape;
 use std::sync::Arc;
 
@@ -72,9 +63,6 @@ impl CallbackShared {
     if slot.is_none() {
       *slot = Some(result);
       drop(slot);
-      // `notify_one` stores a permit when no waiter is registered
-      // yet: a wait between its empty-slot check and its `notified`
-      // registration still wakes (`notify_waiters` would hang it).
       self.notify.notify_one();
     }
   }
@@ -126,9 +114,6 @@ impl CallbackServer {
       let expected_state = expected_state.to_string();
       let task = tokio::spawn(async move {
         loop {
-          // The strong handle lives only inside one poll: a
-          // dropped server closes the listener even while this
-          // loop waits.
           let accepted = std::future::poll_fn(|context| match weak_listener.upgrade() {
             Some(listener) => listener.poll_accept(context).map(Some),
             None => std::task::Poll::Ready(None),

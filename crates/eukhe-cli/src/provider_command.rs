@@ -1,14 +1,3 @@
-//! `eukhe provider`: the provider capability surface and the stored
-//! accounts.
-//!
-//! `caps` prints what each provider's API offers besides chat streaming,
-//! read from the quirks rulebook through `Models::provider_capabilities`; it
-//! sends nothing. `models` asks the named provider's own model-listing
-//! endpoint: the one subcommand that talks to the network, and only to the
-//! provider the user configured. A provider without the operation fails
-//! with a message, never a fallback. `accounts` lists each provider's
-//! stored accounts; `logout` removes one.
-
 use eukhe_ai::capabilities::{Capabilities, Capability, ListedModel, Support};
 use eukhe_ai::models::{Models, ModelsCapabilityOptions};
 use eukhe_core::auth::AuthStorage;

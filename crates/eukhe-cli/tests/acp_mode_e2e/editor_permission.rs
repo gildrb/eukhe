@@ -1,11 +1,3 @@
-//! The editor's say on irreversible effects (spec I12): a fake editor
-//! answers `session/request_permission`. An irreversible step (a `git
-//! push` to a bare repository in the workspace: classed net, no network)
-//! asks once and runs on allow; a rejected step and the steps after it do
-//! not run and the tool result says the editor refused; a reversible step
-//! asks nothing; an editor that does not serve the method is asked once,
-//! never again, and the effect runs.
-
 use super::*;
 
 /// A daemon-attached lane whose workspace (the home, also the cwd) is a

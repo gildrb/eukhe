@@ -1,7 +1,3 @@
-//! The `workflow_activity` and `workflow_cancel` worker arms: the
-//! `/workflows` view's lane over the main conversation's dynamic workflow
-//! runs (`eukhe_core::durable::workflow`).
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::workflow::{cancel_run, snapshots};
 use serde_json::{json, Value};

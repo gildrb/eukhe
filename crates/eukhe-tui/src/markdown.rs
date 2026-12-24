@@ -1,8 +1,3 @@
-//! Markdown rendering ported from `packages/tui/src/components/markdown.ts`
-//! (the block/inline subset that appears in agent sessions: headings,
-//! paragraphs, fenced code, lists, blockquotes, hr, and inline emphasis,
-//! code, and links). Emits styled `Line`s instead of ANSI strings.
-
 mod geometry;
 mod inline;
 #[cfg(test)]
@@ -69,16 +64,6 @@ impl MarkdownStyle {
       quote_border: theme.fg_style(C::MdQuoteBorder),
       hr: theme.fg_style(C::MdHr),
       list_bullet: theme.fg_style(C::MdListBullet),
-      // The TS source styles `**bold**`/`*ital*`/`~~strike~~` (and the
-      // heading taper) through chalk; in the deployed TS binary the
-      // chalk modifiers never reach the wire -- only its raw-ANSI
-      // colors render (probe vs the installed 0.9.5 binary: headings
-      // `#`-`######` render in mdHeading alone, inline strong/em/strike
-      // render plain, inline code stays colored). The same evidence
-      // shape as the link label's dropped underline (see
-      // `legacy_link_row_is_underlined_and_shows_the_url`): the
-      // markers survive parsing (run boundaries stay intact) but carry
-      // no modifier.
       bold: Modifier::empty(),
       italic: Modifier::empty(),
       strikethrough: Modifier::empty(),
@@ -115,11 +100,6 @@ pub fn render_markdown_tagged(
   let blocks = parse_blocks(&normalized);
   for (i, block) in blocks.iter().enumerate() {
     let next = blocks.get(i + 1);
-    // A blank source line separates blocks: TS's lexer emits one `space`
-    // token per blank run and `renderToken` pushes one empty row for it
-    // (markdown.ts `case "space"`). `parse_blocks` skips the blank
-    // source lines, so the row is emitted here, ahead of the block it
-    // precedes; adjacent blocks keep their `blank_after` row.
     if block.sep_blank {
       lines.push(Vec::new());
     }
@@ -332,17 +312,7 @@ fn parse_blocks(text: &str) -> Vec<Block> {
       });
       continue;
     }
-    // Paragraph: consume until blank line or new block marker. TS's
-    // marked lexes the whole run as ONE paragraph token but its inline
-    // renderer preserves each soft newline (`applyTextWithNewlines`
-    // joins with `\n`, and the width pass breaks there), so the source
-    // lines are kept -- each renders as its own row, still one block
-    // (no `space` rows between them).
     let mut para_lines = vec![trimmed.to_string()];
-    // The block's last source line keeps its trailing whitespace (the
-    // TS lexer's paragraph token carries it; the rendered row ends
-    // `stream. ` with the space inside the styled span -- probe vs the
-    // TS binary, the expanded compaction summary).
     let mut last_raw = line;
     i += 1;
     while i < src_lines.len() {
@@ -477,12 +447,6 @@ fn heading_spans(text: &str, style: &MarkdownStyle) -> Vec<Span> {
 fn render_block(block: &Block, width: usize, style: &MarkdownStyle, out: &mut Vec<Line>) {
   match &block.kind {
     BlockKind::Heading => {
-      // The TS source tapers headings by level (h1 bold+underline,
-      // h2/h3 bold, h4 bold+italic, h5/h6 italic), all through
-      // chalk; in the deployed TS binary the chalk modifiers never
-      // reach the wire, so every level renders in the heading color
-      // alone (probe vs the installed 0.9.5 binary: `# H1`, `## H2`,
-      // and `### H3` all render bare mdHeading).
       let spans = heading_spans(&block.lines[0], style);
       wrap_spans(&spans, width, style.heading, out);
     }
@@ -495,14 +459,6 @@ fn render_block(block: &Block, width: usize, style: &MarkdownStyle, out: &mut Ve
       }
     }
     BlockKind::Code { lang } => {
-      // TS `renderCodeBlock`: no borders in the chat markdown - the
-      // block is `codeBlockIndent` (settings-driven, default "  ")
-      // outside the styled code line, each source line rendered with
-      // the codeBlock style. The theme's `codeBlockBorder` hook exists
-      // in the TS MarkdownTheme too and is unused by the renderer on
-      // both sides. TS `renderBlock` then wraps every code row
-      // (wrapTextWithAnsi), so a continuation row starts at column 0
-      // with no re-added indent.
       for row in code_rows(block, lang.as_deref(), style) {
         wrap_spans(&row, width, style.code_block, out);
       }
@@ -550,10 +506,6 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
     out.finish_row(/*trim*/ false);
     return;
   }
-  // tokens: (text, style); alternating words and whitespace-run gaps. TS
-  // `splitIntoTokensWithAnsi` keeps each whitespace RUN whole (a run at a
-  // span boundary joins the previous gap token), never collapsing it to a
-  // single space.
   let mut tokens: Vec<(String, Style)> = Vec::new();
   for span in spans {
     let mut rest = span.content.as_str();
@@ -574,9 +526,6 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
   for (text, style) in tokens {
     let w = str_width(&text);
     if col + w > width && out.has_content {
-      // A wrapped row never carries its trailing gap: TS
-      // wrapTextWithAnsi drops the boundary space, so the styled
-      // content ends at the last word and the plain padding follows.
       out.finish_row(/*trim*/ true);
       col = 0;
       // drop leading whitespace at the new line start
@@ -587,21 +536,6 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
     // break overlong words; escape sequences copy through atomically
     // at zero width (OSC 8 sequences must never split mid-sequence)
     let mut rest: &str = text.as_str();
-    // The break loop used to re-measure `str_width(&rest)` and clone the
-    // remaining tail on EVERY emitted row, so one unbroken token longer
-    // than the wrap width (a padded fixture row, a base64 blob, a long
-    // path) wrapped in O(token_len * rows) time -- the first transcript
-    // frame of a resumed session paid seconds per megabyte of such
-    // tokens. The remaining width is tracked arithmetically instead:
-    // measured once (the caller's `w`), decremented by each row's
-    // emitted width, with `rest` sliced in place (no tail clones). For
-    // content whose per-char widths sum to its grapheme width -- every
-    // printable-ASCII/escape/tab token, the catastrophic class -- the
-    // arithmetic is exact; a row split inside a multi-char grapheme
-    // cluster is the one non-additive case, so a tentative exit is
-    // confirmed against one true measure before the leftover is
-    // pushed (the correctness backstop, never the hot path: an exact
-    // run leaves at most `width` columns to re-measure).
     let mut rest_width = w;
     loop {
       if rest_width + col <= width {

@@ -1,6 +1,3 @@
-//! The saved-session surfaces: the `list`/`list_saved_sessions`/`create`
-//! handlers, the stale-id binding and rebind seam, and the saved-row
-//! builders.
 use futures::future::join_all;
 
 use super::{
@@ -149,35 +146,16 @@ impl Supervisor {
   /// resident rebinds.
   pub(crate) async fn binding_target(&self, selector: &str) -> Option<Arc<ResidentWorker>> {
     let binding = self.session_bindings.binding_for(selector)?;
-    // A binding without a session id identifies no durable session:
-    // its create never completed, and whatever later owns the file
-    // path is a different session (or none at all) - rebinding into
-    // it is the foreign-session hazard, not a recovery.
     let binding_session_id = binding.session_id.as_deref()?.to_string();
     let session_file = binding.session_file.as_deref()?.to_string();
     let resident = self.registry.find_by_session_file(&session_file).await?;
-    // The resident must BE the binding's session, not merely hold its
-    // file: a reused path must not let one session's stale ids
-    // rebind into the different session that now owns the path - the
-    // durable id is the identity the rebind follows.
     let resident_session = resident.descriptor.lock().await.root_session_id.clone();
     if resident_session.as_deref() != Some(binding_session_id.as_str()) {
       return None;
     }
-    // Only a connected resident rebinds: a worker mid-teardown or one
-    // left by a failed launch would answer `Session worker is not
-    // connected` instead of the unknown-session failure the client can
-    // act on.
     if resident.cmd_tx.lock().await.is_none() {
       return None;
     }
-    // Only a session-ready resident rebinds: a replacement's command
-    // channel exists before its create replay finishes, so a command
-    // routed mid-replay would bounce off the worker's require-created
-    // gate instead of waiting out the replacement. `None` keeps the
-    // unknown-session failure - the client's own retry (the TUI
-    // re-attaches by the durable session id) rides the
-    // replacement-aware route and lands once the replay answers.
     if !resident.route_state().session_ready {
       return None;
     }
@@ -255,17 +233,6 @@ impl Supervisor {
           total,
           scan_active_session_id.as_deref(),
         );
-        // A failed send is the connection loop's death notice (its
-        // receiver is gone): the remaining folds serve nobody, so
-        // the callback stops the scan (the response travels the
-        // same dead channel and drops with it). The scan runs on
-        // the blocking pool, so it must never wait on client I/O:
-        // a FULL queue skips the PROGRESS frame first and retries
-        // the row (the row is the data; the frame is a UI hint),
-        // and a still-full queue skips the row too — the terminal
-        // response carries the authoritative rows regardless,
-        // and the fold still has to visit every file for the data
-        // itself.
         let bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
         match stream_rows.try_send(bundle) {
           Ok(()) => true,
@@ -429,9 +396,6 @@ impl Supervisor {
       let completion = session_list_progress(command_id, file_total, file_total, active_session_id);
       let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
     }
-    // The streamed rows already reached the client through the scan
-    // (and the passive merge above); the terminal response is the
-    // authoritative array (the scan never re-orders after streaming).
     Ok(infos.iter().map(saved_session_row).collect())
   }
 
@@ -447,12 +411,6 @@ impl Supervisor {
       return Ok(self.worker_summaries(&residents).await);
     }
     let cwd = cwd.map(str::to_owned);
-    // TS `buildSessionList` order: saved rows (resident ones
-    // replaced in place by their live summary), then passive
-    // ledger children, then resident-only rows. The residents'
-    // summaries run concurrently (each bounded by
-    // `SUMMARY_TIMEOUT_MS`) and the filesystem walk runs in the
-    // blocking pool, so one wedged worker cannot stall the list.
     let mut residents = Vec::new();
     let mut resident_roots = Vec::new();
     for resident in self.registry.list().await {
@@ -464,9 +422,6 @@ impl Supervisor {
         );
         drop(descriptor);
         residents.push(resident);
-        // Resident roots carry their active session id
-        // so passive children of a resident parent
-        // report parentActiveSessionId.
         resident_roots.push(identity);
       }
     }
@@ -560,19 +515,7 @@ impl Supervisor {
     command: &DaemonCommand,
     client_id: String,
   ) -> Result<Value> {
-    // The per-file open single-flight (TS `openingWorkers`): one
-    // create at a time per session file. A concurrent open waits
-    // behind this one and then reuses the worker it launched — both
-    // reaching the launch would race the runtime session lease.
     let opening_guard = self.opening_guard(command).await?;
-    // TS `createOrReuseWorker`'s reuse seam: an open of a session file
-    // a live worker already serves answers the LIVE binding (the
-    // client attaches next) instead of launching a second worker over
-    // the same file — a launch the runtime session lease would reject
-    // with `Session is already active`. `None` keeps the launch path.
-    // The seam runs BEFORE the name check (TS reserves names only on
-    // the fresh-launch path): a named open of an already-active
-    // session reuses it — its own name is not a conflict.
     if let Some(summary) = self
       .reuse_live_worker_for_create(command, &client_id)
       .await?
@@ -602,17 +545,6 @@ impl Supervisor {
     if let Some(scope) = &name_scope {
       self.assert_session_name_available(scope).await?;
     }
-    // TS daemon-supervisor.ts: only a `client_owned`-lifecycle create
-    // is client-owned (`ownerClientId = command.lifecycle ===
-    // "client_owned" ? clientId : undefined`); unspecified and
-    // `Resident` lifecycles are unowned. Every RLM child spawn
-    // declares `Resident`, so a spawned child never inherits the
-    // spawning client's ownership: passivation deletes an owned
-    // worker's rows, and a stopped child under a surviving root must
-    // passivate instead (the walk e2e asserts the passive row
-    // survives the kill). A `None`-lifecycle create being owner-
-    // marked would hide its live session from every other client
-    // (`assertWorkerAccessibleToClient`), so it stays unowned too.
     let owner_client_id = matches!(
       command,
       DaemonCommand::Create {
@@ -622,22 +554,6 @@ impl Supervisor {
     )
     .then_some(client_id);
     let (resident, create_summary) = self.launch_worker(command, owner_client_id).await?;
-    // The launch registered its worker (the registry insert precedes
-    // the spawn). The single-flight stays held through the spawn
-    // admission below: an admission failure tears the resident down,
-    // and a concurrent open that had just reused it would hold a
-    // summary for a worker that no longer exists.
-    // Spawn admission is the moment the supervisor knows the child's
-    // edge firsthand. The ledger is the only topology store, so the
-    // append's outcome is load-bearing: admission fails if the spawn
-    // record cannot be made durable (a swallowed failure would admit a
-    // child that listing and hydration can never find after
-    // passivation). Admission reads the CREATE response: it is
-    // authoritative (launch_worker rejects a sessioned create without
-    // a durable non-empty session file). A fresh get_state here races
-    // worker replacement (a rebooting worker mid-replay answers
-    // without the session file yet) and would tear down a healthy
-    // child on a stale miss.
     if let Err(error) = self
       .record_rlm_child_admission(command, &create_summary)
       .await
@@ -650,10 +566,6 @@ impl Supervisor {
     // The admission settled: the single-flight may release (a
     // concurrent open's classification now finds a durable resident).
     drop(opening_guard);
-    // The response still matches attach/list rows exactly: prefer a
-    // fresh get_state, but a degraded one falls back to the
-    // authoritative create summary instead of failing the spawn (the
-    // session is durable at this point; the child is healthy).
     let summary = match self
       .route_command_typed(
         &resident,
@@ -667,24 +579,9 @@ impl Supervisor {
       Ok(response) if response.success => response.data.unwrap_or_else(|| create_summary.clone()),
       _ => create_summary.clone(),
     };
-    // The new session joins the agent roster immediately (subscribers
-    // see the roster_update before their next list) — as an
-    // authoritative pull write, so its embedded counter raises the
-    // stale-delta watermark for the resident.
     self
       .write_roster_summary_for_resident(&resident, &summary)
       .await;
-    // The new root's passive family renders immediately from the
-    // ledger edges - no transcript read on the event path - then one
-    // bounded background hydration fills each newly seeded row's
-    // durable display fields (cwd, model, thinking level) and
-    // publishes them as one update. A fresh session has no family;
-    // the guards skip every row another surface already seeded. The
-    // root is the CREATE response's session file (the authoritative
-    // durable path, exactly what admission reads): a get_state that
-    // answers mid-replay without its session file must not skip a
-    // resume's family, and a live get_state file that differs is
-    // still the same session.
     if let Some(root) = summary
       .get("sessionFile")
       .and_then(Value::as_str)
@@ -820,9 +717,6 @@ struct ResidentRoot {
 pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) -> Value {
   let mut row = json!({
       "id": info.id,
-      // TS `inactiveLifecycleForSession`: archived/crash markers stay
-      // archived; everything else is live once a message exists, draft
-      // otherwise.
       "lifecycle": crate::rlm_roster::inactive_lifecycle(info),
       "activity": "idle",
       "isSessionActive": false,
@@ -851,19 +745,11 @@ pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) ->
       .as_ref()
       .map(|parent| json!(parent)),
   );
-  // The persisted thinking level rides every saved-session summary row
-  // (the durable `thinking_level_change` entry): the agents-view Model
-  // column renders "model:level" for sessions without a live worker,
-  // top-level and subagent alike.
   insert_optional(
     &mut row,
     "thinkingLevel",
     info.thinking_level.as_ref().map(|level| json!(level)),
   );
-  // TS `summaryForInactiveSession` publishes the scan's own-usage
-  // summary: the agents-view roster record reads it before the saved
-  // catalog row's (own cost `daemon.usage ?? saved.usage`). The child's
-  // own row carries the child spend, so rollups never double count.
   insert_optional(
     &mut row,
     "usage",
@@ -969,21 +855,11 @@ pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Val
       .as_ref()
       .map(|(provider, model_id)| json!({ "provider": provider, "modelId": model_id })),
   );
-  // TS `serializeSavedSessionInfo` publishes the scan's own-usage
-  // summary: the agents-view spend columns and the archived-row
-  // keep-condition read `saved.usage.cost`. The child's own row
-  // carries the child spend, so rollups never double count.
   insert_optional(
     &mut row,
     "usage",
     info.usage.as_ref().map(|usage| json!(usage)),
   );
-  // TS #2506 `serializeSavedSessionInfo`'s optional
-  // `deletedDescendantUsage`: the recursive spend of ledger-tombstoned
-  // descendants (the listing arm attaches it from the spawn ledger's
-  // bucket). The agents-view recursive cost rollup adds it to this
-  // row's own cost — the deleted child keeps no row anywhere, its
-  // spend bills here exactly once.
   insert_optional(
     &mut row,
     "deletedDescendantUsage",

@@ -1,10 +1,3 @@
-//! Where a built-in storage scan starts (`bend/scan.bend`, entry
-//! `bend/ffi_scan.bend`; `laws/scan.bend`): the order a scan runs in,
-//! whether it continues after its cursor's id, and the refusal of a bad
-//! cursor or of a query that asks for another order. Each function encodes
-//! what the caller read of the cursor, calls [`Entry::Scan`] and decodes the
-//! answer.
-
 use crate::wire::Writer;
 use crate::{Entry, Error};
 

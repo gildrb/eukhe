@@ -1,9 +1,3 @@
-//! The RPC command surface, the workspace snapshots: `undo_turn` and
-//! `get_turn_diff` over the live session (`eukhe_core::undo`), with the
-//! daemon wire's reply shapes ([`eukhe_types::undo::UndoReply`],
-//! [`eukhe_types::undo::TurnDiffReply`]). An undo is refused while a run
-//! is going, as on the daemon wire.
-
 use std::sync::Arc;
 
 use eukhe_core::undo::{turn_diff, undo_turn as undo_session_turn};

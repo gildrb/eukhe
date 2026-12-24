@@ -1,9 +1,3 @@
-//! The per-prompt workspace snapshots of a top-level session
-//! (`bend/undo.bend`, entry `bend/ffi_undo.bend`; `laws/undo.bend`):
-//! [`step`] answers what a turn start, `/undo` or `/diff` does with the
-//! snapshots; [`fixes`] what `/undo` does to each changed path, [`seens`]
-//! what `/diff` says of it.
-
 use eukhe_types::undo::DiffScope;
 
 use crate::wire::{Reader, Writer};

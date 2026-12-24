@@ -1,6 +1,3 @@
-//! Turn rendering verifiers: streamed throughput, keybindings from
-//! settings, the queue strip, model resolution, and scoped model cycling.
-
 use super::*;
 
 /// Streaming-throughput verifier: two big (~12k-token) unpaced faux turns
@@ -18,32 +15,11 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // Two ~6k-token fillers (the faux provider counts with o200k_base: one
-  // token per " history"), unpaced: the faux provider streams each as
-  // ~3000 full-partial deltas as fast as it can. Every ~250-word segment
-  // carries a MARK-nn marker so mid-turn frames prove the applied content
-  // progressed instead of jumping once at turn end.
   let mut filler = String::new();
   for segment in 0..24 {
     let _ = write!(filler, "MARK-{segment:02} ");
     filler.push_str(&"history ".repeat(250));
   }
-  // Paced at 1500 tokens/second so the ~6k-token turn streams for
-  // ~4s: the mid-turn marker-progression assertion needs several wire
-  // updates inside the turn (an unpaced faux finishes in ~0.3s and the
-  // whole stream lands in a handful of frames). The capture paints at
-  // the terminal's frame rate (`FrameGate`, at most one frame per 16ms):
-  // without it every applied change is a frame (5.6k frames, each laying
-  // out the whole streaming message), a CPU-bound run whose wall time
-  // grew with the box load past the bound in full nightlies, which the
-  // product never pays. Gated it paints ~650 frames, ~21s for the whole
-  // test idle on Linux and 30-40s beside stress-ng --cpu 16 and a looping
-  // e2e suite (load 34-46). The pre-fix starvation pipeline (one ~4-token
-  // delta per 50ms tick, a tick-bound pace no free CPU speeds up) took
-  // 150+ seconds per turn, so 45s per turn on Linux keeps a 3x margin
-  // against it. On macOS a loaded pre-push host passed 45s before the
-  // gate, so the bound there stays 120s per turn.
-  // The mid-turn marker progression below is the content proof.
   let script = serde_json::json!({
       "engine": "faux",
       "tokensPerSecond": 1_500,
@@ -130,9 +106,6 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
     !rendered.contains("timed out waiting for the turn to finish"),
     "a WaitIdle barrier expired; the render starved behind the stream:\n{rendered}"
   );
-  // Both turns settled with their full text (the window follows the
-  // tail, so the second turn's marker is the strongest full-render proof).
-  // The marker may wrap at the text column, so the words are compared.
   let words = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
   assert!(
     words.contains("tail marker intact"),
@@ -143,10 +116,6 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
     Some(format!("{filler}second big turn done, tail marker intact").as_str()),
     "the final assistant text is the full second turn"
   );
-  // The applied content progressed mid-turn: the tail-following window
-  // showed a growing run of segment markers while the turn streamed (a
-  // starved pipeline shows the whole turn once at its end, so only the
-  // final markers would ever appear).
   let marks: std::collections::BTreeSet<String> = outcome
     .frames
     .iter()
@@ -183,10 +152,6 @@ async fn tui_headless_run_ends_only_after_the_paced_reply_shows_whole() {
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
-  // ~24k characters (~4k tokens) streamed at 20k tokens/second: the
-  // message streams (so it is paced) for ~0.2s, far faster than the
-  // pace shows it, so thousands of characters are backlog at the
-  // stream's end and the drain takes dozens of frames.
   let reply = format!("PACE-HEAD {}PACE-TAIL shown", "paced ".repeat(4_000));
   let script = serde_json::json!({
       "engine": "faux",
@@ -301,11 +266,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
       // The default key must no longer fire it (a second cycle would
       // reach the "all" mode).
       ctrl_o,
-      // The documentation surface renders the effective binding: the
-      // read-only info panel mounts over the dock (the operator's
-      // 2026-09-26 directive — the guide no longer floods the
-      // transcript), End jumps the scrollable window to the
-      // document's bottom, and Esc closes it back to the dock.
       eukhe_tui::interactive::HeadlessStep::Submit("/hotkeys".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Move cursor / browse history".to_string(),
@@ -338,9 +298,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
 
-  // The override key fired the action: the detail cycled from the
-  // collapsed startup level (no status segment) to the thinking-reveal
-  // level.
   assert!(
     rendered.contains(" - details"),
     "the override key cycled conversation detail:\n{rendered}"
@@ -356,10 +313,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     rendered.contains("scripted reply"),
     "the scripted turn rendered:\n{rendered}"
   );
-  // `/hotkeys` renders in the info panel: the guide's first window
-  // rendered (the Navigation row), End jumped the scrollable window to
-  // the document's bottom (the slash-commands row), and the override's
-  // own row is covered by the hotkeys guide unit tests.
   assert!(
     rendered.contains("Move cursor / browse history"),
     "the hotkeys panel rendered the guide:\n{rendered}"
@@ -374,9 +327,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     !rendered.contains("Ctrl+O"),
     "the hotkeys guide must not show the removed default:\n{rendered}"
   );
-  // The guide stayed out of the transcript (the operator's no-flooding
-  // directive): after Esc closed the panel the last frame holds the
-  // scripted reply and the dock, not the guide's rows.
   let last = outcome.frames.last().expect("frames");
   assert!(
     !last.contains("Move cursor / browse history"),
@@ -403,11 +353,6 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
 
-  // The first turn's request holds at the provider until this test
-  // releases it (`holdUntilReleased`): the parked submissions land while
-  // the turn provably runs, however slow the box, and the turn ends only
-  // once the TUI rendered both previews -- the plan then renames the
-  // session (`/name`), the one signal a second wire client can see.
   let gate = dir.path().join("release.sock");
   let gate_listener = tokio::net::UnixListener::bind(&gate).expect("bind the release gate");
   let script_path = dir.path().join("script.json");
@@ -492,10 +437,6 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit("start the slow turn".to_string()),
-      // The loader's waiting phase shows the turn's request is out
-      // to the scripted provider, which holds it: the turn is
-      // provably running, so the parked submissions below queue
-      // behind it.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Waiting - ".to_string(),
         timeout_ms: 30_000,
@@ -540,10 +481,6 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
     rendered.contains("to browse and edit queued messages"),
     "the browse hint rendered:\n{rendered}"
   );
-  // The queued prompts delivered once the slow turn ended: pi-durable's
-  // final boundary places the first steer and the first follow-up
-  // together (spec §6), so one request carries both prompts and its
-  // scripted response rendered, and the strip cleared.
   assert!(
     rendered.contains("queued delivery"),
     "the queued prompts delivered:\n{rendered}"
@@ -594,11 +531,6 @@ async fn tui_flagged_model_turn_reports_the_unconfigured_provider_without_creden
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
-  // The dogfood layout: no models.json, no stored credentials, and the
-  // hermetic supervisor strips every ambient provider key, so the
-  // worker's auth-scoped catalog is empty while the bundled catalog
-  // carries the flagged model. The picker catalog is a client-side
-  // snapshot (the same seam the composition root injects).
   let glm: eukhe_types::ai::CatalogModel = serde_json::from_value(serde_json::json!({
       "id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "api": "anthropic-messages",
       "provider": "anthropic", "baseUrl": "https://api.anthropic.com",
@@ -672,10 +604,6 @@ async fn tui_flagged_model_turn_reports_the_unconfigured_provider_without_creden
         !rendered.contains("Model not found: "),
         "the not-signed-in pick never surfaces the dead-end refusal (the typed sign-in class):\n{rendered}"
     );
-  // The durable session has no run-start credential preflight (no TS
-  // `_validateCanStartAgentRun` equivalent): the run starts
-  // and its request fails at pi-ai's auth resolution, which reports the
-  // unconfigured provider.
   assert!(
         rendered.contains("Provider is not configured: anthropic"),
         "the turn resolves the flagged model from the full catalog and fails at the request's auth resolution:\n{rendered}"
@@ -685,9 +613,6 @@ async fn tui_flagged_model_turn_reports_the_unconfigured_provider_without_creden
         "the auth-blind turn resolution must not report the resolver's empty-catalog error:\n{rendered}"
     );
   let last = outcome.frames.last().expect("a final frame");
-  // The reasoning fixture renders its live thinking label (TS
-  // `getModelContextLabel`): the label the failed pick must hold is
-  // the model with the daemon's effective level for claude-sonnet-4-5.
   assert!(
     last.contains("[M] claude-sonnet-4-5 - [med]"),
     "the status line holds the resolved flagged model (the failed pick switched nothing):\n{last}"
@@ -729,18 +654,12 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
     .to_string(),
   )
   .expect("write models.json");
-  // Retries off (settings default is a 3-attempt retry chain whose
-  // countdown holds the turn busy past the headless idle window): the
-  // post-switch turn fails once at the dead endpoint and settles.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "retry": { "enabled": false } }).to_string(),
   )
   .expect("write settings.json");
   let supervisor = spawn_supervisor(dir.path());
-  // The client-side catalog snapshot over the same registry scope as the
-  // daemon's (hermetic auth; the models.json key is the only configured
-  // credential).
   let auth = eukhe_core::auth::AuthStorage::in_memory_without_env(
     &eukhe_core::auth::AuthStorageData::default(),
     std::sync::Arc::new(eukhe_core::auth::NoOAuth),
@@ -887,9 +806,6 @@ async fn tui_scoped_models_cycle_through_the_session_scope() {
   .expect("write models.json");
   let supervisor = spawn_supervisor(dir.path());
   let mut options = base_options(&supervisor, dir.path(), &session_dir);
-  // No scripted engine: the real startup chain resolves the session's
-  // model against the registry (the scripted engine answers no model
-  // and the cycle would refuse to switch).
   options.script_path = None;
   options.models = Some(vec![
     "test-provider/mock-1".to_string(),

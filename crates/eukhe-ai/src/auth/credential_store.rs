@@ -1,5 +1,3 @@
-//! Default in-memory credential store. Port of `auth/credential-store.ts`.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};

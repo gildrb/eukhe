@@ -1,23 +1,3 @@
-//! The ACP semantic-edge ledger (TS `semantic-edges.ts`, the WRITER only):
-//! a durable per-session append-only log of model-request events, plus the
-//! ids that thread them onto the wire and through child spawns.
-//!
-//! Ledger events are written before the effects they describe (ledger
-//! before wire, a child's return before the notice that triggers the
-//! parent's next turn). Provenance is best-effort: the first ledger
-//! failure permanently disables the recorder with one warning, and
-//! callers stop emitting request ids on the wire rather than weakening
-//! that invariant. `ledger.rs` owns the on-disk tail rule, `stream.rs`
-//! the stream wrapper over the pi-ai provider contract, and the tests
-//! live in `semantic_edges/tests.rs`.
-//!
-//! Documented deviation: the compaction guard (TS
-//! `semanticCompaction` / `summaryCall`) has no producer here — the
-//! durable compaction's summary wire calls run through the session's
-//! models directly, correlated by durable task ids. The compaction
-//! events stay in the replayed vocabulary, so a ledger that carries them
-//! still folds its epochs.
-
 mod ledger;
 mod stream;
 
@@ -376,9 +356,6 @@ fn append_locked(
 /// turn attribution and compaction epochs after a resume.
 fn replay_event(state: &mut RecorderState, session_id: &str, event: &SemanticEdgeLedgerEvent) {
   match event {
-    // Restores spawn attribution after resume; the fingerprint is
-    // unknowable on disk, so a replayed turn is never reused as a
-    // parked retry.
     SemanticEdgeLedgerEvent::RequestStarted {
       request_id,
       session_id: event_session_id,
@@ -418,9 +395,6 @@ fn replay_event(state: &mut RecorderState, session_id: &str, event: &SemanticEdg
 /// ledger-before-wire invariant is preserved rather than weakened.
 fn disable(state: &mut RecorderState, ledger_path: &Path, error: &str) {
   state.disabled = true;
-  // A disabled recorder names no turn: a later spawn would otherwise
-  // anchor to a request that is not the in-flight one (TS keeps
-  // `_lastTurn`; an absent edge beats a wrong one).
   state.last_turn = None;
   tracing::warn!(
       ledger = %ledger_path.display(),

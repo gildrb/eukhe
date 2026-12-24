@@ -1,9 +1,3 @@
-//! Port of `test/chord-guide.test.ts`: the code of
-//! `docs/pico-v5-chord-usage.md`, compiled and run against a real Harness.
-//! The guide's blocks are copied as written apart from Rust spelling and the
-//! output sinks, which record instead of printing (each block takes its sink
-//! as a parameter; TS shadows a module-level `console`).
-
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

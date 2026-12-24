@@ -1,11 +1,3 @@
-//! The kin check of an agent's message: an agent reaches only its parent
-//! and its own children. The supervisor asks it before every agent-origin
-//! `send_message` delivery (the woken targets included, before the wake)
-//! and before it mints a worker-to-worker peer ticket, so both delivery
-//! paths are gated. The decision is the compiled Bend core's
-//! (`eukhe_bend::rules::kin`, laws `laws/kin.bend`), over the live
-//! spawn-ledger edges.
-
 use std::path::Path;
 use std::sync::Arc;
 

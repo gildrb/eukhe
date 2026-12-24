@@ -1,14 +1,3 @@
-//! Endpoints at paths too long to name one. An endpoint name holds 107
-//! bytes on Linux (an abstract name) and 103 on macOS (a socket file path),
-//! so an endpoint under a deep agent dir or a long `$HOME` (the chat's
-//! `lock`, a worker's socket, the daemon's) cannot be bound at its path.
-//! Its endpoint is bound at a short path instead, `sock/<hash of the
-//! path's canonical form>` in the run dir (`<agent dir>/run`), else in
-//! `/tmp/eukhe-<uid>` when even that is too long; both dirs pass the socket
-//! dir check. The long path is a symbolic link to it: the transport
-//! connects through the link
-//! (`eukhe_types::platform::transport::endpoint_behind`).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};

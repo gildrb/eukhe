@@ -1,4 +1,3 @@
-//! Read one supervisor command at a time, borrowing fields until dispatch ends.
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;

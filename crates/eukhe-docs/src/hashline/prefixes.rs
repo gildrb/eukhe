@@ -1,6 +1,3 @@
-//! Read/search line prefixes copied into payloads (omp
-//! `modes/hashline/prefixes.rs`).
-
 use std::sync::LazyLock;
 
 use regex::Regex;

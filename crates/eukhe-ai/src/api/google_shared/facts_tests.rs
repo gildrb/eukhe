@@ -1,7 +1,3 @@
-//! Oracles for the Google thinking facts that moved into the quirks
-//! rulebook: the old id rules live only here, and each test compares them
-//! with the rulebook answers over the compiled catalog and crafted ids.
-
 use eukhe_types::pi_ai::{Model, ThinkingBudgets};
 
 use super::{
@@ -146,9 +142,6 @@ fn the_thinking_format_is_the_rulebook_answer_of_the_old_rule_up_to_gemini_3() {
     .collect();
   differences.sort();
   differences.dedup();
-  // Gemini 4 and every Gemini 3 model take `thinkingLevel` now; the old
-  // regex stopped at major 3 Pro/Flash. The `-latest` aliases take
-  // `thinkingBudget`.
   assert_eq!(
     differences,
     vec![

@@ -1,25 +1,3 @@
-//! Rust port of `@earendil-works/chord` v1.0.4: invocation contexts, strict
-//! JSON values, Delta (immutable JSON revisions and exact operation batches),
-//! replicated state, services, and facet hosts.
-//!
-//! Not ported: the esbuild bundler and the `node:vm` facet bundle loader
-//! (`bundler.ts`, `node/*`). Rust facets are compiled into the host.
-//!
-//! - [`context`]: cancellation and typed values ([`context::Context`]).
-//! - [`json`]: persistent strict JSON with JS semantics
-//!   ([`json::JsonValue`], [`json::to_json`] / [`json::from_json`]).
-//! - [`delta`]: revision tracking with overlay drafts ([`delta::track`],
-//!   [`delta::Draft`]), exact op batches ([`delta::Op`]), appliers
-//!   ([`delta::apply_immutable`]), the wire codec, and [`delta::diff_revisions`].
-//! - Replicated state: [`replicated_state`], [`replicated_state_from_source`].
-//! - Services: [`define_service`], [`RemoteServiceProvider`],
-//!   [`create_remote_service_binding`], the wire grammar
-//!   ([`parse_service_call`], ...), and per-subscription codecs
-//!   ([`create_service_state_encoder`]). Remote implementations are
-//!   [`RemoteServiceObject`]s (method name + JSON args + context → JSON
-//!   result); consumers hold [`ServiceHandle`]s.
-//! - Facets: [`define_facet`], [`create_facet_host`], loaders.
-
 pub mod context;
 pub mod delta;
 pub mod json;

@@ -1,12 +1,3 @@
-//! The text models' tokenizer: the byte-level BPE of a Hugging Face
-//! `tokenizer.json`, as LFM2.5 and Whisper ship it. Reads the parts those
-//! files use (added tokens, `Split`/`ByteLevel` pre-tokenizers with the
-//! file's own regex, BPE vocabulary and ranked merges, `ByteLevel`
-//! decoder) and rejects any other setting, so a file this code would
-//! tokenize differently fails at load instead of producing wrong ids.
-//! Encoding never applies the file's post-processor template: the prompts
-//! carry their special tokens as text.
-
 #[cfg(test)]
 mod tests;
 
@@ -218,15 +209,11 @@ impl Tokenizer {
   pub(crate) fn from_file(path: &Path) -> Result<Tokenizer, TokenizerError> {
     let file: TokenizerFile = serde_json::from_slice(&std::fs::read(path)?)?;
     let unsupported = |setting: &str| Err(TokenizerError::Unsupported(setting.to_owned()));
-    if file.normalizer.is_some() {
-      return unsupported("normalizer");
-    }
-    if file.truncation.is_some() {
-      return unsupported("truncation");
-    }
-    if file.padding.is_some() {
-      return unsupported("padding");
-    }
+    let first_unsupported = |settings: &[(bool, &'static str)]| {
+      settings
+        .iter()
+        .find_map(|&(present, setting)| present.then_some(setting))
+    };
     let byte_level_decoder = match &file.decoder {
       Some(DecoderFile::ByteLevel {}) => true,
       Some(DecoderFile::Sequence { decoders }) => {
@@ -234,8 +221,13 @@ impl Tokenizer {
       }
       None => false,
     };
-    if !byte_level_decoder {
-      return unsupported("decoder other than one ByteLevel");
+    if let Some(setting) = first_unsupported(&[
+      (file.normalizer.is_some(), "normalizer"),
+      (file.truncation.is_some(), "truncation"),
+      (file.padding.is_some(), "padding"),
+      (!byte_level_decoder, "decoder other than one ByteLevel"),
+    ]) {
+      return unsupported(setting);
     }
     let mut steps = Vec::new();
     if let Some(pre_tokenizer) = file.pre_tokenizer {
@@ -251,20 +243,20 @@ impl Tokenizer {
       byte_fallback,
       ignore_merges,
     } = file.model;
-    if unk_token.is_some() {
-      return unsupported("BPE unk_token");
-    }
-    if continuing_subword_prefix.is_some_and(|prefix| !prefix.is_empty()) {
-      return unsupported("BPE continuing_subword_prefix");
-    }
-    if end_of_word_suffix.is_some_and(|suffix| !suffix.is_empty()) {
-      return unsupported("BPE end_of_word_suffix");
-    }
-    if dropout.is_some() {
-      return unsupported("BPE dropout");
-    }
-    if byte_fallback {
-      return unsupported("BPE byte_fallback");
+    if let Some(setting) = first_unsupported(&[
+      (unk_token.is_some(), "BPE unk_token"),
+      (
+        continuing_subword_prefix.is_some_and(|prefix| !prefix.is_empty()),
+        "BPE continuing_subword_prefix",
+      ),
+      (
+        end_of_word_suffix.is_some_and(|suffix| !suffix.is_empty()),
+        "BPE end_of_word_suffix",
+      ),
+      (dropout.is_some(), "BPE dropout"),
+      (byte_fallback, "BPE byte_fallback"),
+    ]) {
+      return unsupported(setting);
     }
     let mut merge_ids = HashMap::with_capacity(merges.len());
     for (rank, merge) in merges.iter().enumerate() {

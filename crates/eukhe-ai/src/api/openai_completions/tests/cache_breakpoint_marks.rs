@@ -1,9 +1,3 @@
-//! eukhe addition: explicit prompt-cache breakpoints
-//! (`TextContent::cache_breakpoint`) on Anthropic-format `cache_control`
-//! models. Marked user and assistant text blocks carry `cache_control`, the
-//! optional system and tool marks share the four-mark budget, and
-//! over-marked transcripts fail before a request is sent.
-
 use serde_json::json;
 
 use super::super::compat::get_compat;

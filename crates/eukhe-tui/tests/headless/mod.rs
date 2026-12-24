@@ -1,5 +1,9 @@
+// Test binaries use different subsets of these fixtures.
+#![allow(dead_code)]
+
 use std::path::PathBuf;
 
+use eukhe_tui::agents_view::AgentsViewOptions;
 use eukhe_tui::interactive::{InteractiveOptions, ModelSelection, SessionSelection};
 
 pub fn options(socket: PathBuf) -> InteractiveOptions {
@@ -37,5 +41,28 @@ pub fn options(socket: PathBuf) -> InteractiveOptions {
     dictation: None,
     daemon_launcher: None,
     restart: None,
+  }
+}
+
+pub fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
+  AgentsViewOptions {
+    socket_path: socket.to_path_buf(),
+    cwd: PathBuf::from("/tmp"),
+    session_dir: Some(PathBuf::from("/tmp/sessions")),
+    theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
+    version: "0.0.0".to_string(),
+    anchor_session_id: None,
+    return_active_session_id: None,
+    scope: None,
+    query: None,
+    expanded_ancestors: Vec::new(),
+    selected_row_identity: None,
+    selected_key: None,
+    status_message: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    show_hardware_cursor: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    incident_notice_state: None,
+    create_config: serde_json::json!({}),
   }
 }

@@ -1,5 +1,3 @@
-//! Shared helpers for the ported delta tests.
-
 #![allow(dead_code)] // each test crate uses a subset
 
 use eukhe_chord::delta::{apply, Op, WireOp};

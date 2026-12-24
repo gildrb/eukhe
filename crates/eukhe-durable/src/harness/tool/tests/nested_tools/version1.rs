@@ -1,5 +1,3 @@
-//! `describe("tool task version 1 records")`.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 

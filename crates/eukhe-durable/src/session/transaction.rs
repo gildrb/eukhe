@@ -1,10 +1,3 @@
-//! Transaction for one Session commit callback.
-//!
-//! Every asynchronous operation runs eagerly as a tracked task, so callback
-//! settlement can reject and drain unfinished work. Session calls one
-//! settlement method, then either discards prepared changes or adopts them
-//! once after Storage succeeds.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};

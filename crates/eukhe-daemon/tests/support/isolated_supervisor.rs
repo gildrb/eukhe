@@ -1,6 +1,3 @@
-//! A supervisor on an isolated socket and agent dir, its stderr appended
-//! to a log file the failure messages can point at.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::path::Path;

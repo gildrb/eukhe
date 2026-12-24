@@ -1,7 +1,3 @@
-//! Payload cases of `baseten-models.test.ts` (the catalog assertions live in
-//! the model-catalog port). TS throws from `onPayload` to stop before the
-//! network; here the `fetch` option answers with a plain stop instead.
-
 use std::sync::PoisonError;
 
 use serde_json::json;

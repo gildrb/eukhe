@@ -1,8 +1,3 @@
-//! The intent judge reads the commands the run executed, as the harness
-//! recorded them: a final answer that says the tests ran stands only when
-//! that record shows them run and ending as required. Only the `bash`
-//! tool's runs are that record: what a python cell reports is never read.
-
 use super::*;
 
 /// A response that runs `script` with the `bash` stand-in: it exits with

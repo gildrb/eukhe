@@ -1,7 +1,3 @@
-//! The `ChatGPT` subscription dialect: the models the account's plan serves
-//! (`GET /codex/models` under `chatgpt.com/backend-api`), asked with the
-//! subscription's OAuth token and its account id.
-
 use eukhe_types::pi_ai::{JsonValue, Modality};
 
 use super::http::{api_key, send, trimmed, unexpected, Body, Call};

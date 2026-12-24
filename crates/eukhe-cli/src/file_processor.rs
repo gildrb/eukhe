@@ -1,16 +1,3 @@
-//! `@file` argument expansion for the initial prompt, ported from
-//! `cli/file-processor.ts` (`processFileArguments`): each argument becomes
-//! either a `<file name>` text block or a base64 image attachment.
-//!
-//! The image path is the `utils/mime.ts` sniff (magic bytes, never the
-//! extension) plus the same 4.5MB inline limit TS enforces on the base64
-//! payload. TS resizes oversized images through its Photon converter; this
-//! build has no resize engine, so an oversized image under the auto-resize
-//! setting falls back to the converter-unavailable text TS emits
-//! (`[Image omitted: ...]`) instead of attaching an unusable payload. With
-//! auto-resize off, TS attaches the raw payload regardless of size, and so
-//! does this path.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -72,9 +59,6 @@ pub fn process_file_arguments(
         });
         let _ = writeln!(processed.text, "<file name=\"{resolved}\"></file>");
       }
-      // Not an image: embed the content in a file block. Node's
-      // utf-8 read decodes invalid sequences lossily (U+FFFD), so
-      // binary non-image files embed instead of failing the run.
       Ok(None) => {
         let bytes = std::fs::read(&absolute_path).map_err(|error| FileProcessingError {
           message: format!("Error: Could not read file {resolved}: {error}"),

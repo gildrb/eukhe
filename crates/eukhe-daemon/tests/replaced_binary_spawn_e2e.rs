@@ -1,10 +1,3 @@
-//! A supervisor whose binary was replaced while it runs (a rebuilt
-//! `target/debug/eukhe`, an in-place upgrade) still launches session
-//! workers, and they run the supervisor's own build. The regression: the
-//! supervisor spawned `current_exe()`, which Linux reports as
-//! `<path> (deleted)` once the file is replaced, so every create - an RLM
-//! child's included - failed with `spawn session worker <id>`.
-
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};

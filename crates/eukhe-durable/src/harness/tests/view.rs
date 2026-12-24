@@ -1,5 +1,3 @@
-//! Port of `test/harness-view.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::providers::faux::{

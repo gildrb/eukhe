@@ -1,6 +1,3 @@
-//! Session tree: branches, labels, and path queries over parsed entries.
-//! Port of the tree/branch portion of core/session-manager.ts.
-
 use std::collections::HashMap;
 
 use eukhe_types::session::FileEntry;
@@ -80,9 +77,6 @@ impl SessionTree {
   /// The most recent leaf on the root path (the file's default leaf).
   #[must_use]
   pub fn default_leaf(&self, entries: &[FileEntry]) -> Option<String> {
-    // The deepest rightmost parentless chain: entries whose parent is not
-    // present in the file start new branches; the last entry overall is a
-    // leaf on the current branch.
     entries
       .last()
       .and_then(|entry| entry.id().map(str::to_string))

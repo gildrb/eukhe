@@ -1,5 +1,3 @@
-//! The `opencode-go` provider. Port of `providers/opencode-go.ts`.
-
 use eukhe_types::pi_ai::{Api, IndexMap};
 
 use super::api_route::routed_streams;

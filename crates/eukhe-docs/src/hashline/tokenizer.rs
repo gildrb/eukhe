@@ -1,6 +1,3 @@
-//! Line classification for hashline payloads (omp
-//! `modes/hashline/tokenizer.rs`).
-
 use super::{
   messages::{
     AbsoluteRangeOp, ABORT_MARKER, BEGIN_PATCH_MARKER, END_PATCH_MARKER, HL_FILE_HASH_LENGTH,
@@ -239,10 +236,14 @@ pub(crate) fn header_path_has_orphan_bracket(path: &str) -> bool {
   false
 }
 
+pub(super) fn is_file_hash_tag(tag: &str) -> bool {
+  tag.len() == HL_FILE_HASH_LENGTH && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(super) fn parse_header(line: &str) -> Option<(&str, Option<String>)> {
   let body = line.strip_prefix("[")?.strip_suffix("]")?;
   let (path, hash) = if let Some((path, hash)) = body.rsplit_once('#') {
-    if hash.len() != HL_FILE_HASH_LENGTH || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !is_file_hash_tag(hash) {
       return None;
     }
     (path, Some(hash.to_ascii_uppercase()))

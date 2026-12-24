@@ -1,8 +1,3 @@
-//! The loop on an open eukhe session with a faux model: one test per
-//! requirement of spec/README.md L1-L9 that Rust carries out (the
-//! decisions themselves are proven in `laws/loop/`). The condition
-//! commands are real shell commands run in the session cwd.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

@@ -1,14 +1,3 @@
-//! The AWS SDK default credential and region providers the Bedrock client
-//! falls back to when `stream` configures neither: the
-//! `@aws-sdk/credential-provider-node` `defaultProvider` chain and the
-//! `@smithy/core/config` `NODE_REGION_CONFIG_OPTIONS` loader, ported over raw
-//! HTTP. Section of the port of `api/bedrock-converse-stream.ts`.
-//!
-//! The SDK hands `defaultProvider` the whole Bedrock client config, so the
-//! chain also sees the client's `profile`, resolved `region` (the default STS
-//! region), and `requestHandler` (reused by the STS client unless it is
-//! HTTP/2): [`CallerClientConfig`].
-
 mod container;
 mod imds;
 mod ini_profile;
@@ -330,18 +319,12 @@ async fn run_link(resolution: &Resolution<'_>, link: ChainLink) -> ProviderResul
         .map(str::to_owned)
         .or_else(|| resolution.env.var("AWS_PROFILE"));
       if profile.is_some_and(|profile| !profile.is_empty()) {
-        // The SDK also prints a one-time console warning when the
-        // static env keys are set too; this port does not write to
-        // the terminal.
         return Err(ProviderFailure::credentials(
           "AWS_PROFILE is set, skipping fromEnv provider.",
         ));
       }
       from_env(resolution.env)
     }
-    // `init` is the Bedrock client config: it never carries `ssoStartUrl`,
-    // `ssoAccountId`, `ssoRegion`, `ssoRoleName`, or `ssoSession`, so SSO
-    // profiles resolve through `fromIni`.
     ChainLink::Sso => Err(ProviderFailure::credentials(
       "Skipping SSO provider in default chain (inputs do not include SSO fields).",
     )),

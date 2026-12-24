@@ -1,5 +1,3 @@
-//! `ls`, `mkdir`, `rm`, `rmdir`, `touch`, `cp`, `mv`.
-
 use std::io::Write as _;
 use std::path::Path;
 

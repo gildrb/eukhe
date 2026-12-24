@@ -1,5 +1,3 @@
-//! `describe("waiting")`.
-
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonValue;
 

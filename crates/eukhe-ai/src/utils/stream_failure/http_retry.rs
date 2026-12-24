@@ -1,5 +1,3 @@
-//! The HTTP `retry-after` parsing family: the header lookup, the
-//! seconds-vs-HTTP-date forms, and the civil-date math behind the date form.
 use super::now_ms;
 use crate::utils::provider_retry::HttpDate;
 

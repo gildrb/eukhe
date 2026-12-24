@@ -1,11 +1,3 @@
-//! `rlm.rename` (TS `createRlmRenameHostHandler` +
-//! `renameAgentFamilySession`): rename the calling session or one direct
-//! child. The name follows the spawn rules; a child is selected by id only
-//! (child handle, routing id, or durable session id), never by name. A child
-//! rename reserves the name in the parent's registry (sibling uniqueness,
-//! atomically with the row update, like `rlm.spawn`), then asks the host to
-//! rename the child session; a failed host rename restores the old name.
-
 use std::sync::Arc;
 
 use anyhow::bail;

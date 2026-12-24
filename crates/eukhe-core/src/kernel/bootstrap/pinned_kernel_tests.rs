@@ -1,13 +1,3 @@
-//! A session and the pinned Python its kernel runs on, without network
-//! (the fetch itself, the pinned version on a machine with other Pythons,
-//! and the locked package installs run against the real binary in
-//! `crates/eukhe-cli/tests/packaged_layout_e2e.rs`). A machine that has not
-//! fetched the Python and is offline: the session offers no python tool
-//! and reports one notification saying the fetch failed. A fetch that fails
-//! between the open and the first call: the python tool answers with the
-//! failed fetch, and the other tools run (the model's laws on a failed
-//! setup in `laws/kernel_local.bend`; these tests run the real session).
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;

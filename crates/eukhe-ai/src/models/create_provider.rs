@@ -1,5 +1,3 @@
-//! [`create_provider`]: builds a provider from parts.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::IndexMap;
@@ -30,6 +28,24 @@ pub type FetchModelsFn = Arc<
 pub enum ProviderApi {
   Single(ProviderStreams),
   ByApi(IndexMap<String, ProviderStreams>),
+}
+
+impl ProviderApi {
+  /// Whether it implements at least one chat model.
+  fn has_streams(&self) -> bool {
+    match self {
+      Self::Single(_) => true,
+      Self::ByApi(by_api) => !by_api.is_empty(),
+    }
+  }
+
+  /// Every chat implementation it holds, one per model.
+  fn streams(&self) -> Vec<ProviderStreams> {
+    match self {
+      Self::Single(streams) => vec![streams.clone()],
+      Self::ByApi(by_api) => by_api.values().cloned().collect(),
+    }
+  }
 }
 
 /// Input of [`create_provider`]: TS `CreateProviderOptions`.
@@ -81,11 +97,7 @@ fn models_error(code: ModelsErrorCode, message: String) -> Thrown {
 /// [`CreateProviderError`] when `api`, `images`, and `classifiers` provide
 /// no implementation at all (empty maps count as none).
 pub fn create_provider(input: CreateProviderOptions) -> Result<Provider, CreateProviderError> {
-  let has_streams = match &input.api {
-    Some(ProviderApi::Single(_)) => true,
-    Some(ProviderApi::ByApi(by_api)) => !by_api.is_empty(),
-    None => false,
-  };
+  let has_streams = input.api.as_ref().is_some_and(ProviderApi::has_streams);
   let has_images = input
     .images
     .as_ref()
@@ -155,6 +167,19 @@ fn missing_api_stream(
   lazy_stream(model, async move { Err(error) })
 }
 
+/// A publication that installs `models` as the catalog's dynamic overlay.
+fn dynamic_publication(
+  catalog: &Arc<Catalog>,
+  persist: ModelsPersistence,
+  models: Vec<AnyModel>,
+) -> ModelsPublication {
+  let catalog = Arc::clone(catalog);
+  ModelsPublication {
+    persist,
+    update: Some(Box::new(move || catalog.set_dynamic(models))),
+  }
+}
+
 fn refresh_with_fetch(
   provider_id: String,
   catalog: Arc<Catalog>,
@@ -172,13 +197,8 @@ fn refresh_with_fetch(
           .filter(|model| model.provider() == provider_id)
           .cloned()
           .collect();
-        let restore_catalog = Arc::clone(&catalog);
-        let published = context
-          .publish(ModelsPublication {
-            persist: ModelsPersistence::Keep,
-            update: Some(Box::new(move || restore_catalog.set_dynamic(restored))),
-          })
-          .await?;
+        let publication = dynamic_publication(&catalog, ModelsPersistence::Keep, restored);
+        let published = context.publish(publication).await?;
         if !published {
           return Ok(());
         }
@@ -191,18 +211,13 @@ fn refresh_with_fetch(
         return Ok(());
       }
       // Typed models always have a known type (TS `hasKnownModelType`).
-      let refreshed = fetched;
-      let persisted = refreshed.clone();
-      context
-        .publish(ModelsPublication {
-          persist: ModelsPersistence::Write(ModelsStoreEntry {
-            models: persisted,
-            checked_at: Some(super::date_now()),
-            ..ModelsStoreEntry::default()
-          }),
-          update: Some(Box::new(move || catalog.set_dynamic(refreshed))),
-        })
-        .await?;
+      let entry = ModelsStoreEntry {
+        models: fetched.clone(),
+        checked_at: Some(super::date_now()),
+        ..ModelsStoreEntry::default()
+      };
+      let publication = dynamic_publication(&catalog, ModelsPersistence::Write(entry), fetched);
+      context.publish(publication).await?;
       Ok(())
     })
   })
@@ -227,12 +242,7 @@ pub(crate) fn build_provider(input: CreateProviderOptions) -> Provider {
     classifiers,
   } = input;
   let api = api.map(Arc::new);
-  let streams: Vec<ProviderStreams> = match api.as_deref() {
-    Some(ProviderApi::Single(single)) => vec![single.clone()],
-    Some(ProviderApi::ByApi(by_api)) => by_api.values().cloned().collect(),
-    None => Vec::new(),
-  };
-
+  let streams: Vec<ProviderStreams> = api.as_deref().map_or_else(Vec::new, ProviderApi::streams);
   let catalog = Arc::new(Catalog {
     current: Mutex::new(Arc::clone(&models)),
     baseline: models,
@@ -249,9 +259,6 @@ pub(crate) fn build_provider(input: CreateProviderOptions) -> Provider {
     name: name.unwrap_or_else(|| id.clone()),
     base_url,
     headers,
-    // No shipped provider documents that it drops a repeat of a model
-    // request's `Idempotency-Key`; only the principal declares it
-    // (models.json `requestDedup`).
     dedups_requests: false,
     auth,
     get_models: Arc::new(move || Ok(models_catalog.current())),

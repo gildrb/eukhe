@@ -1,8 +1,3 @@
-//! SSO profiles: `fromSSO` of `@aws-sdk/credential-provider-sso` (as
-//! `fromIni` invokes it), the `fromSso` token provider of
-//! `@aws-sdk/token-providers` (SSO-OIDC refresh of `sso-session` tokens), and
-//! the SSO portal `GetRoleCredentials` call.
-
 use std::sync::PoisonError;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};

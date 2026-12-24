@@ -1,9 +1,3 @@
-//! Port of `test/delta-clone.test.ts`.
-//!
-//! Mapped: null prototypes are not represented (plain objects); the
-//! untrusted-accessor root has no Rust counterpart, so the O(1) ownership
-//! check uses container identity.
-
 mod common;
 
 use common::{clone, j};

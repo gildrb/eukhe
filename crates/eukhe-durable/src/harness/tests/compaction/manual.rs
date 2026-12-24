@@ -1,5 +1,3 @@
-//! "manual compaction".
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{

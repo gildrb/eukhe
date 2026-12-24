@@ -1,6 +1,3 @@
-//! eukhe addition: the faux-script format (port of the old
-//! `eukhe-ai/src/providers/faux/script.rs` and its tests).
-
 use std::time::Duration;
 
 use eukhe_ai::models::Models;
@@ -530,10 +527,6 @@ async fn hold_until_released_without_a_listener_fails_the_request() {
 
 #[tokio::test(start_paused = true)]
 async fn tokens_per_second_paces_streaming() {
-  // 20 times " x" is 20 tokens of the faux model's tokenizer
-  // (`o200k_base`), however the stream chunks it: a chunk is a multiple
-  // of 4 characters, so whole " x" pairs, each one token. At 20 tokens
-  // per second the stream takes one second of (paused) time.
   let (models, faux) = scripted(&json!({
       "tokensPerSecond": 20,
       "responses": [" x".repeat(20)],

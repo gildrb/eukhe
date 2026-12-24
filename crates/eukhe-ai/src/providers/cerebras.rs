@@ -1,5 +1,3 @@
-//! The `cerebras` provider. Port of `providers/cerebras.ts`.
-
 use super::cerebras_models::CEREBRAS_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

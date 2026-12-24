@@ -1,9 +1,3 @@
-//! The owner and its clients over the real lock socket: a turn's view is
-//! never a placeholder, and the root-turn lease goes around in order and
-//! survives cancelled waits, clients that hang up, and owner changes. Then
-//! the owner's own duties: free and model-built lines, the compactor's
-//! input and retries, zoom and date, reloads and takeovers.
-
 use std::fmt::Write as _;
 use std::future::Future;
 use std::sync::Arc;
@@ -243,9 +237,6 @@ async fn a_settled_view_never_shows_a_placeholder_while_another_client_appends()
 #[test]
 fn a_commit_keeps_runtime_files_and_the_view_cache_out() {
   let dir = tempfile::tempdir().unwrap();
-  // The throwaway repository signs no commits: the host's global
-  // `commit.gpgsign` would sign through an agent the clean test env
-  // cannot reach.
   let git = |args: &[&str]| {
     let output = std::process::Command::new("git")
       .arg("-C")
@@ -858,9 +849,6 @@ async fn a_failed_node_is_tried_again_only_for_a_waiting_turn() {
     settled_text(&memory).await,
     "<chat>\n0+1|echo: recovered\n</chat>"
   );
-  // The turn's wait tried it at once, then once more after RETRY. (The
-  // first turn's own retry may have come and gone in the idle time: it
-  // made no call.)
   let times = summarizer.times();
   assert_eq!(
     (times.len(), times[1] == asked, times[2] - times[1]),
@@ -1252,10 +1240,6 @@ async fn turns_wait_while_calls_finish_in_any_order() {
   for turn in turns {
     views.extend(unless_stalled(&mut stepped, turn).await.unwrap());
   }
-  // A last turn waits for the whole view: every line is built, so the
-  // view is past its ceiling (a line not due yet counts only its
-  // placeholder) and every message runs a batch; once a merge is built
-  // the next one merges it.
   unless_stalled(
     &mut stepped,
     owner.settled_history(Duration::from_secs(3600), 0),

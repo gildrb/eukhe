@@ -1,13 +1,7 @@
-//! `ReplKernelManager` delegations onto Inner.
-
 use super::{
   AbortSignal, Arc, ExecuteOptions, Inner, InternalExecuteResult, ReplKernelManager, Request,
   RestoreResult, SnapshotResult,
 };
-
-// ---------------------------------------------------------------------------
-// ReplKernelManager delegations onto Inner
-// ---------------------------------------------------------------------------
 
 impl ReplKernelManager {
   pub(crate) async fn wait_for_protocol_repair(

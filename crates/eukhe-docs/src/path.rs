@@ -1,7 +1,3 @@
-//! Path resolution against the caller's working directory. The snapshot
-//! key of every store entry, and the path every write lands on, is the
-//! real path ([`eukhe_types::path_policy::real_path`]).
-
 use std::path::{Component, Path, PathBuf};
 
 /// Resolve an authored path: `~` expands to `home`, relative paths join `cwd`.

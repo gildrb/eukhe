@@ -1,9 +1,3 @@
-//! Supervisor-side roster serving: subscribe/unsubscribe handling, worker
-//! roster deltas, the stop-path passivation, and the `roster_update`
-//! pushes subscribers receive (the roster arms of TS
-//! `daemon-supervisor.ts`; the store itself lives in `agent_roster.rs`,
-//! and the seeding/hydration arms live in `supervisor_roster_seed.rs`).
-
 use serde_json::Map;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -105,25 +99,6 @@ impl Supervisor {
         None,
       );
     };
-    // One per-worker critical section spans the roster write AND the
-    // identity follow (the resident's descriptor lock — the same lock
-    // every identity reader takes): a routing reader can never observe
-    // a half-applied swap, and an older follow can never persist after
-    // a newer one (each accepted row carries its own follow inside the
-    // same guard, so the persists apply in accept order).
-    //
-    // The stale-delta gate and the write share ONE roster lock
-    // acquisition: two accepted deltas must never write in reverse
-    // order (each supervisor connection runs its own task), so the
-    // accept order is the apply order. The gate drops both a delayed
-    // older snapshot (a newer sequence already applied) and any frame
-    // from a generation the roster's slot no longer names (a replaced
-    // process's delayed delivery — stale by construction), and the
-    // supervisor answers success for a stale delta (delivered, just
-    // superseded). The summary write and any removals batch into the
-    // single frame the one push carries (TS `applyWorkerRosterDelta`
-    // + its coalescing `scheduleRosterPush`), never one push per
-    // mutation.
     let (entry, removed_ids) = {
       let mut descriptor = resident.descriptor.lock().await;
       let (entry, removed_ids) = {
@@ -136,22 +111,12 @@ impl Supervisor {
           return response_success(Some(command_id), type_name, None);
         }
         let written = roster.write_summary(summary, Some(&resident.worker_id), None);
-        // The delta is the worker's live word: the row's
-        // `lastHeardFromAt` moves with it, so a running agent whose
-        // stamp stops moving reads as quiet to every viewer.
         let entry = roster
           .mark_heard(
             &written.agent_id,
             crate::util::iso_from_unix_ms(crate::util::now_ms()),
           )
           .unwrap_or(written);
-        // The worker's root slot can swap to a new durable session
-        // (a `new_session`/`switch_session`/`import_jsonl`/`fork`
-        // replacement serves a new file under the same address):
-        // the row it previously owned for that address described
-        // the superseded session, and the roster must not keep
-        // presenting it as the worker's live root (TS
-        // `flushRoster`'s swapped-in-place removal).
         let mut removed_ids = roster.retire_swapped_roots(&resident.worker_id, &entry);
         for agent_id in removed {
           if roster.get(&agent_id).is_some() {
@@ -161,16 +126,6 @@ impl Supervisor {
         }
         (entry, removed_ids)
       };
-      // The roster write is the worker's live word on what it
-      // serves: the supervisor-side identity follows it inside the
-      // same critical section (the fork-isolation seam — the
-      // descriptor, the persisted record, the durable create
-      // command, and the binding table all move onto the worker's
-      // current session). The boot reconciliation quarantine lifts
-      // ONLY on a root-identity-bearing write: the sync answers
-      // whether the worker's own root row carried the live word —
-      // a subagent/child summary (keying under its own address)
-      // never lifts the root's fence.
       self.follow_roster_identity(&resident, &mut descriptor);
       (entry, removed_ids)
     };
@@ -228,23 +183,10 @@ impl Supervisor {
         .clone()
         .unwrap_or_default(),
     };
-    // The counter stamp stays an Option: ABSENT means unsequenced
-    // (a legacy summary that predates the sequence wire field) — an
-    // authoritative write — while PRESENT-and-zero is the worker's
-    // counter before its first push, a sequenced snapshot the gate
-    // orders like any other (a delayed zero-counter pull must not
-    // overwrite a newer delta's state, and a predecessor's must not
-    // overwrite the replacement's row).
     let counter = summary
       .get("rosterDeltaSequence")
       .and_then(serde_json::Value::as_u64);
     let (entry, swapped) = {
-      // The pull shares the delta path's per-worker critical
-      // section (the resident's descriptor lock across the roster
-      // write and the identity follow): the registration and
-      // refresh pulls land their descriptor/persist/binding moves
-      // as one transition, in accept order, never observable
-      // half-applied.
       let mut descriptor = resident.descriptor.lock().await;
       let (entry, swapped) = {
         let mut roster = self.roster.lock().unwrap();
@@ -252,18 +194,9 @@ impl Supervisor {
           return None;
         }
         let entry = roster.write_summary(summary.clone(), Some(&resident.worker_id), None);
-        // The pull sees the same root-slot swap the deltas do (a
-        // registration or refresh landing after a
-        // `new_session`/`switch_session`/`import_jsonl`/`fork`
-        // replacement): the superseded row retires with the write,
-        // and the identity follow below re-binds the
-        // supervisor-side identity onto the moved-to session.
         let swapped = roster.retire_swapped_roots(&resident.worker_id, &entry);
         (entry, swapped)
       };
-      // The pull is the worker's own root state by construction, so
-      // its accepted write lifts the boot reconciliation quarantine
-      // with the identity it just reconciled.
       self.follow_roster_identity(resident, &mut descriptor);
       (entry, swapped)
     };
@@ -322,66 +255,21 @@ impl Supervisor {
   pub(crate) async fn passivate_roster_worker(self: &Arc<Self>, worker_id: &str, ephemeral: bool) {
     let (owned, unowned_at_start) = {
       let mut roster = self.roster.lock().unwrap();
-      // The unowned rows this pass may settle, snapshotted where
-      // `owned` is: a family whose root registers while this pass
-      // awaits (its registration seed writes fresh unowned rows)
-      // is missing from the pass's roots/ledger view, so a sweep
-      // over the LIVE roster would read those just-seeded rows as
-      // unanchored and drop a live resident family's display. The
-      // snapshot scopes the sweep to the rows that existed when
-      // the stop began - the only rows whose anchors this stop can
-      // have changed - and the revalidation below still settles
-      // rows a later pass owns.
       let (owned, unowned_at_start): (Vec<_>, Vec<_>) = roster
         .entries()
         .into_iter()
         .filter(|entry| entry.worker_id.as_deref().is_none_or(|id| id == worker_id))
         .partition(|entry| entry.worker_id.is_some());
-      // The sequence slot dies with the rows' snapshot, BEFORE the
-      // ledger/roots awaits: a stop that awaits first races a
-      // re-registration of the same session (the replacement flips
-      // the slot to its own instance and starts pushing) and would
-      // then delete the FRESH slot here, after which the gate
-      // accepts a predecessor frame as a fresh generation and
-      // drops the replacement's live deltas. Clearing under this
-      // first lock also bounds the slot map on every stop, even
-      // when the worker owns no roster rows.
       roster.forget_worker_sequences(worker_id);
       (owned, unowned_at_start)
     };
-    // The stopping worker's family view - live edges and the
-    // surviving resident roots (the caller removed the worker from
-    // the registry first) - decides each subagent row's fate. This is
-    // the old remove+reseed's reach, without its per-family
-    // transcript reads; a ledger failure degrades to an empty view
-    // for the owned rows, exactly like the old reseed degraded to no
-    // rows, while the unowned sweep below stays armed only on the
-    // successful read (a transient ledger failure must not read as
-    // "no anchors anywhere" for the display rows).
     let ledger_view = self.live_edges_and_parents().await;
     let empty_parents = HashMap::new();
     let parent_by_child = ledger_view
       .as_ref()
       .map_or(&empty_parents, |(_, parents)| parents);
     let roots = self.roster_seed_roots().await;
-    // The stop's own ledger event: an RLM delete tombstoned its child
-    // before the stop began, and the shutdown route was the
-    // transcript's flush barrier, so the fold beside the ledger view
-    // reads the final bucket - the later capture amendment yields the
-    // same value, so no second push follows it.
     let bucket_fold = self.deleted_descendant_usage_bucket().await;
-    // The ledger/roots awaits opened a late-write window. Only
-    // rows that carry the STOPPED generation settle here: the
-    // stopped worker's own in-flight delta can have written a row
-    // the snapshot missed (settle it), but a same-session
-    // re-registration reuses the worker id (the sequence-slot fix
-    // assumes it) and its replacement rows are LIVE. The registry
-    // decides, OUTSIDE the roster lock (an await cannot run under
-    // it): the passivation caller removed the stopped resident
-    // before this call, so a resident that is BACK in the registry
-    // by now belongs to the replacement - return and let the
-    // replacement's own registration/refresh own its rows (a
-    // just-resumed session must not vanish or render inactive).
     let replacement_live = self
       .registry
       .get(worker_id)
@@ -394,11 +282,6 @@ impl Supervisor {
     let mut removed = Vec::new();
     {
       let mut roster = self.roster.lock().unwrap();
-      // The refreshed bucket applies FIRST: the settle loop's
-      // passivated rewrites then attach the new value at store
-      // time, and the rewritten rows ship in this same push - the
-      // child's removal and its parent's new bucket together, with
-      // no frame in between where the spend dips.
       if let Some((ticket, bucket)) = bucket_fold {
         changed.extend(roster.set_deleted_descendant_usage(ticket, bucket));
       }
@@ -411,57 +294,18 @@ impl Supervisor {
           settle.push(late.clone());
         }
       }
-      // The unowned rows - the ones the boot/registration seeds
-      // wrote and earlier stops passivated - carry no worker, so
-      // no stop ever revisited them: the rows a departed root's
-      // registration seeded outlived the root (the registration
-      // walk runs at register time, while the root is resident),
-      // and the agents view rendered them as top-level rows until
-      // the saved catalog re-parented them minutes later - the
-      // operator's agents-view flash. The passivation's own anchor
-      // rule settles them with the same verdict as the owned rows:
-      // a subagent row whose family walk no longer reaches a
-      // surviving resident root returns to the saved catalog
-      // alone (the dead family stays resumable there), while the
-      // anchored passivated rows keep their display. The sweep is
-      // scoped to the unowned rows snapshotted at the pass's start
-      // (rows seeded while this pass awaits belong to a family
-      // this stop never anchored - their own registration proved
-      // the root resident), and each row is revalidated under this
-      // lock: a row that vanished, or a worker claimed since the
-      // snapshot, is not this pass's to settle. The sweep needs
-      // the ledger view the pass already read; a failed read
-      // leaves the display rows untouched.
-      // Settle the stopped worker first, then the eligible sweep.
       let sweep = ledger_view
         .is_ok()
         .then_some(unowned_at_start)
         .into_iter()
         .flatten();
       for entry in settle.into_iter().chain(sweep) {
-        // The snapshot predates the ledger/roots awaits: a
-        // resumed worker can replace a row meanwhile, and only
-        // rows with the same owner (including no owner) settle here.
         if roster
           .get(&entry.agent_id)
           .is_none_or(|current| current.worker_id != entry.worker_id)
         {
           continue;
         }
-        // TS `flipWorkerRosterEntriesInactive` (the non-ephemeral,
-        // non-queued arms): a stopped worker's TOP-LEVEL row
-        // rewrites passivated (TS `passivatedWorkerRosterEntry`
-        // keeps `lifecycle: "live"` and every durable display
-        // field), so a stopped session's row stays visible in the
-        // view instead of vanishing until a catalog scan re-lists
-        // it from disk - the agents view merges the passivated
-        // row with its saved catalog row by identity, so it never
-        // renders twice, and a re-registration replaces the
-        // passive row in place. A SUBAGENT row keeps the family
-        // walk: the live edge and a surviving resident root anchor
-        // it (the tombstoned edge of a deleted child dies with the
-        // deletion; a dead family's child returns to the saved
-        // catalog alone - the #2716 flash design).
         let subagent = entry
           .summary
           .get("rlmChildId")
@@ -477,10 +321,6 @@ impl Supervisor {
                 .get(&crate::rlm_roster::session_family_key(Path::new(file)))
                 .is_some_and(|parent| family_descends_from(parent_by_child, parent, &roots))
             });
-        // Only seeded subagent rows are the sweep's business:
-        // a passivated TOP-LEVEL row is unowned too (the stop
-        // pass cleared its worker), but it is a stopped
-        // session's visible row, not a dead family's flash.
         if anchored && entry.worker_id.is_none() {
           continue;
         }
@@ -504,13 +344,6 @@ impl Supervisor {
   /// frame: a changed row still reaches subscribers alongside an
   /// unchanged sibling in one push.
   pub(crate) fn push_roster_update(&self, changed: Vec<AgentRosterEntry>, removed: Vec<String>) {
-    // ONE lock acquisition spans the diff decision, the baseline
-    // rebase, and the send: two concurrent pushes cannot interleave
-    // as A-diff+A-rebase, B-diff+B-rebase+B-send, A-send —
-    // subscribers would apply stale A after B while the map records
-    // B (and then suppresses the correction). The broadcast send is
-    // sync (the tokio broadcast channel delivers in send order), so
-    // holding the std mutex across it serializes the pushes exactly.
     let mut last = self.last_published_roster.lock().unwrap();
     let mut changed = changed;
     changed.retain(|entry| {
@@ -548,17 +381,11 @@ impl Supervisor {
     if changed.is_empty() && removed.is_empty() {
       return;
     }
-    // The rebase and the send share one lock hold: the replay's
-    // baseline update and its broadcast are one serialized operation
-    // (the same ordering guarantee the guarded arm holds).
     let mut last = self.last_published_roster.lock().unwrap();
     for entry in changed {
       if let Ok(published) = serde_json::to_value(entry) {
         last.insert(entry.agent_id.clone(), published);
       }
-      // An unserializable row still shipped; dropping its map
-      // entry only makes a later identical push ship again
-      // (idempotent by agent id), never skips one.
     }
     for id in &removed {
       last.remove(id);

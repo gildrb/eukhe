@@ -1,5 +1,3 @@
-//! Port of `storage/jsonl/node.ts`.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

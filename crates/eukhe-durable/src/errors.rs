@@ -1,5 +1,3 @@
-//! Public error types (`errors.ts`) and the storage error model (spec §10).
-
 use std::error::Error;
 use std::sync::Arc;
 

@@ -1,16 +1,3 @@
-//! The sole producer of the session's ACP updates (`session/update`, and
-//! `_eukhe/session_info` for eukhe-only state) for one session.
-//!
-//! ACP notifications are asynchronous, so assigning an id at each call site
-//! is insufficient: detached calls can be observed out of order. This
-//! producer serializes publication and stamps the *delivered* order:
-//! a strictly increasing `eventSequence` per connection, the
-//! `promptTurnId` allocated at prompt admission, and a phase
-//! (ordinary work / response boundary / terminal quiescence). Updates
-//! published before the session-start response is queued are held in a
-//! buffer and released after it, so no session-scoped update can precede
-//! the admission response.
-
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
@@ -148,9 +135,6 @@ impl UpdateProducer {
       outcome,
       ..Default::default()
     };
-    // Merge with any namespace payload the update already carries
-    // (e.g. python rich output): correlation fields are stamped onto
-    // the delivered frame, never dropped.
     let meta = value
       .as_object_mut()
       .expect("session updates are objects")

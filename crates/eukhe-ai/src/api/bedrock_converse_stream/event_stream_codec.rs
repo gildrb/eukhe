@@ -1,9 +1,3 @@
-//! The AWS `vnd.amazon.eventstream` binary framing of Bedrock responses:
-//! `getChunkedStream` (message reassembly from body chunks) and
-//! `EventStreamCodec.decode` (`splitMessage` with its CRC-32 checks plus
-//! `HeaderMarshaller.parse`) of `@smithy/core/event-streams`, with the same
-//! error texts.
-
 // Decode failures are the thrown JS `Error`s (`ErrorObject`); cold path.
 #![allow(clippy::result_large_err)]
 

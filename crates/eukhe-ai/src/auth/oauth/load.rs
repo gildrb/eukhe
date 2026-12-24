@@ -1,13 +1,3 @@
-//! OAuth flow loaders for lazily constructed provider auth. Port of
-//! `auth/oauth/load.ts`. The TS loaders hide Node-only flow modules from
-//! browser bundlers behind dynamic imports; Rust links every flow
-//! statically, so each loader constructs its flow on first use.
-//! `registerBundledOAuthFlowLoaders` (the Bun standalone-binary hook for the
-//! same bundling concern) has no Rust counterpart.
-//!
-//! The loaders keep `#[must_use]`: 1.98/1.99's clippy asks for it
-//! (`must_use_candidate`); 1.100's `double_must_use` rejects it once
-//! `BoxFuture` is already `must_use`.
 #![allow(clippy::double_must_use)]
 
 use std::sync::Arc;

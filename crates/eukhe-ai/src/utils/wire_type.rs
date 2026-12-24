@@ -1,6 +1,3 @@
-//! The tag fields of wire JSON objects (`type`, `role`, ...), parsed into the
-//! caller's enum of known tags.
-
 use serde::de::value::{Error, StrDeserializer};
 use serde::de::IntoDeserializer;
 use serde::Deserialize;

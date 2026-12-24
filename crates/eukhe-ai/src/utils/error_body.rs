@@ -1,18 +1,3 @@
-//! Shared normalization for provider HTTP error objects.
-//!
-//! Endpoints behind a proxy or gateway may return a non-2xx response whose
-//! body the provider SDK cannot fold into `error.message`. The error still
-//! carries the HTTP status and the raw/parsed body under SDK-specific field
-//! names (see [`ErrorObject`]). [`normalize_provider_error`] reads the known
-//! shapes (Mistral, `openai`, `@google/genai`, AWS Bedrock) and returns a
-//! struct each provider composes into its display string. Which place's
-//! body counts, its trim and cap, and the display string are the compiled
-//! core's (`eukhe_bend::rules::error_body`); this module reads the SDK's
-//! fields, serializes object bodies, renders the status, and finds whether
-//! the message already carries the body (the Anthropic / `@google/genai`
-//! happy path): a substring search, linear here where the core's naive
-//! search was quadratic (20,000 chars against a 4,000-char body: 3.5 s).
-
 use eukhe_bend::rules::error_body::{self as rules, Probe, Shown};
 use eukhe_types::pi_ai::JsonValue;
 

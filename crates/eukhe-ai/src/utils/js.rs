@@ -1,7 +1,3 @@
-//! JavaScript built-in semantics the TS utilities rely on: `String.prototype.trim`,
-//! UTF-16 `length`, `Number.prototype.toString`, `String(value)`, JS object
-//! key enumeration order, and `JSON.stringify`.
-
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::text::join_with;

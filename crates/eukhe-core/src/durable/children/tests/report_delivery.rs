@@ -1,10 +1,3 @@
-//! A child's task prompt and report delivery around a busy spawning call:
-//! a call that spawns and then waits on the child sees it run, a user
-//! message ends that wait while the child runs on, a queued report an
-//! abort withdraws is delivered again, once, and one a close's abort
-//! withdraws is left to the reopened session; a report the parent read
-//! itself never wakes it.
-
 use eukhe_chord::json::from_json;
 
 use super::super::notice::ChildReport;
@@ -131,9 +124,6 @@ fn call_spawn_collect_hold() -> FauxResponseStep {
 
 /// Wait until the held call's `rlm.collect` returned; the child's row.
 async fn spawned_and_collected(opened: &Opened, host: &FakeHost) -> ChildRow {
-  // The task prompt goes out while the spawning call still runs (the
-  // regression: it waited for that call, so the call's own wait on the
-  // child could never see it run).
   eventually(|| async { !host.prompt_keys().is_empty() }).await;
   let row = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
     .await
@@ -513,9 +503,6 @@ async fn a_report_withdrawn_as_its_task_aborts_is_delivered_once() {
   };
   eventually(|| async { submission(1).await.is_some() }).await;
 
-  // The first stop withdraws report 1 and aborts its task; the task the
-  // report goes on to submits it again under id 2, on the idle parent,
-  // whose run then hangs in its model call.
   let hang: FauxResponseStep =
     FauxResponseStep::Factory(Arc::new(|_, _, _, _| Box::pin(std::future::pending())));
   setup.faux.append_responses(vec![hang]);
@@ -531,9 +518,6 @@ async fn a_report_withdrawn_as_its_task_aborts_is_delivered_once() {
       .is_some_and(|record| record.state.entry().is_some())
   })
   .await;
-  // The second stop aborts that run and the task waiting on report 2:
-  // the report goes on again; id 2 is known and placed, so nothing more
-  // is submitted.
   opened
     .root
     .abort(ConversationAbortOptions { background: true }, cx())

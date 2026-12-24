@@ -1,23 +1,3 @@
-//! Crash recovery e2e: `SIGKILL` the session worker, the supervisor, or
-//! both while a turn is in each of its states, restart, reattach, and
-//! read the durable transcript and the chat memory files:
-//!
-//! - every turn finishes exactly once (one user entry per prompt, one final
-//!   answer, one tool result per tool call),
-//! - no entry and no chat-memory message is duplicated (the logger's append
-//!   keys), and no user message is lost,
-//! - a compaction caught by the crash completes or fails visibly exactly
-//!   once,
-//! - the chat memory is the pre-crash content plus the finished turn, and
-//!   the next turn logs after it.
-//!
-//! States: the model streaming (the reply held mid-stream), a slow tool
-//! call (an `python` cell waiting on a release file), a threshold
-//! compaction (the summarizer held), the chat-memory compactor (a tree
-//! line's summarizer held), and a `codemode` script between its nested
-//! calls (`codemode.rs`). The provider is a scripted OpenAI-compatible
-//! mock in the test process, so the replacement worker reaches the same
-//! script.
 // Pedantic-gate dispositions (fleet-uniform ruling).
 #![allow(clippy::large_futures)]
 #![allow(clippy::too_many_lines)]
@@ -384,9 +364,6 @@ fn script(request: &Request, release: &Path) -> Reply {
       if let Some(reply) = tool_once::reply(request, &prompt, release) {
         reply
       } else if request.after_tool {
-        // The call after the tool answers the prompt its call
-        // id names; a run whose end report the test reads holds
-        // that answer until the test attached again.
         let call = request.tool_results.last().expect("a tool result");
         let reply = Reply::text(answer_for(call.strip_prefix("call-").unwrap_or(call)));
         if request.prompt.contains(ran_effects::TAG)

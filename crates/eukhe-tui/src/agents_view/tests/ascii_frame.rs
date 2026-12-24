@@ -1,7 +1,3 @@
-//! The painted frame is ASCII: every byte the inline terminal writes for
-//! the view's chrome (icons, markers, badges, more rows, the notice
-//! panel, the scope label, hints) is 0x00-0x7F when the session data is.
-
 use super::*;
 
 /// One row of the given shape; the cost/age stay fixed.

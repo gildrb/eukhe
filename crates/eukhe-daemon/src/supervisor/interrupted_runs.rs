@@ -1,19 +1,3 @@
-//! The turns the supervisor interrupts itself: a worker it killed because
-//! it stopped answering (`responsiveness.rs`), or a session whose worker
-//! crashed past the restart budget (`supervision.rs`). Resuming such a run
-//! as it stood would run the step that hung or crashed again, so the
-//! supervisor keeps one declaration per session file until a worker reopens
-//! that session: the reopen (the relaunch's create replay, or the next
-//! launch over the file) carries it as `interruptedRun`, and the worker
-//! opens the storage without resuming the run (`StoredWork::Stop`: the
-//! run's tasks are aborted before scheduling starts) and continues the turn
-//! with a harness continuation, at most three times a turn, else ends the
-//! run with its report (`worker/interrupted_run.rs`; the compiled core
-//! decides: `eukhe_bend::rules::restart_turn`). A give-up relaunches the
-//! worker by itself unless the session's last relaunch never opened it or
-//! ended its turn at the cap, so a crash loop goes on without anyone
-//! watching and still ends.
-
 use std::collections::HashMap;
 
 use eukhe_bend::rules::restart_turn::{self, GaveUp, Prior};

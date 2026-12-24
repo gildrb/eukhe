@@ -1,7 +1,3 @@
-//! The tests' support: a fake model a worker serves. [`ECHO`] is a
-//! catalog entry with no files (installed once its dir exists) and
-//! [`Echo`] its engine: chat echoes the last message.
-
 use crate::catalog::{CatalogModel, ChatTemplate, ModelKind};
 use crate::engine::Engine;
 use crate::protocol::{ChatReply, ChatRequest, StopReason, WorkerFailure};

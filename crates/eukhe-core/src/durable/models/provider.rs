@@ -1,42 +1,3 @@
-//! The provider runtime of a durable eukhe session: the eukhe provider
-//! behaviors the generic Harness cannot own, wrapped around every
-//! provider's stream functions so the durable generation only ever sees the
-//! `Models` collection.
-//!
-//! - Image-model routing ([`super::image_route`]): a request attaching
-//!   image blocks on a text-only session model routes to
-//!   `settings.imageModel`, or fails with an actionable
-//!   refusal.
-//! - Provider failover ([`super::failover`]): after a retryable provider
-//!   failure the request re-routes to the next configured provider serving
-//!   the same model id, immediately (the TS backup-model retry's
-//!   `delayMs: 0`), bounded by the old whole-episode ceiling. The Harness's
-//!   own durable retries stay the per-provider quick-retry budget; this
-//!   wrapper adds the sibling move it lacks. Every switch emits the old
-//!   wire vocabulary (`auto_retry_start` with `reason: "backup"` and
-//!   `backupModel`; a successful switch reports the restored primary as
-//!   `restoredModel` in `auto_retry_end`) on [`ProviderRuntime::subscribe`].
-//! - Model fallback ([`super::fallback`]): a request whose model cannot go
-//!   on (the run's retries ran out, its provider's login expired and the
-//!   refresh failed, its usage limit holds past the bounded wait) moves to
-//!   the next model the user configured whose provider has credentials
-//!   (`laws/fallback.bend`); every move is on the wire as a backup switch
-//!   and in [`ProviderRuntime::model_moves`] for the run's report.
-//! - Quota park ([`super::park`]): a quota failure whose provider-reported
-//!   reset exceeds the bounded wait parks the session — the durable
-//!   `eukhe.quota_park` document on the root conversation, the park/resume
-//!   transcript rows, a one-shot wake job through the scheduled-jobs (cron)
-//!   path, and [`ProviderRuntime::quota_park`] for the session
-//!   summary. A successful model call while parked resumes (cancelling the
-//!   wake); an early resume queues the resume marker.
-//! - Request timing ([`super::timing`]): per-request phase entries in the
-//!   shared JSONL diagnostic log.
-//!
-//! Wrapping happens once per collection at session open
-//! ([`ProviderRuntime::install`]), on the session's own collection; the
-//! daemon's faux-script sessions share one collection across workers and
-//! stay unwrapped: faux-script sessions get no failover.
-
 mod request;
 
 use crate::cron::JobSource;
@@ -1020,10 +981,6 @@ async fn credentialed_models(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Accounts
-// ---------------------------------------------------------------------------
-
 /// What a failed request does with the accounts of its provider
 /// ([`account_turn`]).
 enum AccountTurn {
@@ -1121,10 +1078,6 @@ async fn waited_out(carried: &CarriedOptions, delay_ms: u64) -> bool {
       () = cancelled.cancelled() => true,
   }
 }
-
-// ---------------------------------------------------------------------------
-// Model fallback
-// ---------------------------------------------------------------------------
 
 /// The request a model move is for.
 struct MoveRequest<'a> {
@@ -1447,10 +1400,6 @@ fn model_serves_images(request: &MoveRequest<'_>, model: &Model) -> bool {
   !request.images || model.input.contains(&Modality::Image)
 }
 
-// ---------------------------------------------------------------------------
-// Quota park
-// ---------------------------------------------------------------------------
-
 /// Restore a persisted park at open (TS's build-time
 /// `_restoreQuotaPark` scan, on the durable document): a live park keeps
 /// its wake; a resume already recorded cleared the document.
@@ -1546,9 +1495,6 @@ async fn park_for_quota_reset(
   let policy = park_policy(settings);
   let existing = inner.park.lock().unwrap_or_else(poisoned).clone();
   if let Some(park) = existing.as_ref().filter(|park| park.resume_at_ms > now) {
-    // A live park owns the resume: this request ends without
-    // consuming a park or rescheduling. A vanished wake (a user
-    // cancel in `/cron`) is rebuilt so the park still wakes.
     let woken = park
       .job_id
       .as_deref()

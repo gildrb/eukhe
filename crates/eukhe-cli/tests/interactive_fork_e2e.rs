@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,17 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the interactive `--fork` launch (the audit's S4
-//! stub): the fork copies its source into a fresh session file client-side,
-//! the daemon opens the copy — never the source — through the create
-//! `sessionPath`, and the TUI renders the copied transcript and takes new
-//! turns on the fork. The real supervisor, the re-executed test binary as
-//! the interactive client (the same `main_with_runtime` entry point the
-//! shipped binary calls), and the scripted engine seam drive the full
-//! path; the source is hosted by a live worker for the whole run, proving
-//! a session the daemon already owns forks fine (TS parity: no
-//! daemon-active guard on the fork arm).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -325,9 +304,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
   let socket = dir.path().join("daemon.sock");
   let supervisor = spawn_supervisor(&socket, &agent_dir, &session_dir);
 
-  // The source session: a real print-mode run of the real binary (the
-  // same isolated-home contract the print runtime e2e uses). The print
-  // runtime reads the script env as the script JSON itself.
   let seeded = eukhe_command()
     .args(["-p", "seedphrase4fork tell me"])
     .current_dir(&cwd)
@@ -356,20 +332,10 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     .to_string_lossy()
     .to_string();
 
-  // Host the source on a live worker: the fork must work on a session
-  // the daemon already owns (the copy never touches the hosted file).
-  // The daemon hosts a saved file under its own worker id, so the
-  // response names that id (the file's own id stays on disk).
   let active_source = make_session_active(&socket, &source, &cwd).await;
   assert!(!active_source.is_empty(), "the source hosts on a worker");
   let source_before = commit_log(&source);
 
-  // The interactive launch child: the same entry point the binary calls,
-  // on a pty, forking the hosted source by its id. The interactive seam
-  // reads EUKHE_FAUX_SCRIPT as a script FILE path (it rides the
-  // create config to the daemon worker).
-  // The faux provider pops its queued responses in order, so the first
-  // LIVE turn on the fork takes the first response.
   let fork_script = dir.path().join("script-fork.json");
   std::fs::write(
     &fork_script,
@@ -411,11 +377,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     .stdin(slave.try_clone().expect("clone pty slave"))
     .stdout(slave.try_clone().expect("clone pty slave"))
     .stderr(slave.try_clone().expect("clone pty slave"));
-  // The pty slave is the child's CONTROLLING terminal (setsid +
-  // TIOCSCTTY, claimed by the child mode itself through
-  // `ctty::claim_controlling_tty`): the renderer sizes itself from
-  // `/dev/tty`, which must be the harness pty, never the runner's own
-  // terminal.
   let mut child = command.spawn().expect("spawn the interactive client child");
   drop(command);
   drop(slave);
@@ -443,11 +404,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     }
   };
 
-  // The roster row hosts the fork under the daemon's own worker id
-  // (every create does, saved files included); the fork is a fresh
-  // storage under its own session id. A durable fork copies the source
-  // storage and forks its conversation there, so no header line points
-  // back at the source.
   assert!(!fork_id.is_empty(), "the fork hosts under a worker id");
   assert_ne!(
     fork_file

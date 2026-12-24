@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 
 use super::*;
 
-/// The translator's frames in their wire form.
 trait WireFrames {
   fn translate_wire(&mut self, event: &AgentEvent) -> Vec<Value>;
   fn translate_batch_wire(&mut self, events: &[AgentEvent]) -> Vec<Value>;
@@ -258,9 +257,6 @@ fn an_unstreamed_assistant_message_end_starts_its_message() {
   assert_eq!(frames[0]["message"], message);
 }
 
-/// Immediate mode (the json/rpc streams) streams an answer that settled
-/// before any partial committed from an empty start to its end, block by
-/// block (TS agent loop: start, block start/delta/end, end).
 #[test]
 fn immediate_mode_streams_an_unstreamed_answer_start_to_end() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -305,8 +301,6 @@ fn immediate_mode_streams_an_unstreamed_answer_start_to_end() {
   assert!(translator.mirror().partial.is_none());
 }
 
-/// Immediate mode streams what the last committed partial missed before
-/// the `message_end`: the rest of the text, then the block's end.
 #[test]
 fn immediate_mode_completes_a_partially_streamed_answer() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -336,8 +330,6 @@ fn immediate_mode_completes_a_partially_streamed_answer() {
   assert_eq!(frames[2]["message"], message);
 }
 
-/// A block the partial already holds whole still ends before the
-/// `message_end`, once: a block whose end went out does not end again.
 #[test]
 fn immediate_mode_ends_each_block_once() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -366,8 +358,6 @@ fn immediate_mode_ends_each_block_once() {
   assert_eq!(frames[1]["message"], message);
 }
 
-/// The test answers' tokenizer (`faux`/`m`: no catalog tokenizer, so
-/// `o200k_base`).
 fn answer_tokenizer() -> Arc<Tokenizer> {
   Tokenizer::for_model(ModelRef {
     id: "m",
@@ -376,7 +366,6 @@ fn answer_tokenizer() -> Arc<Tokenizer> {
   })
 }
 
-/// Each frame's `outputTokens`, `None` where it carries none.
 fn output_counts(frames: &[Value]) -> Vec<Option<u64>> {
   frames
     .iter()
@@ -388,10 +377,6 @@ fn output_counts(frames: &[Value]) -> Vec<Option<u64>> {
     .collect()
 }
 
-/// A streaming answer's updates carry its output tokens counted with the
-/// model's tokenizer at its first update, its first update with output and
-/// each block end; the deltas between, within the recount interval (here
-/// never over), carry none.
 #[test]
 fn message_updates_carry_output_tokens_at_the_first_output_and_block_ends() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -425,8 +410,6 @@ fn message_updates_carry_output_tokens_at_the_first_output_and_block_ends() {
   );
 }
 
-/// Once the recount interval is over (here at once), every delta carries
-/// the count of the partial so far.
 #[test]
 fn a_delta_past_the_recount_interval_carries_the_count() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -448,10 +431,6 @@ fn a_delta_past_the_recount_interval_carries_the_count() {
   );
 }
 
-/// A coalesced update counts when it goes out: the first flush, then not
-/// again within the recount interval (here never over), and the message's
-/// last update (the flush before its `message_end`) always, over
-/// everything merged into it.
 #[test]
 fn a_coalesced_update_carries_the_count_of_the_partial_it_sends() {
   let mut translator = translator(CoalesceMode::Coalesced);
@@ -511,8 +490,6 @@ fn user_messages_go_out_from_their_message_end() {
   );
 }
 
-/// A run started in the commit that placed its input opens before the
-/// input's frames, and its `agent_end` carries the run's messages.
 #[test]
 fn a_run_opens_before_its_inputs_and_ends_with_its_messages() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -538,10 +515,6 @@ fn a_run_opens_before_its_inputs_and_ends_with_its_messages() {
   assert_eq!(end["messages"], json!([user, answer]));
 }
 
-/// A run's end that starts the next run on a queued follow-up lists the
-/// placed input ahead of the ending run's `turn_end` / `run_end` (the
-/// durable entry order); on the wire the input opens the next run, and
-/// the ending run's `agent_end` keeps its own messages.
 #[test]
 fn a_handover_commit_opens_the_next_run_before_its_placed_input() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -593,9 +566,6 @@ fn a_handover_commit_opens_the_next_run_before_its_placed_input() {
   assert_eq!(frames[10]["message"], follow);
 }
 
-/// A legacy input row (a model-less `eukhe.custom` row with `input: true`)
-/// shows itself in the input's place: the user entry right after it emits
-/// no frames, and `agent_end` carries the row as the run's prompt row.
 #[test]
 fn an_input_row_shows_in_place_of_its_user_entry() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -633,9 +603,6 @@ fn an_input_row_shows_in_place_of_its_user_entry() {
   );
 }
 
-/// An input placed as its own `eukhe.custom` entry (the row's content shown,
-/// the input's user message as its model) shows once, as the row, and
-/// covers no user entry after it.
 #[test]
 fn an_input_entry_shows_as_its_row_and_covers_no_later_user_entry() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -822,9 +789,6 @@ fn a_faulted_tool_ends_with_its_batch_failure_or_the_bare_fact() {
   assert_eq!(frames[0]["isError"], true);
 }
 
-/// A nested call (a `codemode` script's `read`) is no model call: its
-/// start, update, and end go out as no frames, and its task's failure is
-/// not its parent's.
 #[test]
 fn nested_calls_are_part_of_their_parent_call() {
   let nested = |kind: &str| {
@@ -923,8 +887,6 @@ fn custom_entries_go_out_as_a_message_pair() {
   assert_eq!(frames.len(), 0);
 }
 
-/// A committed refinement audit row (`eukhe.refinement` custom state)
-/// surfaces as `refine_complete` carrying the refinement result.
 #[test]
 fn a_refinement_audit_row_goes_out_as_refine_complete() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1065,10 +1027,6 @@ fn a_tool_failure_is_consumed_by_its_task_not_another_live_tool() {
   );
 }
 
-/// An automatic compaction that ends without a summary holds its
-/// `compaction_end` until the observer's outcome row: the row's pair goes
-/// out first, then the end shaped by the row's outcome (TS
-/// `_endCompactionUnsuccessfully`).
 #[test]
 fn an_unsuccessful_automatic_compaction_ends_after_its_outcome_row() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1134,7 +1092,6 @@ fn an_unsuccessful_automatic_compaction_ends_after_its_outcome_row() {
   assert_eq!(types(&frames), ["message_start", "message_end"]);
 }
 
-/// The write submission record that places compaction `task`'s summary.
 fn summary_write(task: u64, status: &str) -> Value {
   json!({
       "conversationId": 1, "requestId": summary_request_id(TaskId::from_number(task)),
@@ -1142,10 +1099,6 @@ fn summary_write(task: u64, status: &str) -> Value {
   })
 }
 
-/// A background compaction that ends while a run is live queues its
-/// summary for the run's next boundary: its `compaction_end` waits for
-/// that write (an outcome row meanwhile does not take it) and carries the
-/// summary it placed.
 #[test]
 fn a_background_compaction_ends_when_its_queued_summary_lands() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1200,8 +1153,6 @@ fn a_background_compaction_ends_when_its_queued_summary_lands() {
   );
 }
 
-/// A queued summary that went stale behind a later compaction ends its
-/// compaction as a skip, like the `compact` command's stale summary.
 #[test]
 fn a_background_compaction_whose_summary_went_stale_ends_as_a_skip() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1224,17 +1175,12 @@ fn a_background_compaction_whose_summary_went_stale_ends_as_a_skip() {
   );
 }
 
-/// The unsuccessful `compaction_end` of a threshold compaction that lost
-/// its summary placement or its outcome row.
 fn lost_end() -> Value {
   json!({
       "type": "compaction_end", "reason": "threshold", "aborted": false, "willRetry": false,
   })
 }
 
-/// A queued summary outlives the run (an aborted run leaves its writes
-/// queued); a write that leaves the inbox with no settlement ends its
-/// compaction as unsuccessful, so the end never waits forever.
 #[test]
 fn a_summary_write_that_leaves_the_inbox_unsettled_ends_its_compaction() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1259,9 +1205,6 @@ fn a_summary_write_that_leaves_the_inbox_unsettled_ends_its_compaction() {
   );
 }
 
-/// A snapshot replaces events an outcome row or a write settlement may
-/// have been in: it ends the held compactions and the placing ones whose
-/// write the snapshot's inbox no longer holds, and keeps the others.
 #[test]
 fn a_snapshot_ends_the_compactions_whose_end_it_may_have_replaced() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1322,9 +1265,6 @@ fn turn_end_carries_a_generation_failure_of_its_turn() {
   );
 }
 
-/// A run that fails after its answer's tools ran (the tool round cap)
-/// ends that turn with the answer and the failure; an answer that does
-/// not call tools carries its own outcome, and the stray error goes.
 #[test]
 fn turn_end_keeps_a_failure_after_the_answers_tools() {
   let mut translator = translator(CoalesceMode::Immediate);
@@ -1406,11 +1346,6 @@ fn run_end_clears_the_live_state() {
   assert!(!translator.has_parked());
 }
 
-/// The retry episode on the wire: every start carries the policy budget and
-/// what is left of the wait pi-durable scheduled (its committed `at`);
-/// pi-durable's per-wait end stays silent, and the episode closes once —
-/// recovered on the next settled answer, failed at the turn's end with the
-/// final error.
 #[test]
 fn auto_retry_frames() {
   let policy = RetryPolicySource::new(|| ConversationRetryPolicy {
@@ -1474,10 +1409,6 @@ fn auto_retry_frames() {
   assert_eq!(retry_delay_ms(1_000.0, 2_500.0), 0);
 }
 
-/// A streamed attempt that is retried ends the message it started.
-/// The durable runtime commits the attempt's entry with its retry wait and
-/// lists the wait first; the wire carries the attempt's `message_end`, then
-/// `auto_retry_start`, and no second `message_start` for that attempt.
 #[test]
 fn a_retried_attempt_ends_its_streamed_message_before_the_retry_starts() {
   for mode in [CoalesceMode::Coalesced, CoalesceMode::Immediate] {
@@ -1522,8 +1453,6 @@ fn a_retried_attempt_ends_its_streamed_message_before_the_retry_starts() {
   }
 }
 
-/// The serving server's prompt progress goes out at once as its own frame,
-/// never parked with the coalesced message updates.
 #[test]
 fn prompt_progress_goes_out_immediately() {
   let mut translator = translator(CoalesceMode::Coalesced);

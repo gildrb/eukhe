@@ -1,10 +1,3 @@
-//! The stream wrapper that binds one session's recorder to its provider
-//! turns (TS `wrapStreamFnWithSemanticEdges`), over the pi-ai provider
-//! contract: the stream fn is synchronous, so the wrapper wraps
-//! OUTERMOST, mints and merges the id before the inner call, and settles
-//! the request from a forwarding task that observes the inner stream's
-//! events.
-
 use std::sync::Arc;
 
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};

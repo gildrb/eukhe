@@ -1,9 +1,3 @@
-//! One contract per documents function: its name, revision, model-facing
-//! description, parameter schema, and declared dialect. The wire tools and
-//! the kernel's `fs.*` requests decode through the same contract, so
-//! `read(path=...)` in Python and a `read` tool call mean the same thing and
-//! repair the same way (omp ADRs 0020, 0026).
-
 use std::num::NonZeroUsize;
 
 use eukhe_ai::typebox::{Options, TSchema, Type};

@@ -1,6 +1,3 @@
-//! Port of `test/harness-support.ts`, plus the registry and models every
-//! harness test opens (`createRegistry()`, `createModels()`).
-
 use std::sync::{Arc, LazyLock};
 
 use eukhe_ai::models::{create_models as create_pi_models, CreateModelsOptions, Models};

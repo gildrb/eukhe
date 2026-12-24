@@ -1,10 +1,3 @@
-//! Main's worker cards (`worker_assign`, `worker_forward`): the summary
-//! row names the kind and the worker (`ok worker_forward - context -> worker`),
-//! and the body always shows what went, from the result's details: the
-//! user's messages verbatim, in order, then main's labelled note
-//! (`crate::custom_message::forward`). Before the result lands the card
-//! shows the call's kind and note.
-
 use super::summary::{body_row, body_text, duration, string_arg, SummaryRow};
 use super::{panel_status, ToolCallCard};
 use crate::custom_message::forward::Forward;

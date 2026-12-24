@@ -1,15 +1,3 @@
-//! A forced tool call (`bend/infer.bend` §2, `force`). Every request of a
-//! generation that forces a tool carries the soft prompt naming it
-//! ([`soft_prompt`]). The first request also sets the provider's native
-//! forced choice only when the provider supports it and setting it is free
-//! (no prompt-cache cost); each retry sets it whenever the provider supports
-//! it. A reply without the call is retried while retries remain; after them
-//! the generation fails with [`ForcedToolError::NotCalled`]. A forced call
-//! makes at most `1 + retries` requests (laws `force_bounded`,
-//! `force_first_flag`, `force_retry_flag`, `force_reports`). Each step runs
-//! as the compiled core (`eukhe_bend::rules::infer_force`, law
-//! `infer_force_steps`): the harness only counts the requests it made.
-
 use eukhe_ai::api::simple_options::maps_forced_tool_choice;
 use eukhe_ai::quirks::Quirks;
 use eukhe_ai::types::{Model, ThinkingLevel};

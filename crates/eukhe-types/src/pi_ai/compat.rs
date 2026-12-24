@@ -1,5 +1,3 @@
-//! Per-API compatibility settings (`Model.compat`).
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 

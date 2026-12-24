@@ -1,10 +1,3 @@
-//! `ModelRegistry`: the built-in catalog (the union of the bundled snapshot
-//! and the compiled catalog) with the user's models.json composed over it, and request auth
-//! per provider/model. Port of model-registry.ts. Fully local: building the
-//! catalog never touches the network. models.json parsing, composition, and
-//! its configured auth are `super::custom`'s, the same code the session's
-//! model collection (`durable::models`) runs; this is the registry's view.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -287,9 +280,6 @@ impl ModelRegistry {
         model.to_mut().base_url.clone_from(&base_url);
       }
     }
-    // TS `isUsingXaiSubscription`: the stored credential is OAuth
-    // and the store is the winning source (a stale credential does
-    // not serve the subscription API).
     let xai_stored = matches!(
       self.auth.get_all().credential(crate::auth::XAI_PROVIDER_ID),
       Some(AuthCredential::Oauth { .. })
@@ -324,10 +314,6 @@ impl ModelRegistry {
     let api_key = stored
       .api_key
       .or_else(|| config.and_then(ProviderConfig::configured_api_key));
-    // An expired OAuth credential whose refresh failed resolves no key:
-    // the request fails with the refresh's reason and the report of the
-    // expired login (`LOGIN_EXPIRED_REPORT`), never the provider's bare
-    // "No API key".
     if let (None, Some(refresh_error)) = (&api_key, stored.refresh_error) {
       return failure(format!("{refresh_error}\n\n{LOGIN_EXPIRED_REPORT}"));
     }

@@ -1,8 +1,3 @@
-//! The session's check feed as events: each report of a child's
-//! hand-back check (its start, each interval while it runs, its end) goes
-//! out as one `check_update` event with its status line, which the TUI's
-//! status line and transcript show.
-
 use std::sync::{Arc, Mutex};
 
 use eukhe_types::daemon::agent_tree::CheckProgress;

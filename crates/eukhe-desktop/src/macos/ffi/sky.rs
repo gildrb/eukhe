@@ -1,7 +1,3 @@
-//! The private `SkyLight` routes background input posts through, and the
-//! front-process calls the focus guard and takeover use (port of omp
-//! `crates/natives/src/desktop/macos/route.rs` and `skylight.rs`).
-
 use std::ffi::c_void;
 use std::ptr;
 

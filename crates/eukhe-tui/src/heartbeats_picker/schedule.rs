@@ -1,7 +1,3 @@
-//! The schedule interpreter (moved with its concern): the small cron-field
-//! vocabulary and the human-readable schedule forms the interval column and the
-//! drill-in render from (the storage format stays the raw cron).
-
 /// The interpreted form of one cron field: `*`, `*/n`, a single value,
 /// or anything else the small interpreter below does not cover (lists,
 /// ranges -- those keep the raw expression).
@@ -71,10 +67,6 @@ pub fn human_schedule(expression: &str) -> String {
   let [Some(minute), Some(hour), Some(day), Some("*"), Some(weekday), None] =
     std::array::from_fn(|_| fields.next())
   else {
-    // The passthrough stays the expression itself (a natural-language
-    // schedule already reads), trimmed: a whitespace-padded wire value
-    // must never render its padding into the column (or twice, via
-    // the pair's raw-append fallback).
     return trimmed.to_string();
   };
   let fields = [minute, hour, day, weekday].map(parse_cron_field);

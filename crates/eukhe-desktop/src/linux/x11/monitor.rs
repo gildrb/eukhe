@@ -1,11 +1,3 @@
-//! The user's own key presses and clicks, read from XI2 raw events on a
-//! thread of their own (port of omp `crates/natives/src/desktop/linux/x11/activity.rs`,
-//! `x11/listener.rs` and `control/linux.rs`).
-//!
-//! XTEST devices carry this session's input (the pair's and takeover's) and
-//! are never the user's; tools that type through XTEST (xdotool, x11vnc)
-//! are not seen either.
-
 use std::collections::HashSet;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;

@@ -1,18 +1,3 @@
-//! Terminal hyperlinks (OSC 8), gated on terminal capabilities.
-//!
-//! TS parity port of the link rendering split in
-//! `packages/tui/src/components/markdown.ts` (`case "link"`): when the
-//! terminal is positively known to implement OSC 8 hyperlinks
-//! (`getCapabilities().hyperlinks`, `terminal-image.ts detectCapabilities`),
-//! the link text is wrapped in an OSC 8 sequence pair so it is clickable and
-//! the URL is never printed inline; otherwise the legacy form is used, with
-//! the URL shown after the text unless it equals the link text.
-//!
-//! The renderer embeds the zero-width sequences in span content, exactly
-//! like the TS renderer's ANSI strings: `width` skips them, and the inline
-//! terminal writes them with the row, so terminals attach the hyperlink to
-//! the cells printed between the open and close sequences.
-
 use std::cell::RefCell;
 
 use crate::Line;
@@ -157,9 +142,6 @@ pub fn frame_link_ranges(frame: &[Line]) -> Vec<LinkRange> {
       scan_span(&span.content, row, &mut col, &mut carry, &mut ranges);
     }
     if let Some((start_row, start_col, url)) = carry.take() {
-      // A label wrapped mid-link closes its piece at the row end and
-      // resumes at column 0 of the next row (the original start row
-      // only matters for pieces closed inside `scan_span`).
       let _ = start_row;
       ranges.push(LinkRange {
         row,
@@ -268,10 +250,6 @@ mod tests {
 
   #[test]
   fn resolve_link_href_canonicalizes_parseable_targets() {
-    // The deployed renderer always sets baseUrl, so every parseable
-    // non-fragment href goes through `new URL().href`: hosts gain a
-    // trailing `/`, scheme and host lower-case. Unparseable targets
-    // and fragments pass raw.
     assert_eq!(
       resolve_link_href("https://x.dev/a?b=1"),
       "https://x.dev/a?b=1"
@@ -288,11 +266,6 @@ mod tests {
 
   #[test]
   fn parse_bypass_targets_percent_encode_control_bytes() {
-    // Fragment and unparseable targets reach the OSC 8 href raw (the
-    // TS renderer's own bypass paths); a raw control byte there would
-    // ride the terminal stream as a second escape (an OSC 52 clipboard
-    // write), so those paths percent-encode C0 and DEL first - the
-    // same bytes URL parsing encodes on every parseable target.
     assert_eq!(resolve_link_href("#a\x1b]52;c\x07b"), "#a%1B]52;c%07b");
     assert_eq!(resolve_link_href("not a url\x1b]8;;x"), "not a url%1B]8;;x");
     assert_eq!(resolve_link_href("#s\x7f"), "#s%7F");

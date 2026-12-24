@@ -1,11 +1,3 @@
-//! The `agents_view` test harness and family index: the shared fixtures
-//! every scenario family drives live here (the idle-row mode, the roster
-//! and catalog builders, the parent-child, anchor, bindings, and churn
-//! modes); the tests themselves sit in the family children under
-//! `tests/`, each holding its scenarios byte-identical to the pre-split
-//! file. Add a new family by declaring the module below and moving its
-//! fixtures here only when another family drives them too.
-
 use super::*;
 
 mod action_latency;

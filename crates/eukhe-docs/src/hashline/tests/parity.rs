@@ -1,6 +1,3 @@
-//! omp's TypeScript parity fixtures for the hashline parser and applier
-//! (`tests/fixtures/hashline/parity_*.json`), run against the private API.
-
 use std::{collections::HashMap, path::Path};
 
 use serde_json::{json, Value};

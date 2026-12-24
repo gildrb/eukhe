@@ -1,21 +1,4 @@
-//! End-to-end verifier for the live `compaction_summary_delta` broadcast
-//! (the operator's "stream the compacted summary" feature): a forced
-//! threshold auto-compaction at the daemon worker must forward the
-//! summarizer's streamed text chunks to the attached clients as
-//! `compaction_summary_delta` session events, in generation order, strictly
-//! between the owning `compaction_start` and the settling `compaction_end`
-//! — and the frames stay ephemeral: the durable session file never records
-//! them, and the settled end's result carries the same text the deltas
-//! streamed (the streamed block resolves into the final summary entry).
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -110,9 +93,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -133,9 +113,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
   requests.lock().expect("mock lock").push(body.clone());
   let mut payload = String::new();
   if is_summarizer_request(&body) {
-    // The summarizer request streams the scripted summary one content
-    // chunk at a time: the daemon forwards each as one
-    // `compaction_summary_delta` in generation order.
     for piece in SUMMARY_CHUNKS {
       let _ = write!(
         payload,
@@ -154,9 +131,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
     );
     payload.push_str("data: [DONE]\n\n");
   } else {
-    // Turn 2 (the crossing turn) reports the over-threshold usage;
-    // every other request reports the small usage so the session
-    // does not re-cross.
     let usage = if index == 1 {
       crossing_usage()
     } else {
@@ -231,10 +205,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     .to_string(),
   )
   .expect("write models.json");
-  // A tiny reserve: pi-durable's blocking threshold sits at `127_500` on
-  // the 128k window, so the `127_910` crossing fires before the next
-  // request. A tiny keep-recent budget keeps the seeded turns
-  // summarizable.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
@@ -284,9 +254,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
   let seeded = client.request("p1");
   assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
-  // The crossing turn reports `127_910` tokens (over the 500-token
-  // headroom). Its user message is big on purpose (harmless for the
-  // cut).
   client.wire.send_command(
         "p2",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": format!("crossing turn {}", "x".repeat(4_000))}),
@@ -296,10 +263,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     crossed["success"], true,
     "crossing prompt failed: {crossed}"
   );
-  // pi-durable checks the threshold before each request, not at the
-  // settled crossing turn: the next prompt's preparation fires the
-  // blocking compaction, and the mock streams the summarizer summary
-  // chunk by chunk (pi-durable makes no separate turn-prefix call).
   client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
@@ -321,9 +284,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
   );
   client.drain_for(Duration::from_millis(500));
 
-  // The run's event family: the loader's start, the streamed deltas in
-  // generation order, and the settling end whose result resolves the
-  // streamed block.
   let start_index = client
     .events
     .iter()
@@ -363,9 +323,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
   assert_eq!(deltas, SUMMARY_CHUNKS.to_vec(), "generation order holds");
   let streamed = deltas.concat();
   assert_eq!(streamed, FULL_SUMMARY);
-  // The settled end carries the same text: the streamed block resolves
-  // into the final summary entry (the end's result is the summary's
-  // only durable source).
   let end_event = client.events[end_index].clone();
   assert_eq!(
     end_event["result"]["summary"]

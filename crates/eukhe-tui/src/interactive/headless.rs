@@ -1,7 +1,3 @@
-//! The headless source (moved with its concern): the scripted plan's
-//! vocabulary and the exit gate's settle snapshot - the verifier seam that
-//! drives the identical attach/submit/stream/render path without a TTY.
-
 use super::{AgentView, SessionUi};
 
 /// How the UI is driven.

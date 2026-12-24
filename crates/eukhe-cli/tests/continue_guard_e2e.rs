@@ -1,13 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths (boxing 130 fns is allocation-churn with zero
-// correctness gain); the fn-length threshold is a style gate, not
-// correctness (the harness fns are intentionally linear); 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
-// guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -16,12 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! End-to-end verifier for the print-mode active-session guard (B-11): a
-//! headless `-c`/`-r` must refuse to open a session file that a live daemon
-//! worker already hosts, with the exact TS `SessionAlreadyActiveError`
-//! message. The real binary, a real daemon, and the scripted faux provider
-//! drive the full path.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -270,10 +254,6 @@ fn print_resume_refuses_a_foreign_lease_holder() {
   .expect("session file");
   let storage_dir = sessions.join("foreign-held");
 
-  // The foreign holder: this test process takes the runtime lease, in
-  // exactly the role the other product's daemon worker plays on the
-  // shared session store. The lease-enable env is consumed at the
-  // acquire itself, so it leaves this test's window immediately.
   std::env::set_var(eukhe_daemon::lease::SESSION_LEASES_ENABLED_ENV, "1");
   std::env::set_var(
     eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV,
@@ -285,15 +265,6 @@ fn print_resume_refuses_a_foreign_lease_holder() {
   std::env::remove_var(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV);
   std::env::remove_var(eukhe_daemon::lease::SESSION_LEASES_ENABLED_ENV);
 
-  // The refusal: this test process runs a build of this product (the
-  // cargo test binary under /target/), so the holder classification
-  // reads as another instance of Eukhe, never an unnamed process.
-  // The exact actionable refusal: the classified headline, the
-  // continue path with the `--daemon-socket` attach shape, the
-  // take-over `kill` of this test process's pid with the holder-image
-  // annotation (the pid-reuse guard: the refusal names what the kill
-  // would hit, here this test binary), and the session footer (the
-  // fixture session carries no name, so no paren).
   let holder_image = std::env::current_exe()
     .expect("own exe")
     .file_name()
@@ -335,9 +306,6 @@ fn print_resume_refuses_a_foreign_lease_holder() {
 
   holder.release();
 
-  // With the holder gone the same open proceeds: the guard's lease
-  // probe answers None for a released lease (the stale record is not
-  // live ownership).
   let (_stdout, stderr, code) = run_print(
     &[
       "-p",

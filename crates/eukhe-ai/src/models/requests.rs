@@ -1,6 +1,3 @@
-//! Request operations of [`Models`]: auth application and dispatch to the
-//! owning provider, with the TS error-to-stream semantics.
-
 use std::fmt;
 use std::sync::Arc;
 

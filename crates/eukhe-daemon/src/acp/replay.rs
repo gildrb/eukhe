@@ -1,6 +1,3 @@
-//! `session/load`: a saved session's history as the `session/update`s a
-//! client rebuilds its view from, in the shapes a live turn streams.
-
 use crate::types::{content_parts, message_role, BlockKind, MessageRole};
 use std::path::Path;
 

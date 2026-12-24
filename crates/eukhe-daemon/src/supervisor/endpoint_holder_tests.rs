@@ -1,9 +1,3 @@
-//! The stuck-worker oracle: a worker whose stop failed and that still runs
-//! keeps its endpoint, on Linux an abstract name the kernel frees only
-//! when that process exits. A relaunch stops the holder before it spawns,
-//! so the replacement never runs beside it. Linux only: the stop's signals
-//! ride the pidfd, which opens only where the kernel provides it.
-
 use super::*;
 
 /// The endpoint the stand-in holder binds, passed in its environment.

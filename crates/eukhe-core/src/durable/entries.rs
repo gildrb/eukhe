@@ -1,13 +1,3 @@
-//! eukhe entry kinds of the durable transcript: the session rows the old
-//! engine kept besides user/assistant/tool-result messages (custom messages,
-//! user bash runs, branch summaries, custom state). Live eukhe code and the
-//! legacy session import write them in the same shapes, so attach/replay
-//! treats imported and live rows alike.
-//!
-//! An entry's `model` is what reaches the provider, exactly as the old
-//! engine's `convert_to_llm` rendered the row; the entry timestamp is the
-//! row's time.
-
 use eukhe_chord::json::{JsonError, JsonValue};
 use eukhe_durable::entries::{Entry, UserData, USER_ENTRY};
 use eukhe_durable::harness::types::InputEntry;

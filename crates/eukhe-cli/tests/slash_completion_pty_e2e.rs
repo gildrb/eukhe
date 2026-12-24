@@ -1,10 +1,3 @@
-//! Real-pty e2e for slash-command completion: the product's terminal
-//! renderer runs on a pty over a mock supervisor whose session holds one
-//! step treated as not run after a crash. Typing `/bud` shows `/budget` with its
-//! description, Tab completes it and lists its words, `set ` lists the
-//! budget keys, `ti` + Tab completes `time=` with the ghost hint of its
-//! value, and `/effects ran ` lists the session's real effect id.
-
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;

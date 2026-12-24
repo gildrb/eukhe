@@ -1,8 +1,3 @@
-//! Port of `test/harness-tasks-recovery.test.ts`: recovery across close and
-//! reopen, crash recovery, blocked tasks, definition handover, and Harness
-//! open failure. Shared helpers of the TS file live here; each TS `describe`
-//! is one submodule.
-
 mod blocked;
 mod close_reopen;
 mod crash;

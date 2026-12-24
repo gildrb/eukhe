@@ -1,16 +1,3 @@
-//! Client-side info displays: the `/session`, `/context`, `/system-prompt`,
-//! `/logs`, and `/changelog` rows (TS interactive-mode `handleSessionCommand`,
-//! `handleContextCommand` over `formatContextTree`,
-//! `handleSystemPromptCommand`, `handleLogsCommand`, and
-//! `handleChangelogCommand` over `parseChangelog`). Row data and render are
-//! pure; the session UI owns the daemon fetches that feed the builders, and
-//! the read-only info panel (`info_panel`) owns the paint (the operator's
-//! 2026-09-26 directive: these displays render as the docked popup panel,
-//! not as transcript rows). Every builder returns the structured form of
-//! the TS `theme.fg(...)`-embedded info strings: one [`ClientLine`] per
-//! source line, spans carrying their theme color so the view resolves them
-//! at render time.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -96,9 +83,6 @@ pub fn js_to_fixed(value: f64, digits: usize) -> String {
     ((bits & ((1u64 << 52) - 1)) | (1u64 << 52), biased - 1075)
   };
   let numerator = u128::from(mantissa) * 5u128.pow(digits as u32);
-  // value * 10^digits = numerator * 2^(exponent + digits): a left
-  // shift when the exponent absorbs the scale, else one exact divide
-  // with a half-away tie on the remainder.
   let shift = exponent + digits as i64;
   let mut scaled = if shift >= 0 {
     // Spend values stay far inside u128; saturating guards the
@@ -293,10 +277,6 @@ fn is_version_header(rest: &str) -> bool {
   }
   true
 }
-
-// ---------------------------------------------------------------------------
-// Render (the view's paint entry points)
-// ---------------------------------------------------------------------------
 
 /// Resolve one info row to styled spans (the TS `theme.fg` tokens).
 fn styled_spans(row: &[ClientSpan], theme: &Theme) -> Line {

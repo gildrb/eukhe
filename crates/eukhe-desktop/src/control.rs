@@ -1,11 +1,3 @@
-//! Cancellation and the input lease (port of omp
-//! `crates/natives/src/desktop/control.rs`).
-//!
-//! Shared state, and why: a session's [`CancelSource`] is shared by the
-//! caller (who cancels) and the worker (who checks); the input lease is a
-//! lock file the OS arbitrates between every session and process of one
-//! user, so two agents never send input at once.
-
 pub(crate) mod intervention;
 
 use std::fs::{File, OpenOptions, TryLockError};

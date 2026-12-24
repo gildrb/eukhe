@@ -1,14 +1,3 @@
-//! `eukhe incident`: reconstructs what the daemon did during a time
-//! window from its diagnostic logs (the CLI half of TS `src/cli/incident.ts`;
-//! the shared classifier lives in `eukhe_types::incident`, imported by both
-//! this command and the agents-view notice).
-//!
-//! The primary source is the shared structured log
-//! (`~/.eukhe/logs/agent.jsonl`, plus its `.old` rotation); when
-//! that file is missing, empty, or unreadable, the newest per-daemon log
-//! (`~/.eukhe/logs/<socket>.<hash>.log`, plain-text lines) is used
-//! as a fallback.
-
 pub(crate) mod report;
 pub(crate) mod time;
 
@@ -140,9 +129,6 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
     .filter(|path| path.exists())
     .collect::<Vec<_>>();
   let structured = scan_incident_log_files(&structured_files, parse_incident_log_line);
-  // agent.jsonl is missing, empty, or unreadable: fall back to the
-  // newest per-daemon log. Window filtering happens later; gate on
-  // parse yield only.
   let fallback = (structured.entries.is_empty())
     .then(|| newest_daemon_log_path(&logs_dir))
     .flatten()
@@ -162,12 +148,6 @@ fn scan_incident_log_files(
   files: &[PathBuf],
   parse: impl Fn(&str) -> Option<IncidentLogEntry>,
 ) -> IncidentLogSource {
-  // A torn multi-byte write at the live log's tail must not cost
-  // the whole scan (TS readFile + toString keeps it as replacement
-  // characters -- the agents-view reader's own lossy rule): decode
-  // lossily, keep every structured line around the tear, and let
-  // the torn line itself fail the parse like any non-line. Only a
-  // read error (missing, unreadable) skips the file whole.
   let contents: Vec<String> = files
     .iter()
     .filter_map(|path| std::fs::read(path).ok())

@@ -327,9 +327,6 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
       "workerToken": context.worker_token,
       "idleMinutes": minutes,
   });
-  // The bounded ask: the supervisor's stop path routes the shutdown
-  // back into this worker (the graceful flush), so the timeout only
-  // bounds the ask, not the stop.
   let _ = context.link.request(command, Duration::from_secs(30)).await;
 }
 

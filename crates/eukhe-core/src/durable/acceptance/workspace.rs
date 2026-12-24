@@ -1,24 +1,3 @@
-//! The state a verdict judges: one number made of the conversation's
-//! newest effect (a tool result or a user shell run), its newest message
-//! of the user, and a fingerprint of the workspace. Any of them moving
-//! moves the state, so a verdict taken before the worker's last effect,
-//! before the user's last message, or before an edit made outside the
-//! session no longer counts.
-//!
-//! The fingerprint of a git workspace is its `HEAD`, its staged and
-//! unstaged diffs, and the content of every untracked file that is not
-//! ignored; of any other directory, the path and content of each file
-//! under it. Both count a file by its content (a large one by its size and
-//! modification time), so a check that rewrites a file with the same bytes
-//! (a `touch`, a regenerated report) leaves the state where it was. Both
-//! read the disk only: no index lock is taken and nothing is written.
-//!
-//! A check's own run may still write new files (a build's output, new at
-//! every run when a link fails): when only the workspace moved while it
-//! ran, its verdict judges the state the run left
-//! ([`StateParts::moved_in_workspace_only`]), so such a check still
-//! settles a claim.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

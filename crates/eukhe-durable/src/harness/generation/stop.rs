@@ -1,19 +1,3 @@
-//! The Directors at a candidate stop (omp2 ADR 0015; the model
-//! `bend/stop.bend`, entry `bend/ffi_stop.bend`, laws `laws/stop.bend`): a
-//! reply that ends the model's turn with no tool call is walked through
-//! `LengthStop`, `EmptyStop`, `MarkupStop` and `PendingWork`, inside to
-//! outside. The first that does not pass decides: a Director that
-//! continues the run is the recovery [`super::decide::recover`] caps
-//! ([`Stuck`]); `PendingWork` yields, so a stop while the session owns
-//! running work is a pause that their ends wake, and `LengthStop` yields
-//! at a reply cut at the output limit with text and room left in the
-//! window, so the truncated reply is kept as the answer. At such a reply
-//! whose window ran out (an unknown window counts as run out) with no
-//! compaction to make, `LengthStop` drops it ([`Pick::Drops`]). With every
-//! Director passing, the reply is the answer, whatever its text says.
-//! Rust gathers the facts; the compiled core picks, and writes the round
-//! cap's note.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 

@@ -1,5 +1,3 @@
-//! Short deterministic string hash.
-
 /// `(value >>> 0).toString(36)`.
 fn to_base36(mut value: u32) -> String {
   const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";

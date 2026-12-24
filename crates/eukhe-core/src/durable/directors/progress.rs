@@ -1,11 +1,3 @@
-//! The progress check of a chain of continuations: how many of its
-//! continuations in a row did no new work (no tool call with a new result:
-//! an act fingerprint the session's acts did not hold,
-//! `crate::durable::children::WorkLedger`), as the compiled core counts
-//! it (`bend/progress.bend`, `laws/progress.bend`). The autonomous run's
-//! continuations and the work-left Director's each keep a count; the
-//! work-left chain stops where the run is steered.
-
 use eukhe_bend::wire::{Writer, NAT_MAX};
 use eukhe_bend::Entry;
 

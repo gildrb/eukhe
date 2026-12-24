@@ -1,12 +1,3 @@
-//! The phone commands and what one text message means to the gateway: a
-//! command, an answer the gateway sends itself, or a prompt for the agent.
-//! Signal has no command menu, so a lone `/` lists the commands, a prefix
-//! lists the commands it starts, and a near miss names the closest. The
-//! compiled Bend core decides (`bend/gateway_commands.bend`, entry
-//! `bend/ffi_gateway_commands.bend`, laws `laws/gateway_commands.bend`),
-//! and holds the one copy of the command list; this file sends the text
-//! with the session command names and reads the meaning.
-
 use eukhe_bend::wire::{Reader, WireError};
 use eukhe_bend::{decide, expect_core, Entry};
 use eukhe_types::slash_commands::SESSION_SLASH_COMMAND_NAMES;

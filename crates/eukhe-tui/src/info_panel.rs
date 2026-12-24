@@ -1,19 +1,3 @@
-//! The read-only inline info panel (the operator's 2026-09-26
-//! directive): the client info displays -- `/context`, `/session`,
-//! `/system-prompt`, `/logs`, `/changelog`, `/hotkeys`, and `/list` --
-//! render as the docked popup
-//! panel over the editor dock (the `/mcp` and `/model` panel grammar:
-//! the ruled frame, the scroll indicator, the key hint, one blank under
-//! the hint) instead of flooding the chat transcript with rows that
-//! persist. The content builders are unchanged -- the same
-//! [`crate::info_commands`] row builders and the same markdown seam -- so
-//! only
-//! the mount point moves: ESC closes, focus returns to the chat, and
-//! the transcript never gained a row (TS renders these displays as chat
-//! rows; the panel is a deliberate, operator-directed Rust delta).
-//! Scrollable, because the payloads are unbounded (the system prompt,
-//! the hotkeys guide, the context tree of a deep session).
-
 use crate::info_commands::ClientLine;
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{hint_row, menu_list_layout, scroll_row};
@@ -113,9 +97,6 @@ impl InfoPanel {
     let rows = match &self.content {
       InfoContent::Rows(rows) => {
         let mut rendered = crate::info_commands::render_client_text(rows, theme, width);
-        // The shared renderer's TS `Spacer(1)` leading blank is
-        // the transcript mount's spacing; the panel's own blank
-        // under the title replaces it.
         rendered.remove(0);
         rendered
       }

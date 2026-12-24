@@ -1,7 +1,3 @@
-//! `searchTools()`, `describeTool()`, and `describeNamespace()` of code mode
-//! scripts (pi-durable `codemode.ts` `CodemodeCall.discover`), answered from
-//! the call's start data, so a replay sees what the first run saw.
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{JsonObject, JsonValue};

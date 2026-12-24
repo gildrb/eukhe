@@ -1,39 +1,3 @@
-//! The one job-settled wake (ADR 0010): every job a session started that
-//! settles after its call stopped blocking the turn — a background kernel
-//! `bash()` command, a detached `python` cell — wakes the session through
-//! [`JobNotices::deliver`]; the end of a `bash()` command the agent itself
-//! stopped (`handle.kill()`) is dropped, never a wake.
-//!
-//! Bash commands are the port of the TS async-bash-completion wake
-//! (agent-session.ts `_createKernelHostHandlers`' `bash.completed`/
-//! `bash.consumed` arms + rlm-runtime.ts's validated host handlers +
-//! messages.ts `createAsyncBashCompletionMessage`): the kernel runtime
-//! (`rlm`'s `bash.py`) starts a notice task for every
-//! background `bash()` whose creating cell ends before the command
-//! settles, and sends a `bash.completed` host request when the process
-//! finishes still unconsumed. A later kernel read that reaches the model
-//! first sends `bash.consumed`, and the undelivered notice withdraws.
-//! Detached cells settle through the session's
-//! [`SessionConfig::job_settled`] sink.
-//!
-//! The durable mapping: a settled job is admitted on the main conversation
-//! like the agent-message delivery — its row
-//! ([`create_job_settled_message`]) as an `eukhe.custom` write, then its
-//! report input on the steer lane, under the request id
-//! `job-settled:<uuid>` (`:row` for the card) — so a busy session queues
-//! it for the next boundary and an idle one wakes into the turn; the
-//! Harness inbox makes the admission durable. A `bash.consumed` withdraws
-//! the front-most still-queued notice for the same pid and command. A job
-//! of an earlier process that a crash or a restart cut is reported by the
-//! session itself at open (`eukhe_core::durable::jobs`): the same
-//! `job_settled` row of status `interrupted` on the steer lane, under the
-//! request id `job-interrupted:<job id>`, so a repeated open never reports
-//! it twice.
-//!
-//! A headless (print/json/RPC) session gets the same wake through
-//! [`HeadlessWakes`]: its notices admit straight into the in-process
-//! session's main conversation.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 

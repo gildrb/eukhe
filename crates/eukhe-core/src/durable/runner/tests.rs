@@ -1,7 +1,3 @@
-//! The runners of code: the registry a session installs against the
-//! compiled core's (`bend/runners.bend` `registry`, entry
-//! `bend/ffi_runners.bend`), and a `python` cell on a real kernel.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::runners::{self, ChatMemory, Covered};

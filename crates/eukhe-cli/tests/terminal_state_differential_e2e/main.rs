@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::cast_possible_truncation,
@@ -11,53 +6,6 @@
   clippy::cast_precision_loss,
   clippy::too_many_lines
 )]
-
-//! The terminal-state differential: a recording mock terminal over a
-//! real pty asserts that EVERY terminal mode the TUI arms comes back
-//! off on EVERY exit route.
-//!
-//! The operator's directive (2026-09-28, the kitty-exit-leak sweep):
-//! "if the kitty protocol is leaking to my shell, check if OTHER things
-//! are leaking too." The confirmed kitty leak has its own lane; this
-//! harness is the systematic net for everything else. The mock terminal
-//! (the harness itself, over the pty master) records every
-//! mode-affecting byte the child writes, answers the kitty capability
-//! query like a kitty terminal would, drives one exit route, and then
-//! asserts THE MODE DELTA IS EMPTY: the terminal state the child hands
-//! back equals the state it received. A leak — any mode left armed,
-//! any kitty flag pushed and not popped, an SGR left dangling, a
-//! termios bit left raw — fails the route.
-//!
-//! The tracked state, per the inventory (handoffs/TERMINAL-LEAK-AUDIT.md):
-//! - DEC private modes (`ESC[?NNNh/l`): bracketed paste 2004, mouse
-//!   1000/1002/1003/1006, cursor visibility 25, alt screen 47/1047/1049,
-//!   synchronized output 2026, wrap 7, focus reporting 1004, flow control
-//!   33 — every mode number the stream writes, known or not: an unknown
-//!   mode behaves exactly like a known one (set without reset = leak);
-//! - the kitty keyboard protocol: `>Nu` pushes, `<u` pops, `=Nu` sets
-//!   (the flags stack depth), plus `>4;Nm` modifyOtherKeys;
-//! - SGR: the attribute state at exit must be empty (a dangling color
-//!   would paint the shell's own output after the exit);
-//! - OSC 8 hyperlinks: every open closed (a dangling open makes the
-//!   shell's output a live link); one-shot OSC 52 clipboard writes and
-//!   OSC 133 shell-integration markers are counted, not owed;
-//! - writes the product does not own today — DECKPAM/DECKPNM
-//!   (`ESC=`/`ESC>`), DECSCUSR cursor shapes, margin sets, OSC 0/2 title
-//!   sets — any appearance is a finding, so the net catches a future
-//!   surface arming one without its restore;
-//! - the pty's termios (raw mode lives there, not in the byte stream):
-//!   the whole flag set and control characters must return equal.
-//!
-//! The exit routes parameterize the table (the kitty-exit-leak lane's
-//! enumeration): the parity exit (`/exit` and the Ctrl+C pair), the
-//! detach handoff to the agents view, the agents-view returns (a fresh
-//! entry and the roster-failure error route behind a preserved
-//! handoff), the picker exits (the config selector's close, its
-//! remapped exit, and the toggle error), the force-quit watchdog from a
-//! wedged loop, the panic unwind (the replay surface's panic driver),
-//! the error returns, the suspend cycle's mid-run release (the shell
-//! gets the terminal while the process is stopped), and the pre-mount
-//! daemon refusal (which must restore NOTHING — nothing was armed).
 
 #[path = "../support/ctty.rs"]
 mod ctty;
@@ -265,16 +213,9 @@ fn write_replay_fixture() -> String {
     "\n",
   );
   std::fs::write(&path, fixture).expect("write fixture");
-  // The child reads the file across the process boundary: keep the
-  // directory for the child's lifetime (the harness tears the whole
-  // tree down with the child).
   std::mem::forget(dir);
   path.display().to_string()
 }
-
-// ---------------------------------------------------------------------------
-// The exit-route table (the parameterized differential)
-// ---------------------------------------------------------------------------
 
 /// Route: the parity exit through the `/exit` slash command. The normal
 /// quit: the drain, the mode releases, the live-area release, and the
@@ -537,13 +478,6 @@ fn the_panic_unwind_restores_every_mode() {
       .env(CHILD_FIXTURE_ENV, fixture)
       .env(CHILD_REPLAY_FLAGS_ENV, "panic"),
   );
-  // The panic fires at the FIRST draw — before the kitty probe's
-  // support check can even write its query, the exit release stands
-  // the probe down (`release_for_exit`'s contract: no query, no
-  // answer, no push). The route does not answer or require the
-  // query; the ledger's kitty assertions prove the protocol clean
-  // either way (a push that raced in ahead of the panic is popped by
-  // the drain; one that lands after is refused by the standdown).
   harness.wait_from_start(b"replay row 0", "the replay surface mounted");
 
   harness.wait_from_start(
@@ -643,10 +577,6 @@ fn sigtstp_stops_processes() -> bool {
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null())
-    // The probe child gets its OWN process group: `kill -TSTP 0`
-    // targets the caller's group, and a probe sharing the test
-    // runner's group would stop the runner itself the moment job
-    // control works — the probe must only ever stop the probe.
     .process_group(0)
     .spawn()
     .expect("the stop-capability probe spawns");
@@ -714,9 +644,6 @@ fn the_suspend_cycle_hands_a_whole_terminal_to_the_shell_and_back() {
   harness.wait_from_start(b"row 0", "the attach snapshot rendered");
   let child_id = harness.child.id();
 
-  // The suspend: the release leaves the live area as output, turns
-  // the modes off, and shows the cursor for the shell, then SIGTSTP
-  // stops the group.
   let mark = harness.mark();
   harness.write(b"\x1a");
   harness.wait_from(mark, PASTE_OFF, "the suspend released bracketed paste");
@@ -777,9 +704,6 @@ fn the_late_kitty_answer_inside_the_exit_window_is_stood_down() {
   harness.wait_from_start(KITTY_QUERY, "the kitty capability query");
   harness.wait_from_start(b"row 0", "the attach snapshot rendered");
 
-  // The exit: `/exit`, then the answer rides the drain window (the
-  // write lands right after the drain's modifyOtherKeys reset — the
-  // first teardown byte after the probe standdown).
   let mark = harness.mark();
   harness.write(b"/exit\r");
   harness.wait_from(mark, b"\x1b[>4;0m", "the exit's first teardown byte");

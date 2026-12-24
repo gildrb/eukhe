@@ -1,7 +1,3 @@
-//! The tool-card folds: streamed calls naming their card late, the
-//! failed-frame sweep and re-armed ids, and the replay's pairing of
-//! results with pending cards.
-
 use super::*;
 
 /// The live wire shape that broke the python card: a provider announces
@@ -249,9 +245,6 @@ fn tool_execution_start_reports_the_tool_name() {
 
 #[test]
 fn an_unmatched_replay_result_keeps_its_standalone_card() {
-  // A `toolResult` whose call never landed on a pending card
-  // keeps its orphan card exactly like the live push path - the
-  // rebuilt transcript never drops the standalone result.
   let mut rebuilt = Reconstructed::default();
   rebuilt.push_message(&msg(json!({
       "role": "user",
@@ -281,10 +274,6 @@ fn an_unmatched_replay_result_keeps_its_standalone_card() {
 
 #[test]
 fn a_bulk_replay_never_drops_an_orphan_result() {
-  // The bulk path (slim attach, the get-messages rebuild) keeps
-  // an unmatched `toolResult` as its standalone orphan card -
-  // the rebuilt transcript matches the live and incremental
-  // paths.
   let chat = transcript_to_entries(&[
     msg(json!({
         "role": "user",
@@ -312,10 +301,6 @@ fn a_bulk_replay_never_drops_an_orphan_result() {
 
 #[test]
 fn a_bulk_replay_settles_the_last_pending_card_for_a_reused_id() {
-  // A later invocation reusing a `tool_call_id` settles its OWN
-  // card (the live `rposition` match), never the first
-  // invocation's pending one - and the result never becomes an
-  // orphan.
   let chat = transcript_to_entries(&[
     msg(json!({
         "role": "assistant",
@@ -360,9 +345,6 @@ fn a_bulk_replay_settles_the_last_pending_card_for_a_reused_id() {
 
 #[test]
 fn an_interleaved_replay_pairs_results_in_arrival_order() {
-  // Call, result, ANOTHER call reusing the id, result: each
-  // result settles the call it FOLLOWED (the live arrival-order
-  // pairing), never the later invocation's card.
   let chat = transcript_to_entries(&[
     msg(json!({
         "role": "assistant",
@@ -429,9 +411,6 @@ fn an_interleaved_replay_pairs_results_in_arrival_order() {
 
 #[test]
 fn an_orphan_result_keeps_its_wire_position() {
-  // An orphan result BETWEEN two ordinary messages lands at its
-  // own wire position in the rebuilt transcript - never at the
-  // tail (condensation can never span across it).
   let chat = transcript_to_entries(&[
     msg(json!({
         "role": "user",
@@ -462,10 +441,6 @@ fn an_orphan_result_keeps_its_wire_position() {
 
 #[test]
 fn a_leftover_settle_keeps_its_own_orphan_card() {
-  // A result arriving after its card ALREADY settled (a leftover)
-  // never crosses a later reused invocation: it keeps its own
-  // orphan card at its wire position, and the later card stays
-  // pending - exactly the live push path.
   let chat = transcript_to_entries(&[
     msg(json!({
         "role": "assistant",

@@ -62,8 +62,6 @@ fn the_idle_line_reads_model_path_branch_and_context() {
   assert!(line.iter().all(|span| span.style.bg.is_none()));
 }
 
-/// A dictation take leads the line: red while it records, accent while it
-/// transcribes; no take, no segment.
 #[test]
 fn the_dictation_phase_leads_the_line() {
   let theme = theme();
@@ -240,9 +238,6 @@ fn optional_segments_show_only_while_they_carry_something() {
   assert_eq!(text(&line), " [M] mock - [D] eukhe - details");
 }
 
-/// The session's loop label leads the activity segments, a paused one
-/// in the warning tone; it is no group, so a focused dock never bands
-/// it.
 #[test]
 fn the_loop_label_leads_the_activity_segments() {
   let theme = theme();
@@ -289,9 +284,6 @@ fn the_loop_label_leads_the_activity_segments() {
   );
 }
 
-/// The session's running jobs ride the shells group: a lone detached
-/// cell reads `1 job` (it once left the group out: nothing ran), beside
-/// running shells both counts.
 #[test]
 fn running_jobs_count_in_the_shells_group() {
   let theme = theme();
@@ -345,9 +337,6 @@ fn activity_segments_show_live_counts_only_until_focused() {
   assert!(activity_segments(&live, &theme)
     .iter()
     .all(|segment| segment[0].style.fg == success));
-  // A focused dock shows every group, the zero counts included, and
-  // the selected one behind the selection band (its text keeps its
-  // own color).
   let focused = ActivityDock {
     factory_group: true,
     selected: ActivityGroup::Heartbeats,
@@ -388,9 +377,6 @@ fn a_short_row_cuts_the_left_side_and_keeps_the_context() {
   assert_eq!(text(&line), " Press Ctr...");
 }
 
-/// The speed segment yields first: at a narrow width the other segments
-/// (the detail level too) stay whole and the speed drops; with some room
-/// it shows cut; with room enough it shows whole after the model.
 #[test]
 fn the_speed_segment_yields_to_the_other_segments() {
   let state = ChromeState {
@@ -421,10 +407,6 @@ fn the_speed_segment_yields_to_the_other_segments() {
     );
 }
 
-/// A long title and a long speed text on a 120-column row: the title
-/// cuts first, then the speed text, then the title drops; the model,
-/// its thinking level, the `mem` gauge, the detail label and the
-/// context usage stay whole at every width.
 #[test]
 fn the_title_and_the_speed_yield_before_the_fixed_segments() {
   let state = ChromeState {
@@ -479,11 +461,6 @@ fn the_title_and_the_speed_yield_before_the_fixed_segments() {
   }
 }
 
-/// The budget segment sits after the spend and shows the limited
-/// dimensions with their source: dim while the budget admits work, the
-/// warning tone in wrap-up, the error tone when exhausted; `limits on`
-/// precedes it while the toggle is on, and a run without limits reads
-/// `until finished`.
 #[test]
 fn the_budget_segment_follows_the_spend_in_the_tone_of_its_phase() {
   use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BudgetReport};
@@ -559,10 +536,6 @@ fn the_budget_segment_follows_the_spend_in_the_tone_of_its_phase() {
     );
 }
 
-/// The verification segment shows only while the task has acceptance
-/// checks: the label in its tone, `checking...` while a claim waits, and
-/// the checks confirmed on the state now (a verdict on an older state
-/// does not count).
 #[test]
 fn verification_segment_shows_the_label() {
   use eukhe_types::acceptance::{AcceptanceCheck, CheckResult, CheckSpec};

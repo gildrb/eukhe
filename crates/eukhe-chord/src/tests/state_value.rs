@@ -1,9 +1,3 @@
-//! Port of `test/state-value.test.ts`.
-//!
-//! The `Object.isFrozen(...) === false` checks have no counterpart:
-//! `JsonValue` is immutable by type and never frozen at run time. TS
-//! `structuredClone` is [`copy_json`].
-
 use serde_json::json as j;
 
 use super::json;

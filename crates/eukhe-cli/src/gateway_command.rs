@@ -1,8 +1,3 @@
-//! `gateway`: run the Signal gateway. The phone's Signal messages go into
-//! the session the CLI uses; the agent's replies go back. The settings come
-//! from the global `gateway.signal` only. In a terminal it guides the setup
-//! (link the phone) and starts the gateway service when one is installed.
-
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
@@ -45,9 +40,6 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
   let Some(config) = crate::public_command::reported(gateway_config(daemon_socket, caller)) else {
     return 1;
   };
-  // `/model` and the Signal model read the settings the gateway's
-  // sessions run with; a gateway model that names no provider stops the
-  // start (each message reads it again).
   let settings = crate::client_settings::CliClientSettings::new(
     config.new_session_cwd.clone(),
     crate::config::get_agent_dir(),

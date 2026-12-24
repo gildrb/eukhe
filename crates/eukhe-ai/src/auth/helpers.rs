@@ -1,5 +1,3 @@
-//! Standard api-key auth and the lazy OAuth wrapper. Port of `auth/helpers.ts`.
-
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

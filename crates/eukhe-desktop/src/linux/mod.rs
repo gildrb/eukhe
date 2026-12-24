@@ -1,7 +1,3 @@
-//! The Linux backend: X11 for the window list, capture and input, AT-SPI
-//! for accessibility and menus (port of omp `crates/natives/src/desktop/linux/mod.rs`
-//! and `linux/x11/mod.rs`). Wayland-only sessions are refused.
-
 mod a11y;
 mod applications;
 mod x11;

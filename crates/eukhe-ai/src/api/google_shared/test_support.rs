@@ -1,5 +1,3 @@
-//! Test fixtures shared by the Google API module tests.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{

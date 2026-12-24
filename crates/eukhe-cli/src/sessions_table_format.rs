@@ -1,13 +1,3 @@
-//! The `eukhe sessions` operator table: one line per agent -- name,
-//! status, activity, staleness, last error, usage -- rendered from the same
-//! daemon `list` summaries `eukhe list` reads, ported from
-//! `cli/sessions-table-format.ts`. The activity wording comes from the
-//! shared roster branch table
-//! ([`eukhe_types::daemon::agent_roster::session_activity_detail`]) so this
-//! table and the agents view tell the same story. Colors are TTY-only in
-//! TS; this output is color-free like TS piped output (the `list` table's
-//! rule).
-
 use eukhe_tui::ansi::strip_ansi;
 use eukhe_tui::info_commands::js_to_fixed;
 use eukhe_tui::width::truncate_to_width;
@@ -39,12 +29,6 @@ pub(crate) fn format_sessions_table(sessions: &[Value], now_ms: u64) -> String {
         truncate_cell(&session_name_cell(summary)),
         sessions_status_label(summary).to_string(),
         truncate_cell(&session_activity_cell(summary)),
-        // lastHeardFromAt is the supervisor's staleness mark, served
-        // only when a worker's roster frames go stale; healthy
-        // workers carry no heard-from timestamp, so the cell stays
-        // empty rather than mislabeling the session-file mtime as a
-        // heard-from time (the agents view keys the same label on
-        // the mark's presence).
         format_session_age(string_field(summary, "lastHeardFromAt"), now_ms),
         truncate_cell(&session_error_cell(summary).unwrap_or_default()),
         format_usage_cell(summary.get("usage")),

@@ -1,7 +1,3 @@
-//! The caller's place in its tree. A row's parent is found through its
-//! durable parent edge ([`row_is_parent`]); the caller's members are its
-//! parent and its own children, the only agents it messages or observes.
-
 use serde_json::json;
 
 use super::{row_is_parent, row_str, AgentFamilyRelationship, FamilyIdentity, Value};

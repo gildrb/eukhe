@@ -1,6 +1,3 @@
-//! `settings.document_retention_ms` (pi-durable 1.2 `documentRetentionMs`):
-//! the Harness Session reads it at each use.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

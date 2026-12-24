@@ -1,19 +1,3 @@
-//! The session state tree on the wire (Rust-native, advertised by the
-//! [`STATE_TREE_CAPABILITY`] server capability): the `get_state_tree`
-//! reply (the whole tree, or the records after a client cursor), the
-//! `get_state_rewind_plan` reply, and the `state_tree_update` frame.
-//!
-//! Only a connection that sent `subscribe_state_tree` gets the frame. The
-//! subscription starts before the worker reads the tree for the reply, so
-//! the frames after the reply cover every record after its cursor. A frame
-//! can also hold records the reply already had: a client skips a frame
-//! whose `cursor` is not more than its own, and applies the records of
-//! the others from its own cursor (`records[mine - from..]`).
-//!
-//! The worker derives the tree from the commits of the session storage:
-//! each node is one stored record (a conversation, an entry, a task, a
-//! submission, or a document). A cursor counts the records of the tree.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

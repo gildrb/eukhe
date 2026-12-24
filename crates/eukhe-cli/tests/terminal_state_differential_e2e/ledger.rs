@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures by
-// design on hot paths; 64-bit targets - the narrowing sits at OS/protocol
-// boundaries where the values are bounded (pid syscalls, epoch/elapsed
-// milliseconds), and checked conversions would add panic paths where silent
-// wrap was deliberate.
 #![allow(
   clippy::large_futures,
   clippy::cast_possible_truncation,
@@ -12,16 +7,7 @@
   clippy::too_many_lines
 )]
 
-//! The mode ledger: the recording mock terminal's state machine over
-//! the child's whole byte stream. One `scan` walks the stream and one
-//! `leaks` answers the differential — nothing the child armed may still
-//! be armed at the end of the scanned range.
-
 use std::collections::BTreeMap;
-
-// ---------------------------------------------------------------------------
-// The recording mock terminal's mode ledger
-// ---------------------------------------------------------------------------
 
 /// DEC private modes whose VT default is ON: the deviation is the `l`
 /// write (25 = the cursor visible by default, 7 = autowrap on by
@@ -115,10 +101,6 @@ impl ModeLedger {
         }
         b'_' => at += Self::skip_dcs(&bytes[at..]),
         b'(' | b')' => {
-          // A charset designation to US ASCII (`ESC(B`/`ESC)B`) is
-          // the terminal's DEFAULT state — benign (a test runner's
-          // own reporter writes it). Any other charset left
-          // designated would repaint the shell's output in it.
           let designated = bytes.get(at + 2).copied();
           if designated != Some(b'B') {
             self.findings.push(format!(
@@ -156,9 +138,6 @@ impl ModeLedger {
       at += 1;
     }
     let Some(final_byte) = bytes.get(at).copied() else {
-      // An unterminated tail: the range was cut mid-sequence (the
-      // suspend snapshot's mark landed inside a paint). Nothing
-      // state-affecting can hide in an unterminated sequence.
       return bytes.len();
     };
     let params = &bytes[params_start..at];
@@ -327,10 +306,6 @@ impl ModeLedger {
         28 => remove(&mut self.sgr_active, "conceal"),
         29 => remove(&mut self.sgr_active, "strike"),
         38 | 48 | 58 => {
-          // The extended-color form: `N;5;<idx>` (one more
-          // param) or `N;2;<r>;<g>;<b>` (three more). The
-          // consumed params belong to the form - a zero
-          // channel is a color component, not a reset.
           let kind = match code {
             38 => "fg",
             48 => "bg",
@@ -529,11 +504,6 @@ fn first_param(params: &[u8]) -> Option<u32> {
     .and_then(|part| part.split(':').next())
     .and_then(|part| part.trim().parse().ok())
 }
-
-// ---------------------------------------------------------------------------
-// The ledger's negative controls: synthetic streams prove the net catches
-// every leak class before the product ever regresses into one.
-// ---------------------------------------------------------------------------
 
 /// Scan a synthetic stream and return the findings.
 fn findings_of(stream: &[u8]) -> Vec<String> {

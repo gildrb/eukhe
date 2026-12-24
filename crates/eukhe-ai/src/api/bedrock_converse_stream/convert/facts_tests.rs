@@ -1,7 +1,3 @@
-//! Oracles for the Bedrock facts that moved into data: the old id lists
-//! live only here, and each test compares them with the new answers over
-//! the compiled catalog and crafted ids.
-
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel, ProviderEnv, ThinkingBudgets, ThinkingLevel};
 
 use super::{is_anthropic_claude_model, map_thinking_level_to_effort, supports_prompt_caching};

@@ -1,7 +1,3 @@
-//! Document retention (pi-durable 1.2 `documentRetentionMs`): the Session's
-//! document cache keeps an unobserved document only for the retention period
-//! after its last read or write.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

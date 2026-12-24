@@ -1,20 +1,3 @@
-//! Prompt-highlight tokens (TS `prompt-highlight.ts`): the accent color on
-//! a leading slash-command segment and the `success`/`mdLink` colors on
-//! `@path` / `--flag` argument tokens, applied exactly where the TS product
-//! applies them:
-//!
-//! - the queued-message preview strip (`styleQueuedMessagePreview`): dim base, accent on the recognized command's `/name`, arg tokens colored;
-//! - the live editor's styled display text (`CustomEditor.styleDisplayText` + `ArgTokenHighlighter`): arg tokens colored on every line, the command token of the first layout line in accent (any recognized builtin command, aliases included -- operator ruling 2026-09-29, a deliberate divergence from the TS argument-taking-only gate; suppressed while the cursor sits inside it).
-//!
-//! - the user-message transcript block (`UserMessageComponent` +
-//!   `PromptTokenMask`): the row's accent command segment and argument
-//!   tokens mask to same-width private-use placeholders before the
-//!   markdown layout and restore to their colors after the render
-//!   ([`PromptTokenMask`], [`user_message_command_span`]);
-//! - the durable session-command echo row (`SlashCommandMessageComponent` +
-//!   `styleSlashCommandText`): the accent command segment and the
-//!   argument tokens of the typed text ([`slash_command_source_spans`]).
-
 use crate::style::{Modifier, Style};
 use crate::text_shapes::TextShape;
 use crate::theme::{Theme, ThemeColor};
@@ -548,9 +531,6 @@ pub fn editor_text_spans(
     {
       style = bg.patch(theme.fg_style(*color));
     }
-    // The active selection renders reversed-video like the cursor
-    // cell (there is no TS selection to mirror; reverse keeps it
-    // visible on every theme).
     if selection.is_some_and(|(s, e)| s <= start && start < e) {
       style = style.add_modifier(Modifier::REVERSED);
     }
@@ -882,9 +862,6 @@ mod tests {
         },
       ]
     );
-    // A non-command row accents its whole text (TS `commandEnd =
-    // text.length`); a recognized argument-taking command admits a
-    // bare `--` separator, an unrecognized one does not.
     assert_eq!(
       slash_command_source_spans("plain text"),
       vec![SourceSpan {
@@ -945,9 +922,6 @@ mod tests {
   fn mask_restore_recolors_placeholders_in_place() {
     let theme = theme();
     let mask = PromptTokenMask::new("fix @Cargo.toml now", 0, false);
-    // The rendered markdown line carries the placeholders; restore
-    // replaces them with the graphemes in the token color and keeps
-    // the surrounding span styling.
     let line: Line = vec![
       Span::styled("fix ".to_string(), Style::default()),
       Span::styled("\u{E000}\u{E001}".to_string(), Style::default()),
@@ -1016,9 +990,6 @@ mod tests {
       vec![(1, 8, ThemeColor::MdLink)],
       "the @-token ends at the chunk start and is skipped; the flag clips in"
     );
-    // The first layout line's command token highlights in accent for any
-    // recognized builtin while the cursor is past it; its argument tokens
-    // keep their colors.
     let source = "/model @a.rs --flag";
     let command = command_token(source).unwrap();
     let spans = find_arg_tokens(source, 0, false);

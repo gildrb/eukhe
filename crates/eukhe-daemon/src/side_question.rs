@@ -1,13 +1,3 @@
-//! The worker's live side-question runs.
-//!
-//! Port of the TS daemon-mode side-question surface: the run registry
-//! (`sideQuestionRuns`), the `start_side_question`/`abort_side_question`
-//! handlers with their exact error strings, and the `side_question_event`
-//! frames the worker pushes to the supervisor. The answer is one ephemeral
-//! model request over the main conversation's context (its model, thinking
-//! level, system prompt, and tool declarations, so the provider-side cache
-//! prefix holds); nothing of the run enters the session.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -211,10 +201,6 @@ impl SideQuestionManager {
     let controller = AbortController::new();
     {
       let mut runs = self.runs.lock().unwrap();
-      // The admission check rides the registry lock: `abort_all` sets
-      // `closing` under the same lock before it aborts, so a start is
-      // either admitted before the close's aborts (and aborted with
-      // the rest) or rejected once the close owns the registry.
       if self.closing.load(Ordering::SeqCst) {
         return fail(&format!(
           "Active session {} is closing",
@@ -342,12 +328,6 @@ impl SideQuestionManager {
           error: error.to_string(),
         });
       let event = outcome.event(&request);
-      // The registry entry drops BEFORE the terminal frame queues, and
-      // both run under ONE registry hold: a same-id restart that reacts
-      // to the cancelled event can only take the lock after this hold
-      // released, so it reads a registry where the id is already free.
-      // The shared hold keeps the close paths' settle contract: the
-      // drained registry means every terminal event was queued.
       let mut runs = runs.lock().unwrap();
       runs.remove(&request.side_question_id);
       emit_side_question_frame(&events, &active_session_id, event);
@@ -482,11 +462,6 @@ async fn run_side_question(
         && retries < u64::from(retry.max_retries)
         && is_retryable_assistant_error(&message)
       {
-        // Leave the failed assistant turn out of the re-run (the old
-        // engine's recovery), after the policy's backoff, never
-        // before the server's wait; a server wait above the cap
-        // fails at once with the server's time. A cancel that
-        // raced the failure aborts the run.
         let wait = retry_wait(
           RetryDelay {
             base_delay_ms: retry.base_delay_ms,

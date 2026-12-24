@@ -1,18 +1,3 @@
-//! The pinned agents block: above the composer, the session's agent
-//! trees, one row per node drawn with tree connectors, and one row per
-//! running job (a kernel shell, a workflow run); visible while anything
-//! runs and gone when nothing does. A tree shows whole while any of its
-//! nodes runs: its settled nodes stay with their outcome.
-//!
-//! A node row names, from its pushed roster row only: its status (the
-//! [`AgentActivity`] indicator while it runs: the phase and how long it
-//! runs; finished, failed or cancelled and its run time once settled),
-//! its role in the tree (root, L, R, help, integrator), its scope, its
-//! model and reasoning level, the tool it runs and for how long, a retry
-//! wait, its context use, its spend, and a quiet signal when nothing was
-//! heard from it for `terminal.stuckAfterSecs`. The block renders from
-//! state already in memory: a frame never waits on the daemon.
-
 use std::time::{Duration, Instant};
 
 use serde_json::Value;

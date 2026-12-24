@@ -1,19 +1,3 @@
-//! The durable child-session host: [`SupervisorChildSessions`] as the
-//! [`durable::RlmSubagentHost`] an `eukhe.rlm.child` task drives. The child
-//! lifecycle (spawn, prompt, settle watch, report) lives in the parent's
-//! durable task; this side only runs keyed supervisor primitives.
-//!
-//! Idempotency: a key this process already served answers from
-//! [`DurableCalls`]; after a parent restart the supervisor is the record —
-//! a spawn finds the child by its derived session id (resident, or reopened
-//! by a `create` naming that id), a prompt rides the child's submission
-//! dedupe (`admissionId` = the key), and cancel/delete of a child that is
-//! already gone are no-ops.
-//!
-//! The first prompts of siblings that share a prompt-cache prefix (same
-//! model, same cwd) are staggered behind the first one's first response
-//! ([`super::first_prompt`]), so the others read the prefix it wrote.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;
 
@@ -404,11 +388,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let parent_cwd = identity.working_dir()?.to_owned();
         let cwd = match request.workspace {
           WorkspaceMode::Shared => parent_cwd,
-          // Idempotent: a rerun after a restart keeps the copy
-          // the child already works in. The copy leaves out the
-          // agent dir and the work root (a parent working in the
-          // home directory holds both): the daemon writes there,
-          // and a sibling's copy is staged there meanwhile.
           WorkspaceMode::Isolated => {
             let workspace =
               ChildWorkspace::at(this.workspace_root(&request.child.rlm_child_id, &identity)?);
@@ -458,9 +437,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         return Ok(());
       }
       let key = request.idempotency_key.clone();
-      // The kickoff rides prompt admission as the parent's
-      // `agent_message` row; its content (the labeled task) is the
-      // model context.
       let (content, kickoff) = this.kickoff(&request);
       let make = |selector: &str| DaemonCommand::Prompt {
         id: None,
@@ -471,9 +447,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           // The images of a hand-over's user messages, in order:
           // the child's input is the labeled text, then them.
           images: (!request.images.is_empty()).then(|| json!(request.images)),
-          // A task waits for a running turn to end; context and
-          // a redirect join it at its next boundary (never
-          // inside a tool call).
           streaming_behavior: request.kind.steers().then_some(StreamingBehavior::Steer),
           queue_if_busy: None,
           expand_prompt_templates: None,
@@ -490,12 +463,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         },
         rest: Map::default(),
       };
-      // A supervisor restart (its workers, this parent's and the
-      // child's, live through it) refuses the connect before any
-      // command is sent: the prompt waits for the supervisor to
-      // accept again, within its budget, instead of failing the
-      // child as undelivered. A follower's wait for its cohort's
-      // leader (`first_prompt`) spends the same budget.
       let deadline = tokio::time::Instant::now() + Duration::from_millis(PROMPT_TIMEOUT_MS);
       let turn = {
         let mut calls = this.durable_calls();
@@ -534,9 +501,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         }
       }
       this.durable_calls().done.insert(key);
-      // The leader's first response lands in the background: its
-      // stats show usage, or it settles without one, or it cannot be
-      // read; any of these releases its followers.
       if let Some(leader) = leader {
         let session_id = request.session_id;
         tokio::spawn(leader.watch(move || {
@@ -586,13 +550,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
         this.child_session_path(&request.rlm_child_id, &identity)
       };
-      // A watch this process did not start (the parent restarted
-      // mid-run: its death or the daemon's restart closed the child)
-      // that never saw the run in flight while the child's display
-      // entry still says `running` saw no settle anyone observed: a
-      // child it finds idle had its run interrupted, so the child
-      // settles as an error (TS relists such a child as `error`,
-      // never as completed).
       let resumed = {
         let calls = this.durable_calls();
         !calls.spawned.contains_key(&request.session_id)
@@ -606,12 +563,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         let mut unsettled_resume =
           resumed && display_running(&child_dir, &request.rlm_child_id).await?;
         if unsettled_resume {
-          // The non-waking probe first: the idle wait below wakes
-          // a passivated child, while a child no worker hosts
-          // stopped with its parent and stays passive (TS's
-          // in-process child died with the parent; only its
-          // roster row survives). A busy child was not
-          // interrupted: the watch sees its run from here on.
           match this.child_busy(&selector).await {
             Ok(true) => {
               seen_running();
@@ -641,9 +592,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         tokio::time::sleep(Duration::from_millis(WATCH_SETTLE_GRACE_MS)).await;
         let outcome = this.child_outcome(&selector).await?;
         let state = match outcome.state {
-          // Running, or the run ended but the child's background
-          // jobs still run: it is alive, and their settlement
-          // wakes it.
           state @ (durable::RlmChildRunState::Running | durable::RlmChildRunState::Idle { .. }) => {
             seen_running();
             state
@@ -653,9 +601,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             return Ok(observe(interrupted(), None, None).await);
           }
           state @ durable::RlmChildRunState::Answered { .. } => {
-            // The answered run completes the child's display
-            // entry, so a restarted parent relists it as
-            // completed.
             super::lifecycle::complete_child_display(
               child_dir.clone(),
               request.rlm_child_id.clone(),
@@ -664,9 +609,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             state
           }
         };
-        // A settled run carries the verdict of the child's
-        // acceptance on its final state, as its harness read it,
-        // and its account of its work list.
         Ok(durable::RlmChildObservation {
           acceptance: outcome.acceptance,
           items: outcome.items,
@@ -678,11 +620,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
         Ok(observation) => return Ok(observation),
         Err(error) => error,
       };
-      // A failed probe of a child whose worker process is gone
-      // settles it; one whose worker lives (too busy to answer, or
-      // restarting) is a failed poll, which the parent's watch
-      // counts (rule H5: CHILD_POLL_FAILURES in a row report it
-      // unreachable).
       let liveness = this
         .command(
           &DaemonCommand::GetWorkerLiveness {
@@ -942,11 +879,6 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let Some(workspace) = this.created_child_workspace(&request.rlm_child_id)? else {
         return Ok(None);
       };
-      // The child stops first (its kernel and background jobs with
-      // its worker), as for a delete: it writes nothing during or
-      // after the merge, and a later wake starts its kernel in the
-      // handed-back workspace. A plain kill: the session stays. A
-      // rerun after the record does not stop a child woken since.
       if !workspace.is_handed_back() {
         this
           .end_child(&request.session_id, |selector| {

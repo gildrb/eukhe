@@ -1,11 +1,3 @@
-//! The admission rule of one provider runs as its Bend model: the live
-//! controller of `bend/admission.bend` (`Live.step`, which `laws/admission.bend`
-//! `admission_live_step` pins to the model of rule H3), kept in the Bend
-//! heap by a [`Stepper`] of `bend/ffi_admission.bend`. Each op crosses the
-//! wire; the reply is the controller's new state, which [`Live`] mirrors:
-//! the live tickets (an ended ticket leaves; the others keep their
-//! numbers), in ticket order, and the number of the next ticket.
-
 use std::num::NonZeroU32;
 
 use eukhe_bend::wire::{Reader, WireError, Writer};
@@ -55,6 +47,12 @@ pub(super) enum Op {
   Limit(Option<NonZeroU32>, u32),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TicketCount {
+  Holding,
+  Waiting,
+}
+
 impl Live {
   /// The status of ticket `number`; `None` once it ended.
   pub(super) fn status(&self, number: u64) -> Option<Status> {
@@ -65,18 +63,18 @@ impl Live {
       .map(|at| self.tickets[at].status)
   }
 
-  /// The tickets of `class` that hold a slot (`holding`: granted or
-  /// collected) or wait (queued).
-  pub(super) fn count(&self, class: AdmissionPriority, holding: bool) -> usize {
+  /// The tickets of `class` that hold a slot or wait in the queue.
+  pub(super) fn count(&self, class: AdmissionPriority, state: TicketCount) -> usize {
     self
       .tickets
       .iter()
       .filter(|ticket| {
         ticket.class == class
-          && match ticket.status {
-            Status::Granted | Status::Held => holding,
-            Status::Queued => !holding,
-            Status::Preempted => false,
+          && match (ticket.status, state) {
+            (Status::Granted | Status::Held, TicketCount::Holding)
+            | (Status::Queued, TicketCount::Waiting) => true,
+            (Status::Queued | Status::Preempted, TicketCount::Holding)
+            | (Status::Granted | Status::Held | Status::Preempted, TicketCount::Waiting) => false,
           }
       })
       .count()

@@ -1,32 +1,3 @@
-//! The jobs in the session state tree. Each job is one session-scope
-//! `eukhe.job` document, keyed by the job id: its start creates it and its
-//! end retires it, so the state tree holds one node (under the root) per
-//! running job, and the node of a job started after a rewind target is not
-//! in the tree at the target. The output of a job is never committed.
-//!
-//! The node is the job's journal (exactly-once effects,
-//! `eukhe_bend::rules::once`): its commit is the record `Intended` and
-//! `Started` together, awaited before the job starts
-//! ([`JobTable::record_start`](super::JobTable::record_start)), so no job
-//! runs, and no detach is reported, without a durable start. A writer task
-//! (a session service) commits the ends of the table in order, a batch per
-//! commit, off every caller's path: an end always commits after its start.
-//! The exit of each job that exited is durable first, on its node (the
-//! record `Finished` with its code), then the batch retires the nodes.
-//!
-//! At open the nodes the history left are the jobs of an earlier process,
-//! whose processes died with the worker that ran them. A node with an exit
-//! is a job that ran to its end: the compiled core adopts it, and it is
-//! reported ran with its exit code (a `job_settled` notice under the
-//! request id `job-exited:<job id>`; its output is lost). One without is
-//! settled unknown: treated as not run, reported to the main conversation
-//! (a `job_settled` notice of status `interrupted` under the request id
-//! `job-interrupted:<job id>`), and noted in the conversation's
-//! `eukhe.effects` ledger in the commit that retires its node. A crash
-//! between the notice and the retirement leaves the node: the next open
-//! admits the same request id again, which the harness drops, and then
-//! retires it, so a job is reported once and never run again.
-
 use std::sync::{Arc, Weak};
 
 use eukhe_bend::rules::once::{self, Mode, Policy, Record, Seen, Verdict};
@@ -357,9 +328,6 @@ pub(super) async fn settle_stale(
   let JobDocState { kind, label, exit } = job;
   let settled = match (verdict, exit) {
     (Verdict::Adopt, Some(code)) => Some(Stale::Ran { code }),
-    // A job is never launched again: its process belongs to the worker
-    // that ran it, and a started journal of a job no repeat drops never
-    // answers a launch (`once_never_launches_twice`).
     (Verdict::Interrupt | Verdict::Launch, _) => Some(Stale::Interrupted),
     (Verdict::Adopt, None) => {
       return Err(SessionError::error(

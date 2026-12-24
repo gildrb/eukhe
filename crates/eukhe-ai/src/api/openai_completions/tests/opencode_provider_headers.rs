@@ -1,7 +1,3 @@
-//! Port of `opencode-provider-headers.test.ts` (tests
-//! `providers::opencode_headers`, the wrapper the `opencode` providers put
-//! around their `openai-completions` streams).
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;

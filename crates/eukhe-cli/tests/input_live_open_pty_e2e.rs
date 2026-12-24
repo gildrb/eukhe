@@ -1,8 +1,3 @@
-// The Tier-C/D ruling (fleet-uniform, 2026-09-28): stack-resident futures
-// by design on hot paths; the fn-length threshold is a style gate, not
-// correctness; the harness fns are intentionally linear; 64-bit targets -
-// the narrowing sits at OS/protocol boundaries where the values are
-// bounded (pid syscalls, epoch/elapsed milliseconds).
 #![allow(
   clippy::large_futures,
   clippy::too_many_lines,
@@ -11,26 +6,6 @@
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-
-//! Real-pty e2e for the input-latency contract (the operator's
-//! "first page fast, time-to-type slow" report + AGENTS.md
-//! "Performance and the critical path"): a NEW session's interactive
-//! surface must accept keystrokes the moment its startup chrome is
-//! mounted — the session open (create, attach, the dock folds, every
-//! daemon readiness behind them) runs in the background, so the echo
-//! never waits on it (TS `init()`: `ui.start()` is live before
-//! `rebindCurrentSession()` awaits). The mock supervisor stalls the
-//! `attach` response far past the echo deadline, so an open-gated input
-//! path cannot fake a pass.
-//!
-//! The typed-ahead contract rides the same run: text typed during the
-//! stall plus an Enter queued behind the open must submit once the
-//! session lands — never lost, never errored.
-//!
-//! A daemon still starting (`DaemonLink::Starting`) moves the same
-//! contract in front of the connection: the chrome paints and the echo
-//! lands before the run connects at all, and a daemon that never starts
-//! shows its error in the painted frame until a key ends the run.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -148,12 +123,6 @@ fn typing_echoes_while_the_session_open_is_stalled() {
     "the attach's content frame painted",
   );
 
-  // The red-first oracle, ordering-based (load-robust where a wall
-  // clock is not): the keystroke echo must have painted while the
-  // attach was still stalled, so it became visible strictly BEFORE the
-  // attach's content frame in the byte stream. An open-gated input path
-  // cannot fake this — its first echo frame can only follow the
-  // stalled open, the same event that paints the content frame.
   assert!(
         echo_at < content_at,
         "the keystroke echo (byte {echo_at}) painted only after the          attach's content frame (byte {content_at}): the input path was          open-gated"
@@ -319,9 +288,6 @@ impl InputLiveHarness {
     )
     .expect("open pty");
     let child = spawn_child(&socket, start_env.as_deref(), &pty.slave);
-    // Leak the temp dir's socket path on purpose: the child needs the
-    // socket for the lifetime of the test, and the whole tree dies
-    // with the child at teardown.
     std::mem::forget(dir);
     InputLiveHarness {
       child,
@@ -377,12 +343,6 @@ impl InputLiveHarness {
 
 impl Drop for InputLiveHarness {
   fn drop(&mut self) {
-    // The teardown runs on every exit path — including the panic
-    // unwinds the oracles below produce — so no product child ever
-    // outlives the test that spawned it. The child's death ends the
-    // mock's read loop (the serve thread joins only when its accept
-    // landed; a child that died pre-connect leaves the listener
-    // thread to the process exit instead of hanging the drop).
     let _ = self.child.kill();
     let _ = self.child.wait();
     if self.connected.load(std::sync::atomic::Ordering::SeqCst) {

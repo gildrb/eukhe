@@ -1,14 +1,12 @@
-//! Client connections: accept, authenticate, and the frame/event plumbing
-//! between the worker and its supervisor.
 use super::create::client_herdr_config;
 use super::{
   active_session_id_of, anyhow, broadcast, create_daemon_replay_info, current_protocol_info,
   default_client_capabilities, json, normalize_client_capabilities, peer_command_allowed,
-  response_failure, response_success, worker_peer_command_allowed, worker_server_capabilities,
-  write_frame, write_frame_segments, Arc, AtomicU64, ConnectionRole, Context, DaemonOutbound,
-  DaemonResponse, DaemonResumeCursor, Map, Ordering, Result, TransportStream, Value, Worker,
-  WorkerRecoveryJournal, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
-  DEFAULT_PRIVATE_FRAME_LIMITS, PEER_COMMAND_NOT_ALLOWED,
+  response_failure, response_success, worker_peer_command_allowed, write_frame,
+  write_frame_segments, Arc, AtomicU64, ConnectionRole, Context, DaemonOutbound, DaemonResponse,
+  DaemonResumeCursor, Map, Ordering, Result, TransportStream, Value, Worker, WorkerRecoveryJournal,
+  DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, DEFAULT_PRIVATE_FRAME_LIMITS,
+  PEER_COMMAND_NOT_ALLOWED,
 };
 use std::collections::HashMap;
 
@@ -95,6 +93,18 @@ fn payload_client_id(payload: &Value) -> String {
     .and_then(Value::as_str)
     .unwrap_or("anonymous")
     .to_string()
+}
+
+/// The strings a payload's array field holds; `None` when the field is
+/// absent or not an array.
+fn payload_strings(payload: &Value, key: &str) -> Option<Vec<String>> {
+  payload.get(key).and_then(Value::as_array).map(|array| {
+    array
+      .iter()
+      .filter_map(Value::as_str)
+      .map(str::to_string)
+      .collect()
+  })
 }
 
 /// Whether the attach transcript keeps its image payloads.
@@ -526,17 +536,10 @@ impl Worker {
       &self.config.recovery_journal_path,
     )?);
     super::start_busy_refresh(&self);
-    // A worker spawned under a supervisor arms the orphan-exit monitor
-    // (TS `startSupervisorMonitor`): nobody else reaps it if the
-    // supervisor dies without a graceful stop.
     if !self.config.supervisor_socket_path.as_os_str().is_empty() {
       crate::supervisor_lost::start(self.clone());
     }
     if let Err(error) = crate::socket::prepare_socket_path(&self.config.socket_path).await {
-      // The no-listener confirmation of the close handshake: an
-      // exit path already parked on the confirmation proceeds (its
-      // `None` identity makes the cleanup a no-op) instead of
-      // waiting on a listener that will never exist.
       self.listener_closed.notify_one();
       return Err(error);
     }
@@ -554,34 +557,9 @@ impl Worker {
           return Err(error);
         }
       };
-    // From the bind on, the close handshake is fully asynchronous:
-    // an exit path firing anywhere in the setup below (a
-    // registration refusal parked in the capture gap, the orphan
-    // monitor, a routed shutdown) parks on the confirmation, which
-    // only this task emits - after the accept loop has consumed the
-    // stored close request and dropped the listener. The close
-    // request's permit stays stored while the loop has not armed
-    // yet, so the loop consumes it as its first event, and the
-    // confirmation always orders an exit path's identity read
-    // behind the capture below: a bound listener's own cleanup
-    // never reads the gap's `None` identity.
     crate::socket::bind_capture_gap().await;
-    // Capture the bound file's identity before anything can replace
-    // it (TS daemon-mode.ts:718, the listen callback): the exit
-    // cleanups compare against THIS value, never a fresh read, so a
-    // successor's file at the same path survives this worker's exit.
     *self.bound_socket_identity.lock().unwrap() =
       crate::socket::socket_identity(&self.config.socket_path);
-    // This loop owns the bound listener and hands its close to the
-    // exit paths (TS daemon-mode.ts:8011-8018 awaits `server.close()`
-    // FIRST and cleans the socket path after): an exiting path
-    // requests the close, the loop drops the listener - releasing
-    // the bind while every already-accepted connection keeps its own
-    // socket - confirms, and parks; the exiting path owns the
-    // process from its confirmation on. The arm order is safe
-    // against wake loss: a close request that fires while an accept
-    // is being handed off leaves its permit stored, and the next
-    // loop iteration consumes it.
     let accept_error = loop {
       let stream = tokio::select! {
           accepted = listener.accept() => match accepted {
@@ -602,11 +580,6 @@ impl Worker {
         }
       });
     };
-    // The graceful close: drop the bound listener so the bind
-    // releases, confirm to the exiting path, and park forever (the
-    // parked task keeps the runtime - and so the in-flight
-    // connections - alive until the exiting path's `process::exit`
-    // ends them all).
     drop(listener);
     self.listener_closed.notify_one();
     if let Some(error) = accept_error {
@@ -618,16 +591,8 @@ impl Worker {
   async fn handle_connection(self: Arc<Self>, stream: Box<dyn TransportStream>) -> Result<()> {
     let (reader, writer) = stream.split();
     let writer = Arc::new(tokio::sync::Mutex::new(writer));
-    // The connection's event subscription and its entry sequence are
-    // captured together (before any awaited write): every frame the
-    // receiver can see has a sequence at or above `entry_seq`, which is
-    // what the sink's flush barrier gates on.
     let subscription = self.events.subscribe();
     let entry_seq = self.events.current_seq() + 1;
-    // The connection's outbound sink: the framed writer plus the
-    // fan-out flush position (response writes wait on it; see
-    // `ConnectionSink`), registered for the pump's cross-connection
-    // delivery barrier.
     let sink = Arc::new(ConnectionSink::new(Arc::clone(&writer), entry_seq));
     // The supervisor's parked watches on this connection, by frame
     // request id: a `cancel_request` (the watch's requester went
@@ -641,17 +606,13 @@ impl Worker {
       watches: Arc::clone(&parked_watches),
     };
     self.events.register(&sink);
-    // daemon_hello goes out immediately on every connection. The
-    // factory lane's advertisement gate reads the settings file
-    // (metadata plus a locked read on a cache miss) — off the
-    // executor thread, the same spawn_blocking posture as the
-    // daemon's other settings reads, and the same fresh-per-connection
-    // read the supervisor's hello does.
     let agent_dir = self.config.agent_dir.clone();
-    let factory_capabilities =
-      tokio::task::spawn_blocking(move || worker_server_capabilities(&agent_dir))
-        .await
-        .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
+    let factory_capabilities = tokio::task::spawn_blocking(move || {
+      // The factory lane advertises only while its opt-in gate reads enabled.
+      crate::factory_activity::advertised_server_capabilities(&agent_dir)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
     let hello = DaemonOutbound::DaemonHello {
       socket_path: self.config.socket_path.to_string_lossy().to_string(),
       protocol: current_protocol_info(),
@@ -692,26 +653,13 @@ impl Worker {
     // fan-out task (streaming is gated on it).
     let role = Arc::new(std::sync::Mutex::new(ConnectionRole::Unauthenticated));
 
-    // Releases the supervisor claim this connection may take (see
-    // `SupervisorClaimRelease`): the claim's lifetime is the
-    // connection's, so every return path (EOF, auth failure, frame
-    // error) goes through the same decrement.
     let _claim_release = SupervisorClaimRelease {
       role: Arc::clone(&role),
       claims: Arc::clone(&self.supervisor_claims),
     };
 
-    // Connection-closed signal: the read loop fires it when the peer is
-    // gone (EOF, auth failure) or drops it on return. The fan-out task
-    // must not outlive the connection - the shared-socket write half it
-    // holds keeps the socket fd open, and a per-connection fd leak here
-    // (probes, direct clients, peer deliveries) ends in EMFILE for a
-    // long-lived worker.
     let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
 
-    // Event fan-out: this connection's subscription to the shared pump.
-    // Only authenticated roles stream: the supervisor always, a session
-    // client only while it holds an attach on the session.
     {
       let worker = Arc::clone(&self);
       let fan_out_sink = Arc::downgrade(&sink);
@@ -721,9 +669,6 @@ impl Worker {
         let mut events = subscription;
         loop {
           tokio::select! {
-              // The read loop ended (or dropped its sender):
-              // release the subscription and the write half so
-              // the socket fd closes.
               changed = closed.changed() => {
                   let _ = changed;
                   if let Some(sink) = fan_out_sink.upgrade() {
@@ -784,12 +729,6 @@ impl Worker {
       connection_cleanup.fan_out = Some(task.abort_handle());
     }
 
-    // The connection's attach-release guard (the fresh bots'
-    // findings: the release must run on EVERY return path - the
-    // clean EOF, the read errors, the malformed frames, the auth
-    // failures - and it is connection-scoped, so a shared client id
-    // survives a reconnect's first close). The guard's Drop releases
-    // the token's registry entry + wakes the runner.
     let connection_token = crate::util::new_display_id();
     let _attach_release = SessionAttachGuard {
       worker: Arc::clone(&self),
@@ -801,10 +740,6 @@ impl Worker {
       let Some(frame) = frame else {
         // Peer closed: wake the fan-out so it drops the write half.
         let _ = closed_tx.send(true);
-        // The connection's session attaches release via the
-        // guard's Drop (every return path - this EOF arm, the
-        // read errors, the malformed frames, the auth failures:
-        // the `?` exits drop the guard too).
         break;
       };
       let command_type = frame
@@ -849,10 +784,6 @@ impl Worker {
               .await;
             continue;
           }
-          // The supervisor's responsiveness probe answers here,
-          // on the connection loop itself: a worker that still
-          // reads its socket is running, however long its
-          // commands take.
           if command == LoopCommand::Ping {
             let response = response_success(None, "worker_ping", None);
             self
@@ -860,23 +791,8 @@ impl Worker {
               .await;
             continue;
           }
-          // Shutdown and handover stay sequential: the reply must
-          // precede the exit. Every other command runs
-          // concurrently, like the TS daemon's async handlers: a
-          // long-running command (a turn, a compaction) must not
-          // block aborts or state reads from other clients.
           if command == LoopCommand::Shutdown || command == LoopCommand::Handover {
             let response = self.dispatch(&command_type, &payload).await;
-            // The reply must precede the exit (the response is
-            // consumed by the write), so capture the outcome
-            // before handing the response over. Shutdown's
-            // durable close tail lands BEFORE the reply: the
-            // supervisor escalates against a still-running
-            // worker as soon as the reply arrives, and a tail
-            // after the reply would race that signal (the leaked
-            // socket file). Handover has no close tail (the
-            // session is not closed; the next worker resumes it
-            // from storage).
             let response = if command == LoopCommand::Shutdown && response.success {
               match self.finish_close().await {
                 Ok(()) => response,
@@ -916,9 +832,6 @@ impl Worker {
           let worker = Arc::clone(&self);
           let sink = Arc::downgrade(&sink);
           let parked = Arc::clone(&parked_watches);
-          // The registration happens under the lock the task's
-          // own removal takes, so a fast task cannot finish
-          // before its entry exists.
           let mut registry = parked_watches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -940,10 +853,6 @@ impl Worker {
           }
         }
         ConnectionRole::SessionClient { ref session } => {
-          // The connection token rides the attach/detach payloads
-          // (the registry keys this connection's retained ids
-          // by it; a failed attach's release is the idempotent
-          // no-op).
           if matches!(command, LoopCommand::Attach | LoopCommand::Detach) {
             if let Some(object) = payload.as_object_mut() {
               object.insert("connectionToken".to_string(), json!(connection_token));
@@ -988,9 +897,6 @@ impl Worker {
           });
         }
         ConnectionRole::PeerWorker { ref session } => {
-          // A peer worker delivers agent messages only, for the
-          // grant's session; everything else bounces with the TS
-          // gate string.
           if !worker_peer_command_allowed(&command_type, &payload, &session.grant) {
             self
               .refuse_peer_command(&sink, &request_id, &command_type)
@@ -1094,11 +1000,12 @@ impl Worker {
     {
       return false;
     }
-    if let Some(instance) = payload.get("workerInstanceId") {
-      if !instance.is_null()
-        && instance.as_str() != Some("")
-        && instance.as_str().map(str::to_string) != Some(self.config.worker_instance_id.clone())
-      {
+    if let Some(instance) = payload
+      .get("workerInstanceId")
+      .filter(|value| !value.is_null())
+    {
+      let id = instance.as_str();
+      if id != Some("") && id != Some(self.config.worker_instance_id.as_str()) {
         return false;
       }
     }
@@ -1153,22 +1060,12 @@ impl Worker {
     request_id: &str,
     response: impl Into<WorkerAnswer>,
   ) {
-    // Flush barrier: every event frame broadcast before this response
-    // reaches the connection's writer first, so a command response
-    // never overtakes the events its command emitted (the TS worker
-    // gets this ordering for free from synchronous writes).
     sink.wait_flushed(self.events.current_seq()).await;
     let mut header = json!({
         "kind": "outbound",
         "requestId": request_id,
         "outboundType": OutboundType::Response.as_str(),
     });
-    // The attach family's response header carries the scalars the
-    // supervisor's routed bookkeeping reads (success, the attach's
-    // active session), so the response PAYLOAD can relay to the client
-    // by bytes. The header is the worker socket's own routing frame;
-    // direct-attach clients read it as a JSON object and ignore fields
-    // they do not know.
     let payload = match response.into() {
       WorkerAnswer::Typed(response) => {
         if matches!(response.command.as_str(), "attach" | "reattach") {
@@ -1182,9 +1079,6 @@ impl Worker {
             header["activeSessionId"] = json!(active_session_id);
           }
         }
-        // Serialize the line from the borrowed trees (no
-        // per-response payload clone); the wire bytes are identical
-        // to the tree-built line.
         crate::protocol::response_line_bytes(&response)
       }
       WorkerAnswer::Attached {
@@ -1300,11 +1194,6 @@ impl Worker {
     if let Err(error) = self.ready_session() {
       return WorkerAnswer::Typed(crate::protocol::result_response(None, "attach", Err(error)));
     }
-    // Warm the context-tree cache at every (re)attach (the operators'
-    // Esc agents-view round trip re-attaches): the background walk
-    // fills the cache while the client rebuilds its view, so the
-    // next `/context` finds it ready instead of walking the artifact
-    // tree inline.
     self.poke_context_tree_refresh();
     let client_id = payload_client_id(payload);
     // An attach without a kind (older clients) is interactive.
@@ -1312,58 +1201,21 @@ impl Worker {
       .get("clientKind")
       .and_then(|kind| DaemonClientKind::deserialize(kind).ok())
       .unwrap_or_default();
-    let capabilities = payload
-      .get("capabilities")
-      .and_then(Value::as_array)
+    let capabilities = payload_strings(payload, "capabilities")
       .map_or_else(default_client_capabilities, |array| {
-        normalize_client_capabilities(
-          &array
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect::<Vec<_>>(),
-        )
+        normalize_client_capabilities(&array)
       });
-    // The supervisor's routed attach carries the CLIENT's own normalized
-    // capability set here (the supervisor forces slim for the
-    // worker-facing behavior but the client result echoes the client's
-    // set); a direct-attach client sends none and keeps the normalized
-    // request set, exactly as before.
-    let echoed_client_capabilities = payload
-      .get("clientCapabilities")
-      .and_then(Value::as_array)
-      .map(|array| {
-        array
-          .iter()
-          .filter_map(Value::as_str)
-          .map(str::to_string)
-          .collect::<Vec<String>>()
-      });
+    let slim = capabilities.iter().any(|cap| cap == "slim_attach");
+    let client_capabilities =
+      payload_strings(payload, "clientCapabilities").unwrap_or(capabilities);
     let resume_cursor = payload
       .get("resumeCursor")
       .cloned()
       .filter(|value| !value.is_null())
       .and_then(|value| serde_json::from_value::<DaemonResumeCursor>(value).ok());
-    let slim = capabilities.iter().any(|cap| cap == "slim_attach");
-    let client_capabilities = echoed_client_capabilities.unwrap_or(capabilities);
 
     let settings = self.connection_settings();
     let mut core = self.core.lock().unwrap();
-    // The connection-scoped registry (the fresh bots' release
-    // findings): the attach's retention is keyed by the connection
-    // token so the release on ANY return path (the guard's Drop)
-    // removes exactly what this connection retained — a missing
-    // clientId's `anonymous` fallback included. The core lock stays
-    // held (the registry's lock nests inside it — the same order
-    // the release path uses).
-    //
-    // The core retain rides the registration's verdict: a token the
-    // guard already released (the close beat the detached handler)
-    // must not recreate an unowned hold - the registry entry stays
-    // empty, so nothing would ever release it and the idle
-    // passivation's unattached gate closes forever. A routed attach
-    // without a connection token (the supervisor's shape) owns its
-    // lifecycle on the routed detach path, so its retain stands.
     let retained = match payload.get("connectionToken").and_then(Value::as_str) {
       Some(token) => self.register_session_attach(token, &client_id),
       None => true,
@@ -1373,7 +1225,8 @@ impl Worker {
       core.left_at_ms = None;
       // An editor (an ACP attach) is asked about each irreversible
       // effect of the session.
-      let editor = client_kind != DaemonClientKind::Watch
+      let watch = client_kind == DaemonClientKind::Watch;
+      let editor = !watch
         && client_capabilities
           .iter()
           .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY);
@@ -1381,15 +1234,12 @@ impl Worker {
       if editor {
         core.editor_client_ids.push(client_id.clone());
       }
-      match client_kind {
+      if watch {
         // A watch shows the session only: it is not an attached
         // client for the kernel release.
-        DaemonClientKind::Watch => core.attached_client_ids.retain(|id| id != &client_id),
-        DaemonClientKind::Gateway | DaemonClientKind::Interactive => {
-          if !core.attached_client_ids.iter().any(|id| id == &client_id) {
-            core.attached_client_ids.push(client_id.clone());
-          }
-        }
+        core.attached_client_ids.retain(|id| id != &client_id);
+      } else if !core.attached_client_ids.iter().any(|id| id == &client_id) {
+        core.attached_client_ids.push(client_id.clone());
       }
     }
     let summary = self.summary_snapshot_locked(&core);
@@ -1456,12 +1306,6 @@ impl Worker {
         }),
       },
     );
-    // Client-env adoption (TS `adoptClientEnv`): a pane opening an
-    // env-less session (e.g. cron-created) hands its Herdr identity
-    // to the reporter — adopt-if-absent, never overwrite: a session
-    // that already reports for its creating pane keeps it, so
-    // watchers must not send env at all (the client contract) and a
-    // second pane cannot steal the identity mid-session.
     {
       if let Some(config) = client_herdr_config(payload) {
         let (active, session_ref, rlm_depth) = {
@@ -1473,13 +1317,6 @@ impl Worker {
           )
         };
         if rlm_depth == 0 {
-          // The adopt is check-and-install under ONE lock
-          // hold (no await inside): two concurrent attaches
-          // cannot both observe the slot disabled and each
-          // install a reporter — the loser would flip the
-          // pane with a stray report. The first attach wins,
-          // the second's is a no-op, and a watcher that sends
-          // no env never reaches here at all.
           let mut slot = self.herdr.lock().unwrap();
           if !slot.enabled() {
             *slot = self.start_herdr_reporter(config, active, session_ref);
@@ -1562,20 +1399,8 @@ impl Worker {
   /// path AND the explicit detach command): a shared id leaves the
   /// core only when no other live connection holds it.
   pub(crate) fn release_session_attachments(&self, token: &str, final_release: bool) {
-    // `final_release` (the guard's Drop) marks the token dead - the
-    // connection is gone, so a late registration from its detached
-    // attach handler is rejected (the round-8 race belt, now
-    // bounded: only FINAL releases enter the set, and the set caps
-    // at 8192 - the round-9 bots' unbounded-growth finding). The
-    // explicit DETACH is NOT final (the round-9 bots' finding: the
-    // connection lives on - a later re-attach on the same
-    // connection must re-register or the close would find no entry
-    // and leak the hold).
     if final_release {
       let mut released = self.released_attach_tokens.lock().unwrap();
-      // Clear before the insert: the token released right now is
-      // the one most likely to race a late registration, so the
-      // overflow must never forget it.
       if released.len() >= 8192 {
         released.clear();
       }
@@ -1600,19 +1425,10 @@ impl Worker {
     // The detaching client's input-pause leases go with the detach
     // (TS worker `detach` arm releases the client's pauses).
     self.release_input_pauses_for_detach(&client_id);
-    // The connection-scoped release first (the token's entry drops
-    // the id — the shared-id reconnect keeps its own hold); the
-    // direct core retain below stays as the detach's own belt (the
-    // explicit detach command is the connection's own intent).
     if let Some(token) = payload.get("connectionToken").and_then(Value::as_str) {
       self.release_session_attachments(token, false);
     }
     let mut core = self.core.lock().unwrap();
-    // The belt is scoped (the fresh bots' sibling-hold finding): the
-    // explicit detach removes the id only when no other live
-    // connection still retains it (a reconnect sharing the client
-    // id keeps its own hold - the same set-membership rule the
-    // registry's release applies).
     self.release_attached_clients(&mut core, std::slice::from_ref(&client_id));
     drop(core);
     response_success(None, "detach", None)

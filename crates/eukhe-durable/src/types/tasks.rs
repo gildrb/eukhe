@@ -1,5 +1,3 @@
-//! Task records, states, and outcomes (`types.ts`, spec §5).
-
 use std::sync::Arc;
 
 use eukhe_chord::json::{JsonObject, JsonValue};

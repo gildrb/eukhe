@@ -1,6 +1,3 @@
-//! Generated catalog of the `nvidia` provider. Port of
-//! `providers/nvidia.models.ts`.
-
 use std::sync::LazyLock;
 
 use crate::model_catalog::{

@@ -1,6 +1,3 @@
-//! The edge jumps: home/end and their variants, their rebinding, and the
-//! viewport that follows.
-
 use super::*;
 
 /// A large forest of idle top-level sessions (the churn roster's

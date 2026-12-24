@@ -1,17 +1,3 @@
-//! The per-session kernel provisioner: owns one kernel manager, guards its
-//! startup, revives the saved namespace before the runtime bootstrap, and
-//! disposes/kills on demand.
-//!
-//! Teardown contract: the provisioner is the manager's strong owner, and the
-//! manager's reader/watcher tasks hold only weak references — so dropping the
-//! last provisioner handle tears the kernel PROCESS down synchronously
-//! (`Inner::drop` sends the kill). An explicit `dispose()` is still the
-//! product path (it flushes a final namespace snapshot first), but no kernel
-//! can outlive the object graph that created it.
-//!
-//! Ported from `core/tools/ipython.ts` (`IpythonKernelProvisioner`) and
-//! `core/kernel/boot-gate.ts`.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -305,9 +291,6 @@ impl IpythonKernelProvisioner {
     if signal.as_ref().is_some_and(AbortSignal::is_aborted) {
       return Err(anyhow!("Python execution aborted"));
     }
-    // The guard is strictly scoped to this decision block: a
-    // conditionally-dropped non-Send MutexGuard would make ensure()
-    // non-Send.
     let mut startup = {
       let mut state = self.lock_state();
       if state.disposed {
@@ -345,31 +328,15 @@ impl IpythonKernelProvisioner {
             pending_stop,
             startup_memo.clone(),
           ));
-          // A panicked boot never reached its own settle;
-          // the settle below still runs so the listener
-          // state clears and the next ensure() boots fresh.
           let result = boot.await.unwrap_or_else(|error| {
             Err(StartupFailure {
               message: format!("kernel startup task failed: {error}"),
               duration_ms: 0,
             })
           });
-          // Atomic settle/publish: the disposed check, the
-          // memo-generation check, the listener teardown, and the
-          // manager publication share ONE lock scope. Separate
-          // scopes let a dispose or a kill land between the check
-          // and the publish - the boot would park a live kernel
-          // into a provisioner that already reported itself torn
-          // down.
           let settle = {
             let mut state = crate::kernel::shared::lock(&inner.state);
             let mine = memo_is_generation(state.startup.as_ref(), &startup_memo);
-            // The listener state belongs to the ACTIVE memo
-            // generation: a doomed boot settling against a
-            // newer memo must not wipe the newer boot's
-            // progress listeners or its replayed stage. With
-            // no memo armed at all the entries are stale
-            // (their waiters already hold results) - clear.
             if mine || state.startup.is_none() {
               state.startup_listeners.clear();
               state.last_startup_message = None;
@@ -385,10 +352,6 @@ impl IpythonKernelProvisioner {
               snapshot,
               duration_ms,
             } => {
-              // A dispose raced the boot: tear the kernel down
-              // with the dispose's snapshot policy and reject
-              // with its abort error instead of handing joined
-              // callers a manager that is already dead.
               let _ = manager.shutdown(shutdown_options(snapshot)).await;
               Err(StartupFailure {
                 message: "Kernel provisioner disposed during startup".to_string(),
@@ -414,12 +377,6 @@ impl IpythonKernelProvisioner {
           // Publish the completed result before clearing the memo:
           // joined waiters keep the manager even if stop takes it.
           let _ = done_tx.send(Some(settled));
-          // Clear only the memo this task installed (TS ensure()'s
-          // `managerPromise === startup` guard): a boot's manager
-          // can turn defunct inside the park->publish->clear window
-          // and another ensure() defunct-clears it and arms a NEWER
-          // memo already; an unconditional clear would wipe that
-          // memo mid-boot and arm a transient duplicate kernel.
           let mut state = crate::kernel::shared::lock(&inner.state);
           if memo_is_generation(state.startup.as_ref(), &startup_memo) {
             state.startup = None;
@@ -520,15 +477,6 @@ impl IpythonKernelProvisioner {
           if let Some(manager) = manager {
             let _ = manager.shutdown(shutdown_options(snapshot)).await;
           }
-          // Chained gate (the #3257 shape, kept under the join):
-          // open ours only after the gate THIS arm superseded
-          // settles - never the currently-installed one. A
-          // revival gated on ours then cannot cross before the
-          // superseded stop's final snapshot flush, whether this
-          // task shut its own kernel down or lost the manager
-          // take to the stop that gate belongs to; and because
-          // each task waits only a strictly older gate, the
-          // waits cannot form a cycle.
           if let Some(mut previous) = previous_stop {
             let _ = previous.wait_for(|done| *done).await;
           }
@@ -555,10 +503,6 @@ impl IpythonKernelProvisioner {
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let previous_stop = state.pending_stop.replace(stop_rx);
-    // A gate armed with a directly-taken manager guards that manager's
-    // shutdown, not a boot; the failed-boot teardown consults this
-    // record to leave a stop ACTIVELY armed for the tearing-down boot
-    // alone (its own task already covers the flush).
     state.pending_stop_for_startup = if manager.is_some() {
       None
     } else {
@@ -581,9 +525,6 @@ impl IpythonKernelProvisioner {
       (state.startup.clone(), state.doomed_startups.clone())
     };
     self.inner.dispose_signal.abort();
-    // A boot `kill()` invalidated settles like an armed one: the
-    // dispose must not return while its kernel is still settling, or a
-    // worker exit could orphan it.
     if let Some(startup) = &mut startup {
       let _ = startup.wait_for(Option::is_some).await;
     }
@@ -615,12 +556,6 @@ impl IpythonKernelProvisioner {
       if let Some(doomed) = state.startup.take() {
         state.doomed_startups.push(doomed);
       }
-      // The shared progress state belongs to the memo generation
-      // kill() just invalidated: its own emits already skip shared
-      // writes, and the next ensure() must neither replay the
-      // killed boot's stale stage to a fresh handler nor fan the
-      // newer boot's stages out to the killed generation's
-      // listeners.
       state.startup_listeners.clear();
       state.last_startup_message = None;
       state.manager.take()
@@ -743,11 +678,6 @@ fn hold_snapshot_flush_gate(
 ) -> (bool, Option<tokio::sync::watch::Sender<bool>>) {
   let mut state = crate::kernel::shared::lock(&inner.state);
   let flush = memo_is_generation(state.startup.as_ref(), memo) && state.dispose_snapshot;
-  // A stop actively armed for THIS boot covers the teardown's flush
-  // through its own memo wait (the stop's task waits this boot's
-  // settle, which happens only after the teardown); a merely
-  // installed older gate - including one long settled and left in
-  // place - covers nothing, so this teardown's gate replaces it.
   let covered_by_active_stop = memo_is_generation(state.pending_stop_for_startup.as_ref(), memo);
   if !flush || covered_by_active_stop {
     return (flush, None);
@@ -802,11 +732,6 @@ fn emit_startup_progress(
   message: &str,
 ) {
   let mut state = crate::kernel::shared::lock(&inner.state);
-  // The shared stage belongs to the ACTIVE memo generation: a boot
-  // kill() invalidated must not overwrite the newer boot's replayed
-  // stage nor fire the newer generation's listeners with its own
-  // (the boot's own handler below is its caller's, not shared
-  // state, so it keeps firing).
   if memo_is_generation(state.startup.as_ref(), memo) {
     state.last_startup_message = Some(message.to_string());
     state
@@ -887,11 +812,6 @@ async fn run_startup(
     match start_kernel(&inner, on_progress.as_ref(), pending_stop.clone(), &memo).await {
       Ok(manager) => break Ok(manager),
       Err(error) => {
-        // A boot whose memo generation kill() (or a newer boot's
-        // defunct-clear) invalidated must not retry: each attempt
-        // spawns an interpreter and runs restore/bootstrap, and a
-        // stale attempt's restore would surface notifications and
-        // state a fresher generation never asked for.
         if !boot_generation_is_live(&inner, &memo)
           || !startup_failure_is_retryable(&error)
           || remaining_retries == 0
@@ -920,9 +840,6 @@ async fn run_startup(
     }
   };
   let duration_ms = started.elapsed().as_millis() as u64;
-  // The settle (disposed check, memo-generation check, park-or-reject)
-  // runs in the publisher task's atomic scope; this task only reports
-  // the boot's own outcome and duration.
   outcome
     .map(|manager| (manager, duration_ms))
     .map_err(|error| StartupFailure {
@@ -964,11 +881,6 @@ async fn start_kernel(
   // The boot-permit closure moves its own clone; the bootstrap below runs
   // on the same shared signal.
   let permit_dispose_signal = dispose_signal.clone();
-  // Wait for this provisioner's own in-flight stop_kernel() — and its
-  // final snapshot flush — before reading that snapshot back (TS #2483's
-  // `pendingStop` gate; a completed stop awaits instantly and each stop
-  // supersedes the previous). `ready_gate` stays the cross-provisioner
-  // /reload arm.
   if let Some(stop_gate) = &mut pending_stop {
     if !*stop_gate.borrow() {
       emit_startup_progress(
@@ -1023,13 +935,6 @@ async fn start_kernel(
   });
 
   emit_startup_progress(inner, on_progress, memo, "Starting Python kernel...");
-  // Only the process spawn + ready handshake contends for OS resources under
-  // a fan-out, and it is bounded by start()'s own timeout — so the permit
-  // covers only start(). Restore/bootstrap run per-kernel afterwards. The
-  // start races the dispose signal like every later boot stage (TS
-  // startKernel): a session closed while its kernel still boots stops
-  // waiting for the ready handshake, and the failed-boot teardown below
-  // disposes the booting kernel (the manager tracks it from the start).
   let start = manager.start(KernelStartOptions {
     signal: Some(dispose_signal.clone()),
     on_bootstrap_progress: on_progress.cloned(),
@@ -1038,11 +943,6 @@ async fn start_kernel(
   let permit_memo = memo.clone();
   let boot = async {
     with_kernel_boot_permit(move || async move {
-      // Disposed, or its memo generation kill() invalidated, while
-      // queued for the permit — don't spawn a kernel nobody wants.
-      // The permit frees after the stop/ready gates below, so a boot
-      // that waited those gates rechecks liveness here, the last
-      // point before the interpreter spawn.
       if permit_dispose_signal.is_aborted() {
         return Err(anyhow!("Kernel provisioner disposed before start"));
       }
@@ -1054,14 +954,7 @@ async fn start_kernel(
     .await
   };
   if let Err(error) = boot.await {
-    // Never leak the kernel process if startup fails after spawn — and
-    // never surface the failure before the teardown (final snapshot flush
-    // included) finished.
     tear_down_failed_boot(inner, memo, &manager).await;
-    // The drained stderr tail is the only extra evidence a failed boot
-    // leaves behind; attach it to the cause so `ensure()` callers see it.
-    // Cap the tail: the in-memory buffer holds up to 8 KiB, but the
-    // surfaced error must stay readable.
     let stderr = manager.kernel_stderr();
     let stderr_tail = tail_chars(&stderr, 2048);
     let error = if stderr_tail.trim().is_empty() {
@@ -1086,10 +979,6 @@ async fn start_kernel(
     pending_restore = owed_restore_notice(snapshot_existed, restore);
   }
   emit_startup_progress(inner, on_progress, memo, "Preparing Python runtime...");
-  // The bootstrap runs on the dispose signal (TS startKernel races every
-  // boot stage against the dispose-linked abort): a dispose mid-bootstrap
-  // settles the cell aborted, and the aborted-status arm below tears the
-  // kernel down instead of leaking it into a disposed provisioner.
   let bootstrap = manager
     .execute_bounded(
       &bootstrap_code,
@@ -1102,29 +991,13 @@ async fn start_kernel(
     .await;
   match bootstrap {
     Ok(bootstrap) if bootstrap.status == ExecuteStatus::Ok && dispose_signal.is_aborted() => {
-      // The cell completed, but the provisioner was disposed under it:
-      // the same teardown as the aborted-status arm, with the honest
-      // disposed-startup cause (TS startKernel's abort error).
       tear_down_failed_boot(inner, memo, &manager).await;
       return Err(anyhow!("Kernel provisioner disposed during startup"));
     }
     Ok(bootstrap) if bootstrap.status == ExecuteStatus::Ok => {
       if snapshot_existed {
-        // The just-restored namespace is fresh: the debounced
-        // auto-snapshot the bootstrap scheduled would rewrite identical
-        // content — or, after a failed restore, clobber the healthy
-        // on-disk payload with a skills-only namespace.
         manager.mark_restored_namespace_fresh();
       }
-      // Broken skill imports stay importable-looking placeholders;
-      // report them so the model learns before its first call, not
-      // from the placeholder's error (TS startKernel) - but only a
-      // LIVE generation may report: the callback shares the restore
-      // notice's mailbox, and a boot kill() invalidated must not
-      // append stale skills-unavailable rows the next turn shows the
-      // model. Same contract as the restore gate below: the
-      // generation check and the callback share ONE lock scope, and
-      // the callbacks must not re-enter the provisioner.
       let unavailable = parse_unavailable_python_skills(&bootstrap.stdout);
       if let Some(errors) = unavailable {
         let state = crate::kernel::shared::lock(&inner.state);
@@ -1146,9 +1019,6 @@ async fn start_kernel(
       // TS startKernel's catch shuts the failed boot down with the
       // dispose snapshot policy (default true), not `false`.
       tear_down_failed_boot(inner, memo, &manager).await;
-      // An aborted bootstrap with a live dispose signal is the bound
-      // firing on a kernel that stopped answering: name the lost
-      // bootstrap instead of a bare runtime failure.
       let error = if matches!(
         bootstrap.status,
         ExecuteStatus::Aborted | ExecuteStatus::Killed
@@ -1169,16 +1039,6 @@ async fn start_kernel(
     }
   }
 
-  // Only tell the model what was revived once the kernel is actually usable —
-  // a notice claiming restored state must never outlive a failed bootstrap,
-  // and only a LIVE generation may surface it: a boot kill() invalidated
-  // restores its snapshot only for the settle to kill its kernel, so its
-  // restore must not fire the notification nor pollute last_restore for
-  // the fresher generation. The liveness check, the write, AND the
-  // callback share ONE lock scope (this provisioner invokes its
-  // callbacks under the state lock - the startup-progress listeners
-  // already do - and they must not re-enter the provisioner), so a
-  // kill() can no longer slip between the check and the notice.
   if let Some(restore) = pending_restore {
     let mut state = crate::kernel::shared::lock(&inner.state);
     if generation_is_live(&state, memo) {
@@ -1294,10 +1154,6 @@ mod tests {
       state.disposed = true;
       state.dispose_snapshot = true;
     }
-    // A killed generation tears down with kill() semantics even under a
-    // racing dispose: the dispose's own snapshot policy cannot resurrect
-    // it. The order is the contract — checking disposed first would
-    // flush a snapshot kill() forbade.
     {
       let state = provisioner.lock_state();
       assert_eq!(settle_decision(&state, false), SettleDecision::Kill);
@@ -1321,10 +1177,6 @@ mod tests {
     );
     let (memo_tx, memo_rx) = tokio::sync::watch::channel(None::<StartupResult>);
     drop(memo_tx);
-    // A live boot's failed teardown keeps the dispose policy (true by
-    // default) and installs the revival gate for its own flush: a
-    // replacement boot that arms after this decision restores only
-    // after the flush settles.
     {
       let mut state = provisioner.lock_state();
       state.startup = Some(memo_rx.clone());
@@ -1375,9 +1227,6 @@ mod tests {
     let (flushes, gate) = hold_snapshot_flush_gate(&provisioner.inner, &disposed_rx);
     assert!(!flushes);
     assert!(gate.is_none());
-    // A stop actively armed for THIS boot covers the flush through its
-    // own memo wait (it settles only after this teardown): the
-    // teardown leaves that stop's gate untouched.
     let (armed_tx, armed_rx) = tokio::sync::watch::channel(false);
     {
       let mut state = provisioner.lock_state();
@@ -1400,10 +1249,6 @@ mod tests {
       "the active stop's gate survives the teardown decision"
     );
     drop(armed_tx);
-    // A merely installed, long-settled older gate covers nothing:
-    // the teardown gate replaces it, or a kill() racing the teardown
-    // would leave the replacement boot restoring against this
-    // teardown's flush.
     {
       let mut state = provisioner.lock_state();
       state.pending_stop_for_startup = None;
@@ -1713,9 +1558,6 @@ mod tests {
   async fn silent_bootstrap_fails_bounded_and_leaves_no_kernel() {
     use std::os::unix::fs::PermissionsExt;
 
-    // Speaks protocol v3: answers the ready handshake, stays silent on
-    // every execute (the runtime bootstrap included), and answers the
-    // shutdown frame so a teardown does not wait out its kill deadline.
     const SILENT_BOOTSTRAP_RUNTIME: &str = r#"#!/usr/bin/env python3
 import json
 import os
@@ -1735,9 +1577,6 @@ for line in sys.stdin:
         break
 "#;
 
-    // Its kernel is live in the process-wide registry: the test that
-    // shuts every live kernel down must not tear it down mid-boot (a
-    // "Kernel has been shut down" first attempt retried the boot).
     let _kernels = crate::durable::rlm::kernel_test_lock().await;
     let dir = tempfile::TempDir::new().expect("temp dir");
     let python = dir.path().join("fake-kernel");

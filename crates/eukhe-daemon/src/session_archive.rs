@@ -1,29 +1,3 @@
-//! Session archiving: the disk-side retirement mechanism for the sessions
-//! directory (roadmap: the directory must not grow forever).
-//!
-//! Sessions the sweep retires MOVE (never delete) to
-//! `<agent-dir>/sessions-archive`, mirroring the sessions-dir layout: a
-//! durable storage `<id>/` (with the legacy `<id>.jsonl` it was imported
-//! from, when still beside it) or a legacy `<id>.jsonl` never imported.
-//! Two independent rules (settings `sessionArchive*`, defaults 30 days /
-//! 200 sessions; each can be off):
-//!
-//! - age: a session untouched for `maxAgeDays` days (file mtime; a
-//!   storage's newest file) archives;
-//! - count: beyond `maxSessions` sessions, the oldest by mtime archive.
-//!
-//! Protected sessions (resident workers, sessions with active scheduled
-//! jobs) are never archived; the count rule counts them toward the cap but
-//! spares them. Restore is the resume path: an archived session resolves
-//! through the saved-session catalog and moves back into the sessions
-//! directory before its worker spawns, so it is addressable again by every
-//! existing selector (TS parity: an archived session stays reachable via
-//! `--resume <selector>`).
-//!
-//! Paths resolve through `eukhe_types::platform::home_dir` via the agent
-//! dir; moves fall back to copy+delete when rename cannot cross
-//! filesystems.
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use eukhe_core::settings::SessionArchivePolicy;
 
 use crate::lease::canonical_session_path;
-use crate::session_store::{is_durable_storage, session_file_name, storage_modified};
+use crate::session_store::{is_durable_storage, session_file_name};
 use eukhe_types::session::is_valid_session_id;
 
 /// Archive directory name under the agent dir.
@@ -114,7 +88,7 @@ pub fn sweep_sessions(
   if policy.max_age_days.is_none() && policy.max_sessions.is_none() {
     return Ok(Vec::new());
   }
-  let candidates = collect_candidates(sessions_dir, protected)?;
+  let candidates = collect_candidates(sessions_dir, protected);
   let doomed = plan_archive(&candidates, policy, now);
   if doomed.is_empty() {
     return Ok(Vec::new());
@@ -125,9 +99,6 @@ pub fn sweep_sessions(
   for candidate in doomed {
     let moves = session_moves(&candidate.path, &candidate.session_id, archive_dir);
     if moves.iter().any(|(_, destination)| destination.exists()) {
-      // A same-id session already archived: leave the live one alone
-      // rather than clobber history; the id is not a duplicate in
-      // practice, so this only guards a corrupted archive.
       continue;
     }
     match move_all(&moves) {
@@ -255,60 +226,35 @@ fn copy_dir(source: &Path, destination: &Path) -> Result<()> {
 /// layout never nests): every durable storage `<id>/` (recency: its newest
 /// file) and every legacy file with a valid first-line `session` header
 /// whose storage does not exist yet.
-fn collect_candidates(
-  sessions_dir: &Path,
-  protected: &HashSet<PathBuf>,
-) -> Result<Vec<SweepCandidate>> {
-  let Ok(read) = fs::read_dir(sessions_dir) else {
-    return Ok(Vec::new());
-  };
+fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<SweepCandidate> {
   let mut candidates = Vec::new();
-  for entry in read.flatten() {
-    let path = entry.path();
-    let Ok(file_type) = entry.file_type() else {
-      continue;
-    };
-    let candidate = if file_type.is_dir() {
-      if entry.file_name().to_string_lossy().starts_with('.') || !is_durable_storage(&path) {
-        continue;
+  for (item, modified) in crate::session_scan::roster_items(sessions_dir) {
+    let (path, session_id) = match item {
+      crate::session_scan::RosterItem::Durable(path) => {
+        let session_id = path
+          .file_name()
+          .unwrap_or_default()
+          .to_string_lossy()
+          .into_owned();
+        (path, session_id)
       }
-      let Some(modified) = storage_modified(&path) else {
-        continue;
-      };
-      SweepCandidate {
-        protected: protected.contains(&canonical_session_path(&path)),
-        session_id: entry.file_name().to_string_lossy().into_owned(),
-        path,
-        modified,
-      }
-    } else {
-      if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        || is_durable_storage(&path.with_extension(""))
-      {
-        continue;
-      }
-      let Some(modified) = fs::metadata(&path).and_then(|m| m.modified()).ok() else {
-        continue;
-      };
-      // A session file is a valid first-line `session` header with an id.
-      let Some(header) = crate::session_store::read_session_header(&path) else {
-        continue;
-      };
-      SweepCandidate {
-        protected: protected.contains(&canonical_session_path(&path)),
-        session_id: header.id.as_ref().to_owned(),
-        path,
-        modified,
+      crate::session_scan::RosterItem::Legacy(path) => {
+        // A session file is a valid first-line `session` header with an id.
+        let Some(header) = crate::session_store::read_session_header(&path) else {
+          continue;
+        };
+        (path, header.id.as_ref().to_owned())
       }
     };
-    candidates.push(candidate);
+    candidates.push(SweepCandidate {
+      protected: protected.contains(&canonical_session_path(&path)),
+      session_id,
+      path,
+      modified,
+    });
   }
-  Ok(candidates)
+  candidates
 }
-
-// ---------------------------------------------------------------------------
-// Supervisor sweep seam
-// ---------------------------------------------------------------------------
 
 /// Sweep cadence (TS idle-eviction precedent: a boot sweep, then a
 /// periodic re-sweep at the TS max sweep interval).
@@ -470,9 +416,6 @@ mod tests {
   #[test]
   fn count_rule_keeps_the_newest_cap_and_spares_protected() {
     let now = SystemTime::now();
-    // Cap 2 keeps the two newest ("a", "b"); the rest archive, except
-    // the protected file which is counted toward the cap (it ranks)
-    // but never archives.
     let candidates = [
       candidate("a", 1, false, now),
       candidate("b", 2, false, now),
@@ -637,9 +580,6 @@ mod tests {
     let archive = agent.join("archive");
     fs::create_dir_all(&sessions).expect("sessions dir");
     fs::create_dir_all(&archive).expect("archive dir");
-    // Imported legacy files whose header ids are not one file name
-    // (one climbs out of the archive dir, one carries a NUL): the
-    // sweep takes neither as a candidate, so neither moves.
     let mut crafted = Vec::new();
     for (file, id) in [("climb.jsonl", "../escaped"), ("nul.jsonl", "a\0b")] {
       let path = sessions.join(file);
@@ -665,9 +605,6 @@ mod tests {
     assert!(crafted.iter().all(|path| path.is_file()), "nothing moved");
     assert!(!agent.join("escaped.jsonl").exists());
 
-    // Restore refuses the same kind of id instead of reaching outside
-    // the archive dir (`archive/../outside.jsonl` would move to
-    // `sessions/../outside.jsonl`).
     let outside = agent.join("outside.jsonl");
     fs::copy(&crafted[0], &outside).expect("outside file");
     let error = restore_session(&archive, &sessions, "../outside").expect_err("refused");

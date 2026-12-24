@@ -1,8 +1,3 @@
-//! Examples 00–07: Session basics and Harness configuration; see `main.rs`.
-//!
-//! Each test runs the example into a buffer and asserts the lines the TS
-//! example prints, with objects as compact JSON instead of `util.inspect`.
-
 #[expect(dead_code, reason = "`main` only serves `cargo run --example`")]
 #[path = "../../examples/00-conversation.rs"]
 mod ex00_conversation;

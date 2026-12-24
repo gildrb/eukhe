@@ -1,6 +1,3 @@
-//! `--since`/`--until` time parsing and the timeline's UTC stamp (TS
-//! `parseIncidentTimeBound` / `formatIncidentTime`).
-
 use super::IncidentUsageError;
 use eukhe_types::incident::{time_bound_ms, utc_parts};
 

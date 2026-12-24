@@ -1,7 +1,3 @@
-//! Range selection and serialization (`test/harness-compaction.test.ts`,
-//! "range selection" and "serialization"), and the counted sizes the cut
-//! and the threshold read.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{
@@ -267,9 +263,6 @@ fn never_cuts_at_a_system_entry_or_an_excluded_error_or_aborted_answer() {
     ),
     ids.entry("pi.assistant", vec![answer(&text("a2", 100))], None),
   ];
-  // The system entry counts nothing (a compaction writes the system
-  // prompt again) and is no cut, nor are the excluded answers: a1 would
-  // pass 150, so the cut keeps a2 alone.
   assert_eq!(cut(&view(entries, None), 150.0), Some(5));
 }
 

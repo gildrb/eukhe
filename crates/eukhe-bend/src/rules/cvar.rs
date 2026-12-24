@@ -1,12 +1,3 @@
-//! The expansion of the command language: the
-//! model `bend/cvar.bend` (`expand`, `press`), entry `bend/ffi_cvar.bend`.
-//!
-//! The model sees numbers: an alias is its place in the table (a name the
-//! table does not hold gets a number past it), and every command that is not
-//! a run of an alias is kept here and crosses as its place in [`Opaque`]
-//! (the model passes such commands through unchanged). The reply's numbers
-//! map back to the names and the commands.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 

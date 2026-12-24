@@ -1,8 +1,3 @@
-//! Portable process-table probes for the e2e tests: liveness, parent links
-//! and command lines, the same on Linux and macOS. The census runs `ps`
-//! (`-A -ww -o pid=,ppid=,args=` means the same to procps and BSD `ps`), so
-//! no test reads `/proc` directly.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::process::Command;

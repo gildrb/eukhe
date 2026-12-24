@@ -1,10 +1,3 @@
-//! One store per setting, over the user's own files (`tests/fixtures/
-//! user_home`: the `settings.json` and `config.cfg` of the v0.10.61
-//! reports). A setting the UI writes goes to the global `config.cfg`, so
-//! it is the value a read gives back and no settings row says otherwise;
-//! `eukhe` run from the home directory reads `~/.eukhe` once, as the
-//! global scope.
-
 use std::path::{Path, PathBuf};
 
 use super::cvar::table;

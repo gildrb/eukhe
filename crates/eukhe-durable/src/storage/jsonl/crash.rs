@@ -1,20 +1,3 @@
-//! A crash test of the IO shell of [`JsonlStorage`]'s commit log. The
-//! compiled Bend core plans the steps (`bend/log.bend`), and the laws
-//! (`laws/log.bend`, `log_plan_runs_the_model`, `log_plan_ack_durable`,
-//! `log_plan_only_commits`) prove that plan is the model's crash-safe
-//! schedule; this test checks that the storage does those steps on real
-//! files.
-//!
-//! A scenario is a list of epochs. Each epoch opens the storage with
-//! fsync over [`CrashFs`], a native file system that does the first `p`
-//! steps (appends, file flushes, directory flushes) and then loses power:
-//! every later step fails. The epoch commits until a commit fails, and
-//! then applies the power loss to the real files: each file keeps its
-//! flushed bytes and the first `k` bytes that are not flushed; with
-//! `drop`, each directory entry not flushed goes too. A plain open then
-//! reads the log: the log before the epoch, then every commit the epoch
-//! acknowledged, and nothing but a prefix of the commits it appended.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -518,9 +501,6 @@ fn steps_of(commits: usize) -> usize {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_at_any_step_keeps_the_acknowledged_commits_and_only_commits() {
   let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-  // Every crash point of a first epoch of three commits, each with no
-  // byte, a torn line or the whole line kept, with and without the
-  // directory entries dropped; a second epoch then commits again.
   for steps in 0..=steps_of(3) + 1 {
     for keep in [Keep::Bytes(0), Keep::Bytes(7), Keep::Drawn] {
       for drop in [false, true] {

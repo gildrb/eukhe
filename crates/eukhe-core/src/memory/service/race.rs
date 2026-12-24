@@ -1,10 +1,3 @@
-//! A wait with every exit (spec/README.md D4): an event raced against a
-//! deadline and a cancel signal. The race holds no rule: the wait is a
-//! stepper of the compiled Bend core (`eukhe_bend::rules::wait`,
-//! `bend/ffi_wait_race.bend`). The race opens it with its deadline, sends what
-//! it finds ready at each poll, and ends on the end the stepper answers;
-//! its laws (`wait_*` in `laws/wait.bend`) hold for every order of polls.
-
 #[cfg(test)]
 mod tests;
 

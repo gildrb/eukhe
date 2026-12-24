@@ -1,16 +1,3 @@
-//! What the session's tools run on the machine (bend/runners.bend, the law
-//! `gate_covers_every_runner`). A tool that runs code declares a
-//! [`Runner`] in its registration's `extra`: the effects the code it runs
-//! may have (its caps) and how its effects are judged: by step or by call. A tool
-//! that declares none runs no code of its own: its effects are the session's
-//! own (documents, directors, children).
-//!
-//! Every way to declare a runner names how it is judged: a tool that runs
-//! code without one cannot be written as a [`Runner`]. The registry test
-//! (`runner/tests.rs`) requires every tool of a session's registry, with
-//! its runner, to be the compiled core's registry
-//! (`eukhe_bend::rules::runners::registry`).
-
 #[cfg(test)]
 mod tests;
 

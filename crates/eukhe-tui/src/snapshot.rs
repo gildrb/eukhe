@@ -1,6 +1,3 @@
-//! Attach/snapshot reconstruction: wire data from the daemon (slim attach
-//! results, streamed session events) folded into UI transcript items.
-
 use crate::chat::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView};
 use crate::turn_usage::TurnUsage;
 use eukhe_types::daemon::{
@@ -194,9 +191,6 @@ fn apply_tool_result(chat: &mut [ChatEntry], result: ToolResultReplay) -> Option
     if let ChatEntry::Tool(card) = entry {
       if card.id == tool_call_id && card.result.is_none() {
         card.started = true;
-        // Replayed cards never saw the live execution: the timing
-        // collapses to the rebuild instant, so the bash `Took` row
-        // renders the same `0.0s` the TS component does on replay.
         let now = std::time::Instant::now();
         card.started_at = Some(now);
         card.ended_at = Some(now);
@@ -311,11 +305,6 @@ fn fold_turns(messages: &[AgentMessage], tail: TurnTail<'_>) -> (Vec<ChatEntry>,
         settle(&mut chat[index], result.view);
         index
       } else {
-        // No pending card takes the result (a true orphan, or a
-        // leftover settle): it keeps its standalone card AT ITS
-        // OWN WIRE POSITION - exactly the live push path's
-        // semantics (the result never crosses a later reused
-        // invocation, and condensation never spans it).
         chat.push(orphan_card(result));
         chat.len() - 1
       };
@@ -348,11 +337,6 @@ fn fold_turns(messages: &[AgentMessage], tail: TurnTail<'_>) -> (Vec<ChatEntry>,
           );
         }
       }
-      // The retry-episode collapse (SANCTIONED DIVERGENCE, operator
-      // ruling 2026-09-23): a `provider_retry_outcome` row replaces
-      // the failed attempts its episode superseded, so the rebuilt
-      // chat shows ONE line per episode instead of the per-attempt
-      // error rows TS renders, and never the failure twice.
       AgentMessage::Custom(custom)
         if eukhe_types::custom_type::CustomType::parse(&custom.custom_type)
           == eukhe_types::custom_type::CustomType::ProviderRetryOutcome =>
@@ -448,9 +432,6 @@ fn last_pending(chat: &[ChatEntry], indices: Option<&[usize]>) -> Option<usize> 
 fn settle(entry: &mut ChatEntry, view: crate::chat::ToolResultView) {
   if let ChatEntry::Tool(card) = entry {
     card.started = true;
-    // Replayed cards never saw the live execution: the timing
-    // collapses to the rebuild instant, so the bash `Took` row
-    // renders the same `0.0s` the TS component does on replay.
     let now = std::time::Instant::now();
     card.started_at = Some(now);
     card.ended_at = Some(now);
@@ -502,11 +483,6 @@ pub fn reconstruct(attach: &AttachData) -> Result<Reconstructed, serde_json::Err
   };
   let run_open = flag("isStreaming");
   let compacting = flag("isCompacting");
-  // A turn of the open run is unanswered unless the newest message of
-  // the conversation settled it: an answer, a blank reply or an abort
-  // ends the turn (between that `turn_end` and the run's `agent_end`
-  // nothing works); a prompt, a tool round, a tool result, or a failure
-  // a retry may follow still run.
   let turn_running = run_open
     && snapshot
       .messages
@@ -534,12 +510,6 @@ pub fn reconstruct(attach: &AttachData) -> Result<Reconstructed, serde_json::Err
       TurnTail::Ended(snapshot.state.get("runLimitError").and_then(Value::as_str))
     },
   );
-  // The daemon appends the streaming assistant message to the attach
-  // (worker `attach`: later `message_update`s continue it): while the
-  // run is open, the newest message's entry is the open one. Its
-  // entries come last, so its message entry is the newest one; a
-  // message without visible content has no entry yet (its first frame
-  // opens one), and a failed or aborted message already ended.
   let open_message = match snapshot.messages.last() {
     Some(AgentMessage::Assistant(assistant))
       if run_open

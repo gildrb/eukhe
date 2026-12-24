@@ -1,11 +1,3 @@
-//! The agent tree (`bend/agent_tree.bend`, entry `bend/ffi_agent_tree.bend`;
-//! laws `laws/agent_tree.bend`, spec `spec/agents/agent_tree.bend`,
-//! requirements T1-T16 of `spec/README.md`): every agent is a node that works alone
-//! or splits into exactly two children with disjoint scopes. The core
-//! decides each event (`step`), integrates a child's patch (`overlay`),
-//! names a node's next action (`next`) and what it may still spend
-//! (`free`). Rust keeps the tree between calls and maps paths to units.
-
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 

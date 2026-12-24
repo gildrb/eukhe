@@ -1,11 +1,3 @@
-//! The `bash` tool-call card: one summary row at the default detail
-//! (`ok bash  <script's first line> - <N lines> - <duration>`, `x` with
-//! `exit N` or the refusal on failure, the working icon while running). A
-//! failed run shows the head and the tail of its output below the row; the
-//! expanded detail hangs the script (once: the output's `$ <command>` echo
-//! rows show it when present), the other arguments, the whole output and
-//! the truncation warning below the same row.
-
 use serde_json::Value;
 
 use super::layout::NativeBody;
@@ -39,10 +31,6 @@ pub fn render(
 }
 
 pub(super) fn script_rows(rows: &mut Vec<Element>, script: Option<&str>, output: &str) {
-  // `bash@1` output opens every step with its `$ <command>` echo, so
-  // the script shows once: as the output's echo rows when the output
-  // carries them, as rows of its own otherwise (a refusal before the
-  // first step, a pi-era `command` call).
   let echoed = output.starts_with("$ ");
   for (index, line) in script
     .filter(|script| !script.is_empty() && !echoed)
@@ -217,9 +205,6 @@ mod tests {
 
   #[test]
   fn the_default_detail_is_one_row_with_the_real_script() {
-    // The brief's capture: the pi-era card read `command`, so eukhe's
-    // `script` argument rendered as `$ ...` plus a 5-line output tail
-    // under a `bash - done` header. The one row names the script.
     let output = "$ grep -n width src/media.ts\n".to_string()
       + &(1..=82)
         .map(|n| format!("{n}-    width: 1682,"))

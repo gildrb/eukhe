@@ -1,20 +1,3 @@
-//! Exactly-once model requests (spec O1, O4, O7): a request is intended
-//! when its checkpoint commits, started when one more send commits before
-//! it goes out, finished when its reply commits. A real worker is killed
-//! (`SIGKILL`) at each point and mid-stream; after the restart:
-//!
-//! - a request killed before it went out goes out once,
-//! - a request whose reply committed never goes out again,
-//! - a request cut mid-stream to a provider that declares no
-//!   deduplication is never sent again: it is listed unknown by
-//!   `get_unknown_effects` and the run goes on with a new request (a new
-//!   `Idempotency-Key`), at most `retry.maxRetries` times in a row; past
-//!   that the run ends with an error saying so,
-//! - a request cut mid-stream to a provider whose models.json declares
-//!   `"requestDedup": "lasting"` goes out again under the same key, at most
-//!   `retry.maxResends` times; past that it is listed unknown and the run
-//!   goes on with a new request.
-
 use super::*;
 
 /// A world whose processes die at the request's lifecycle point `point`

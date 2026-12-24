@@ -1,6 +1,3 @@
-//! A tool call's journal as the compiled core runs it (`laws/tool_call.bend`):
-//! reports raced from real threads against the call's end.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;

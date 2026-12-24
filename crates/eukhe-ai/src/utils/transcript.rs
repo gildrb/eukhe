@@ -1,6 +1,3 @@
-//! Transcript normalization and system-message replay: the leading system
-//! message carries the prompt and tools; later system messages change them.
-
 use eukhe_types::pi_ai::{
   Context, IndexMap, JsonValue, Message, SystemContent, SystemMessage, Tool, ToolReference,
   ToolSchema, TranscriptContext,

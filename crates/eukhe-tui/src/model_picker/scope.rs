@@ -1,7 +1,3 @@
-//! The picker's scope concern (TS the model selector's `scope` state):
-//! the session's scoped keys against the catalog, the active-list swap
-//! behind Alt+S, and the selection rule a scope change re-applies.
-
 use super::ModelPicker;
 
 /// The active list (TS `ModelScope`): the session's scoped entries or the

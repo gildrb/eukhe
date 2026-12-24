@@ -1,8 +1,3 @@
-//! The panel assembly: the dock -- the queued-input strip, the
-//! autocomplete overlay, the borderless composer, the status line, and
-//! the `/speed` footer -- plus the reload-box panel that replaces the
-//! composer in flight.
-
 use super::editor_surface;
 use super::AgentView;
 use crate::theme::ThemeColor;
@@ -28,9 +23,6 @@ impl AgentView {
       &browse_key,
       width,
     ));
-    // The autocomplete overlay anchors on the editor; in the studio
-    // layout it renders at the composer's inner width, one panel pad
-    // column in.
     let overlay_width = match self.layout {
       crate::studio::Layout::Terminal => width,
       crate::studio::Layout::Studio => crate::studio::composer_inner(width),
@@ -99,10 +91,6 @@ impl AgentView {
     let dock = self.chrome.activity.as_ref();
     let focused = dock
       .is_some_and(|dock| dock.focused && dock.selected == crate::chrome::ActivityGroup::Subagents);
-    // The expand key toggles the block only while the dock holds the
-    // focus (whatever group it rests on); from the editor a space is
-    // text, and the focus key comes first, unless the tray override
-    // refuses the hand-off (session_ui `focus_subagents_summary`).
     let expand_reach = if dock.is_some_and(|dock| dock.focused) {
       crate::agents_panel::ExpandReach::Focused
     } else if self.chrome.tray_override.is_some() {

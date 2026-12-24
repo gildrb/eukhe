@@ -1,9 +1,3 @@
-//! The RPC command surface, the budget: `get_budget`, `set_budget`,
-//! `add_budget` and `audit_budget` over the live session's budget gate,
-//! with the daemon wire's reply shapes ([`BudgetReply`],
-//! [`BudgetAuditReply`]). Each change of the budget also goes out as one
-//! `budget_update` frame (the event pump's budget watch).
-
 use std::sync::Arc;
 
 use eukhe_core::durable::budget::{BudgetGate, RunError};

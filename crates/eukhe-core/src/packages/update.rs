@@ -1,7 +1,3 @@
-//! Package update flow: match configured packages by identity, probe npm
-//! versions and git upstreams, and reinstall moved packages; plus the
-//! startup-notice update check.
-
 use anyhow::{bail, Result};
 
 use super::manager::{entry_source, source_identity, PackageManager, ProgressAction};

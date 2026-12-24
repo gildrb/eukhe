@@ -1,26 +1,3 @@
-//! Locked, atomic writes. Every write lands on the target's real path
-//! (symlinks followed) and runs only after the host's [`AccessGate`]
-//! let it. A writer then takes an OS lock on
-//! `<lock dir>/<xxh64 of the real path>.lock` (shared by every session
-//! and process of one eukhe home), and replaces the file through a
-//! same-directory temporary file: write, fsync, re-read the target, rename,
-//! fsync the directory. Another program may change the target with no path
-//! lock: the re-read just before the rename sees it, and the change is
-//! rebased onto those bytes or refused, never written over them. A
-//! replaced file keeps its mode; a created file gets the default mode (no
-//! execute bit).
-//!
-//! A temporary file is named `.eukhe-tmp-<xxh64 of the target name>-<pid>-<n>`
-//! (a fixed length, so a long target name still fits) and its writer holds
-//! an OS lock on it while it lives. Each write of a target first removes the
-//! target's temporary files whose lock it can take: a crash left them.
-//!
-//! Every choice (the check of an edit, what a publish did, the step after
-//! a publish's re-read, the write tool's base, the temporary files' prefix
-//! and which a sweep removes) runs as the compiled Bend core
-//! ([`crate::commit`], [`eukhe_bend::rules::doc_publish`]); this module
-//! locks, reads, compares, publishes and removes.
-
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -295,15 +272,15 @@ pub(crate) fn publish(
           Staged::Refuse => return Err(PublishError::Changed),
         };
         // Only text rebases: bytes that are not UTF-8 refuse the file.
-        let text = match (
+        let (Ok(base), Ok(theirs), Ok(ours)) = (
           std::str::from_utf8(base),
           std::str::from_utf8(&head),
           std::str::from_utf8(staged),
-        ) {
-          (Ok(base), Ok(theirs), Ok(ours)) => crate::rebase::rebase_content(base, theirs, ours)
-            .map_err(|_conflict| PublishError::Changed)?,
-          (Err(_), _, _) | (_, Err(_), _) | (_, _, Err(_)) => return Err(PublishError::Changed),
+        ) else {
+          return Err(PublishError::Changed);
         };
+        let text = crate::rebase::rebase_content(base, theirs, ours)
+          .map_err(|_conflict| PublishError::Changed)?;
         witness.changing(&[Change {
           real: target,
           base: Some(head.as_slice()),
@@ -363,9 +340,6 @@ impl Temps<'_> {
 fn place_new(temp: &Path, target: &Path) -> std::io::Result<()> {
   match std::fs::hard_link(temp, target) {
     Ok(()) => {
-      // The target holds the bytes; a temporary name left here is
-      // unlocked once its writer is done, and the next write of this
-      // target sweeps it.
       let _swept_later = std::fs::remove_file(temp);
       Ok(())
     }
@@ -666,9 +640,6 @@ pub(crate) fn write_file(
   let tag = (persisted.len() as u64 <= crate::store::MAX_SNAPSHOT_FILE_BYTES).then(|| {
     let projection = Projection::of(&persisted);
     let text = projection.lf_text();
-    // Every line the write sent is seen; a line another program wrote
-    // meanwhile (a rebased write) is not, and the write tool may not
-    // replace those bytes.
     let seen: Vec<u32> = match &sent {
       None => {
         let line_count = crate::read::line_count(&projection);
@@ -783,13 +754,13 @@ impl LockedWriter<'_> {
         lock(self.lock_dir, key).map_err(|source| io_error(display, key, source))
       })
       .collect::<Result<Vec<_>, _>>()?;
-    match paths().find(|path| real_path(path.absolute) != path.real) {
-      Some(path) => Err(EditError::Refused {
+    if let Some(path) = paths().find(|path| real_path(path.absolute) != path.real) {
+      return Err(EditError::Refused {
         display: path.display.to_owned(),
         reason: WriteRefusal::Moved,
-      }),
-      None => Ok(locks),
+      });
     }
+    Ok(locks)
   }
 
   /// Place a move's destination, without touching the source on failure.

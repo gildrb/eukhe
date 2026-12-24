@@ -1,12 +1,3 @@
-//! Generic cron job operations: create/list/cancel, session binding and
-//! rebinding, due-claim dispatch, the finish step that records a dispatch's
-//! result, and interrupted-dispatch recovery. The compiled core decides
-//! every status and every record of the file (`eukhe_bend::rules::cron`:
-//! a new job, when a job is due, the failure backoff and stop, a cancel,
-//! a stop, which claim record a finish step drops and which job counts the
-//! result); this file reads and writes the file around it.
-//! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
-
 use std::sync::Arc;
 
 use crate::cron::JobSource;

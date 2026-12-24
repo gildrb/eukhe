@@ -1,8 +1,3 @@
-//! The prices that a catalog row does not carry, as two rulebook tables:
-//! `service_tier_prices` (the cost multiplier of a service tier) and
-//! `cache_write_1h_prices` (the price of a cache write that lives 1 hour).
-//! A model that no row prices keeps the prices of its catalog row.
-
 use std::collections::HashSet;
 
 use eukhe_bend::rules::model_facts::{tier_row, TierRow};

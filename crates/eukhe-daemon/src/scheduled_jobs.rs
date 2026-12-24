@@ -1,39 +1,3 @@
-//! The scheduling surface (protocol breadth wave b10): the worker arms for
-//! the cron/heartbeat catalog (`cron_list`, `heartbeats_list`,
-//! `heartbeat_manage`, `cron_add`, `cron_cancel`, `heartbeat_get`,
-//! `heartbeat_set`, `heartbeat_update` — TS daemon-mode cases over
-//! `AgentCronJobStore`), the per-session artifact store they read, and the
-//! scheduler that fires due jobs into the session (TS
-//! `AgentCronScheduler` + `runCronJob`).
-//!
-//! Store: one `AgentCronJobStore::for_session_artifacts()` per worker
-//! process, like TS daemon-mode (`options.worker ?
-//! AgentCronJobStore.forSessionArtifacts() : ...`); sessions register
-//! their artifact partition when they bind (create and every
-//! replacement flow) and jobs rebind with them. A durable session's
-//! "session file" is its storage directory.
-//!
-//! Delivery: a due job is claimed by the store and fired as an input
-//! submission on the main conversation — heartbeats on their delivery-mode
-//! lane (steer / follow-up) preceded by the `heartbeat_prompt` custom row
-//! (TS `promptHeartbeat` / `createHeartbeatPromptMessage`), plain cron jobs
-//! as a follow-up prompt (TS queues a busy session's scheduled prompt as a
-//! follow-up). The submission's request id is `<kind>:<job id>:<run
-//! count>`: a fire repeated after a crash dedupes onto the admitted one
-//! instead of running twice.
-//! A fire is repeated when the store had not yet recorded its run: a
-//! recovery that clears the claim of a dead process (or of this process's
-//! unwound pass) fires an active one-shot again under its original id (it
-//! stays active, due at its claim's occurrence, its run count kept), so a
-//! one-shot claimed but never run still runs once, and one whose fire was
-//! admitted runs once too. Kill points (kind `fire`): `intended` once the
-//! claim is on record, `started` just before the fire is admitted,
-//! `finished` once its result is on record. A later heartbeat fire
-//! withdraws the still-queued earlier one (the TS `heartbeat:<id>` queue
-//! key). The fire settles when its submission settles, so the store's run
-//! bookkeeping (`lastRunAt`/`runCount`) keeps the TS record-after-run
-//! timing.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -242,10 +206,6 @@ impl QueueHooks {
       JobSource::QuotaResume => return plain(InputOrigin::QuotaResume),
       JobSource::Heartbeat | JobSource::RlmHeartbeat => {}
     }
-    // TS `runCronJob`: a heartbeat fire delivers through
-    // `promptHeartbeat`, so the turn carries the `heartbeat_prompt`
-    // custom row (TS `createHeartbeatPromptMessage`) the transcript
-    // renders as the heartbeat component.
     let row =
       eukhe_core::durable::messages::create_heartbeat_prompt_message(job, crate::util::now_ms());
     InputRequest {
@@ -267,10 +227,6 @@ impl QueueHooks {
 
 impl AgentCronSchedulerHooks for QueueHooks {
   async fn run_job(&self, job: &AgentCronJob) -> anyhow::Result<Option<&'static str>> {
-    // TS `runCronJob` -> `getOrCreateCronJobSession` ->
-    // `isPersistedCronJobRunnable`: a persisted job whose target is no
-    // longer live (killed or deleted) cancels the session's jobs and
-    // skips, so a fire can never revive a stopped session.
     if self.persisted_target_gone(job).await {
       self.cancel_jobs_for_dead_target(job)?;
       return Ok(Some("skipped"));
@@ -279,10 +235,6 @@ impl AgentCronSchedulerHooks for QueueHooks {
     if should_defer_heartbeat_cron_job(job, &activity) {
       return Ok(Some("skipped"));
     }
-    // A follow-up heartbeat due while a turn streams queues behind the
-    // turn and is delivered when it ends, like any follow-up prompt. Its
-    // fire is a run once queued, as a prompt queued while streaming
-    // resolves once queued: the scheduler never waits out the turn.
     let queued_behind_turn = is_heartbeat_cron_job(job)
       && job.delivery_mode == Some(DeliveryMode::FollowUp)
       && activity.is_streaming;
@@ -298,9 +250,6 @@ impl AgentCronSchedulerHooks for QueueHooks {
     // A fire is a run start: it passes the run gate (it waits while an
     // idle shutdown decides) before it resumes or admits anything.
     let admission = crate::worker::RunAdmission::enter(&self.core).await;
-    // TS cron fires resume the suspension before admission
-    // (`promptHeartbeat`/`promptUntilAccepted` carry `resumeIfIdle:
-    // true`): a fire on a post-abort session is a resume site.
     crate::worker::resubmit_suspended(&hosted, &self.core, &self.events).await?;
     if queued_behind_turn {
       // At most one queued fire per job: a fire still waiting stands
@@ -313,9 +262,6 @@ impl AgentCronSchedulerHooks for QueueHooks {
       // queued one instead of stacking.
       self.remove_queued_heartbeat_follow_up(job).await;
     }
-    // A fire into an idle session is a scheduled run: its limits fill
-    // fresh. A fire that joins a running run (a steering heartbeat)
-    // and a quota wake (it resumes the run it paused) start none.
     if job.source != JobSource::QuotaResume && !activity.is_streaming {
       let gate = hosted.session()?.budget();
       tokio::task::spawn_blocking(move || {
@@ -340,10 +286,6 @@ impl AgentCronSchedulerHooks for QueueHooks {
     )
     .await
     {
-      // An answered fire is a run (a failed or aborted turn still
-      // answered it: TS `promptHeartbeat` resolves normally); a fire
-      // withdrawn before delivery (abort, a queue edit, a later fire
-      // replacing it) is the TS unrunnable-at-admission skip.
       Ok(Ok(settled)) => match settled.record().state.status() {
         SubmissionStatus::Done => Ok(None),
         SubmissionStatus::Unanswered | SubmissionStatus::Queued | SubmissionStatus::Placed => {
@@ -375,18 +317,10 @@ impl ScheduledJobs {
     events: Arc<crate::worker::EventPump>,
   ) -> Self {
     let mut store = AgentCronJobStore::for_session_artifacts();
-    // TS daemon-mode's `cronStore.onHeartbeatChange` →
-    // `broadcastGlobal({ type: "heartbeats_changed" })`: any heartbeat
-    // catalog change (user set/manage, agent `rlm_heartbeat` CRUD, a
-    // fire's bookkeeping) broadcasts to the clients and the supervisor
-    // re-broadcasts daemon-wide.
     let change_events = Arc::clone(&events);
     store.on_heartbeat_change(Box::new(move || {
       change_events.send(crate::worker::OutboundFrame::heartbeats_changed());
     }));
-    // Any job write (a cron add/cancel, a fire's bookkeeping, the
-    // agent's own cron tool) makes the supervisor's cached `cron_list`
-    // slice of this worker stale.
     let job_events = Arc::clone(&events);
     store.on_job_change(Box::new(move || {
       job_events.send(crate::worker::OutboundFrame::cron_changed());

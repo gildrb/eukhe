@@ -1,49 +1,4 @@
-//! RLM children lifecycle on a hard-killed parent worker: the supervisor's
-//! parent-death cleanup e2e (the #246 documented adjacent gap).
-//!
-//! TS ground truth (`packages/coding-agent/src/modes/daemon/daemon-mode.ts`):
-//! RLM children are hosted IN the parent's process, so they die with it -
-//! a `SIGKILLed` parent session takes its children down, and the durable
-//! spawn ledger keeps each closed child as a passive roster row
-//! (`getChildActiveSessionStates` joins children by
-//! `metadata.parentActiveSessionId`; `closeChildSessions` is the cascade).
-//! The Rust redesign hosts each child as its own supervisor-owned worker
-//! process, and the #246 close runs inside the parent worker's teardown
-//! paths - all bypassed by SIGKILL. So the supervisor's worker-death
-//! monitoring performs the close: on an unexpected exit, every resident
-//! worker whose durable create names the dead worker as its parent stops
-//! with it (a plain stop like the #246 close: no ledger tombstone, so the
-//! spawn edge and the passive roster row survive), routed through the
-//! child worker's own kill handler so grandchildren cascade.
-//!
-//! Verified end to end against a real supervisor, a real parent worker
-//! session whose kernel cell spawns the child through the product
-//! `rlm.spawn` surface, and a scripted child worker kept mid-run:
-//!
-//! 1. `SIGKILLing` the parent worker closes the spawned child: its worker
-//!    leaves the supervisor roster, its session file archives, the
-//!    respawned parent's `get_rlm_children` reads empty, and the `list
-//!    --all` surface shows the child as a passive ledger row (the spawn
-//!    edge survived - the close is a stop, not a delete).
-//! 2. Exactly-once spawns: a parent killed at each point of a spawn's life
-//!    (`EUKHE_TEST_KILL_AT=spawn:<point>`) resumes with at most one child,
-//!    never two.
-//! 3. A hung child (SIGSTOP) leaves the close unanswered for the stop
-//!    grace and is stopped by signal (SIGTERM, then SIGKILL); its session
-//!    stays, and the idle shutdown then commits.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -91,10 +46,6 @@ fn spawn_supervisor_with(socket: &Path, agent_dir: &Path, env: &[(&str, String)]
     // Hermetic agent dir: the ambient environment exports a real
     // agent dir; point every fallback at the test sandbox instead.
     .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-    // A supervisor killed at teardown must not leak its session workers
-    // into later test binaries: the worker's supervisor-lost exit (TS
-    // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-    // instead of the 5-minute default.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -354,31 +305,18 @@ fn sigkill_closes_the_spawned_child_and_passivates_the_row() {
       .then_some(())
   });
 
-  // The close is the shutdown-close shape (TS's in-process child dies
-  // with its parent worker without a close; the Rust worker must be
-  // told, and the `shutdown` reason keeps the child's resume entry):
-  // the child's session keeps its live state and its scheduled jobs, so
-  // the wake model can still own reviving it later — it is NOT archived
-  // like a killed close (the stop lifecycle lane). The durable child
-  // session's document carries `archived` only after a killed close.
   let child_session = child_session_text(&agent_dir, &parent_session_id, &child_id);
   assert!(
     !child_session.contains("\"archived\""),
     "the parent-death close keeps the child's resume entry (no archive): {child_session}"
   );
 
-  // The respawned parent reseeds the spawn edge the death close kept.
-  // Its display still says running, so TS exposes the interrupted task
-  // as error rather than presenting it as a completed child.
   wait_until(&mut client, Duration::from_mins(1), |client| {
     rlm_children_rows(client, "g3", &parent_id)
       .into_iter()
       .find(|row| row["id"] == json!(child_id) && row["status"] == "error")
   });
 
-  // The passive row per TS: the spawn edge survived the close (a stop,
-  // not a delete), so `list --all` shows the child as a passive ledger
-  // row under the parent.
   let passive_row = wait_until(&mut client, Duration::from_secs(30), |client| {
     all_roster_summaries(client, "l3")
       .into_iter()
@@ -436,10 +374,6 @@ fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
   send_signal(parent_pid, "KILL");
   let killed = Instant::now();
 
-  // The stop removes the child's descriptor once its process is
-  // provably gone: within the close's stop grace plus the escalation
-  // (SIGTERM, its grace, SIGKILL), far inside the responsiveness probe's
-  // window.
   let grace = Duration::from_millis(eukhe_daemon::timeouts::derived().stop_grace_ms);
   let escalation =
     Duration::from_millis(eukhe_daemon::timeouts::WORKER_TERM_GRACE_MS) + Duration::from_secs(10);
@@ -459,9 +393,6 @@ fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
     "the stop of a hung orphan keeps its session (no archive): {child_session}"
   );
 
-  // The parent relaunches after the close and settles the child's row;
-  // the child's end wakes it for one more turn. Once it reports no work
-  // (no turn, no unsettled child), the idle shutdown commits.
   wait_until(&mut client, Duration::from_mins(1), |client| {
     rlm_children_rows(client, "g2", &parent_id)
       .into_iter()
@@ -527,9 +458,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
   let spawn_receipt = receipts.join("spawn.json");
   let spawn_error = receipts.join("spawn.error");
 
-  // A real-engine child over the faux provider (the same engine choice
-  // as the parent): it builds a session, records its own ledger, and
-  // settles with its scripted reply.
   let child_script = dir.path().join("child.json");
   std::fs::write(
     &child_script,
@@ -588,10 +516,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     .expect("child session dir")
     .to_string();
 
-  // The child settles (its scripted reply ends its run), then its
-  // no-reply notice rides the parent's follow-up route.
-  // The registry row carries the RAW run status (`done`, not the
-  // kernel roster's `completed`).
   let settle_deadline = Instant::now() + Duration::from_mins(2);
   loop {
     if rlm_children_rows(&mut client, "g1", &parent_id)
@@ -608,9 +532,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     );
     std::thread::sleep(Duration::from_millis(200));
   }
-  // The ledger paths are spelled independently of the product's
-  // derivation on purpose: byte-compatible LOCATIONS are part of the TS
-  // parity contract this e2e pins.
   let parent_ledger_path = std::path::Path::new(&parent_session_file)
     .parent()
     .and_then(Path::parent)
@@ -618,10 +539,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     .map(|artifacts| artifacts.join("semantic-edges.jsonl"))
     .expect("parent ledger path");
   let child_ledger_path = Path::new(&child_session_dir).join("semantic-edges.jsonl");
-  // The registry marks `done` before the parent records the return, and
-  // the notice's follow-up turn starts later still: poll until the
-  // parent ledger holds the return AND a later request (the same
-  // deadline; the terminal shape, not a fixed delay).
   let (parent_ledger, child_ledger) = loop {
     let parent_ledger = semantic_ledger(&parent_ledger_path);
     let child_ledger = semantic_ledger(&child_ledger_path);
@@ -673,10 +590,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
       _ => None,
     })
     .expect("the child committed its reply turn");
-  // The parent recorded the child's return with the child's last
-  // committed request, after the spawning turn committed and BEFORE the
-  // notice's follow-up turn minted the parent's next request (the
-  // pending edge must exist before that turn's request_started).
   let returned_at = parent_ledger
     .iter()
     .position(|event| {
@@ -829,9 +742,6 @@ fn spawn_killed_at(point: &str) -> usize {
   );
   let rows = rlm_children_rows(&mut client, "rows", &parent_id);
   assert!(rows.len() <= 1, "at most one tracked child: {rows:?}");
-  // The spawn settles by its own record (the child's identity, which the
-  // host dedupes): never treated as not run, and nothing waits on a
-  // person (spec O13).
   client.send_command(
     "ledger",
     &json!({ "type": "get_unknown_effects", "activeSessionId": parent_id }),

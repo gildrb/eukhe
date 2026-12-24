@@ -1,10 +1,3 @@
-//! Content blocks (`TextContent`, `ThinkingContent`, `ImageContent`,
-//! `ToolCall`) and the block unions messages carry.
-//!
-//! Each block struct serializes its own `type` tag first, like the TS object
-//! literals. The unions serialize untagged (the member carries the tag) and
-//! deserialize by dispatching on `type`.
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};

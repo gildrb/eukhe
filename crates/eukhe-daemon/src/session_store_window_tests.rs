@@ -80,22 +80,12 @@ fn windowed_open_folds_attributions_on_both_sides_of_the_boundary() {
     windowed.entry(&kept_assistant).unwrap().fields["message"]["usage"]["input"],
     json!(10)
   );
-  // The pre-cut target's fold also rides its raw row (the fold runs on
-  // every read, either side of the boundary), and the windowed store
-  // never loads that row — the discarded prefix stays discarded.
   let full = SessionFile::open(&path).unwrap();
   assert_eq!(
     full.entry(&old).unwrap().fields["message"]["usage"]["input"],
     json!(150)
   );
   assert!(windowed.entry(&old).is_none());
-  // Windowed and full opens agree on the ACTIVE stats: TS
-  // `buildSessionContext` cuts `state.messages` at the compaction
-  // boundary, so the pre-cut ancestry — including its attribution-folded
-  // aggregate — is spend the active stats must not report; the in-window
-  // attribution rides the folded rows, and neither path loses or
-  // double-counts the attributed spend. (The pre-cut fold survives on
-  // the whole-file surfaces — the saved rows, `/context`.)
   assert_eq!(
     crate::session_stats::session_stats(&windowed, None),
     crate::session_stats::session_stats(&full, None)
@@ -265,10 +255,6 @@ fn usage_of(input: u64, output: u64, cache_read: u64, total: f64) -> Value {
 fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
   let dir = tempfile::tempdir().unwrap();
 
-  // Plain conversation: non-monotonic timestamps (the reverse find_map
-  // takes the LAST positioned timestamp, not the maximum), an
-  // assistant carrying usage, a custom row, and a toolResult without a
-  // timestamp.
   {
     let path = dir.path().join("plain.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -301,9 +287,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_eq!(scalars.last_timestamp_ms, Some(200));
   }
 
-  // Compaction with the kept id on a message row: the window keeps the
-  // retained prefix, and the summary message itself counts (its role
-  // is `compactionSummary`, never assistant).
   {
     let path = dir.path().join("kept-on-message.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -323,9 +306,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_eq!(scalars.message_count, 4); // summary + kept + two assistants
   }
 
-  // The kept id on a NON-bearing row never flips the keeping walk (the
-  // fold skips the row before the id check), so the window holds only
-  // the summary plus the post-compaction rows.
   {
     let path = dir.path().join("kept-on-custom.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);

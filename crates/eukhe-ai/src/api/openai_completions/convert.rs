@@ -1,6 +1,3 @@
-//! Transcript → Chat Completions `messages` and `tools` (TS `convertMessages`,
-//! `convertTools`), plus the `reasoning_details` replay helpers.
-
 use eukhe_chord::json::utf16_prefix;
 
 use crate::types::IndexMap;

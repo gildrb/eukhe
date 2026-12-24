@@ -1,19 +1,3 @@
-//! The whole-worker idle passivation e2e (TS `idleEvictionMinutes`):
-//! a settled RLM child's supervisor stop leaves the session file and the
-//! parent's roster row intact; the parent's `agent_message.send` to the
-//! passivated child WAKES a fresh worker over the saved file and
-//! delivers.
-//!
-//! The test drives the worker->supervisor passivation request directly
-//! (the child worker's supervisor-link ask, replayed with the child's own
-//! worker token from its persisted descriptor) so the e2e stays gate-fast:
-//! the worker-side idle clock and park-arm gates are covered by the unit
-//! battery (`idle_passivation_window_*`), and the timed path against the
-//! real binary by the VM census (the settings-driven 1-minute threshold).
-
-// Pedantic-gate disposition for THIS test root: the settled-child
-// passivation flow is one intentionally linear harness script (the
-// fn-length gate is style, not correctness).
 #![allow(clippy::too_many_lines)]
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -249,9 +233,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
   let agent_dir = dir.path().join("agent");
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-  // The idle-eviction threshold both sides read (the worker's park arm
-  // and the supervisor's fence): the same settings-driven shape the VM
-  // census measures.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "idleEvictionMinutes": 1 }).to_string(),
@@ -327,9 +308,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
   assert!(process_alive(child_pid));
   let child_alive = || process_present(child_pid);
 
-  // THE PASSIVATION ASK: the child worker's supervisor-link request
-  // (the worker-side clock and gates are unit-covered; this drives the
-  // supervisor's handler, the graceful stop, and the roster passive).
   client.send_command(
     "passivate",
     &json!({
@@ -386,9 +364,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
     tokio::time::sleep(Duration::from_millis(100)).await;
   }
 
-  // The child's passive representation survives the stop: its display
-  // entry keeps the settled (completed) verdict the parent's roster
-  // hydrates from.
   let display: Value = serde_json::from_str(
     &std::fs::read_to_string(Path::new(&child.session_dir).join("rlm-subagent.json"))
       .expect("the child's display entry"),
@@ -399,17 +374,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
     "the settle verdict survives the stop: {display}"
   );
 
-  // THE REVIVAL: the parent's real `agent_message.send` to the child,
-  // through the same controller and handler the worker wires: the send
-  // resolves the passivated child through the family view (the durable
-  // children roster, keyed by its durable id) and wakes a fresh worker
-  // over the saved file (the supervisor's ledger wake). The faux engine's
-  // script is spawn-time config (not session-file state), so the replayed
-  // worker's turn runs the default provider: the response's outcome
-  // depends on the host's credentials and is not asserted — the WAKE
-  // oracle is the delivered message's row in the child's session file
-  // (only a woken worker writes it); the model-answer revival is the
-  // VM census's leg (the real binary against the offline mock).
   let revive_prompt = "revive: answer again";
   let parent_token =
     worker_token(&agent_dir, &parent_active_session_id).expect("the parent worker's token");
@@ -450,13 +414,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
   })
   .await
   .expect("the send must wake the passivated child and deliver");
-  // The send woke a fresh worker for the child's session (a new pid
-  // serves the replayed session); the delivery's receipt arrives before
-  // the delivered turn writes its rows, so the wake's proof is the
-  // message itself landing in the child's durable storage (the revived
-  // worker serves the SAME storage — its fresh routing id differs, so
-  // only a woken worker writes it). The durable child session is its
-  // storage directory (`<child-dir>/<session-id>/`).
   let deadline = Instant::now() + Duration::from_secs(15);
   let child_storage = Path::new(&child.session_dir).join(&child.session_id);
   loop {
@@ -612,12 +569,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
     "the first idle passivation must succeed: {passivated}"
   );
 
-  // THE REVIVAL: a fresh client attaches by the child's DURABLE session
-  // id (the TUI resume selector): the route's wake arm resolves the
-  // ledger edge and launches a fresh worker over the child's file, and
-  // the fresh worker's registration re-keys the roster's child row to
-  // its fresh active id — the spawn-time id the parent record keeps
-  // stops resolving from here on.
   let (mut fresh, _hello) = Client::connect(&socket);
   fresh.send_command(
     "revive-attach",
@@ -652,9 +603,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
   let revived_pid =
     worker_pid(&agent_dir, &revived_active_session_id).expect("the fresh worker's pid");
 
-  // THE SECOND PASSIVATION: the revived worker stops the same way, so
-  // the child is passive again — but its roster row is keyed by the
-  // REVIVED id, and the parent record still holds the spawn-time id.
   client.send_command(
     "passivate-2",
     &json!({
@@ -677,10 +625,6 @@ async fn a_parent_rename_after_a_revival_and_second_passivation_reaches_the_chil
     tokio::time::sleep(Duration::from_millis(100)).await;
   }
 
-  // THE RENAME: the parent's rename addresses the child by its durable
-  // session id while no worker hosts it; the host's durable-selector
-  // wake must land the rename on a fresh worker over the child's
-  // session file.
   children
         .rename(RlmRenameRequest {
             name: "renamed-lane".to_string(),
@@ -766,9 +710,6 @@ async fn an_idle_root_passivates_and_resumes_by_its_durable_id_with_its_transcri
   let root_pid = worker_pid(&agent_dir, &root_active_session_id).expect("the root worker's pid");
   assert!(process_alive(root_pid));
 
-  // THE PASSIVATION ASK for a ROOT: the supervisor's handler accepts an
-  // unowned worker regardless of depth (without the fix this answers
-  // the child-worker-policy refusal).
   client.send_command(
     "passivate-root",
     &json!({
@@ -793,10 +734,6 @@ async fn an_idle_root_passivates_and_resumes_by_its_durable_id_with_its_transcri
     tokio::time::sleep(Duration::from_millis(100)).await;
   }
 
-  // THE RESUME: a fresh client attaches by the DURABLE session id (the
-  // TUI reattach selector); the route's wake arm resolves the saved
-  // session, launches a fresh worker over the file, and the snapshot
-  // carries the pre-passivation transcript.
   let (mut fresh, _hello) = Client::connect(&socket);
   fresh.send_command(
     "re-attach",
@@ -950,9 +887,6 @@ async fn a_root_left_for_another_session_releases_its_worker_once_idle() {
     "the left draft session",
   )
   .await;
-  // Past the grace, the left session with a turn in flight keeps its
-  // worker: an absence the test can only observe by waiting the grace
-  // out (30 s) and a margin.
   tokio::time::sleep((left_at + Duration::from_secs(35)).saturating_duration_since(Instant::now()))
     .await;
   assert!(

@@ -1,20 +1,3 @@
-//! Shared harness for hashline integration tests.
-//!
-//! [`Workspace`] is a temp directory plus an [`EditStore`]; [`DiskWriter`]
-//! persists writes to disk and records every request. [`run_fixture`] runs
-//! the session-level JSON fixtures (`tests/fixtures/hashline/patcher.json`):
-//!
-//! ```json
-//! { "cases": [ {
-//!   "name": "…",
-//!   "files": { "a.txt": "…" },
-//!   "args": { "input": "[a.txt#{{tag:a.txt}}]\nPUT 1.=1:\n+x" },
-//!   "policy": { "enforceSeenLines": true },
-//!   "snapshots": [ { "path": "a.txt", "text": "…", "seenLines": [1] } ],
-//!   "expect": { "files": {}, "deleted": [], "error": "substring or ^regex",
-//!               "text": "exact", "textContains": [], "writes": 0 }
-//! } ] }
-//! ```
 #![allow(dead_code, reason = "each test binary uses a subset of the harness")]
 
 use std::{

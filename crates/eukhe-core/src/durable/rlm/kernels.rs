@@ -1,11 +1,3 @@
-//! One Python kernel per conversation: the provisioner pool, its namespace
-//! snapshot directories in the work root
-//! ([`crate::kernel::state_snapshot::session_snapshots_dir`]), the boot notices
-//! (`ipython_state_restored`, `python_skills_unavailable`) a boot owes the
-//! model, and the per-request host dispatch with the durable call context.
-//! A tree move hands the main conversation's kernel to the conversation it
-//! moves to ([`KernelPool::transfer`]).
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -173,14 +165,6 @@ impl KernelPool {
       })
     };
     let env = session_env(&deps);
-    // The credential names the kernel keeps: the variables the user's
-    // own MCP config reads a credential from, as the kernel's MCP
-    // client (`rlm.mcp`, `rlm.mcp_base`) resolves them from its
-    // environment. An HTTP server's `bearerTokenEnvVar`, a stdio
-    // server's `{"env": NAME}` references, and an `mcp:*` key in
-    // `auth.json` that names a set variable. The kernel reads
-    // `auth.json` itself, without a lock, and an unreadable or invalid
-    // file gives it no credential: it gives no kept name here either.
     let mut kept: Vec<String> = Vec::new();
     for integration in lock(deps.mcp.as_ref()).integrations().values() {
       match &integration.config {
@@ -218,9 +202,6 @@ impl KernelPool {
       registry: deps.host_requests.clone(),
       extra: deps.extra_host_handlers.clone(),
     });
-    // Where the kernel runs: the session's `kernelTransport` (a local
-    // child process when unset). A setting that does not parse fails
-    // the kernel's creation loudly, never a silent local fallback.
     let transport =
       KernelTransport::from_setting(deps.settings.manager().get_kernel_transport().as_ref())
         .map_err(|error| anyhow::anyhow!("{error}"))?;

@@ -1,5 +1,3 @@
-//! Snapshot-tag mismatch diagnostics (omp `modes/hashline/mismatch.rs`).
-
 use super::messages::{format_anchored_context, tag_source_hint};
 use crate::error::EditError;
 

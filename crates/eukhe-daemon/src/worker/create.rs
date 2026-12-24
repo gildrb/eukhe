@@ -1,9 +1,3 @@
-//! Session creation on the worker: the `create` command opens (or reopens)
-//! the durable session storage, takes its lease, starts the event bridge
-//! on the main conversation, and records the revival evidence. Reopening a
-//! storage whose run was interrupted resumes that run (`open_session`
-//! calls `resume()`): no prompt replay, no queue snapshot.
-
 use super::session_core::RuntimeKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +14,6 @@ use eukhe_core::durable::{
 use eukhe_durable::harness::types::{AgentChange, FieldChange};
 use eukhe_types::acceptance::AcceptanceSeed;
 use eukhe_types::daemon::agent_tree::TreePlace;
-use eukhe_types::daemon::DaemonServerCapability;
 use eukhe_types::daemon::SessionEvent;
 use eukhe_types::pi_ai::ModelThinkingLevel;
 use serde::Deserialize;
@@ -305,13 +298,15 @@ impl CreateParams {
     }
   }
 
-  /// Whether this create reopens an existing session storage.
-  fn reopens(&self) -> bool {
-    match (&self.session_path, &self.session_id) {
-      (Some(path), _) => durable_host::session_exists(path),
-      (None, Some(id)) => !self.no_session && self.session_dir.join(id).is_dir(),
-      (None, None) => false,
+  /// Whether the already resolved `storage` of this create already exists.
+  fn reopens(&self, storage: &SessionStorage) -> bool {
+    let SessionStorage::Jsonl { dir, .. } = storage else {
+      return false;
+    };
+    if let Some(path) = &self.session_path {
+      return dir.is_dir() || path.is_file();
     }
+    self.session_id.is_some() && dir.is_dir()
   }
 }
 
@@ -458,9 +453,6 @@ impl Worker {
       data["interruptedCompactionPersisted"] = json!(persisted);
     }
     if let Some(interrupted) = payload.get("interruptedRun") {
-      // The open stopped the run; the turn goes on by itself, or ends
-      // at the cap. A reopen that failed keeps the supervisor's
-      // declaration pending: the next reopen of the session retries.
       match self.resume_interrupted_run(interrupted, &cx).await {
         Ok(next) => {
           data["interruptedRunPersisted"] = json!(true);
@@ -554,9 +546,6 @@ impl Worker {
       worker: params.worker,
       tree: params.tree.clone(),
     };
-    // A spawned child is a subagent: the family its parent had, then
-    // `subagent.cfg` and its `agents/<name>.cfg`; anything else is the
-    // root agent `main`.
     if config.role.rlm_depth > 0 {
       config.cvar_agent = CvarAgent::Subagent {
         inherited: params.cvar_family.clone().unwrap_or_default(),
@@ -565,9 +554,6 @@ impl Worker {
     }
     config.model.clone_from(&params.model);
     config.thinking = params.thinking;
-    // The parent's session file is its durable storage directory (the
-    // summary's `sessionFile`): the supervisor's spawn ledger and the
-    // child's parent binding key on it.
     let session_file = match &config.storage {
       SessionStorage::Jsonl { dir, .. } => Some(dir.to_string_lossy().into_owned()),
       SessionStorage::Memory => None,
@@ -589,10 +575,6 @@ impl Worker {
     {
       config.kernel_python = Some(crate::durable_test_support::kernel_runtime::kernel_python());
     }
-    // A faux script keeps its sessions without the chat memory unless
-    // it opts in (`"chatMemory": true`, a verification seam): then its
-    // root sessions keep it, compacted on the script. Any other root
-    // session keeps it while `memory.chat` is on.
     let scripted = self
       .scripted_models()
       .map_err(|error| anyhow::anyhow!("invalid create script: {error}"))?;
@@ -609,9 +591,6 @@ impl Worker {
     }
     let summary_core = Arc::clone(&self.core);
     let summary_events = Arc::clone(&self.events);
-    // Provider admission: the supervisor owns the daemon-wide slots
-    // (a worker without one keeps the in-process authority), and the
-    // session's admission state rides its roster summary.
     config.admission = self.supervisor_admission();
     let admission_core = Arc::clone(&self.core);
     let admission_pushes = self.roster_pushes.clone();
@@ -622,9 +601,6 @@ impl Worker {
         .model_admission = admission;
       admission_pushes.push();
     }));
-    // The live compaction summary block: every summarizer text delta,
-    // then the file-operations flush, straight onto the wire between
-    // the run's `compaction_start` and `compaction_end`.
     config.summary_delta = Some(Arc::new(move |delta: &str| {
       emit_worker_event_with(
         &summary_core,
@@ -634,9 +610,6 @@ impl Worker {
         },
       );
     }));
-    // An agent message the kernel reports after its cell settled (TS
-    // `python_sent_agent_message`; the ACP adapter maps it to the
-    // namespaced `_meta.agentMessage` update).
     let late_core = Arc::clone(&self.core);
     let late_events = Arc::clone(&self.events);
     config.late_agent_message = Some(Arc::new(move |tool_call_id: &str, message| {
@@ -670,9 +643,6 @@ impl Worker {
       });
       progress_pushes.push();
     }));
-    // A subagent's irreversible effects go up to its root's ledger; a
-    // root's run end reports on the wire after the run's `agent_end`
-    // (every frame its commits made is out first).
     if params.parent_session_id.is_some() {
       config.ran_effect_relay = Some(super::effects::relay(
         Arc::clone(&self.core),
@@ -706,9 +676,6 @@ impl Worker {
         });
       }));
     }
-    // The kernel host seams: scheduled-jobs cron wiring, bash notices,
-    // agent messaging (after `children`: it joins that registry). The
-    // notices' in-flight count is part of the idle barrier.
     let notices = self.wire_session_host(&mut config);
     *self
       .job_notices
@@ -787,7 +754,7 @@ impl Worker {
     cx: &Context,
   ) -> Result<Arc<HostedSession>, CommandFailure> {
     let (session_id, storage) = params.storage();
-    let existed = params.reopens();
+    let existed = params.reopens(&storage);
     let imported_legacy = legacy_import_source(&session_id, &storage);
     let request = self
       .host_request(params, session_id, storage)
@@ -815,11 +782,6 @@ impl Worker {
       if existed && (model.is_some() || params.thinking.is_some()) {
         reconfigure_main(&hosted, model, params.thinking, cx).await?;
       }
-      // The create's budget is the session's before its first turn (and
-      // before the autonomous limits, which fill only the dimensions it
-      // leaves unlimited). A budget that cannot be applied fails the
-      // create: the session would spend without the limit its creator
-      // gave it.
       apply_create_budget(&hosted, &params.budget)
         .await
         .map_err(|error| anyhow::anyhow!("the session's budget was not set: {error}"))?;
@@ -877,9 +839,6 @@ impl Worker {
         meta::clear_archived(hosted.harness(), cx).await?;
       }
       let main = hosted.main()?;
-      // The withdrawn inputs survive the restart: the durable
-      // store seeds the caches (resume, clear, and mutations read
-      // them from here).
       let withdrawn =
         durable_host::suspended::read_suspended(hosted.harness(), main.id(), cx).await?;
       {
@@ -1029,6 +988,25 @@ impl Worker {
       .get("rlmDepth")
       .and_then(Value::as_u64)
       .is_some_and(|depth| depth > 0);
+    if spawned_as_child {
+      *self
+        .herdr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        crate::herdr::HerdrReporter::default();
+      return;
+    }
+    let Some(config) = herdr_config else {
+      let mut slot = self
+        .herdr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      // A re-create without a pane identity keeps the existing binding.
+      if !slot.enabled() {
+        *slot = crate::herdr::HerdrReporter::default();
+      }
+      return;
+    };
     let (active, session_ref) = {
       let core = lock_core(&self.core);
       (core.is_busy(), Worker::herdr_session_ref(&core))
@@ -1037,13 +1015,7 @@ impl Worker {
       .herdr
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let reporter = match herdr_config {
-      Some(config) if !spawned_as_child => self.start_herdr_reporter(config, active, session_ref),
-      // A re-create without a pane identity keeps the existing binding.
-      None if !spawned_as_child && slot.enabled() => return,
-      _ => crate::herdr::HerdrReporter::default(),
-    };
-    *slot = reporter;
+    *slot = self.start_herdr_reporter(config, active, session_ref);
   }
 }
 
@@ -1143,13 +1115,6 @@ pub(super) fn active_session_id_of(payload: &[u8]) -> String {
         .map(str::to_string)
     })
     .unwrap_or_default()
-}
-
-pub(super) fn worker_server_capabilities(
-  agent_dir: &std::path::Path,
-) -> Vec<DaemonServerCapability> {
-  // The factory lane advertises only while its opt-in gate reads enabled.
-  crate::factory_activity::advertised_server_capabilities(agent_dir)
 }
 
 /// RLM depth fields of a create payload: `(depth, max_depth)`. Values must

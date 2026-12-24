@@ -1,5 +1,3 @@
-//! Persisted schedule state shared with the cron rule.
-
 use serde::{Deserialize, Serialize};
 
 /// The job file stores these names; the compiled rule uses their declaration order.

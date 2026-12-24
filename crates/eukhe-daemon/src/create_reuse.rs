@@ -1,31 +1,3 @@
-//! The create-open reuse seam (TS `createOrReuseWorker`'s reuse half): a
-//! create that targets a session file a live worker already serves answers
-//! THE LIVE WORKER instead of launching a second process over the same
-//! file. The second launch is not a duplicate — it is a guaranteed failure:
-//! the runtime session lease the live worker holds makes the new worker's
-//! create bounce with `Session is already active`, which the client saw as
-//! a bare rejection of its open request. TS never launches over a live
-//! file (`matchWorkers`/`findWorkerBySessionFile` -> `reuseWorkerForCreate`
-//! -> the create arm answers the live worker's root summary; the client
-//! attaches, the roster's clients column gains a row).
-//!
-//! The seam classifies every resident registered for the file:
-//! - **route-ready** (connected, create completed): reused immediately.
-//! - **waitable** (a replacement mid-replay or crash backoff): the open
-//!   waits out the replacement inside the create's own route budget, like
-//!   every client-facing route, then reuses; a worker that never returns
-//!   (retired, give-up) falls through to a fresh launch, and a fresh
-//!   launch over a dead process's file reclaims its lease by construction.
-//! - **stopping/retired**: the launch must wait out the teardown — the
-//!   dying process still holds the lease — then launch; a stop that
-//!   outlives the settle budget answers the TS `worker is stopping` shape
-//!   instead of surfacing the lease rejection.
-//!
-//! A stale binding (the file's previous worker is gone) keeps the launch
-//! path: `record_session_binding` supersedes the old ids at create success
-//! and the `session_binding` events re-attach the superseded clients
-//! (the #2575 rebind seams; unchanged here).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,9 +50,6 @@ pub(crate) struct OpeningGuard<'a> {
 
 impl Drop for OpeningGuard<'_> {
   fn drop(&mut self) {
-    // The mutex releases first: a concurrent opener's count keeps
-    // the entry alive, so the retirement below only lands when this
-    // was the last one.
     self.guard.take();
     self.supervisor.retire_opening_entry(&self.key);
   }
@@ -187,13 +156,6 @@ impl Supervisor {
         .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
         .clone()
     };
-    // A sibling open holds the lock for its whole launch (spawn,
-    // connect, create replay); the wait is bounded so a wedged sibling
-    // answers the TS `worker is starting` shape instead of parking
-    // the client forever.
-    // A timed-out wait drops its Arc with the timeout future, so it
-    // never pins the map entry (the release path retires it once the
-    // last referrer drops).
     let guard = tokio::time::timeout(OPENING_LOCK_WAIT, lock.lock_owned())
       .await
       .map_err(|_| anyhow!("Session \"{}\" worker is starting", path.to_string_lossy()))?;
@@ -254,17 +216,8 @@ impl Supervisor {
       return Ok(None);
     };
     let path_text = path.to_string_lossy().to_string();
-    // A supervisor restarted over live sessions adopts their workers
-    // beside the accept loop: until the pass settles, a live worker
-    // serving this file may be missing from the registry, and the
-    // launch path would bounce off its session lease.
     Supervisor::wait_for_adoption_signal(&mut self.boot_adoption.subscribe()).await;
 
-    // A settled teardown can hand the file straight to a concurrent
-    // opener's successor: each wait re-checks the file's residents
-    // before launching over it, so the open attaches to that
-    // successor instead of racing it. Bounded — a holder that never
-    // dies answers the typed error, never a ping-pong.
     let mut settled_waits = 0;
     loop {
       let residents = self.registry.list_by_session_file(&path_text).await;
@@ -280,12 +233,6 @@ impl Supervisor {
         }
       }
 
-      // The live binding answers first: a route-ready resident is
-      // the session's current worker, and the open is an attach to
-      // it. A resident whose replacement is still coming (crash
-      // backoff, create replay) is waited out inside the create's
-      // route budget — the same replacement-aware wait every
-      // client-facing route applies — then reused the same way.
       for class in [&candidates.ready, &candidates.waitable] {
         let Some(resident) = class else {
           continue;
@@ -297,12 +244,6 @@ impl Supervisor {
         }
         match self.reuse_summary_or_holder(resident, &path_text).await? {
           ReuseAnswer::Summary(summary) => {
-            // The create's budget is for a session that has
-            // none: the live session takes it now as its
-            // standing limits, as a fresh create sets them, and
-            // one that has a budget refuses the set and keeps
-            // its own. Only a session left without the budget
-            // its opener named fails the open.
             if let Some(limits) = budget {
               let set = self
                 .route_command_ready_typed(
@@ -333,12 +274,6 @@ impl Supervisor {
             }
             return Ok(Some(summary));
           }
-          // The routed resident went away with no successor:
-          // its own teardown must settle (the registry row can
-          // leave while its process still holds the lease),
-          // then the fresh classification re-checks the file —
-          // including any waitable successor this snapshot
-          // already listed.
           ReuseAnswer::HolderGone => {
             settled_waits += 1;
             if settled_waits > SETTLED_WAIT_ROUNDS {
@@ -352,14 +287,7 @@ impl Supervisor {
         }
       }
 
-      // A stopping or retired resident still owns the lease until
-      // its process dies: wait out the settle window so the fresh
-      // launch lands on a free file instead of the lease
-      // rejection.
       let Some(holder) = candidates.stopping.clone() else {
-        // No resident serves the file: the launch path (a stale
-        // binding rebinds through `record_session_binding` at
-        // create success).
         return Ok(None);
       };
       settled_waits += 1;
@@ -404,12 +332,6 @@ impl Supervisor {
           )),
         }
       }
-      // The worker retired with no successor in flight. Its registry
-      // row may already be gone while its process still holds the
-      // lease, so the caller waits for the confirmed death and
-      // re-checks the file's residents — attaching to any successor
-      // that took it meanwhile instead of launching over a live
-      // lease holder.
       Err(error) if error.to_string() == WORKER_NOT_CONNECTED => Ok(ReuseAnswer::HolderGone),
       Err(_) => {
         let state = self.effective_reuse_state(resident).await;

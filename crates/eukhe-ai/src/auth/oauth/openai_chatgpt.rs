@@ -1,9 +1,3 @@
-//! `OpenAI` Responses API token sharing through Sign in with `ChatGPT`. Port of
-//! `auth/oauth/openai-chatgpt.ts`.
-//!
-//! This public-client flow uses no client secret and sends the resulting user
-//! access token directly to api.openai.com.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::{AbortController, AbortSignal};
@@ -19,7 +13,7 @@ use super::callback_server::{
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
 use super::shared;
-use crate::auth::errors::{date_now, js_error};
+use crate::auth::errors::{date_now, error_or_cancelled, js_error};
 use crate::auth::types::{
   AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, OAuthAuth, OAuthCredential,
   ProviderAuthInteraction,
@@ -471,19 +465,9 @@ async fn login_openai_chatgpt(
   .await;
 
   manual_abort.abort(None);
-  // Close the listener and every open connection: browsers open spare
-  // connections ahead of time, and a later login's callback could otherwise
-  // arrive on one still attached to this server and be rejected with
-  // "OAuth state mismatch".
   callback.listener.close();
   callback.shutdown.cancel();
-  result.map_err(|error| {
-    if interaction.signal.aborted() {
-      js_error("Login cancelled")
-    } else {
-      error
-    }
-  })
+  result.map_err(|error| error_or_cancelled(error, &interaction.signal))
 }
 
 struct OpenAIChatGPTOAuth;

@@ -1,9 +1,3 @@
-//! The session's loaded resources on the wire (moved with their concern):
-//! the `get_commands` entries (TS `createAgentConnectionCommands`) and the
-//! `get_resource_snapshot` block (TS `createAgentConnectionResourceSnapshot`),
-//! with the artifact references (TS `createArtifactReference`) the snapshot
-//! rows carry.
-
 use std::fmt::Write as _;
 use std::path::Path;
 

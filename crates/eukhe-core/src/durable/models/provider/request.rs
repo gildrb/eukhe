@@ -1,5 +1,3 @@
-//! One wrapped provider request, from image routing to its terminal reply.
-
 use std::sync::Arc;
 
 use eukhe_ai::utils::event_stream::WeakAssistantMessageEventStream;
@@ -58,13 +56,7 @@ pub(super) async fn run_request(
   out: WeakAssistantMessageEventStream,
 ) {
   let settings = inner.deps.settings.manager();
-  // Sticky `model.backups` serving: a session a dead end moved to a
-  // backup keeps asking for the model it failed on; the backup answers
-  // for it until `/model` resets the choice.
   let (session_reference, model) = sticky_backup(&inner, model);
-  // Image-model routing: images on a text-only session model route to
-  // the image role's model (`imageModel`, else `modelRoles.all`) or fail
-  // with the actionable refusal.
   let images = context_has_images(&context);
   let primary = match image_route::resolve(
     images,
@@ -91,9 +83,6 @@ pub(super) async fn run_request(
       clock
     });
   let mut failover = failover_policy(&settings);
-  // A request to a provider that drops every repeat of its key may go
-  // out again after a crash (spec O7): every send of it must reach that
-  // provider, so it never fails over to another.
   if inner
     .models
     .get_provider(primary.provider.as_str())
@@ -103,32 +92,18 @@ pub(super) async fn run_request(
   }
   let mut primary_dispatch = Arc::clone(&original);
   let mut dispatch = original;
-  // The request's chain (the primary, then its failover candidates),
-  // built at its first retryable failure, and its failed attempts,
-  // oldest first (H3): the walk never sends the request back at once
-  // to a provider it left.
   let mut chain: Vec<Model> = Vec::new();
   // The chain has one slot per provider; account changes keep that slot.
   let mut serving_at = 0;
   let mut tried: Vec<Tried> = Vec::new();
   let mut switches = 0u32;
-  // A request that left its primary and gives up surfaces the primary's
-  // own latest failure (its quota block is the one that parks), with one
-  // line naming each backup tried and that backup's latest error.
   let mut primary_failure = None;
   let mut backup_failures: Vec<(String, String)> = Vec::new();
-  // The configured models the request moved to after its own model could
-  // not go on, in order (`laws/fallback.bend`); after the first move the
-  // sibling walk is over. `left_for`: why the request left its own model.
   let mut moved = Vec::new();
   let mut left_for = None;
   // The waits for an account's reset the request may still take: the
   // run's retries.
   let mut account_waits = retry_limit(&settings);
-  // A provider whose every account login this run found unusable is not
-  // tried again: the request starts on the model the run went on with,
-  // as one whose login just failed would move there ([`DeadLogin`]). A
-  // provider with an account left goes on with it (`laws/account.bend`).
   let dead = provider_dead_login(&inner, &primary.provider)
     .filter(|dead| failover.enabled && (!images || dead.moved_to.input.contains(&Modality::Image)));
   if let Some(dead) = dead {
@@ -236,9 +211,6 @@ pub(super) async fn run_request(
       if let Some(clock) = timing_clock.as_mut() {
         clock.done(&message);
       }
-      // The model the request asked for answered (or its sibling for
-      // it): its failures in a row are over. A request that left a
-      // dead login: the run goes on with the model that answered.
       if moved.is_empty() {
         inner
           .failures
@@ -286,11 +258,6 @@ pub(super) async fn run_request(
         backup_model: model_reference(model),
       });
     };
-    // Accounts first: a usage or rate limit, or a login that cannot
-    // refresh, moves the request to another account of the same
-    // provider and the same model before any other model
-    // (`laws/account.bend`); with every account out, the model
-    // fallback takes the request for why they are out.
     let accounts_out = match account_turn(
       &inner,
       &settings,
@@ -356,9 +323,6 @@ pub(super) async fn run_request(
           finish_error(&out, ErrorReason::Aborted, message);
           return;
         }
-        // The primary keeps the caller's own request options; a sibling
-        // dispatches through its provider's original stream function
-        // (never its wrapper).
         dispatch = if to == 0 {
           Arc::clone(&primary_dispatch)
         } else {
@@ -370,12 +334,6 @@ pub(super) async fn run_request(
       }
     }
 
-    // The model cannot go on: the request moves to another model
-    // the user configured or another signed-in provider's
-    // default, unless its provider keeps every send (failover
-    // off). A wait or an end surfaces the failure; an end with
-    // a fix surfaces its report in place of the failure's text;
-    // the park of a usage limit is `finish_failure`'s.
     let mut report = None;
     if failover.enabled {
       let (failing, failure) = if let Some(model) = moved.last() {

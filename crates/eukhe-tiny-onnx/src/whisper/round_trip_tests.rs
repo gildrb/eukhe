@@ -1,8 +1,3 @@
-//! Kokoro speaks a sentence, Whisper hears it back, through a WAV file.
-//! Needs the model files: `EUKHE_TINY_TEST_MODELS` (a directory with
-//! `kokoro/` and `whisper-base/`) and `ORT_DYLIB_PATH` (the ONNX Runtime
-//! library); skips when either is unset.
-
 use std::path::{Path, PathBuf};
 
 use eukhe_tiny::{Device, Engine, EngineOptions, SpeakRequest, TranscribeRequest};

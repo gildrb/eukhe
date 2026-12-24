@@ -1,9 +1,3 @@
-//! The `google-vertex` wire API (Vertex AI via `@google/genai`).
-//! Port of `api/google-vertex.ts`.
-//!
-//! API-specific stream options in [`ProviderStreamOptions::extra`] (TS
-//! `GoogleVertexOptions`): `toolChoice`, `thinking`, `project`, `location`.
-
 #[cfg(test)]
 mod tests;
 

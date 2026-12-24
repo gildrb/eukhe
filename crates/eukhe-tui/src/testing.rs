@@ -1,5 +1,3 @@
-//! Test helpers: [`Rng`] generates the same inputs on every run.
-
 /// A small xorshift generator: the inputs are the same on every run.
 pub struct Rng(pub u64);
 

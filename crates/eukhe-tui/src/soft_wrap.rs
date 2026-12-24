@@ -1,14 +1,3 @@
-//! Soft-wrapped link blocks: one logical line laid out over several rows
-//! that the inline terminal writes back to back with autowrap on, so the
-//! terminal records the wrap itself and selecting or copying sees one
-//! unbroken line. Every row's piece is also an OSC 8 hyperlink to the
-//! whole text, so a click opens it whole even where the terminal's own
-//! URL detection stops at the row end (a sign-in link stays whole).
-//!
-//! A block's rows carry a zero-width marker span at their head; the
-//! inline writer reads it and strips it before output, and the plain-text
-//! dumps strip it too.
-
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::style::Style;
@@ -40,9 +29,6 @@ pub(crate) enum RowWrap {
 /// single row.
 pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
   let width = width.max(1);
-  // The indent itself is clipped to the width: a row wider than the
-  // screen wraps on the terminal under autowrap and desyncs the row
-  // count the writer tracks, which fails every later frame's check.
   let mut clipped = String::new();
   let mut used = 0usize;
   for grapheme in indent.graphemes(true) {
@@ -57,9 +43,6 @@ pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<
   let mut piece = String::new();
   for grapheme in text.graphemes(true) {
     let cells = crate::width::grapheme_width(grapheme);
-    // A grapheme wider than a whole row cannot sit on any row;
-    // dropping it (the way the width budget's truncation does)
-    // keeps every row at or under the width.
     if cells > width {
       continue;
     }

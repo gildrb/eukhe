@@ -1,16 +1,3 @@
-//! OSC 133 zone markers (`FinalTerm` shell integration).
-//!
-//! The interactive transcript marks message rows with the standard prompt/
-//! output zone sequences so terminal shell-integration users get working
-//! jumps between turns (TS `user-message.ts` / `assistant-message.ts` /
-//! `slash-command-message.ts` prepend them to the rendered rows):
-//!
-//! - `A` starts a marked row (the first row of a message component),
-//! - `B` then `C` land at the start of the component's last row.
-//!
-//! The sequences are zero-width: `width` skips them, the inline writer
-//! paints them in place with the row, and the plain-text dumps strip them.
-
 use crate::Line;
 
 /// Zone start (prompt start): first row of a marked message.

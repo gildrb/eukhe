@@ -1,7 +1,3 @@
-//! The session worker: serves one job at a time with the backend, ref
-//! registry and frames it owns (port of the `Worker` of omp
-//! `crates/natives/src/desktop/mod.rs`).
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::mpsc;

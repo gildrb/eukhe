@@ -1,6 +1,3 @@
-//! The heartbeat badge: the row's `@ N` count between the status icon and
-//! the title, in the dock's active/paused colors.
-
 use super::*;
 
 /// One catalog row wrapping a parsed job (the daemon's session-name and
@@ -94,10 +91,6 @@ fn a_rows_heartbeat_count_renders_before_its_title() {
     !flat(&line).contains(crate::glyphs::HEARTBEAT),
     "the id-less row renders no badge for the id-less job: {line:?}"
   );
-  // A name column too narrow for the row's fixed prefix plus the badge
-  // renders exactly as a badge-less row: the model and cost/age cells
-  // never move right (width 19 squeezes `name_width` to 5, one cell
-  // short of the badge's 6-cell prefix).
   let (mut mode, index) = mode_with_row("worker", "mock-1");
   mode.rows[index].summary = serde_json::json!({
       "sessionName": "worker",

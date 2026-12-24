@@ -1,57 +1,38 @@
-//! The stop-or-delete flow: the armed confirm (TS `pendingDeleteAgent` /
-//! `pendingKillSubagent`), the wire dispatch the confirm executes, and
-//! the no-effect outcome summary (moved with its concern).
 use super::{
   mpsc, ActionUpdate, AgentsViewMode, AgentsViewRow, DaemonClient, DaemonCommand, RowKind,
   StatusTone, UiInput, Value,
 };
 
-/// The armed stop-or-delete row (TS `pendingDeleteAgent` /
-/// `pendingKillSubagent`): which row waits on the second press, and the
-/// word its hint renders (`stop` while the row has live work, `delete`
-/// otherwise -- TS `hasLiveWork`). The session key rides along so a
-/// roster replacement (the same identity, a NEW live session) retires
-/// the arm: the second press must confirm the session it will act on,
-/// never silently act on its replacement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingDelete {
   pub(super) identity: String,
   pub(super) stop: bool,
-  /// The row's live-session key (or the session-file key for saved
-  /// rows) at arm time.
   pub(super) session_key: Option<String>,
 }
 
-/// One stop-or-delete dispatch the run loop executes (the wire variant
-/// follows the row kind -- TS `handleDeleteSelected`'s branches).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DeleteAction {
-  /// A running subagent: stop it via its parent's session
-  /// (`cancel_rlm_child`).
   StopSubagent {
     active_session_id: String,
     child_id: String,
     name: String,
   },
-  /// An idle subagent: delete the row via its parent's session
-  /// (`delete_rlm_subagent`).
   DeleteSubagent {
     active_session_id: String,
     child_id: String,
     name: String,
   },
-  /// A live agent: stop the session (`kill`).
   StopAgent {
     active_session_id: String,
     name: String,
   },
-  /// A saved, non-live agent: delete the session file
-  /// (`delete_saved_session`).
-  DeleteSavedSession { session_path: String, name: String },
+  DeleteSavedSession {
+    session_path: String,
+    name: String,
+  },
 }
 
 impl DeleteAction {
-  /// Only successful deletion of a saved session retires its catalog path.
   fn success(self) -> (String, Option<String>) {
     match self {
       DeleteAction::StopSubagent { name, .. } | DeleteAction::StopAgent { name, .. } => {
@@ -64,7 +45,6 @@ impl DeleteAction {
     }
   }
 
-  /// The failure prefix (the arm's wire word).
   fn fail_word(&self) -> &'static str {
     match self {
       DeleteAction::StopSubagent { .. } | DeleteAction::StopAgent { .. } => "Stop",
@@ -72,10 +52,6 @@ impl DeleteAction {
     }
   }
 
-  /// Whether the wire's own outcome fields say the effect actually
-  /// happened (the honest-success check: a `cancelled: false` or a
-  /// `deleted: false` in a `success` response means the command ran
-  /// but changed nothing -- reported as such, never as success).
   pub(super) fn effect_happened(&self, response: &eukhe_types::daemon::DaemonResponse) -> bool {
     let field = match self {
       DeleteAction::StopSubagent { .. } => "cancelled",
@@ -87,9 +63,6 @@ impl DeleteAction {
   }
 }
 
-/// The no-effect status summary: the wire's own explanation (`error`
-/// or `reason`) beats a bare `ok: false`, a string value renders bare,
-/// and a payload with no explanation falls back to its own text.
 pub(super) fn no_effect_summary(data: Option<&serde_json::Value>) -> String {
   data
     .and_then(|data| {
@@ -109,11 +82,6 @@ pub(super) fn no_effect_summary(data: Option<&serde_json::Value>) -> String {
     )
 }
 
-/// One stop-or-delete wire dispatch (TS `handleDeleteSelected`'s arms):
-/// the call runs off the key loop with a client clone and its outcome
-/// re-enters the loop as a `DeleteResult` status line -- the live roster
-/// push refreshes the rows behind it, so the stopped or deleted row
-/// leaves the list on the next roster event, not on the status itself.
 pub(super) fn spawn_delete_dispatch(
   client: &DaemonClient,
   ui_tx: mpsc::UnboundedSender<UiInput>,
@@ -156,9 +124,6 @@ pub(super) fn spawn_delete_dispatch(
         rest: serde_json::Map::default(),
       },
     };
-    // The outcome's tone (TS `setStatusMessage`'s explicit tones):
-    // a success reads muted, a no-effect stop warning, a failure
-    // error -- the status line never re-derives it from the text.
     let failure = |error: &dyn std::fmt::Display| {
       (
         format!("{} failed: {error}", action.fail_word()),
@@ -195,10 +160,6 @@ pub(super) fn spawn_delete_dispatch(
 }
 
 impl AgentsViewMode {
-  /// The ctrl+x two-press grammar (TS `handleDeleteSelected`'s confirm
-  /// arms): a second press on the same row -- with the same live-work
-  /// word it armed with -- executes the stop-or-delete dispatch;
-  /// anything else (re-)arms the confirm over the selected row.
   pub(super) fn confirm_delete_for_selected(&mut self, was_armed: Option<PendingDelete>) {
     let executes = was_armed.is_some_and(|pending| {
       self.rows.get(self.selected).is_some_and(|row| {
@@ -234,10 +195,6 @@ impl AgentsViewMode {
     })
   }
 
-  /// The session a child dispatch targets: the summary's
-  /// parentActiveSessionId, else the parent row's live session (the
-  /// daemon scopes the child lookup by the parent's session -- the
-  /// child's own activeSessionId is never the target).
   fn child_parent_session_key<'a>(&'a self, row: &'a AgentsViewRow) -> Option<&'a str> {
     row
       .summary
@@ -251,11 +208,6 @@ impl AgentsViewMode {
       })
   }
 
-  /// The arm's session key: the session the execution itself targets --
-  /// a child rides its parent's session, a live agent its own, a saved
-  /// row its file. A roster change that swaps the key (a re-parented
-  /// child above all) retires the confirm: the second press acts on
-  /// the session the first press confirmed.
   pub(super) fn armed_session_key<'a>(&'a self, row: &'a AgentsViewRow) -> Option<&'a str> {
     if row.kind == RowKind::Subagent || row.summary.get("rlmChildId").is_some() {
       return self.child_parent_session_key(row);
@@ -267,28 +219,14 @@ impl AgentsViewMode {
       .and_then(Value::as_str)
   }
 
-  /// The row's stop-or-delete word (the hint + the execution gate's
-  /// shared derivation): true while the row rides a live session or
-  /// the running section (TS `hasLiveWork`), false for a saved-only
-  /// row.
   pub(super) fn delete_arm_word(row: &AgentsViewRow) -> bool {
     if row.summary.get("rlmChildId").is_some() {
-      // A child rides its own activity (TS `hasLiveWork` over the
-      // child): the running section is its live work, an idle
-      // child deletes -- the retained activeSessionId on an idle
-      // child is not live work.
       row.section == crate::agents_view_state::Section::Running
     } else {
-      // An agent keys on its session's existence (TS
-      // `stopAgentForDeletion`): an idle-but-live agent still
-      // stops, never deletes its file.
       row.summary.get("activeSessionId").is_some()
     }
   }
 
-  /// The executed dispatch for the armed row (the second press): the
-  /// wire variant follows the row kind, exactly TS
-  /// `handleDeleteSelected`'s branches.
   pub(super) fn delete_action_for_selected(&self) -> Option<DeleteAction> {
     let row = self.rows.get(self.selected)?;
     let name = row.title.clone();
@@ -306,10 +244,6 @@ impl AgentsViewMode {
       if row.kind == RowKind::SubagentSummary {
         return None;
       }
-      // The child arms always run through the PARENT's session: a
-      // scoped promoted child has no parent row in the list, so the
-      // summary's own parentActiveSessionId carries the parent
-      // session; the nested child walks its parent row.
       let active_session_id = self.child_parent_session_key(row)?.to_string();
       if Self::delete_arm_word(row) {
         return Some(DeleteAction::StopSubagent {
@@ -324,9 +258,6 @@ impl AgentsViewMode {
         name,
       });
     }
-    // Agent rows: a live session stops (idle-but-live included -- TS
-    // `stopAgentForDeletion` keys on the session's existence); a
-    // saved-only row deletes its file.
     match row.kind {
       RowKind::SubagentSummary | RowKind::Subagent | RowKind::Code => None,
       RowKind::Agent => {
@@ -343,15 +274,10 @@ impl AgentsViewMode {
     }
   }
 
-  /// The executed delete the run loop takes (the dispatch runs with
-  /// the client, off the key loop).
   pub(super) fn take_delete_action(&mut self) -> Option<DeleteAction> {
     self.pending_delete_action.take()
   }
 
-  /// One landed stop-or-delete outcome: the status line reports it,
-  /// and a deleted saved row leaves the catalog immediately (the live
-  /// roster push covers the other arms; saved rows have no push).
   pub(super) fn delete_result(
     &mut self,
     message: &str,

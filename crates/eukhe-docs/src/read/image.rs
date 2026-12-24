@@ -1,6 +1,3 @@
-//! Image files a read shows as images: PNG and JPEG, recognized by their
-//! signature, with the pixel size their header gives.
-
 /// The format of a read image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageFormat {

@@ -1,9 +1,3 @@
-//! The autonomous extension on a real Harness with faux models: the
-//! autonomous run (its checks, the session's budget as its only limit, and
-//! the progress check that steers a stalled run once and then ends it not
-//! done), aborts, the session's install, and old sessions that hold the
-//! removed goal's records.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -561,9 +555,6 @@ async fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
   submit(&root, "work").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
-  // The first answer starts the count; the second is 1 continuation with
-  // no new work, the third reaches the cap of 2 (the steer), the fourth
-  // is 3, the fifth reaches twice the cap and ends the run.
   assert_eq!(setup.faux.get_pending_response_count(), 3);
   let entries = entries(&root).await;
   let texts = user_texts(&entries);

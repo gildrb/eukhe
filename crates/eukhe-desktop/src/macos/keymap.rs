@@ -1,9 +1,3 @@
-//! Chords and text as macOS key presses (port of omp
-//! `crates/natives/src/desktop/macos/keymap.rs` and the key tables of its
-//! `input.rs`). Chord keys use the ANSI virtual key codes; a character no
-//! ANSI key types goes out as its Unicode text on virtual key 0, which
-//! `AppKit` reads.
-
 use crate::keys::{Chord, Key, Modifier};
 
 /// One key transition with the modifier flags held during it.

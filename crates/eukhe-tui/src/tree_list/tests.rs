@@ -219,8 +219,6 @@ fn search_filters_and_backspace_restores() {
   assert_eq!(tree.search_query(), "secon");
 }
 
-/// One bracketed paste joins the search query: TS's raw-data gate drops
-/// the control bytes, the printable text joins, and the filter re-runs.
 #[test]
 fn a_paste_joins_the_search_query() {
   let flat = vec![
@@ -250,11 +248,6 @@ fn a_paste_joins_the_search_query() {
   assert_eq!(tree.search_query(), "parser]8;;xr");
 }
 
-/// TS's final arm reads the RAW key data: only printable characters
-/// join the query, and every special key arrives as an escape sequence (a
-/// control character) and drops. This port receives parsed ids, so the
-/// same decode gates the append: the bare multi-character ids ("space",
-/// "delete", "home") must never join the query as their own names.
 #[test]
 fn named_key_ids_never_join_the_search_query() {
   let flat = vec![
@@ -275,8 +268,6 @@ fn named_key_ids_never_join_the_search_query() {
   assert_eq!(tree.search_query(), "se");
 }
 
-/// The space key id types a space (TS appends the raw 0x20; the port
-/// receives the `space` id).
 #[test]
 fn the_space_key_id_types_a_space() {
   let flat = vec![
@@ -302,9 +293,6 @@ fn the_space_key_id_types_a_space() {
 #[test]
 fn user_only_filter_keeps_hidden_intermediates_out_of_the_visible_tree() {
   let theme = crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor);
-  // u1 -> a1 -> u2 (leaf): the user-only filter hides a1, and the
-  // hidden assistant must not join the visible tree (a stray child
-  // would branch u1 and give u2 a connector).
   let flat = vec![
     message_node("u1", None, "2024-01-01T00:00:01.000Z", "first"),
     assistant_text_node("a1", Some("u1"), "2024-01-01T00:00:02.000Z", "answer"),
@@ -350,9 +338,6 @@ fn fold_or_up_moves_to_branch_segment() {
   ];
   let kb = KeybindingsManager::new();
   let mut tree = list(flat, Some("u2"));
-  // From the leaf, fold-or-up walks the visible parent chain; u2 is
-  // already the segment start, so the walk continues to the root (TS
-  // findBranchSegmentStart "up").
   tree.handle_key(&kb, "ctrl+left");
   assert_eq!(tree.selected_id().as_deref(), Some("u1"));
   // Unfold-or-down follows the single-child chain to the leaf.
@@ -417,10 +402,6 @@ fn label_update_round_trips() {
 
 #[test]
 fn deep_chain_walks_and_renders() {
-  // A linear session nests one level per entry: the parent-chain
-  // walks (the active path, the nearest-visible selection) are
-  // id-indexed, so the full depth stays linear instead of scanning
-  // the list once per hop.
   let depth = 5_000;
   let mut flat: Vec<TreeNodeData> = Vec::with_capacity(depth);
   let mut parent: Option<String> = None;

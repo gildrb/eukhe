@@ -1,82 +1,43 @@
-//! Headless e2e for daemon request rejections in the interactive loop: a
-//! mock supervisor answers with `success: false` for chosen commands, and
-//! the TUI must render the TS `showError` row and keep running — a daemon
-//! refusal (empty prompt, suspended admission, queue capacity, unknown
-//! session) never exits the client. Only transport failures (a dead
-//! connection) stay fatal.
-//!
-//! TS parity anchors (packages/coding-agent/src/modes/interactive):
-//! `handleFollowUp` guards `if (!text || !this.editor.onSubmit) return;`
-//! before dispatching — an empty alt+enter never reaches the daemon — and
-//! `onSubmit`'s prompt catch restores the draft and calls `showError`
-//! instead of exiting.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod headless;
 mod supervisor_wire;
+use supervisor_wire::{assistant_message, write_json, write_session_event};
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Arc, Mutex};
-use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
-mod headless;
 use eukhe_tui::interactive::{
   run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
-/// The real worker admission refusal (worker.rs `QUEUED_INPUT_SUSPENDED`),
-/// the stand-in for every daemon-side "alive but refusing THIS request".
 const SUSPENDED_ADMISSION: &str =
   "Cannot admit a session action while queued session input is suspended.";
 
-/// How long the first turn stays open so the rejected follow-up is provably
-/// mid-turn (the steer-rejection window).
 const HOLD_TURN_OPEN_MS: u64 = 700;
 
 struct MockSupervisor {
   listener: UnixListener,
-  /// Every recorded `prompt` request payload.
   prompt_requests: Arc<Mutex<Vec<Value>>>,
-  /// Reject the prompt at this 0-based dispatch index with
-  /// [`SUSPENDED_ADMISSION`] instead of streaming a turn.
   reject_prompt_index: Option<usize>,
-  /// Hold each accepted turn open this long before its `turn_end`.
   hold_turn_ms: u64,
-  /// Drop the connection when the next prompt arrives (the dead-daemon
-  /// transport case: the request gets no answer at all).
   close_on_prompt: bool,
-  /// Reject the `create` command with this message (the saved-session
-  /// open refusal: "session worker create failed: Session is already
-  /// active in <id>: <file>").
   reject_create: Option<String>,
 }
 
-/// The answers every connection thread serves concurrently: the recorded
-/// request logs and the read-only refusal knobs.
 struct SharedAnswers {
   prompt_requests: Arc<Mutex<Vec<Value>>>,
   reject_prompt_index: Option<usize>,
@@ -97,10 +58,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve client connections until the accept window goes quiet
-  /// (bounded, so the plan teardown join always finishes). Every
-  /// accepted connection serves on its own thread over the same shared
-  /// answers.
   fn serve(self) {
     self
       .listener
@@ -144,7 +101,6 @@ impl MockSupervisor {
   }
 }
 
-/// One client connection's read loop, over the shared answers.
 impl SharedAnswers {
   fn serve_connection(self: std::sync::Arc<Self>, stream: UnixStream) {
     let mut writer = stream.try_clone().expect("clone mock socket");
@@ -194,9 +150,6 @@ impl SharedAnswers {
             requests.len() - 1
           };
           if self.close_on_prompt {
-            // The dead-daemon case: no answer, dead socket —
-            // dropping both halves fails the in-flight request
-            // with the transport error.
             break;
           }
           if Some(index) == self.reject_prompt_index {
@@ -297,45 +250,14 @@ impl SharedAnswers {
   }
 }
 
-/// A streamed assistant message whose one text block is `text`.
-fn assistant_message(text: &str) -> Value {
-  json!({
-      "role": "assistant",
-      "content": [{ "type": "text", "text": text }],
-      "api": "scripted",
-      "provider": "scripted",
-      "model": "faux-1",
-      "usage": {
-          "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-      },
-      "stopReason": "stop",
-      "timestamp": 1,
-  })
-}
-
-fn write_session_event(writer: &mut UnixStream, event: &Value) {
-  write_json(
-    writer,
-    &json!({
-        "type": "session_event",
-        "activeSessionId": "s1",
-        "event": event,
-    }),
-  );
-}
-
-/// The slim attach result with an empty transcript.
 fn attach_data(id: &str) -> Value {
   empty_session::attach_data(id, "rejection session")
 }
 
-/// One alt+enter key event (the follow-up key, TS `app.message.followUp`).
 fn alt_enter() -> KeyEvent {
   KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
 }
 
-/// One plain Enter key event.
 fn enter() -> KeyEvent {
   KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
 }
@@ -348,7 +270,6 @@ struct RunOutcome {
   agents_view_notice: Option<String>,
 }
 
-/// Run the headless plan against a configured mock supervisor.
 fn run_plan_with(
   steps: Vec<HeadlessStep>,
   configure: impl FnOnce(&mut MockSupervisor),
@@ -405,9 +326,6 @@ fn run_plan(
   })
 }
 
-/// An empty follow-up submission (alt+enter on the empty editor) is TS
-/// `handleFollowUp`'s silent no-op: nothing is dispatched, no error row
-/// renders, and the client stays alive — the next turn still runs.
 #[test]
 fn empty_follow_up_is_a_silent_noop_and_the_client_stays_alive() {
   let steps = vec![
@@ -441,9 +359,6 @@ fn empty_follow_up_is_a_silent_noop_and_the_client_stays_alive() {
   );
 }
 
-/// A daemon refusal on a mid-turn follow-up submission renders the TS
-/// error row and keeps the client mounted: the draft returns to the
-/// editor, the open turn keeps streaming, and the run finishes normally.
 #[test]
 fn rejected_mid_turn_submission_renders_the_error_row_and_keeps_running() {
   let steps = vec![
@@ -461,9 +376,6 @@ fn rejected_mid_turn_submission_renders_the_error_row_and_keeps_running() {
   .expect("interactive run stays mounted through the refusal");
   let all = run.frames.join("\n");
   assert_eq!(run.prompt_requests.len(), 2, "both prompts dispatched");
-  // The TS `showError` row with the daemon's refusal message. The row
-  // wraps at the render width, so compare the whitespace-flattened
-  // frames.
   let flat = all.split_whitespace().collect::<Vec<_>>().join(" ");
   assert!(
     flat.contains(&format!(
@@ -483,12 +395,6 @@ fn rejected_mid_turn_submission_renders_the_error_row_and_keeps_running() {
   );
 }
 
-/// A genuinely dead connection on the prompt is handled, not fatal: the
-/// transport failure surfaces as the TS error row with the draft
-/// restored, the reader-death watch arms the bounded reconnect driver,
-/// and the pane stays mounted (the operator directive: the user never
-/// loses their TUI to a daemon hiccup). The loss is surfaced twice, so
-/// it can never be silently swallowed.
 #[test]
 fn dead_connection_on_prompt_keeps_the_run_mounted_and_arms_the_reconnect() {
   let steps = vec![
@@ -522,10 +428,6 @@ fn dead_connection_on_prompt_keeps_the_run_mounted_and_arms_the_reconnect() {
   );
 }
 
-/// A slash-prefixed follow-up keeps the follow-up lane (TS `onSubmit`
-/// passes its captured `streamingBehavior` to the fallthrough prompt, so
-/// alt+enter on unknown slash text parks on the follow-up lane, not the
-/// steering lane — Bugbot's lost-lane finding on the submit-ladder reroute).
 #[test]
 fn slash_fallthrough_follow_up_keeps_the_follow_up_lane() {
   let steps = vec![
@@ -564,11 +466,6 @@ fn slash_fallthrough_follow_up_keeps_the_follow_up_lane() {
   );
 }
 
-/// Opening a saved session whose create the daemon refuses — "session
-/// worker create failed: Session is already active in <id>", another
-/// instance holding the session file — must not exit the client (Kevin's
-/// second reproducer): the run hands off to the agents view with the
-/// refusal as its status line, the session-picker fallback.
 #[test]
 fn refused_saved_session_create_falls_back_to_the_agents_view() {
   let run = run_plan_with(vec![HeadlessStep::WaitMs(100)], |supervisor| {
@@ -595,9 +492,6 @@ fn refused_saved_session_create_falls_back_to_the_agents_view() {
   );
 }
 
-/// A refused create for a RESUMED session file (the agents-view open
-/// path) surfaces the descriptive refusal: the TS-identical first line
-/// plus the holder guidance and next steps, never the bare lease text.
 #[test]
 fn refused_saved_session_create_names_the_holder_and_next_steps() {
   let run = run_plan_with_selection(
@@ -616,10 +510,6 @@ fn refused_saved_session_create_names_the_holder_and_next_steps() {
     "the refused create falls back to the agents view, not exit"
   );
   let notice = run.agents_view_notice.as_deref().unwrap_or_default();
-  // The refusal stays a TYPED `RequestRejected` (the run hands off to
-  // the agents view instead of exiting) and carries the decorated
-  // SINGLE-LINE text: the agents-view status strip would hide a
-  // multiline notice behind its first paragraph.
   assert!(
     notice
       .matches("the daemon rejected the create request:")

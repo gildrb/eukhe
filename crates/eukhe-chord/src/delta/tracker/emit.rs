@@ -1,8 +1,3 @@
-//! Operation emission for a prepared overlay (`emitOperations` and helpers of
-//! `tracker.ts`): object writes and deletes, string append/front-truncate,
-//! array splices and permutations, dense-region folds, reserved-key folds, and
-//! the root-replacement fallback.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

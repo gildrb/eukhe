@@ -1,5 +1,3 @@
-//! The color tokens of a theme: every color a surface paints has one.
-
 macro_rules! tokens {
     ($($token:ident => $key:literal),+ $(,)?) => {
         /// One color token of a theme file's `colors` section.

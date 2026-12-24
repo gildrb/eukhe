@@ -1,6 +1,3 @@
-//! Editor cursor movement: word/char motion, jump mode, sticky-column vertical
-//! movement over the visual line map.
-
 use super::text_utils::{char_prefix, char_suffix};
 use super::{
   is_atomic_marker, is_whitespace_char, word_wrap_line, Editor, JumpDirection, Segment, VisualLine,
@@ -136,9 +133,6 @@ impl Editor {
 
   fn move_left_by(&mut self, distance: impl FnOnce(Vec<Segment>) -> usize) {
     self.last_action = None;
-    // The hidden bang prefix floors the word skip (TS
-    // `moveWordBackwards` at or before the line start jumps to the
-    // previous line's end).
     let line_start = self.line_start_col(self.cursor_line);
     if self.cursor_col <= line_start {
       if self.cursor_line > 0 {
@@ -249,10 +243,6 @@ impl Editor {
   }
 
   fn find_visual_line_at(&self, visual_lines: &[VisualLine], line: usize, col: usize) -> usize {
-    // A cursor column inside the hidden bang prefix (a backward
-    // `jump_to_char` onto the `!` lands there) maps to the logical
-    // line's first visual segment instead of falling through to the
-    // whole map's last (TS `findVisualLineAt`'s hidden-prefix arm).
     let hidden = self.line_start_col(line);
     for (i, vl) in visual_lines.iter().enumerate() {
       if vl.logical_line != line {

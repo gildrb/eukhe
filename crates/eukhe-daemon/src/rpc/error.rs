@@ -1,7 +1,3 @@
-//! The RPC mode's typed failures. Each Display is the exact wire `error`
-//! text the TS `rpc-mode.ts` handlers answer; `handle_command` renders a
-//! command failure once, into the response frame.
-
 use std::path::PathBuf;
 
 use eukhe_ai::utils::diagnostics::Thrown;

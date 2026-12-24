@@ -1,8 +1,3 @@
-//! The data assembly and the input surface: the unified records,
-//! the row rebuild (the reconciled roster+catalog with the query
-//! filter), the roster update apply, the saved-catalog stream
-//! reconcile, and the selection/key dispatch residue
-//! (moved with their concern).
 use super::{
   build_rows, compute_rollups, filter_empty_sessions, filter_unified_sessions, parse_search_query,
   reconcile_unified_sessions, resolve_scope, resolve_selection, scope_ancestors, AgentsViewMode,
@@ -38,9 +33,6 @@ impl AgentsViewMode {
       self.set_status("Scope is no longer available; returned to the global view");
     }
     let working = scoped.as_deref().unwrap_or(&records);
-    // The empty-catalog filter preserves the anchor and the scope root
-    // (TS `preservedSessionIds`); the search filter keeps ancestors so
-    // a match never orphans its parent row.
     let scope = self.options.scope.as_ref();
     let anchor = self.options.anchor_session_id.as_deref();
     let preserved = [anchor, scope.and_then(|scope| scope.session_id.as_deref())];
@@ -52,9 +44,6 @@ impl AgentsViewMode {
       let parsed = parse_search_query(self.query.trim());
       filter_unified_sessions(&filtered, &parsed)
     };
-    // TS `computeRecursiveRollups(this.unifiedRecords)`: the rollup
-    // runs over the full reconciled set, so a filter never changes a
-    // row's total.
     let rollups = compute_rollups(&records);
     let build = |expanded: &std::collections::HashSet<String>| {
       build_rows(
@@ -67,10 +56,6 @@ impl AgentsViewMode {
       )
     };
     let mut rows = build(&self.expanded_parents);
-    // The entry anchor's row may be nested: arm the same ancestor
-    // expansion below so this pass reveals it (a top-level anchor has
-    // no ancestors, and a scoped view never lists the anchor at all --
-    // the scope root is excluded -- so the wait just stands by).
     let pending_anchor = anchor.filter(|_| self.anchor_selection_pending);
     if let Some(anchor) =
       pending_anchor.filter(|_| scope.is_none() && self.pending_ancestors.is_none())
@@ -84,10 +69,6 @@ impl AgentsViewMode {
         },
       ));
     }
-    // Re-expand the drilled-in row's ancestors (TS
-    // `applyPendingAncestorExpansion`): a nested ancestor's row only
-    // appears once its own parent is expanded, so expand-and-rebuild
-    // until a pass reveals nothing new.
     if let Some(wanted) = self.pending_ancestors.take() {
       loop {
         let before = self.expanded_parents.len();
@@ -108,9 +89,6 @@ impl AgentsViewMode {
         rows = build(&self.expanded_parents);
       }
     }
-    // A selected branch that settles moves behind its parent's
-    // collapsed `N not running` (or `N subagents`) line: open it so
-    // the selection keeps following its session.
     if let (Some(identity), Some(parent)) = (identity.as_deref(), followed_parent) {
       let folded = !rows.iter().any(|row| row.identity == identity)
         && rows.iter().any(|row| {
@@ -135,11 +113,6 @@ impl AgentsViewMode {
       identity.as_deref().or(self.selected_identity.as_deref()),
       self.selected_key.as_ref(),
     );
-    // The entry anchor lands the selection on the anchor session's row
-    // once it appears (the agents-back handoff: the view opens on the
-    // session just left); until then the rebuild's default holds. The
-    // sync below then pins the anchor row, so later rebuilds restore
-    // onto it through the carried identity/key alone.
     if let Some(index) = pending_anchor.and_then(|anchor| {
       rows.iter().position(|row| {
         row.selectable() && row.summary.get("sessionId").and_then(Value::as_str) == Some(anchor)
@@ -165,8 +138,6 @@ impl AgentsViewMode {
     self.sync_selected_row_state();
   }
 
-  /// Apply one roster push (`changed` upserts, `removed` deletes,
-  /// `resync` replaces the whole roster).
   pub(super) fn apply_roster_update(
     &mut self,
     changed: Vec<Value>,
@@ -177,12 +148,6 @@ impl AgentsViewMode {
     self.rebuild_rows();
   }
 
-  /// Track the selected row's identity and key (TS
-  /// `syncSelectedRowState`): they survive rebuilds and view re-entry,
-  /// and EVERY selection move refreshes them. A stale key from an
-  /// earlier position would otherwise win the active-session-id
-  /// fallback on the next roster rebuild and teleport the selection
-  /// back to where the user arrowed from.
   pub(super) fn sync_selected_row_state(&mut self) {
     (self.selected_identity, self.selected_key) = self
       .rows
@@ -196,12 +161,6 @@ impl AgentsViewMode {
       .unzip();
   }
 
-  /// Move the selection by `delta` selectable rows (TS `moveSelection`,
-  /// which ends with `syncSelectedRowState`): the move refreshes the
-  /// carried identity/key so the next roster rebuild resolves the
-  /// selection back onto the row the user actually landed on. The first
-  /// move is an explicit user choice: it cancels the entry anchor's wait,
-  /// which must never override it.
   pub(super) fn move_selection(&mut self, delta: isize) {
     let mut selectable = (0..self.rows.len()).filter(|&index| self.rows[index].selectable());
     let current = selectable
@@ -218,8 +177,6 @@ impl AgentsViewMode {
     }
   }
 
-  /// Arrow, page and edge jumps all cancel the entry wait, forget the
-  /// pre-search return point and pin the new row for the next rebuild.
   fn select_manually(&mut self, index: usize) {
     self.end_anchor_wait();
     self.search_return = None;
@@ -227,36 +184,15 @@ impl AgentsViewMode {
     self.sync_selected_row_state();
   }
 
-  /// Open the selected row (TS `openSelected`): the summary row toggles
-  /// its list, a nested child drills into its transcript with its
-  /// ancestor chain, and a top-level agent opens its session.
-  ///
-  /// While the entry anchor still waits on its row (the saved catalog
-  /// streams in), the selection is the rebuild's default, not the
-  /// user's -- opening it would confirm an arbitrary row. The open
-  /// waits instead: the anchor lands the selection once its row
-  /// appears, and any direction key cancels the wait for
-  /// an explicit manual pick. A scoped view never lists its anchor
-  /// (the scope root is excluded), so its wait never resolves -- it
-  /// keeps the open.
-  /// End the entry anchor's wait (the anchor row landed).
   pub(super) fn end_anchor_wait(&mut self) {
     self.anchor_selection_pending = false;
     self.clear_anchor_loading_hint();
   }
 
-  /// Buffer one streamed saved row (TS `refreshSavedSessions`'s
-  /// `onSession`): the loop flushes the batch in its reconcile window,
-  /// never per row.
   pub(super) fn buffer_saved_stream_item(&mut self, session: Value) {
     self.saved_stream.push(session);
   }
 
-  /// Flush the streamed batch into the catalog (TS's bounded reconcile
-  /// window): upsert by the row's own identity - the path first, then
-  /// the durable id - so a superseded fetch's late frames never
-  /// duplicate a row, then one rebuild. Returns whether the catalog
-  /// changed.
   pub(super) fn flush_saved_stream(&mut self) -> bool {
     if self.saved_stream.is_empty() {
       return false;
@@ -277,39 +213,14 @@ impl AgentsViewMode {
     true
   }
 
-  /// Drop the unflushed stream batch: the terminal response replaces the
-  /// catalog wholesale (its array is the authoritative set), and a
-  /// terminal failure keeps the last good rows.
   pub(super) fn drop_saved_stream(&mut self) {
     self.saved_stream.clear();
   }
 
-  /// The saved-catalog fetch settled on a terminal failure: the entry
-  /// anchor's wait ends with it (TS `resolveMissingSelectionAnchor`'s
-  /// finally arm). The anchor's row can only arrive through this fetch,
-  /// so a pending wait behind the failure would keep re-arming the
-  /// loading hint on every open -- an open the failed catalog can never
-  /// satisfy. The selection stands on the rebuild's default row, and the
-  /// status line keeps the fetch's own honest error.
   pub(super) fn settle_anchor_wait_on_saved_failure(&mut self) {
     self.end_anchor_wait();
   }
 
-  /// One search edit (TS `queryChanged`). The rebuilt list selects its
-  /// first row, the top-ranked hit, instead of following the previous
-  /// row (a lower-ranked hit, or an index clamped onto the last hit when
-  /// that row was filtered out). The first keystroke remembers the
-  /// selected session, and the edit that clears the query returns to it
-  /// while it is still listed, else to the top. Searching is an explicit
-  /// choice, so it ends the entry anchor's wait (TS `syncSelectedRowState`).
-  ///
-  /// TS `rearmSavedSearchFetch`: a terminal saved-catalog failure re-arms
-  /// on the next query change. The loop owns the client, so the mode only
-  /// records the intent; `take_saved_fetch_rearm` hands it to the loop
-  /// AND consumes the failure: at most one retry is ever armed, so two
-  /// concurrent `list_saved_sessions` scans (whose completions can
-  /// arrive out of order) never race a stale failure over a newer
-  /// success.
   pub(super) fn query_changed(&mut self, was_empty: bool) {
     self.saved_query_rearm = self.saved_fetch_failed;
     self.end_anchor_wait();
@@ -332,14 +243,6 @@ impl AgentsViewMode {
     self.sync_selected_row_state();
   }
 
-  /// The selected row's stop-or-delete arming target (the confirm's
-  /// [`PendingDelete`]), `None` for rows with no stop-or-delete action
-  /// (summary rows, and rows carrying neither a live session nor a
-  /// saved file). `stop` is true while the row has live work (TS
-  /// `hasLiveWork`).
-  /// A landed saved-catalog snapshot: the authoritative array replaces
-  /// the stream's rows, with this run's deleted paths filtered out (a
-  /// slow fetch never restores a row the daemon already deleted).
   pub(super) fn apply_saved_loaded(&mut self, sessions: Vec<Value>) {
     self.saved = sessions
       .into_iter()
@@ -356,9 +259,6 @@ impl AgentsViewMode {
     self.saved_catalog_loaded = true;
   }
 
-  /// Whether the loop must re-arm the saved-catalog fetch (one retry
-  /// per terminal failure; the consumption clears the failure intent
-  /// with it, so the retry in flight is the only one until IT fails).
   pub(super) fn take_saved_fetch_rearm(&mut self) -> bool {
     let rearm = std::mem::take(&mut self.saved_query_rearm);
     if rearm {
@@ -367,53 +267,27 @@ impl AgentsViewMode {
     rearm
   }
 
-  /// The loading hint belongs to the wait alone: ending the wait by
-  /// either arm (the anchor landing or the user's first move) drops it
-  /// so the status line returns to the flow's own notice -- the error
-  /// catalog-failure message included -- instead of a stale loading
-  /// message.
   pub(super) fn clear_anchor_loading_hint(&mut self) {
     if self.status_text() == Some(ANCHOR_LOADING_HINT) {
       self.status = None;
     }
   }
 
-  /// The selection page step (TS `handleListNavigation`: the page keys
-  /// move by `Math.max(1, visibleListRows())`, where `visibleListRows()`
-  /// is the terminal rows minus the fixed frame chrome -- splash, search
-  /// prompt, hints -- floored at 4 rows).
   pub(super) fn page_step(&self) -> usize {
     self.last_height.saturating_sub(9).max(4)
   }
 
-  /// Handle one key id. Every action dispatches through the effective
-  /// keybindings in TS dispatch order (`AgentsViewMode.handleInput`,
-  /// then `CustomEditor.handleInput`/`Editor.handleInput`), so a user
-  /// `keybindings.json` override moves both the handler and the hint --
-  /// the same contract as the session view (#184).
   pub(super) fn handle_key(&mut self, key: &str) {
     // TS `handleInput`'s first call: a sticky line clears on any
     // keypress (the transient lines ride their own expiry).
     self.clear_sticky_status();
     let was_armed = self.exit_armed;
-    // The notice panel: any key closes it (the refusal's ways out
-    // stay copy-pasteable while it is up), except the exit key,
-    // which falls through so the double-press exit convention keeps
-    // working with the panel open.
     if self.notice.take().is_some() && !self.keybindings.matches(key, "app.clear") {
       return;
     }
-    // Any other key clears the exit hint (TS `clearCtrlCExitHint`)
-    // and the stop-or-delete confirm (TS `clearDeleteConfirmation`
-    // at the top of `handleInput`).
     self.exit_armed = false;
     let was_delete_armed = self.pending_delete.take();
     let has_query = !self.query.is_empty();
-    // TS `handleInput`'s composer branches (:1119-1126 and the
-    // armed-reply gates before `editor.handleInput`): the armed
-    // composer owns every key before the app-level handlers -- the
-    // draft comes out owned, and an unarmed Search parks nothing.
-    // Both editors consume Ctrl+C even if their cancel key is rebound.
     if key == "ctrl+c" && !matches!(self.composer, Composer::Search) {
       self.exit_guard.note_ctrl_c_handled();
     }
@@ -428,12 +302,6 @@ impl AgentsViewMode {
       }
       Composer::Search => {}
     }
-    // TS `app.clear` (default ctrl+c): the first press arms the exit
-    // hint, a second press while armed exits the view (TS
-    // `handleCtrlC`). One handled Ctrl+C press: the force-quit guard
-    // disarms once the whole observed pair was handled without an
-    // exit (this press armed the state); an exit re-arms from the
-    // run loop's break.
     let matches = self.keybindings.matcher(key);
     if matches("app.clear") {
       if key == "ctrl+c" {
@@ -446,15 +314,6 @@ impl AgentsViewMode {
       }
       return;
     }
-    // Esc (tui.select.cancel) dismisses the incident notice while it is
-    // the only thing to cancel: an empty search prompt (the TS gate also
-    // requires no armed reply and no autocomplete popup; this view's
-    // search editor has neither). An armed delete confirmation is the
-    // more dangerous state: Esc cancels it (the take() above) and keeps
-    // the notice instead of dismissing the notice and leaving the
-    // delete armed to fire on the next press without a fresh
-    // confirmation. Without a visible notice, Esc keeps its back/exit
-    // meaning.
     if was_delete_armed.is_none()
       && !has_query
       && matches("tui.select.cancel")
@@ -469,31 +328,14 @@ impl AgentsViewMode {
       self.enter_rename_mode();
       return;
     }
-    // TS `app.agents.delete` (default ctrl+x, empty editor only -- TS
-    // `handleInput`'s gate): stop or delete the selected row. The
-    // first press arms the confirm over the row (the hint reads
-    // "stop" while the row has live work, "delete" otherwise -- TS
-    // `hasLiveWork`), the second press on the same row executes, and
-    // any other key clears the arm.
     if !has_query && matches("app.agents.delete") {
       self.confirm_delete_for_selected(was_delete_armed);
       return;
     }
-    // TS `app.agents.reply` (default space, empty editor only --
-    // TS :1164): arm the reply composer over the selected agent row;
-    // the same target disarms. A space with a query is search text.
     if !has_query && matches("app.agents.reply") {
       self.toggle_reply();
       return;
     }
-    // TS `app.agents.new` (default ctrl+n): start a session; a plain
-    // "n" is search text like any other character. Scoped (the
-    // operator's 2026-09-28 directive, a deliberate TS divergence -
-    // TS always starts a root session): the session starts under the
-    // scope root, one level below it and in its directory, so it
-    // lists in this view and the agents-back return lands here. A
-    // root with no session file (a `--no-session` root) has nothing
-    // to bind and starts a root session.
     if matches("app.agents.new") {
       let (selection, rlm_depth, cwd) = match self.scope_root.clone() {
         Some(ScopeRoot {
@@ -526,9 +368,6 @@ impl AgentsViewMode {
       self.running = false;
       return;
     }
-    // TS `app.agents.program` (default ctrl+o, empty editor only,
-    // after the new-session action): show or hide the selected
-    // row's target spawn program.
     if !has_query && matches("app.agents.program") {
       self.cycle_program_for_selected();
       return;
@@ -545,10 +384,6 @@ impl AgentsViewMode {
       }
       return;
     }
-    // TS `app.agents.open` (right) and the editor submit (enter, the
-    // `tui.select.confirm` slot) both open the selection (a non-empty
-    // query still opens while the cursor sits at its end -- always
-    // true for this editor); the summary row toggles its list instead.
     if matches("app.agents.open") || matches("tui.select.confirm") {
       self.open_selected();
       return;
@@ -571,11 +406,6 @@ impl AgentsViewMode {
       self.move_selection(self.page_step() as isize);
       return;
     }
-    // The list-edge jump keys (operator directive, no TS
-    // counterpart): one-row up/down is too slow on a large forest,
-    // so home/end and their ctrl/super variants select the first/
-    // last row. The search editor keeps `ctrl+a`/`ctrl+e` for its
-    // own line ends.
     if matches("tui.select.top") {
       self.select_manually(
         self
@@ -596,20 +426,12 @@ impl AgentsViewMode {
       );
       return;
     }
-    // The scoped view's parent key (TS `app.agents.back`, default
-    // left): with an empty search it hands the terminal back to the
-    // scope root's session and pops the scope; the global view has no
-    // hierarchy parent and consumes the key without opening a chat.
     if !has_query && matches("app.agents.back") {
       if self.scope_root.is_some() {
         self.open_scope_root(true);
       }
       return;
     }
-    // TS `app.input.clear` (default escape, the editor's `onEscape`):
-    // clear the search; scoped, reopen the last-opened session (the
-    // scope root in this flow) without touching the scope frame;
-    // entered from a chat, return to it; otherwise exit.
     if matches("app.input.clear") {
       if has_query {
         self.clear_query();
@@ -626,9 +448,6 @@ impl AgentsViewMode {
       self.running = false;
       return;
     }
-    // Editor text keys (TS `Editor.handleInput`): backspace deletes the
-    // last character, ctrl+u clears the line, and any single
-    // character is search text.
     if matches("tui.editor.deleteCharBackward") {
       // A no-op edit on an empty query changes nothing: the
       // re-arm's expensive retry must not fire behind it.
@@ -650,10 +469,6 @@ impl AgentsViewMode {
       }
       return;
     }
-    // The printable decode the editor uses (`decode_printable`):
-    // the space arrives as the `space` key id (TS parseKey maps the
-    // raw space there), and the shift+letter ids decode to their
-    // characters.
     if let Some(text) = crate::editor::decode_printable(key) {
       let was_empty = self.query.is_empty();
       self.query.push_str(&text);
@@ -666,23 +481,12 @@ impl AgentsViewMode {
     self.query_changed(false);
   }
 
-  /// Materialize the armed composer's parked suggestion request (TS's
-  /// editor contract: `getSuggestions` resolves after the keystroke
-  /// batch, so the host materializes it -- the chat's
-  /// `materialize_editor_autocomplete`). The search field and the
-  /// provider-less editors park nothing.
   pub(super) fn materialize_composer_autocomplete(&mut self) {
     if let Some(editor) = self.composer.editor_mut() {
       editor.materialize_autocomplete();
     }
   }
 
-  /// One paste (bracketed, or the paste-aware reader's coalesced
-  /// marker-less burst -- tmux <=3.2 forwards pastes without markers,
-  /// and Enter submits in the composers, so a burst typed line by
-  /// line would submit per line): the armed composer's editor takes
-  /// it through TS's paste path (inline, or an atomic marker for a
-  /// large one); the search field ignores it, exactly as before.
   pub(super) fn handle_paste(&mut self, text: &str) {
     if let Some(editor) = self.composer.editor_mut() {
       editor.handle_paste(text);
@@ -691,13 +495,6 @@ impl AgentsViewMode {
   }
 }
 
-/// Delete the query's trailing word run plus the whitespace before it
-/// (TS `Editor.deleteWordBackwards` with the caret at the text's end --
-/// this view's query is append-only, so the caret always sits there):
-/// the search input's punctuation-aware walk, so a dotted query
-/// ("error.rs") loses its trailing word run and keeps "error." -- a
-/// whitespace-only scan would take the whole dotted word. Returns
-/// whether anything was deleted: a no-op edit re-arms nothing.
 fn truncate_trailing_word(query: &mut String) -> bool {
   if query.is_empty() {
     return false;

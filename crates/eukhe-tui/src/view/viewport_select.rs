@@ -1,17 +1,3 @@
-//! The fullscreen transcript's text selection, view side: a mouse cell
-//! becomes a transcript row, the rows go to the model
-//! (`crate::selection`) as glyph widths, and the frame paints the range
-//! the model shows. The model decides everything else.
-//!
-//! The selection holds on to the text it covers, not to screen rows or
-//! row ids. The model's rows are the transcript's row ids plus an offset
-//! (`Select::off`), and every frame finds the covered rows again in the
-//! entry they came from: rows that arrive, leave or change above or below
-//! them (streamed output, a thinking row, a tool card's result) move the
-//! offset, so the selection moves with its text. Only a change of the
-//! covered text itself, or of the width, is the model's `Changed`, which
-//! clears it.
-
 use std::time::Instant;
 
 use crossterm::event::{

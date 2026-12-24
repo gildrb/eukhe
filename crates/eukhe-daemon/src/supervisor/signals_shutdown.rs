@@ -1,5 +1,3 @@
-//! Shutdown and signal handling: the drain arms, the shutdown entry, and the
-//! daemon-closing shutdown event.
 use std::time::Duration;
 
 use super::{json, Arc, ClientRouting, Ordering, Supervisor, Value};
@@ -52,22 +50,9 @@ impl Supervisor {
 
   pub(super) async fn begin_shutdown(self: &Arc<Self>) {
     self.shutting_down.store(true, Ordering::SeqCst);
-    // Every worker stops at once, each inside ADR 0011's stop grace: a
-    // worker wedged in a run is killed after the grace instead of
-    // holding the whole pass behind it. A worker whose tombstone could
-    // not persist stays untouched and in the registry; the pass retries
-    // only those workers until their tombstone lands, so the accept loop
-    // never exits with an unrecorded live worker.
     let mut pending = self.registry.list().await;
     loop {
       let results = futures::future::join_all(pending.into_iter().map(|resident| async move {
-                // The stop tombstone persists before the worker is even told
-                // (TS `stopWorkerUntracked` persists before its request): a
-                // supervisor that dies between here and the worker's exit
-                // leaves durable stop intent, and the next boot finishes the
-                // stop instead of adopting the leftover as healthy. A failed
-                // write leaves the worker untouched and its descriptor
-                // unchanged.
                 let mut persisted = false;
                 for attempt in 1..=STOP_TOMBSTONE_ATTEMPTS {
                     match self.persist_stop_tombstone(&resident, crate::stop_cleanup::StopIntent::Archive).await {
@@ -115,9 +100,6 @@ impl Supervisor {
       pending = failed;
     }
     self.registry.clear().await;
-    // The workers are all stopped now, so the accept loop may exit;
-    // setting the gate alone is not enough — an inbound connection
-    // could otherwise fall the loop out mid-stop.
     self.accept_exit.store(true, Ordering::SeqCst);
     self.shutdown_notify.notify_one();
   }

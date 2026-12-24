@@ -39,7 +39,6 @@ fn set(id: &str, value: Value) -> Set {
   }
 }
 
-/// Run a cfg script into `target` and return the errors.
 fn run(cvars: &mut Cvars, target: Target, script: &str) -> Vec<CvarError> {
   let (commands, parse_errors) = parse_script(script);
   assert_eq!(parse_errors, Vec::new());
@@ -57,9 +56,6 @@ fn the_table_is_a_registry() {
   assert_eq!(registry().find(STEERING_MODE.id), Some(&STEERING_MODE));
 }
 
-/// The registry request reaches the core and its refusal names the id
-/// (which declaration it refuses is stated by `cvar_refusal_first_drop`
-/// and `cvar_refusal_accepts`).
 #[test]
 fn a_registry_refusal_names_the_cvar() {
   static DUPLICATE: &[Decl] = &[FLAG, LIMIT, FLAG];
@@ -91,8 +87,6 @@ const EFFECTS: Decl = Decl {
   init: Init::List(&["read"]),
 };
 
-/// Rust's reading of a value's syntax (a list of choices), crossing to the
-/// core's check as a value of the cvar's type or not.
 #[test]
 fn a_choice_list_admits_only_its_options() {
   static BAD_ITEM: &[Decl] = &[Decl {
@@ -124,10 +118,6 @@ fn a_choice_list_admits_only_its_options() {
   );
 }
 
-/// The document, check and values requests reach the core, and the
-/// values they refer to (texts, numbers, defaults) map back (the layering
-/// itself is stated by `cvar_layered_last`, `cvar_value_from_layers`,
-/// `cvar_document_per_cvar`, `cvar_check_fine`).
 #[test]
 fn layers_resolve_default_config_profile_and_sets_in_order() {
   let config = document_sets(
@@ -181,9 +171,6 @@ fn layers_resolve_default_config_profile_and_sets_in_order() {
   );
 }
 
-/// The toggle request reaches the core: each verdict maps back to its
-/// set or its error (the rule is stated by `cvar_tog_flips`,
-/// `cvar_tog_not_bool`, `cvar_tog_global`, `cvar_tog_undeclared`).
 #[test]
 fn a_toggle_flips_a_bool_and_names_why_it_cannot() {
   let mut cvars = Cvars::new(&TEST_REGISTRY, Sets::default());
@@ -212,9 +199,6 @@ fn a_toggle_flips_a_bool_and_names_why_it_cannot() {
   );
 }
 
-/// The written request reaches the core and its sets map back to their
-/// ids and values (which sets is stated by `cvar_written_one` and
-/// `cvar_written_append`).
 #[test]
 fn the_written_sets_map_back_to_their_values() {
   let mut agent = Cvars::new(&TEST_REGISTRY, Sets::default());

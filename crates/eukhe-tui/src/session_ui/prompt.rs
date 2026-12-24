@@ -1,8 +1,3 @@
-//! The prompt submit pipeline and its satellites: the ordered submit
-//! channel (`PromptOrder` -> the worker -> `PromptSubmitNote`'s
-//! fold-back), the prompt stash's capture and restore, the side-question
-//! turns, and the pasted-image registry.
-
 use super::{
   anyhow, collect_marked_images, evict_images_to_budget, format_image_marker, image_marker_ids,
   mpsc, AgentView, DaemonClient, DaemonCommand, DockFold, Duration, LoadedImage, Map, PromptStash,
@@ -144,12 +139,6 @@ impl SessionUi {
       .editor
       .insert_text_at_cursor(&format_image_marker(marker_id));
     if !self.model_supports_images(view) {
-      // The turn routes to `settings.imageModel` when one is
-      // configured (the images are sent to the routed model);
-      // without one the turn fails with the actionable refusal
-      // naming the setting - either way the attachment itself is
-      // never silently omitted. Images the host blocks surface the
-      // block instead of a routing note.
       let settings = self.client_settings.as_ref();
       let blocked = settings.is_some_and(|settings| settings.block_images());
       let routed = settings.is_some_and(|settings| settings.image_model().is_some());
@@ -205,11 +194,6 @@ impl SessionUi {
     );
     ids
   }
-
-  // ---- Prompt stash (TS `prompt-stash-state.ts` + the interactive-mode
-  // stash call sites). One client-owned store per TUI process holds every
-  // session's stashed draft; the draft follows the session across
-  // switches. ----
 
   /// TS `bindPromptStashSession`: the chat's stash state follows the
   /// connected session's stable id. The previous binding releases when
@@ -270,10 +254,6 @@ impl SessionUi {
       .into_iter()
       .map(|(id, image)| (id, image.clone()))
       .collect();
-    // TS `snapshotPromptStashFrom`: a collapsed paste's content lives in
-    // the editor's registry, not in the text, so the registry must
-    // travel with the draft or the restored marker would stay literal
-    // instead of expanding on submit.
     let snapshot = view.editor.get_paste_snapshot();
     let paste_snapshot = (!snapshot.pastes.is_empty()).then_some(snapshot);
     Some(PromptStash {
@@ -371,9 +351,6 @@ impl SessionUi {
       self.next_image_marker_id = self.next_image_marker_id.max(id + 1);
     }
     view.editor.set_text(&stash.text);
-    // TS `restorePromptStash` -> `restorePasteSnapshot`: the collapsed
-    // pastes re-enter the editor's registry so the restored markers
-    // stay atomic and expand on submit.
     if let Some(snapshot) = &stash.paste_snapshot {
       view.editor.restore_paste_snapshot(snapshot.clone());
     }
@@ -457,11 +434,6 @@ impl SessionUi {
     if text.is_empty() {
       return Ok(());
     }
-    // TS `!`/`!!` (interactive-mode onSubmit): the bash shortcut
-    // routes before the side-question capture and every prompt path.
-    // A bare `!`/`!!` is bash mode with nothing to run -- it is never
-    // sent as a prompt; a command runs directly through the
-    // user-bash slot, no model turn involved.
     if let Some(bang) = crate::bash_bang::parse_bash_bang(text) {
       return match bang {
         crate::bash_bang::BashBang::Bare => Ok(()),
@@ -470,11 +442,6 @@ impl SessionUi {
         }
       };
     }
-    // An open side-question pane captures the submission (TS's ladder
-    // order): builtin slash commands get the in-pane notice, a reply
-    // with pasted images gets the image notice, and everything else
-    // becomes a follow-up side question. A reply that merely starts
-    // with "/" (an absolute path) is not a command.
     if view.side_pane.is_some() {
       let registry = SlashCommandRegistry::builtin();
       let is_command = eukhe_types::slash_commands::parse_slash_command(text)
@@ -507,17 +474,11 @@ impl SessionUi {
       self.start_side_question(text, view).await?;
       return Ok(());
     }
-    // `@name message` talks to an agent of this session's family
-    // instead of the main model (an `@path` file mention falls
-    // through; see `agents.rs` for the rule).
     if text.starts_with('@')
       && self.route_agent_mention(text, behavior, view) == super::agents::MentionRoute::Handled
     {
       return Ok(());
     }
-    // `/b quick cost=2 <message>`: the message goes to the daemon as
-    // typed, which reads its prefix for the message's run (a prefix
-    // that does not read comes back refused, the draft kept).
     if has_run_prefix(text) {
       return self.send_prompt(text, behavior, view).await;
     }
@@ -526,10 +487,6 @@ impl SessionUi {
     }
     self.send_prompt(text, behavior, view).await
   }
-
-  // ------------------------------------------------------------------
-  // Side questions (/btw, /side)
-  // ------------------------------------------------------------------
 
   /// One client-local notice turn (TS `sideQuestionComponent.addTurn`
   /// with a `side-notice-*` id): rendered like a turn, never sent to the
@@ -642,11 +599,6 @@ impl SessionUi {
   /// run aborts fire-and-forget (the daemon emits the cancelled event,
   /// which finds the pane already gone).
   pub(super) fn clear_side_question(&mut self, abort: bool, view: &mut AgentView) {
-    // A side-conversation bash run dies with its pane: its `bash_*`
-    // events may still be in flight (even bash_start), so they are
-    // swallowed until its bash_end, and a run we observed starting
-    // aborts (abort_bash is session-scoped, so only a run whose
-    // bash_start we saw is aborted).
     if let Some(run) = self.side_bash.take() {
       let started = view
         .side_pane
@@ -698,12 +650,6 @@ impl SessionUi {
     let Some(pane) = view.side_pane.as_mut() else {
       return;
     };
-    // TS `handleSideQuestionEvent` gates the render update on the tracked
-    // turn (`event.id !== this.sideQuestionEvent?.id` returns early): the
-    // tracked turn is the latest one the daemon started (client-local
-    // notices never join it), so a late terminal event for a run whose
-    // turn was closed (esc mid-run) cannot ghost into a newer pane as a
-    // second turn.
     let tracked = pane
       .turns
       .iter()
@@ -741,18 +687,7 @@ impl SessionUi {
     behavior: SubmitBehavior,
     view: &mut AgentView,
   ) -> Result<()> {
-    // A new prompt settles the held bash cards into the transcript
-    // first (TS `onSubmit` flushes `pendingBashComponents` before the
-    // prompt travels).
     Self::flush_pending_bash(view);
-    // The re-attach window expired (TS terminal close) with the session
-    // unreachable: the submit tries once more, since the supervisor
-    // reopens the session from storage once it can (a session outlives
-    // a failure it could not write through: its next entry retries the
-    // write). Only a
-    // failed attempt keeps the session closed: nothing dispatches, the
-    // error row surfaces the cause, and the draft returns to the editor
-    // (TS keeps the input buffer on a failed submit).
     if self.reconnection_failed.is_some() {
       if let Err(error) = self
         .reattach_session(super::ReattachBy::ActiveThenDurable, view)
@@ -768,23 +703,9 @@ impl SessionUi {
       }
     }
     let images = self.collect_images_for(text, view);
-    // A new prompt: the previous prompt's client-only end rows stay in
-    // this chat but no longer ride a rebuild, and its lost-ack row is
-    // no longer retired by a user message.
     self.carried_rows.clear();
     self.maybe_sent = None;
     self.last_user_text = None;
-    // TS `onSubmit` resolves the submit off the render path: the
-    // cleared editor paints THIS iteration's frame -- the submit's
-    // daemon round trip never gates the first frame after Enter -- and
-    // the request settles in the background, its outcome folding back
-    // through [`Self::apply_prompt_outcome`] with the same
-    // bookkeeping and error ladder the inline await ran on the key
-    // path.
-    // TS snapshots the submitted draft (with its image markers) at
-    // submit (`snapshotPromptStash`): the refusal's retention keeps
-    // the attachments rehydratable even after the editor cleared and
-    // a later paste-heavy submit could evict them from the registry.
     let stashed_images: Vec<(u64, LoadedImage)> = collect_marked_images(&self.pasted_images, text)
       .into_iter()
       .map(|(id, image)| (id, image.clone()))
@@ -808,10 +729,6 @@ impl SessionUi {
       generation,
       view,
     );
-    // The Enter's own frame shows the turn: a loader goes up at once
-    // (the send phase until the daemon admits the prompt), so the
-    // daemon round trip is never a silent window. A turn already
-    // running keeps its loader; the queue strip shows the new prompt.
     if view.working.is_none() {
       self.start_loader(view, crate::activity::TurnPhase::Sending);
     }
@@ -841,10 +758,6 @@ impl SessionUi {
     generation: u64,
     view: &AgentView,
   ) {
-    // A session command (`/compact`, `/auto`, ...) runs on the session,
-    // not as a turn: the worker classifies an image-less prompt the
-    // same way and answers once the command settled, with no
-    // `turn_end` to wait for.
     let session_command = images.is_none()
       && SlashCommandRegistry::builtin_cached()
         .parse(&text)
@@ -853,15 +766,6 @@ impl SessionUi {
           command.execution == eukhe_types::slash_commands::SlashCommandExecution::Session
         });
     let expected_turn_end = (!session_command).then(|| {
-      // A submit behind a live turn, a parked prompt, or another
-      // submit still traveling expects a turn end past theirs. A
-      // quiescent submit owes nothing to an earlier one: its own
-      // turn is the next to end. Parked prompts the daemon batches
-      // into one turn (pi-durable's final boundary places the first
-      // steer and follow-up together) end fewer turns than were
-      // submitted, so carrying the watermark over would let this
-      // submit's late ack (its whole turn streamed first) re-arm a
-      // turn that already ended - a busy state no event clears.
       let quiescent = !self.turn_active && self.prompt_in_flight == 0 && view.queued.is_empty();
       let floor = if quiescent {
         self.turn_ends_seen
@@ -929,16 +833,6 @@ impl SessionUi {
         },
         rest: Map::default(),
       };
-      // A turn prompt's answer is its admission (the ack cap names a
-      // lost ack). A session command's answer settles with the
-      // command: a `/compact` summarizer call or a `/refine` review
-      // runs a model request, so the ack cap would report a healthy
-      // run as a lost ack and release the submit mid-command; it
-      // rides the client's long-running class like a turn-long wait.
-      // The ordered channel still holds later submits behind it for
-      // the ack cap alone: past it, the command's answer settles on
-      // its own task and the worker takes the next submit, so a long
-      // command never holds the submits typed after it.
       if order.session_command {
         let client = order.client.clone();
         let mut request = Box::pin(async move {
@@ -1003,25 +897,6 @@ impl SessionUi {
     view: &mut AgentView,
   ) -> Result<()> {
     self.prompt_in_flight = self.prompt_in_flight.saturating_sub(1);
-    // The submit's session is no longer the mounted one (a switch, a
-    // supersede rebind, or a `/new` replaced it -- TS's staleness
-    // guard for a submit that outlived its session): the outcome
-    // never applies bookkeeping to the new session, and never
-    // restores a draft into another session's editor. A FAILED
-    // outlived submit still shows its error row and retains its
-    // rejected draft into the session it was typed for -- TS
-    // `handleSubmit`'s catch (interactive-mode.ts:5743 showError runs
-    // regardless of the generation guard, and 5741 retains into the
-    // submit-time stash state); a succeeded one stays silent (the
-    // admitted turn belongs to the detached session, which the
-    // daemon keeps serving). So does one whose direct link closed
-    // after the frame was sent: the switch itself drops the old
-    // session's link, so the ack can lose the race on a loaded box
-    // while the daemon admits the turn -- that is not a refusal, and
-    // retaining the draft would invite a duplicate.
-    // A worker replacement moves the same durable session to a new
-    // active id: its stream goes on under the new id, so the submit
-    // still belongs to the mounted session.
     let outlived = if note.session_id.is_empty() || self.session_id.is_empty() {
       note.active_session_id != self.active_session_id
     } else {
@@ -1056,24 +931,12 @@ impl SessionUi {
         if accepted == SubmitAccepted::CompactionQueued {
           self.note("Queued compaction for when the agent yields", view);
         }
-        // The daemon can stream the complete turn before the ACK
-        // reaches this channel. In that case turn_end already owns
-        // the idle state; re-arming it would strand WaitIdle until
-        // timeout. The per-submit end watermark also keeps a prior
-        // turn's end from settling a queued later prompt. The
-        // session watermark caps the submit's own: a prompt the
-        // user withdrew before its ack (Escape returns parked
-        // messages to the editor) no longer owes a turn, and its
-        // late ack must not re-arm a busy state no event clears.
         if !self.session_closed
           && note
             .expected_turn_end
             .is_some_and(|expected| self.turn_ends_seen < expected.min(self.last_prompt_turn_end))
         {
           self.turn_active = true;
-          // An up loader keeps its clock and phase (the run may
-          // already stream: the ack can trail `agent_start`); a
-          // loader still in the send phase moves to queued.
           match view.working.as_ref().map(|working| working.phase) {
             Some(crate::activity::TurnPhase::Sending) | None => {
               self.enter_phase(view, crate::activity::TurnPhase::Queued);
@@ -1092,13 +955,6 @@ impl SessionUi {
           }
           self.dirty = true;
         } else {
-          // The admitted prompt's turn already ended (it
-          // streamed before the ack, or its run ended before
-          // any request), it was a session command that
-          // settled, or the session closed: the turn the ack
-          // would wait for is over. A run that ended while the
-          // ack traveled kept the turn for it; nothing else
-          // holds it now.
           if !self.run_awaits_turn
             && self.prompt_in_flight == 0
             && self.turn_ends_seen >= self.last_prompt_turn_end
@@ -1128,14 +984,6 @@ impl SessionUi {
       }
       Err(error) => {
         let rendered = format!("{error:#}");
-        // One rebind attempt per submit (never a loop): a prompt
-        // refused with the unknown-session error - the held active
-        // id was superseded by a worker replacement and the
-        // supervisor could not rebind it either - re-attaches by
-        // the DURABLE session id and replays the prompt ONCE.
-        // The failed attempt never reached a worker (the
-        // unknown-session refusal precedes any routing), so the
-        // replay is exactly-once by construction.
         if note.rebind_available
           && rendered.contains("Unknown active session")
           && !self.session_id.is_empty()
@@ -1146,10 +994,6 @@ impl SessionUi {
             .await
             .is_ok()
           {
-            // The fresh attach snapshot owns the transcript;
-            // the replayed prompt renders on top of it. The
-            // replay keeps the submit's generation and spends
-            // the rebind budget.
             self.rebuild_view(view, &RebuildKind::Rebind);
             // The replay travels again: its send shows.
             self.enter_phase(view, crate::activity::TurnPhase::Sending);
@@ -1166,19 +1010,9 @@ impl SessionUi {
             return Ok(());
           }
         }
-        // No turn waits on this submit any more (refused, or its
-        // fate is unknown -- a live turn raises its own loader at
-        // `agent_start`): the send loader comes down.
         self.settle_send_loader(view);
         if eukhe_client::daemon_client::is_daemon_timeout(&error) || sent_before_link_closed(&error)
         {
-          // Sent but unanswered (a timeout), or the DIRECT link
-          // died after the frame was queued: the daemon may have
-          // admitted the turn -- restoring the draft would invite
-          // a duplicate submission, so the draft stays consumed.
-          // A turn whose prompt already showed has its own rows;
-          // otherwise the row names the uncertainty and what to
-          // do, and retires once the prompt shows after all.
           if self.last_user_text.as_deref() == Some(note.text.as_str()) {
             return Ok(());
           }
@@ -1199,19 +1033,7 @@ impl SessionUi {
           }
           return Ok(());
         }
-        // The daemon refused this request, or the connection
-        // could not carry it -- the one question the submit and
-        // key paths share (see [`request_refused_or_unreachable`]).
         if request_refused_or_unreachable(&error) {
-          // TS `onSubmit`'s prompt catch: the daemon answered
-          // with a refusal for THIS request (admission, queue
-          // capacity, a superseded session the rebind could
-          // not recover), or the connection refused the send
-          // (nothing reached the daemon) -- the `! Error` row
-          // surfaces it with the way out and the draft returns
-          // to the editor (the submission never landed); a
-          // failed prompt never exits the UI (the reconnect
-          // driver owns the connection's recovery).
           let in_editor = self.retain_rejected_draft(
             &note.text,
             &self.stash_session_id,
@@ -1267,12 +1089,6 @@ impl SessionUi {
       view.editor.set_text(text);
       return RetainedDraft::InEditor;
     }
-    // The retained-draft stash write: the rejected prompt becomes the
-    // session's restore-on-open head with its submit-time image
-    // snapshot (TS `snapshotPromptStash` at submit), so nothing the
-    // user typed is lost and the draft returns the next time the
-    // session opens with an empty editor (TS
-    // `restorePromptStashIfEditorEmpty`).
     let stash = PromptStash {
       text: text.to_string(),
       paste_snapshot: None,

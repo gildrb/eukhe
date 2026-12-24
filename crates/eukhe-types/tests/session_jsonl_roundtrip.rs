@@ -1,12 +1,3 @@
-//! Round-trip tests over captured session JSONL shapes.
-//!
-//! The committed corpus in `tests/data/` is the verifier: every line must
-//! deserialize into [`FileEntry`] and re-serialize to the same JSON value,
-//! including the live-session shapes that once failed the sweep (un-tagged
-//! user text blocks) and unknown entry types. Live session files are real
-//! user data on the host, so they are only read when explicitly opted in
-//! with `EUKHE_TYPES_LIVE_SESSIONS=1`; the default test run is hermetic.
-
 use eukhe_types::session::FileEntry;
 use serde_json::Value;
 use std::path::PathBuf;

@@ -1,5 +1,3 @@
-//! Generated JSON and saved Markdown share the same compiled triggers and scope gates.
-
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
@@ -188,9 +186,12 @@ impl Rule {
     self.question.is_none() && !self.conditions.is_empty()
   }
 
-  /// Only unjudged regex triggers may interrupt an incomplete output.
-  pub(super) fn matches_regex(&self, output: &Output) -> bool {
-    self.has_regex() && self.in_scope(output) && self.regex_hit(&output.content).is_some()
+  /// The first regex trigger of an unjudged rule that fires on `output`.
+  pub(super) fn regex_trigger<'a>(&'a self, output: &Output) -> Option<&'a str> {
+    if !self.has_regex() || !self.in_scope(output) {
+      return None;
+    }
+    self.regex_hit(&output.content)
   }
 
   fn in_scope(&self, output: &Output) -> bool {
@@ -215,26 +216,33 @@ impl Rule {
       })
   }
 
-  /// For a judged rule a match only admits this output to the judge.
-  pub(super) fn matches(&self, output: &Output) -> bool {
+  /// The trigger that fires on `output`: its regex pattern, or `"*"` for a
+  /// question-only or structural match; `None` when the rule does not match.
+  pub(super) fn trigger<'a>(&'a self, output: &Output) -> Option<&'a str> {
     if !self.in_scope(output) {
-      return false;
+      return None;
     }
     if self.conditions.is_empty() && self.ast_conditions.is_empty() {
-      return self.question.is_some();
+      return self.question.as_ref().map(|_| "*");
     }
-    if self.regex_hit(&output.content).is_some() {
-      return true;
+    if let Some(pattern) = self.regex_hit(&output.content) {
+      return Some(pattern);
     }
     // Only these tools project written source instead of serialized arguments.
-    !self.ast_conditions.is_empty()
+    (!self.ast_conditions.is_empty()
       && matches!(output.scope.as_str(), "tool:edit" | "tool:write")
       && output.path.as_deref().is_some_and(|path| {
         self
           .ast_conditions
           .iter()
           .any(|pattern| super::ast::matches(pattern, path, &output.content))
-      })
+      }))
+    .then_some("*")
+  }
+
+  /// For a judged rule a match only admits this output to the judge.
+  pub(super) fn matches(&self, output: &Output) -> bool {
+    self.trigger(output).is_some()
   }
 
   /// A double escape can compile but match a literal backslash. Only try this
@@ -532,7 +540,9 @@ Done"#).unwrap();
   fn question_prefilter_and_global_globs_gate_the_same_output() {
     let rule = Rule::from_markdown("---\nname: review\nquestion: Is this verified?\ncondition: '(?i)tests? pass(?!ed)'\nglobs: ['src/**/*.rs']\n---\nVerify first.").unwrap();
     assert!(rule.matches(&output("tool:write", Some("src/x.rs"), "Tests pass")));
-    assert!(!rule.matches_regex(&output("tool:write", Some("src/x.rs"), "Tests pass")));
+    assert!(rule
+      .regex_trigger(&output("tool:write", Some("src/x.rs"), "Tests pass"))
+      .is_none());
     assert!(!rule.matches(&output("tool:write", Some("src/x.rs"), "Tests passed")));
     assert!(!rule.matches(&output("tool:write", Some("lib/x.rs"), "Tests pass")));
     assert!(!rule.matches(&output("text", None, "Tests pass")));
@@ -552,9 +562,15 @@ Done"#).unwrap();
     assert!(rule.allows_scope("tool:write"));
     assert!(!rule.allows_scope("tool:edit"));
     assert!(!rule.matches(&output("text", None, "eval($X)")));
-    assert!(!rule.matches_regex(&output("tool:write", Some("x.js"), "eval(value)")));
-    assert!(rule.matches_regex(&output("tool:write", Some("x.js"), "debugger")));
-    assert!(!rule.matches_regex(&output("tool:write", Some("x.md"), "debugger")));
+    assert!(rule
+      .regex_trigger(&output("tool:write", Some("x.js"), "eval(value)"))
+      .is_none());
+    assert!(rule
+      .regex_trigger(&output("tool:write", Some("x.js"), "debugger"))
+      .is_some());
+    assert!(rule
+      .regex_trigger(&output("tool:write", Some("x.md"), "debugger"))
+      .is_none());
   }
 
   #[test]

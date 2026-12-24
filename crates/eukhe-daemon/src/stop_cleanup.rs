@@ -1,33 +1,3 @@
-//! The stop/delete lifecycle cleanup (the zombie-resurrection fix):
-//! stopping or deleting a session must cancel its scheduled jobs so no
-//! schedule fire, wake pass, or autonomous continuation can revive it.
-//!
-//! The TS surfaces this ports (daemon-supervisor.ts + daemon-mode.ts):
-//!
-//! - `finalizeArchivedWorkerStop` — the root-kill stop's durable half:
-//!   the supervisor cancels the session tree's scheduled jobs (the
-//!   belt behind the worker's own close-time cancel) and marks the
-//!   session file `archived` (the catalog `archive` belt when the
-//!   worker died before its own close wrote the state).
-//! - `cancelScheduledJobsForSessionTree` — the tree walk a cancel
-//!   covers: children-by-parent from the spawn ledger, a live worker
-//!   covering any tree member owns its stores again (the cancel must
-//!   not kill new schedules), partitions register only when their
-//!   `scheduled-jobs.json` exists.
-//! - `cancelEphemeralWorkerScheduledJobs` — a client-owned (ephemeral)
-//!   worker's schedules die with the registration.
-//! - `wakeDueScheduledSessions` / `collectPassiveScheduledJobs` — the
-//!   TS wake scan only wakes jobs whose session file still exists, is
-//!   still `active`, and whose tree no live worker covers: a killed
-//!   session (state `archived`) or a deleted file is never revived.
-//!   (The Rust port no longer wakes at all — the takeover field fix's
-//!   no-auto-resume contract: a schedule fires only while its session
-//!   is live, and the boot reports due jobs on not-running sessions as
-//!   dormant instead of creating workers for them.)
-//! - `deleteRlmSubagentArtifacts` — a deleted RLM subagent's artifact
-//!   partition goes with the tombstone (best-effort, never fails the
-//!   deletion).
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -178,12 +148,6 @@ pub(crate) fn cancel_scheduled_jobs_for_tree(
       .cancel_jobs_for_session(
         &CancelJobsFilter {
           active_session_id: None,
-          // The member's id matches its jobs whatever spelling of
-          // the file they recorded: the tree walk only holds the
-          // canonical path, while a job keeps the path its worker
-          // saw (a symlinked component, macOS's /var ->
-          // /private/var temp dir), which the store compares
-          // lexically.
           session_id: Some(member.session_id.clone()),
           session_file: Some(member.session_file.to_string_lossy().to_string()),
         },
@@ -256,10 +220,6 @@ pub(crate) fn finalize_archived_stop(
     Ok(count) => (count, None),
     Err(error) => (0, Some(error)),
   };
-  // A live worker covering the tree owns its stores again — including
-  // the session file's state (a replacement worker over the same file
-  // must keep its session live): the archived-state belt skips covered
-  // trees exactly like the cancel does.
   let covered = session_tree(agent_dir, sessions_dir, root_session_file)
     .iter()
     .any(|member| {
@@ -465,29 +425,12 @@ impl Supervisor {
     };
     match deleted_child {
       Some(deleted) => {
-        // TS `deleteRlmSubagentArtifacts` + the durable usage
-        // capture (TS has none: its bucket re-reads the
-        // transcript a normal delete removes - the Macroscope
-        // race): the kill reply was the flush barrier (the
-        // worker's close settled the aborted row with any
-        // mid-turn partial usage), so the frozen transcript
-        // holds the child's final own spend. Capture it into
-        // the ledger amendment BEFORE the sweep; a failed
-        // capture never fails the stop (the transcript
-        // survives the sweep, so the bucket's lazy fallback
-        // still reads it).
         self
           .capture_deleted_child_usage(&root_session_file, &deleted.child_id)
           .await;
         crate::saved_session_commands::remove_session_artifacts(Path::new(&root_session_file));
       }
       None => {
-        // The adoption finalize (an interrupted stop re-runs
-        // here): a supervisor crash between the ledger tombstone
-        // and this sweep leaves the capture undone. The durable
-        // tombstone reconstructs the delete - the capture and
-        // the sweep finish from the ledger alone (restart
-        // coverage).
         if let Some(child_id) = self.tombstoned_child_at(&root_session_file).await {
           self
             .capture_deleted_child_usage(&root_session_file, &child_id)
@@ -530,10 +473,6 @@ impl Supervisor {
       self.log_line("deleted-child capture: could not resolve the spawn ledger");
       return;
     };
-    // The capture reads and JSON-parses the whole frozen transcript
-    // and appends ledger records - blocking work that must not stall
-    // an async runtime worker (a large child would delay unrelated
-    // daemon tasks), so it runs on the blocking executor.
     let session_file = session_file.to_string();
     let child_id = child_id.to_string();
     let captured = tokio::task::spawn_blocking(move || {
@@ -832,9 +771,6 @@ mod tests {
       .clone()
       .expect("the snapshot rides the edge");
     assert!((snapshot.cost - 0.06).abs() < 1e-9);
-    // A transcript directly in the sessions dir keeps its catalog
-    // row, so the bucket skips it (the rollup sums the row AND the
-    // parent bucket; billing both would double the spend).
     let live_bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
     let parent_key = canonical_session_path(&parent_file)
       .to_string_lossy()

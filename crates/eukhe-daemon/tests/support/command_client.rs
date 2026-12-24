@@ -1,5 +1,3 @@
-//! Synchronous JSONL client. Each response consumes preceding events.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;

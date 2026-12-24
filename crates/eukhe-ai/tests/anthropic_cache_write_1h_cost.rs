@@ -1,5 +1,3 @@
-//! Port of `test/anthropic-cache-write-1h-cost.test.ts`.
-
 mod anthropic_support;
 
 use anthropic_support::{collect, context, mock_fetch, sse_of, MockResponse};

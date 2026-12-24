@@ -1,15 +1,3 @@
-//! The `/settings` inline menu -- a tabbed settings surface (Claude Code's
-//! `/config` groups its settings into tab categories; ours adapts the
-//! grouping to our rows, inline in the shared menu-panel grammar): a tab
-//! strip under the bordered search field, each tab a list of label/value
-//! rows with descriptions, the arrows and Enter/Space cycling values
-//! (the operator's 2026-09-28 rebind: the tabs move on Tab and the number
-//! keys only), Enter opening the submenus (thinking level, theme,
-//! warnings), Esc closing, and type-to-search over the active tab's
-//! labels. The caller owns the row data (daemon state + settings seam
-//! reads) and executes the change actions; this module owns navigation,
-//! filtering, and rendering, and `tabs` owns the grouping and the strip.
-
 mod tabs;
 
 use crate::config_selector::{list_window, selection_step, wrapped_index};
@@ -536,24 +524,10 @@ impl SettingsMenu {
         SettingsMenuAction::None
       };
     };
-    // Tab switching (the operator's 2026-09-28 rebind: the tabs move
-    // with Tab and the number keys ONLY, freeing the arrows for the
-    // value cycling below): Tab and Shift+Tab always switch; digits
-    // jump straight to their tab while the search field is empty (an
-    // active query takes digits as search text, so type-to-search is
-    // never blocked).
-    // A tab switch only moves focus; the tab's own query and
-    // selection survive a round trip.
     if let Some(step) = horizontal_step(key, "shift+tab", "tab") {
       self.tab = wrapped_index(self.tab, step, tab_count);
       return SettingsMenuAction::None;
     }
-    // The value cycling (the operator's 2026-09-28 directive): the
-    // arrows cycle the focused setting's value in place -- left the
-    // previous option, right the next (toggles flip true/false,
-    // multi-option rows walk their list; a submenu row has no inline
-    // values, so the arrows no-op there). Enter keeps its own
-    // cycle/open behavior below.
     if let Some(step) = horizontal_step(key, "left", "right") {
       return self.change_selected(Some(step));
     }
@@ -574,9 +548,6 @@ impl SettingsMenu {
     if cancel() {
       return SettingsMenuAction::Cancel;
     }
-    // TS `SettingsList.handleInput`: Space stays the row activation
-    // above; every other key id goes whole to the active tab's search
-    // input.
     self.edit_search(|search| {
       search.handle_key(key, kb);
     });
@@ -588,9 +559,6 @@ impl SettingsMenu {
   /// (Space stays the row activation), and the filter re-runs when the
   /// query changed.
   pub fn paste(&mut self, text: &str) {
-    // The submenu owns the frame while open (its key dispatch takes
-    // every key first): a paste never edits the hidden parent list.
-    // An empty row set carries no tabs: nothing to paste into.
     if self.sub.is_some() || self.tabs.is_empty() {
       return;
     }
@@ -683,10 +651,6 @@ impl SettingsMenu {
       true,
       "Search settings",
     );
-    // The tab strip sits under the search field with a blank row on
-    // either side (the operator's 2026-09-28 spacing pass: the header
-    // area breathes away from the strip, and the strip away from the
-    // settings list it names).
     lines.push(Vec::new());
     let names: Vec<&'static str> = self.tabs.iter().map(|tab| tab.name).collect();
     lines.push(tabs::strip_row(theme, width, &names, self.tab));
@@ -725,10 +689,6 @@ impl SettingsMenu {
           "",
         ));
       }
-      // The separator rule rides below the description, above
-      // the keyboard-shortcuts row (the operator's 2026-09-28
-      // directive): the same full-width border grammar the
-      // search field's rules carry, closing the detail block.
       lines.push(crate::menu_panel::rule_row(theme, width));
     }
     lines
@@ -753,14 +713,7 @@ impl SettingsMenu {
       )
     };
     let mut lines = vec![
-      // The top bar the menu's list view opens with -- the full-width
-      // rule under the prompt-context row -- stays over the submenu too
-      // (the operator's 2026-09-28 regression pin): the settings
-      // surface keeps its bar separating it from the chat view.
       crate::menu_panel::rule_row(theme, width),
-      // The setting's name and description carry the list rows' own
-      // padding-x (the operator's 2026-09-28 regression pin): the
-      // detail block never loses its horizontal padding.
       padded(ThemeColor::Accent, title),
       Vec::new(),
       padded(ThemeColor::Muted, description),

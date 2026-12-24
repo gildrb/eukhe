@@ -1,8 +1,3 @@
-//! Quartz: the window list, input events and the HID state, the login
-//! session and privacy preflights (port of the Quartz calls of omp
-//! `crates/natives/src/desktop/macos/capture.rs`, `input.rs`, `session.rs`
-//! and `permission.rs`).
-
 use std::time::Duration;
 
 use objc2_core_foundation::{

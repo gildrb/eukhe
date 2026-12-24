@@ -1,6 +1,3 @@
-//! Bounded tool output and adaptive progress publications. Port of
-//! `harness/output.ts`.
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 

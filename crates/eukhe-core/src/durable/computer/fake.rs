@@ -1,7 +1,3 @@
-//! A desktop for the session tests: fixed windows, a count of the
-//! observations and acts it served, and an optional hold of its first
-//! observation or act until the test releases it or the call is cancelled.
-
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use eukhe_desktop::{

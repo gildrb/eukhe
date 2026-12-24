@@ -1,24 +1,3 @@
-//! `eukhe-next-version`: the version of the next eukhe release.
-//!
-//! Usage: `eukhe-next-version [--workspace-version X.Y.Z] < tags`
-//!
-//! Reads the repository's tag names on stdin, one per line, and prints the
-//! release's version, tag and title as `key=value` lines (`GITHUB_OUTPUT`
-//! format):
-//!
-//! ```text
-//! version=0.10.4
-//! tag=eukhe-v0.10.4
-//! title=Eukhe v0.10.4
-//! ```
-//!
-//! The series is the workspace version of Cargo.toml (`[workspace.package]`
-//! version) unless `--workspace-version` names one. The rule (the next
-//! patch of the series, newer than every version tag) runs as its compiled
-//! Bend model (`eukhe_bend::rules::semver::release`; `bend/semver.bend`,
-//! laws `laws/semver.bend`): this program only reads and prints. A commit
-//! with no release prints why on stderr and exits 1; bad usage exits 2.
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

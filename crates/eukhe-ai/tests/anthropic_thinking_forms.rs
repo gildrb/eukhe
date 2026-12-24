@@ -1,6 +1,3 @@
-//! models: what each model is sent at each thinking level, per the
-//! catalog's thinking facts for that model.
-
 use eukhe_types::pi_ai::Api;
 
 mod anthropic_support;

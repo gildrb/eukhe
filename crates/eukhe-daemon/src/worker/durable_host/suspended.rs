@@ -1,12 +1,3 @@
-//! The daemon's durable withdrawn-input store: one
-//! `eukhe.daemon.suspended` document on the main conversation holding
-//! the inputs an `abort` withdrew (`suspended`) and the admissions an
-//! input-pause lease holds (`held`). The worker's `core` caches both
-//! lists; every mutation rewrites the document, so `resume_queue`,
-//! `clear_queue`, queue mutations, the pause release, and a worker
-//! restart (the supervisor relaunches the worker over the same storage)
-//! all read the same durable truth, which a crash cannot lose.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;

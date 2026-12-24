@@ -1,6 +1,3 @@
-//! Draft handles: the Rust form of the TS overlay proxies (`Draft<T>` of
-//! `delta/draft.ts` and the proxy traps of `tracker.ts`).
-
 use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;

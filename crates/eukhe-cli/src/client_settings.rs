@@ -1,8 +1,3 @@
-//! The interactive client-settings seam implementation: every call opens
-//! the file-backed settings manager over the run's directories (the store
-//! is a pair of small JSON files, so the re-read is the same freshness
-//! the TS manager's `reload` produces) and applies the one setting.
-
 use anyhow::Result;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -238,10 +233,6 @@ impl ClientSettings for CliClientSettings {
       ),
       RoleTarget::Remote(decl) => {
         let fallback = match role {
-          // The memory default: the auxiliary model's own
-          // setting, else the session model (it applies only
-          // while the all-roles model is unset, so the
-          // auxiliary role is its own or its default).
           ModelRole::Memory => role_model(manager.cvars(), ModelRole::Auxiliary)
             .selector
             .unwrap_or_else(session),
@@ -532,9 +523,6 @@ mod tests {
     assert_eq!(settings.tree_filter_mode(), "user-only");
     assert!(settings.warnings_anthropic_extra_usage());
     assert_eq!(settings.stream_pace(), eukhe_tui::pace::PaceRate::DEFAULT);
-    // The transcript opens compact and the surface is fullscreen: the
-    // operator's ruling (2026-12-10) that a fresh session shows the
-    // one-sentence thinking summaries in the alternate screen.
     assert_eq!(settings.chat_detail(), "overview");
     assert!(settings.fullscreen());
 
@@ -559,10 +547,6 @@ mod tests {
              set terminal.showImages false\nset terminal.fullscreen false\n"
     );
 
-    // The factory's opt-in gate (`/factory on|off|status`): unset reads
-    // as disabled (the default off), and the write persists the exact
-    // nested-camelCase key of settings.json the kernel's gate and the
-    // daemon's lane advertisement read.
     assert!(!settings.factory_enabled());
     settings.set_factory_enabled(true).expect("factory enabled");
     assert!(settings.factory_enabled());

@@ -1,12 +1,3 @@
-//! Supervisor runtime: one process spawning one worker per active session.
-//!
-//! Port of `modes/daemon/daemon-supervisor.ts`: the supervisor hosts no sessions
-//! itself. Clients connect over a JSONL Unix socket; the supervisor spawns a
-//! dedicated worker process per session, supervises it (restart with
-//! exponential backoff, bounded attempts), persists worker descriptors so a
-//! restarted supervisor can adopt or relaunch live sessions, and routes
-//! commands and events between clients and workers (private-framed channel).
-
 mod accept_loop;
 pub(crate) mod adoption;
 mod clients;
@@ -43,9 +34,6 @@ pub use options::SupervisorOptions;
 
 pub(crate) use clients::client_command_payload;
 
-// The routing consts and refusal string keep their crate::supervisor::* paths stable
-// (external callers: supervisor_parent_death, create_reuse, prompt_admission,
-// scheduling_catalog).
 pub(crate) use routing::{
   client_route, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS, WORKER_NOT_CONNECTED,
   WORKER_REQUEST_TIMEOUT_MS,
@@ -355,20 +343,6 @@ impl Supervisor {
     // inherit the raised limit.
     let open_file_limit = eukhe_core::platform::process::raise_open_file_limit();
     socket::prepare_socket_path(&self.options.socket_path).await?;
-    // The OS-signal drain (SIGTERM/SIGINT; the loop lives in
-    // `crate::signal_drain`): `install` registers the handlers
-    // synchronously here, BEFORE the bind below. The socket accepts
-    // connects from its `listen` on, and everything between the bind
-    // and the accept loop awaits (the bind-capture gap): a client that
-    // reached the socket - a readiness probe, a service manager's stop
-    // right after it - must find the drain, never the default
-    // disposition, whose signal death skips the exit cleanup and
-    // strands the socket file. The stale-socket prepare above keeps
-    // the default disposition: no client can reach this process yet,
-    // and a supervisor parked there still dies to one signal. From
-    // here on, the first signal drains (new work refused, running
-    // turns settled; a drain begun before the accept loop makes it
-    // exit on entry) and a later signal force-exits.
     tokio::spawn(crate::signal_drain::install(Arc::clone(&self)));
     // A path too long to name an endpoint binds at a short one it
     // links to; the socket file (macOS) is private from the bind on.
@@ -381,47 +355,19 @@ impl Supervisor {
         )
       })?;
     socket::bind_capture_gap().await;
-    // Capture the bound file's identity before anything can replace
-    // it (TS daemon-supervisor.ts:879, after `listen`): the exit
-    // cleanup below compares against THIS value, never a fresh read,
-    // so a successor's file at the same path survives this
-    // supervisor's exit.
     *self.bound_socket_identity.lock().unwrap() =
       socket::socket_identity(&self.options.socket_path);
-    // The socket serves from here on: a launcher's startup pipe has
-    // carried every failure this start could print, and the launcher
-    // lets go of it once this daemon answers, which it does only
-    // after this point.
     eukhe_core::platform::process::release_startup_stderr()
       .context("point the daemon's stderr at the null device")?;
     self
       .log
       .append(&format!("supervisor started pid {}", std::process::id()));
 
-    // Boot bookkeeping runs beside the accept loop so the first hello
-    // and first paint never wait on it. The one readiness signal
-    // covers the cleanup and adoption pass: worker launches wait for
-    // it, because a create racing a leftover predecessor worker would
-    // answer the lease refusal the reap exists to clear, and a create
-    // over an existing session file must see the adopted resident.
-    // Descriptor adoption itself runs concurrently with the accept
-    // loop: a supervisor restarted over live sessions must accept
-    // their self-registrations immediately, not behind the whole
-    // descriptor scan. The fan-out is capped (recovery_pacing) so a
-    // large sessions dir cannot starve the control plane. Once the
-    // pass settles, the boot reports the due scheduled jobs that stay
-    // dormant (no session auto-boots on daemon start).
     self.boot_adoption.send_replace(false);
     {
       let supervisor = Arc::clone(&self);
       tokio::spawn(async move {
         let settle = SettleBootAdoption(&supervisor.boot_adoption);
-        // Claim the chat memory only once this process owns the
-        // daemon socket: a second supervisor that lost the bind
-        // never gets here. A failure is logged; sessions report
-        // their own when they open it. The compactor's requests
-        // take background slots of this daemon's admission, so the
-        // sessions' requests come first.
         match eukhe_core::memory::Memory::open(
           eukhe_core::memory::chat_dir(&supervisor.options.agent_dir),
           Arc::new(eukhe_core::memory::SettingsSummarizer::new(
@@ -453,23 +399,7 @@ impl Supervisor {
             .append(&format!("open file limit raise failed: {error}")),
         }
 
-        // The boot reap (the operator's same-socket predecessor
-        // rule): this daemon now owns the socket's lineage, so
-        // leftover worker processes of a dead predecessor - alive,
-        // still holding their runtime session leases, unreachable
-        // through any descriptor or registration - die here, and a
-        // wedged predecessor supervisor dies with them. Daemons and
-        // workers on OTHER sockets are never touched (the scan
-        // matches the socket path alone). The reap precedes the
-        // adoption pass and worker launches: a create racing a
-        // leftover holder would answer the lease refusal this pass
-        // exists to clear. Bounded by construction (every target
-        // shares one escalation window).
         crate::boot_reap::reap_predecessors(&supervisor).await;
-        // The endpoint half of the same lineage rule: worker
-        // sockets (and their cleanup lock dirs) this socket's dead
-        // workers left beside it are removed; a killed worker
-        // never unlinks its own.
         let removed = socket::reap_stale_worker_sockets(&supervisor.options.socket_path).await;
         if removed > 0 {
           supervisor.log_line(&format!(
@@ -483,21 +413,6 @@ impl Supervisor {
       });
     }
 
-    // Warm the passive scheduled-jobs snapshot (the input-latency
-    // lane): the first selector-less `heartbeats_list`/`cron_list`
-    // after boot would otherwise scan the whole session-artifacts tree
-    // inline while the interactive client's open waits on it. The scan
-    // waits out the boot's adopt pass first (the pre-bar review's
-    // race finding): the scan's live-worker filter consults the
-    // registry, so a scan that raced the adopt pass would cache the
-    // just-adopted worker's artifacts as a passive row and serve the
-    // stale row for the snapshot's whole refresh window — adoption
-    // never invalidates the catalog. After the signal (a plain
-    // startup's adopt pass is ms-scale) the scan still lands well
-    // before the first client read; every invalidation and refresh
-    // rule is unchanged. The signal is fail-open: an adopt pass that
-    // died without signaling still warms (a degraded boot keeps the
-    // pre-warmup cold-read behavior, never a colder one).
     {
       let supervisor = Arc::clone(&self);
       let mut adopted = self.boot_adoption.subscribe();
@@ -507,11 +422,6 @@ impl Supervisor {
       });
     }
 
-    // Session-archive sweep (roadmap: the sessions directory must not
-    // grow forever) and the sweep of the staging dirs, delete
-    // tombstones and staging lock files a crash left behind: boot
-    // sweep, then the periodic re-sweep at the TS idle-eviction
-    // cadence. Housekeeping only — it never gates serving.
     {
       let supervisor = Arc::clone(&self);
       tokio::spawn(async move {
@@ -519,10 +429,6 @@ impl Supervisor {
       });
     }
 
-    // Boot housekeeping, off the executor: dead-owner lease dirs and
-    // aged socket logs go. Journals without verifiable ownership stay
-    // intact: a missing descriptor does not prove that no worker still
-    // needs them.
     {
       let supervisor = Arc::clone(&self);
       tokio::task::spawn_blocking(move || {
@@ -539,12 +445,6 @@ impl Supervisor {
       });
     }
     accept_loop::serve(&self, listener).await?;
-    // The accept loop OWNED the listener, so its return already
-    // closed it (TS daemon-supervisor.ts:7436-7491 awaits the
-    // "daemon server" close step before the "daemon socket" cleanup
-    // step): the cleanup below probes the path with the owner's
-    // listener provably closed, so a successor's live socket at the
-    // path survives even a poisoned bind-time capture.
     let expected_identity = self.bound_socket_identity.lock().unwrap().clone();
     socket::cleanup_socket_path_after_close(&self.options.socket_path, expected_identity);
     Ok(())

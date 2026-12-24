@@ -1,6 +1,3 @@
-//! `SessionManager` part 2: queries, branches, labels, status entries.
-//! Port of the tail of core/session-manager.ts (getBranch/getTree/branch*).
-
 use eukhe_types::session::{AgentMessage, FileEntry, GitContext, GitStateEntry};
 
 use super::manager::SessionManager;

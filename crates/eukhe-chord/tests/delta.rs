@@ -1,12 +1,3 @@
-//! Port of `test/delta.test.ts`.
-//!
-//! JS-only cases mapped: `Object.isFrozen` checks have no Rust counterpart
-//! (values are immutable by type); prototype-setter and `Object.prototype`
-//! pollution checks become "the key is an own key of the result"; `apply`
-//! of a mutable replacement payload that aliases two replicas cannot be
-//! expressed (no shared mutation), so it checks the payload is adopted
-//! without copying.
-
 mod common;
 
 use common::{j, ops, ops_text, wire};

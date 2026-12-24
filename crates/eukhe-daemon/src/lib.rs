@@ -1,19 +1,4 @@
-//! Session supervisor, worker processes, and wire protocol for Eukhe.
-//!
-//! Ported from the TypeScript daemon: `modes/daemon/*`, `modes/session-worker/*`,
-//! `core/session-manager.ts`, and `core/session-lease.ts`. The supervisor hosts
-//! no sessions: it spawns one worker process per active session, supervises
-//! restarts with backoff, and routes clients. Sessions persist as append-only
-//! JSONL under `<agent-dir>/sessions/` using the same layout as the TS product.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,

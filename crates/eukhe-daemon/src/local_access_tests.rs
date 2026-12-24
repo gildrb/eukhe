@@ -1,9 +1,3 @@
-//! The IO around the local access decisions, which run as the compiled
-//! core (`eukhe_bend::rules::fsmode`, laws `laws/fsmode.bend`): what the
-//! socket-dir check and the session cwd check read from the filesystem,
-//! and the modes the real creation paths give every dir and file under a
-//! fresh home.
-
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -41,10 +35,6 @@ fn the_socket_dir_check_reads_the_dir_it_judges() {
     ),
     (SocketDir::Created, 0o700, SocketDir::Used)
   );
-  // A dir this uid owns with a group write bit is repaired (`chmod
-  // go-w`) and used, not refused: the run dir is eukhe's own (a NAS
-  // home share may have reset its mode). What eukhe does not own is
-  // still refused.
   assert!(prepare_socket_dir(&writable).is_ok());
   assert_eq!(
     std::fs::metadata(&writable).unwrap().mode() & 0o777,

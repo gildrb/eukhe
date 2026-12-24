@@ -1,21 +1,3 @@
-//! The code mode sandbox (pi-codemode `CodemodeSandboxBase.start()` and its
-//! host side, `runtime/execution.ts`): runs one script deterministically in
-//! a `QuickJS` VM on its own thread, with the caller answering its calls.
-//!
-//! The same script, start time, seed, tools, globals, and store, answered
-//! with the same results in the same `seq` order, makes the same calls with
-//! the same arguments and produces the same output, on any VM with the same
-//! fingerprint, so a host can replay it after a restart. The VM runs in UTC,
-//! its clock reads `started_at` and then the `now` of the result being
-//! processed, its randomness comes from `seed`, and `WeakRef`,
-//! `FinalizationRegistry`, timers, I/O, and modules do not exist.
-//!
-//! The host owns everything the script must not influence: call records,
-//! output, the deadline, aborts, and the decoding of what the VM reports.
-//! The first terminal event wins: the script's end, a VM crash, the
-//! deadline, or an abort; then the VM is stopped and the run's last event,
-//! [`CodemodeRunEvent::Finished`], carries the result.
-
 mod vm;
 
 use std::collections::HashSet;

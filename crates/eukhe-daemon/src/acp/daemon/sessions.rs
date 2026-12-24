@@ -1,9 +1,3 @@
-//! The connection's sessions: `session/new`, `session/load` and
-//! `session/resume` open and attach a daemon session whose durable id is
-//! the ACP session id; `session/list` and `session/delete` read and remove
-//! saved sessions; `authenticate` checks for a usable model. One session is
-//! hosted at a time; close and EOF release it (`stop.rs`).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

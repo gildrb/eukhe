@@ -72,15 +72,6 @@ pub const TUI_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
     "tui.editor.undo",
     def!(&["ctrl+-", "super+z"], scope "editor"),
   ),
-  // SANCTIONED DIVERGENCE from TS (operator ask 2026-09-24, documented
-  // per the #289 precedent): the ids below have no TS counterpart -- the
-  // TS editor's key set stops at the bindings above. The prompt bar
-  // carries the full standard text-editing set instead: redo, selection
-  // (shift+arrow families, select-all), document/paragraph jumps, word
-  // selection, cut/copy of the selection, and character transposition.
-  // The `super+` defaults are the macOS Cmd keys (the kitty protocol
-  // delivers them as the SUPER modifier); every binding stays
-  // user-configurable through binds.cfg exactly like the rest.
   (
     "tui.editor.redo",
     def!(
@@ -224,9 +215,6 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("app.suspend", def!(&["ctrl+z"])),
   ("app.model.select", def!(&["ctrl+l"])),
   ("app.model.toggleScope", def!(&["alt+s"])),
-  // The scoped-model cycle: Ctrl+P, plus the Alt+M keys earlier
-  // releases bound (terminals without the enhanced keyboard protocol
-  // cannot send Shift+Ctrl+P).
   ("app.model.cycleForward", def!(&["ctrl+p", "alt+m"])),
   (
     "app.model.cycleBackward",

@@ -1,7 +1,3 @@
-//! The `fetch` the OAuth flows use: a buffered request/response over
-//! `reqwest`, cancelled by an [`AbortSignal`] like the WHATWG `fetch`.
-//! Tests replace it with a mock, the Rust form of `vi.stubGlobal("fetch")`.
-
 use std::sync::LazyLock;
 
 use eukhe_chord::context::AbortSignal;
@@ -205,8 +201,6 @@ fn network_error(error: reqwest::Error) -> Thrown {
 
 #[cfg(test)]
 pub(crate) mod mock {
-  //! The stubbed global `fetch`. Installing a mock takes a process-wide
-  //! test lock, so mock-using tests run one at a time (`describe.sequential`).
 
   use std::future::Future;
   use std::sync::{Arc, LazyLock, Mutex, PoisonError};

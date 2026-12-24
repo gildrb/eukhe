@@ -1,20 +1,3 @@
-//! A virtual terminal: it applies the escape subset the inline writer
-//! emits to a `width` x `height` grid that scrolls into a scrollback
-//! list. The inline writer checks each frame on one before the frame
-//! reaches the real terminal ([`crate::inline_term`]); tests read the
-//! screen it leaves.
-//!
-//! - Autowrap works the xterm way: a glyph written into the last column
-//!   leaves a pending wrap, the next glyph wraps and marks the row as
-//!   soft-wrapped, and any control except SGR clears the pending wrap.
-//! - A glyph takes its display width in cells ([`crate::width`]): a
-//!   wide one takes two, a zero-width one joins the glyph before it.
-//! - Moves are clamped to the grid, unknown sequences are ignored, and a
-//!   truncated sequence is dropped: any input is safe.
-//! - A resize reflows like modern terminals (kitty, VTE): a hard
-//!   line longer than the new width wraps, soft-wrapped rows join again,
-//!   and the cursor follows its cell.
-
 use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -237,9 +220,6 @@ impl Vt {
         }
         bytes.len()
       }
-      // OSC, DCS, APC, PM, SOS: skipped up to BEL or ST. An ESC
-      // that does not start ST ends the string and starts a new
-      // sequence.
       b']' | b'P' | b'_' | b'^' | b'X' => {
         let mut at = 2;
         while at < bytes.len() {

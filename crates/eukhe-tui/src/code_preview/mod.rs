@@ -1,12 +1,3 @@
-//! Code-preview extraction for tool-call cards (`python` collapsed line).
-//!
-//! Faithful port of `packages/coding-agent/src/core/tools/code-preview.ts`,
-//! `code-preview-python` and `ipython-cell-code.ts`. The eukhe-tui dependency
-//! boundary (eukhe-types only) keeps the session engine out of the UI, so the
-//! display-side preview algorithm lives here; eukhe-core holds the same
-//! algorithm for its golden-replay corpus. Consolidating the two copies into
-//! eukhe-types as pure data helpers is a tracked follow-up.
-
 pub(crate) mod bash;
 mod cell;
 

@@ -1,26 +1,3 @@
-//! The console-variable command language (`bend/cvar.bend`): the lines of a `.cfg` file, the `/set` slash command
-//! family, and the commands a key bind runs.
-//!
-//! A script is lines. A line that starts with `#` or `//` is a comment.
-//! Each line is a command list: commands separated by `;` outside quotes.
-//! A command is words separated by whitespace; a word in double quotes
-//! keeps its spaces and `;`, with the escapes `\"` and `\\`.
-//!
-//! ```text
-//! set <id> <value>        set a cvar
-//! toggle <id>             flip a Bool cvar
-//! alias <name> "<cmds>"   name a command list
-//! bind <key> "<cmds>"     the commands a press of <key> runs
-//! action <id>             a built-in client action
-//! <name>                  run the alias <name>
-//! ```
-//!
-//! The expansion of runs of aliases (`eukhe_bend::rules::cvar`, the model
-//! `bend/cvar.bend` compiled) replaces each run of an alias with its
-//! commands. It nests at most one level per alias of the table: a deeper
-//! nest repeats an alias, so it is a cycle ([`ExpandError::Cycle`]). A run
-//! of an alias that does not exist is [`ExpandError::Unknown`].
-
 use std::fmt;
 
 /// One command of the language.

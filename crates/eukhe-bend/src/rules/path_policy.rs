@@ -1,6 +1,3 @@
-//! The compiled path policy and own rules share one component vocabulary
-//! per request. Resolution belongs to the caller: a loop stays a loop.
-
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};

@@ -1,9 +1,3 @@
-//! Experimental agent events (`harness/events.ts`, spec §9.4): one
-//! conversation's commits translated into events shaped like the coding
-//! agent's session events, one batch per commit, and the running tool
-//! calls' progress from the live board (never stored), one batch per
-//! publication.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -992,9 +986,6 @@ fn translate(
     }
   }
 
-  // Tools that end in this commit: a slot that becomes done, one created done
-  // (a call not offered), or an unfinished one that vanishes because its run
-  // ended. A done slot that vanishes ended earlier.
   let existing = slots_before.iter().map(|(id, &previous)| {
     (
       previous,
@@ -1014,9 +1005,6 @@ fn translate(
       ToolEnd { slot, entry }
     })
     .collect();
-  // Nested calls that end in this commit, the same way, children before
-  // the calls that made them: the lists hold parents first, so walk them
-  // backwards.
   let nested_now = nested_by_task(nested);
   let existing = nested_before
     .iter()
@@ -1083,9 +1071,6 @@ fn translate(
       });
     }
   }
-  // A generation's turn ends when its outcome is committed: at a `completing`
-  // hold or at terminal, whichever comes first, so a successor created at
-  // the hold starts after it.
   let mut turn_ended = false;
   for task in tasks.values() {
     let status = task.state.status();

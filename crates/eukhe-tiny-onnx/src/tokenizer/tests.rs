@@ -1,9 +1,3 @@
-//! The tokenizer against ids the reference implementation (Hugging Face
-//! `tokenizers` 0.23.2) gave for the same text and file, captured once.
-//! The model-file tests need `EUKHE_TINY_TEST_MODELS` (a directory with
-//! `lfm2.5-230m/` and `whisper-base/`) and skip when it is unset; the
-//! byte-level vocabulary tests run everywhere.
-
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -316,9 +310,6 @@ fn merges_go_by_rank_and_added_tokens_split_first() {
   let tokenizer = &*BYTE_LEVEL;
   let text = "abc<s>xy abd<s>x";
   let ids = tokenizer.encode(text).expect("encode");
-  // "abc": (b, c) before (a, b), then (a, bc). "<s>x" is the longest
-  // added token at its position; the "xy" it cuts is not matched.
-  // " abd": Ġ, ab, d.
   assert_eq!(
     (
       ids.clone(),

@@ -1,6 +1,3 @@
-//! Worker adoption: the boot discovery pass and the per-worker
-//! adoption outcomes.
-
 use std::sync::Arc;
 
 use super::{
@@ -69,13 +66,6 @@ impl Supervisor {
     for resident in self.registry.list().await {
       self.schedule_owned_worker_cleanup(&resident).await;
     }
-    // The boot roster seed runs exactly once, in the background, now
-    // that adoption settled: the registry's residents are the seed
-    // roots. TS awaits its seed before adoption; the Rust daemon
-    // deliberately accepts before and during adoption, so the seed
-    // follows the pass and its one `roster_update` publish carries
-    // the rows to early subscribers. Tests drain the pending-seed
-    // barrier for completion.
     self.spawn_roster_boot_seed();
   }
 
@@ -101,23 +91,6 @@ impl Supervisor {
       return;
     }
     let socket_path = PathBuf::from(&descriptor.socket_path);
-    // A tombstoned descriptor belongs to its recorded process, not
-    // whichever listener now owns its pathname. A dead pid (or a
-    // recycled one with a different start id) must bypass auth and
-    // finish the stop; a foreign listener can otherwise keep adoption
-    // waiting behind the worker-auth budget. TS adoptOrRecoverWorker
-    // checks the recorded pid before connecting a stopped worker.
-    // Ordinary descriptors retain the existing socket-based revival
-    // decision, which also handles descriptors without a start id.
-    // The identity probes are the tombstone's alone: an ordinary
-    // descriptor's stop term is `stop_requested_at.is_none()` and the
-    // OR never reads the probes, so running them for every descriptor
-    // pays a process spawn (`ps` on Unix platforms without /proc or
-    // sysctl) inside the async adoption task - blocking an executor
-    // worker at boot. The tombstoned path runs the probes off the
-    // runtime through `spawn_blocking`; a join failure conservatively
-    // treats the recorded process as alive (the graceful IPC leg
-    // below degrades to the same finalize a dead verdict runs).
     let tombstoned = descriptor.stop_requested_at.is_some();
     let recorded_process_alive = if tombstoned {
       let pid = descriptor.pid as u32;
@@ -139,31 +112,11 @@ impl Supervisor {
     let pid = descriptor.pid;
     let journal_path = PathBuf::from(&descriptor.recovery_journal_path);
     let resident = ResidentWorker::new(worker_id.clone(), descriptor, path);
-    // The durable pending FIRST: a failed identity persist left a side
-    // record beside this descriptor carrying the moved-to identity —
-    // apply it before any routing, relaunch, or revival can act on the
-    // stale record (a revived worker replays the moved-to session's
-    // create path), and retry the record's persist: the repair removes
-    // the side record, a failure arms the resident's pending marker
-    // for the first roster write.
     self.apply_identity_pending(&resident).await;
-    // The stop tombstone outranks liveness (TS's stop ownership: the
-    // stop was durable intent BEFORE the worker was told): a
-    // supervisor that died between the tombstone and the worker's
-    // shutdown finishes the stop on the next boot — never adopts the
-    // still-reachable worker as healthy (that would drop the stop and
-    // leave the stopped session resident).
     if resident.descriptor.lock().await.stop_requested_at.is_some() {
       self.finish_tombstoned_stop(&resident, alive).await;
       return;
     }
-    // The adoption answer plus the revival's spawned child, when one
-    // was launched: the monitor must watch the process that actually
-    // runs, never the descriptor's stale pre-restart pid (the
-    // zombie-holder incident: a revived worker was alive and serving
-    // while the monitor polled the dead pid the supervisor replaced,
-    // counted six phantom exits, gave up on the id, and left the live
-    // holder - lease and all - orphaned with every create refused).
     let result = if alive {
       let worker_build = resident
         .descriptor
@@ -180,14 +133,6 @@ impl Supervisor {
             .connect_adopted_worker(&resident, &worker_id, "boot")
             .await;
           if adopted.is_err() {
-            // A live worker this boot cannot reach would keep the
-            // session's lease with no supervisor routing to it:
-            // the retry under the restart budget below stops it
-            // before each relaunch (never beside it). Only a
-            // recorded start id proves the pid is still that
-            // worker; without one the pid may be recycled, and
-            // the give-up's belt (`reap_abandoned_workers`) is
-            // left to find it.
             let start_id = resident.descriptor.lock().await.process_start_id.clone();
             match start_id {
                             Some(start_id) => {
@@ -208,28 +153,11 @@ impl Supervisor {
     } else {
       let interrupted = crate::journal::WorkerRecoveryJournal::read_interrupted(&journal_path);
       if !interrupted {
-        // Dead worker with no durable busy state: not interrupted
-        // work. Leave it down (the descriptor stays on disk, inert)
-        // — the session reopens lazily through the next client
-        // create, like a TS supervisor that parks dead workers
-        // instead of reviving them.
         self.log_line(&format!(
                     "session worker {worker_id} was idle at exit; not revived (reopens on the next client open)"
                 ));
         return;
       }
-      // The revival ownership gate: the busy-evidence filter above
-      // answered "did the journal ever prove live work?"; this gate
-      // answers "is that proof still a genuine interruption THIS
-      // boot must heal?" A give-up verdict (lifecycle `failed`), a
-      // stopped session (the #2592 archived belt), a live session
-      // lease held by another worker (this daemon's or another
-      // daemon's, on a shared agent dir), or busy evidence older
-      // than the freshness bound each vetoes the relaunch: the
-      // descriptor stays down and the session reopens through the
-      // next client create. Without the gate a boot re-storms the
-      // same dead slots (stale journals outliving their era) and
-      // resurrects stopped sessions as active workers.
       let busy_recorded_at =
         crate::journal::WorkerRecoveryJournal::latest_busy_recorded_at(&journal_path);
       let gated = resident.descriptor.lock().await;
@@ -247,21 +175,11 @@ impl Supervisor {
         ));
         return;
       }
-      // Dead worker with journal-proven live work: relaunch from the
-      // durable create command. The worker rehydrates the session
-      // store, restoring history and the persisted queue snapshot.
-      // The spawned child rides out to the monitor arming below: the
-      // descriptor's pid is the DEAD pre-restart holder, and a
-      // monitor parked on it reports a phantom exit of a process
-      // this very adoption just launched.
       self.relaunch_worker(&resident).await.map(Some)
     };
     match result {
       Ok(revived_child) => {
         self.registry.insert(Arc::clone(&resident)).await;
-        // A live leftover keeps its real pid; a revived worker is
-        // watched through the child handle itself (the pid the
-        // spawn recorded in the descriptor, never the stale one).
         self.spawn_monitor(Arc::clone(&resident), revived_child, pid);
         // The adopted worker joins the roster from its live state.
         self.refresh_roster_entry(&resident).await;
@@ -334,11 +252,6 @@ impl Supervisor {
         Ok(resident) => resident,
         Err(error) => {
           let message = format!("{error:#}");
-          // The definitive unknown-worker refusal is observable
-          // (logged) and the worker retires on it: a live
-          // worker this supervisor will never adopt (its descriptor
-          // is gone, or its registration hit a stop tombstone)
-          // would otherwise hold its session lease forever.
           if message.starts_with(crate::registration::UNKNOWN_SESSION_WORKER_PREFIX) {
             self.log_line(&format!(
               "session worker {active_session_id} registration refused; the worker retires"
@@ -356,27 +269,12 @@ impl Supervisor {
         return fail("Session worker authentication failed");
       }
       let previous_worker_instance_id = descriptor.worker_instance_id.clone();
-      // A REPLACEMENT registration flips the roster's stale-delta
-      // slot to the replacement BEFORE the replacement is exposed
-      // anywhere — the descriptor update below, the persisted
-      // record, the recorded registration: a predecessor's pull or
-      // frame still in flight must already meet the slot naming the
-      // replacement (its own stamp mismatches and drops), never the
-      // predecessor it carries. A same-process re-register (a
-      // dropped supervisor link, a create replay) keeps the slot
-      // untouched — the counter did not restart.
       if previous_worker_instance_id.as_deref() != worker_instance_id.as_deref() {
         let replacement = worker_instance_id.clone().unwrap_or_default();
         let mut roster = self.roster.lock().unwrap();
         roster.note_worker_generation(&resident.worker_id, &replacement);
       }
       descriptor.pid = *pid;
-      // Refresh the identity from the live registrant (TS captures
-      // an identity while the process is known alive): a supervisor
-      // restart re-adopts the worker, and a pid that was recycled in
-      // between must not keep the old holder's identity. An
-      // unobservable start id keeps the previous value (a possibly
-      // live worker is never orphaned on a transient lookup failure).
       if let Some(start_id) = crate::protocol::process_start_id(*pid as u32) {
         descriptor.process_start_id = Some(start_id);
       }
@@ -393,23 +291,11 @@ impl Supervisor {
         descriptor.root_session_id = Some(session_id.clone());
       }
       descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-      // A (re-)registered worker refreshes its binding: the id stays
-      // addressable with its current durable identity across supervisor
-      // restarts, and a session file this id newly owns supersedes any
-      // earlier binding to it.
       self.record_session_binding(
         active_session_id,
         descriptor.root_session_id.as_deref(),
         descriptor.session_file.as_deref(),
       );
-      // The registration refreshes the resident in memory only — no
-      // persist here. The spawn record already carries the
-      // launch-time identity (pid, socket), and the create-completion
-      // persist (`launch_worker`'s post-create write) owns the next
-      // durable state — `Ready` with the session identity — as the
-      // metadata-survival barrier. The boot scan adopts a live worker
-      // socket-first regardless of the recorded lifecycle, and a dead
-      // worker's recovery replays the durable create command.
     }
     let record = self.registry.record_registration(registration).await;
     let verb = if record.epoch > 1 {
@@ -425,14 +311,6 @@ impl Supervisor {
     // Registration rebuilt the resident: refresh its roster entry from
     // the live worker so the roster reflects the re-registered state.
     self.refresh_roster_entry(&resident).await;
-    // A worker that registers after the boot seed (a supervisor
-    // restart's re-registration, a mid-tree resume, a wakened ledger
-    // child) publishes its passive ledger family in the background:
-    // TS reseeds the family when the worker's first roster snapshot
-    // applies (`applyWorkerRosterSnapshot`), and this port's workers
-    // push only their own summary, so the daemon walks the family
-    // here instead. Registration answers on the client's open path -
-    // the seed never blocks it.
     let family_root = {
       let descriptor = resident.descriptor.lock().await;
       descriptor
@@ -474,22 +352,12 @@ impl Supervisor {
     let content = match std::fs::read_to_string(&descriptor_path) {
       Ok(content) => content,
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-        // The TS unknown-worker error: this supervisor holds no
-        // descriptor for the identity, so it can never adopt the
-        // registrant. The worker treats the verdict as terminal
-        // (the refused-registration self-heal) and retires
-        // instead of retrying forever.
         return Err(anyhow!(
           "{}: {}",
           crate::registration::UNKNOWN_SESSION_WORKER_PREFIX,
           registration.active_session_id
         ));
       }
-      // An unreadable descriptor is NOT an unknown worker: the
-      // identity exists on disk, and retiring it over a transient
-      // I/O failure (permissions, a torn read) would strand a live
-      // lease holder behind a healable condition. The worker keeps
-      // its backoff loop; the next attempt re-reads the file.
       Err(error) => {
         return Err(anyhow!(
           "descriptor read failed for {}: {error}",
@@ -509,33 +377,8 @@ impl Supervisor {
       descriptor,
       descriptor_path,
     );
-    // The durable pending (the same repair the descriptor adoption
-    // runs): the registration rebuilt the resident from the PERSISTED
-    // record — apply the failed follow's side record before the
-    // routing opens, so the in-memory identity serves the moved-to
-    // session even when the reconciliation pull below fails (the
-    // quarantine fences the routes until the live word lands).
     self.apply_identity_pending(&resident).await;
-    // A tombstoned identity is mid-stop (TS `adoptOrRecoverWorker`'s
-    // stopRequestedAt branch): adoption finishes the stop — the
-    // original command forwarded, the variant's finalize belt, the
-    // descriptor retired with the process — and never adopts the
-    // worker as healthy (that would undo the stop and leave the
-    // stopped session held by the leftover process). The refusal is
-    // definitive: the registrant is the process the stop must retire,
-    // so it exits on the verdict instead of re-registering into the
-    // same unfinished stop.
     if resident.descriptor.lock().await.stop_requested_at.is_some() {
-      // The registering process is the identity the stop must
-      // retire: the persisted descriptor still carries the stopped
-      // worker's stale pid, so observing the registrant's live
-      // identity first keeps the retire pass's escalation - and the
-      // descriptor's death - tied to the process that actually
-      // holds the session (TS `adoptOrRecoverWorker` persists the
-      // observed start id after its authenticated connect).
-      // Without this, a replacement registrant's stop would retire
-      // the stale pid, conclude the replacement was gone, and
-      // orphan the live worker as an unadoptable lease holder.
       {
         let mut descriptor = resident.descriptor.lock().await;
         descriptor.pid = registration.pid;
@@ -557,9 +400,6 @@ impl Supervisor {
       ));
     }
     if adoption == Adoption::Replace {
-      // The registrant runs another build: it is not adopted. The
-      // persisted pid is stale, so the live registrant's identity
-      // is recorded first: the handover waits for this process.
       {
         let mut descriptor = resident.descriptor.lock().await;
         descriptor.pid = registration.pid;
@@ -594,20 +434,7 @@ impl Supervisor {
     self
       .connect_worker(resident, worker_connect_deadline())
       .await?;
-    // The adopted worker may already serve a whole-session replacement
-    // that the persisted descriptor never learned
-    // (a fork/switch whose identity persist failed before
-    // this restart). Pull the live state BEFORE the resident joins the
-    // registry: the roster write carries the identity follow, so the
-    // descriptor, the persisted record, and the binding re-bind onto
-    // the session the worker actually serves before any client route
-    // can resolve them.
     if !self.refresh_roster_entry(resident).await {
-      // A failed pull is not proof the worker is dead: the persisted
-      // identity is unreconciled, so the resident is quarantined
-      // from every identity route until the live word lands (a slow
-      // pull retries; the worker's own roster push or a later pull
-      // clears the fence).
       resident.mark_identity_quarantined();
       self.spawn_identity_reconciliation_retry(resident);
       self.log_line(&format!(
@@ -948,9 +775,6 @@ mod build_tests {
   /// reached gets the stop escalation, which leaves its storage
   /// resumable. The relaunch on this build is the existing relaunch
   /// path; here the supervisor is stopping, so no worker image runs.
-  // Linux-only: the stop escalation it asserts signals through a pidfd;
-  // other platforms have none, so the daemon never signals the
-  // unverifiable pid.
   #[cfg(target_os = "linux")]
   #[tokio::test]
   async fn a_registrant_of_another_build_is_not_adopted() {

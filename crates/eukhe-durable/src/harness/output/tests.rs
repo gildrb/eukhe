@@ -1,6 +1,3 @@
-//! Port of `test/harness-output.test.ts` and
-//! `test/harness-output-skip.test.ts`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -491,9 +488,6 @@ fn pick(next: &mut (impl FnMut() -> f64 + ?Sized), n: usize) -> usize {
   index
 }
 
-// Decoded shell output: ASCII, multi-byte and astral characters, replacement
-// characters, CR/LF, tabs, and control characters that sanitizing removes
-// after bounding.
 const ALPHABET: [&str; 15] = [
   "a", "b", "z", " ", "\n", "\n", "\n", "\r\n", "\t", "é", "€", "😀", "\u{fffd}", "\x01", "\x1b",
 ];
@@ -600,10 +594,6 @@ fn check_seed(seed: u32) {
   assert_eq!(skipping.snapshot(), full.snapshot(), "seed {seed}");
 }
 
-// Progress commits snapshot at arbitrary moments; snapshots compact what is
-// stored and must never change the window. A compaction to exactly the kept
-// window lost the character that decides where a later window's first line
-// starts.
 #[test]
 fn keeps_the_same_tail_whenever_progress_snapshots_happen() {
   for seed in 1..=3000 {

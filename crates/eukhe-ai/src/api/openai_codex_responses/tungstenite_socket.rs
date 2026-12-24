@@ -1,9 +1,3 @@
-//! The runtime WebSocket (TS global `WebSocket`, Bun flavor with proxy
-//! support) over tokio-tungstenite. The failure texts follow the Bun
-//! runtime surface the old eukhe port probe-verified: connect failures are
-//! `error` events `WebSocket connection to '<url>' failed: <cause>`, socket
-//! and frame failures are `close` events with Bun's codes and reasons.
-
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 

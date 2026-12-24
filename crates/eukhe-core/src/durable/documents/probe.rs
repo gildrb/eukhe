@@ -1,13 +1,3 @@
-//! The documents tools' writes as an exactly-once effect (spec O1-O8,
-//! `eukhe_bend::rules::once`). Before any file of a call can change, the
-//! call records in its tool task ([`ToolExecutionApi::probe`], durable
-//! before it returns) every file it is about to change, with the sha-256
-//! of the bytes it replaces and of the bytes it writes ([`ProbeWitness`]).
-//! A restart that finds the call started and unsettled looks at those
-//! files ([`probe`]): each holds its new bytes, the write landed; each
-//! holds its old bytes, it never will (the process that wrote is dead);
-//! anything else, nobody can tell.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 

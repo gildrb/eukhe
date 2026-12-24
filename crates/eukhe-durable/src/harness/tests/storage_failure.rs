@@ -1,25 +1,3 @@
-//! Port of `test/harness-storage-failure.test.ts`.
-//!
-//! Tests with no Rust counterpart, skipped:
-//! - "reports a listener or onReport whose promise rejects, without an
-//!   unhandled rejection": Rust commit/close listeners and `on_report` are
-//!   synchronous and cannot reject; there are no unhandled rejections.
-//! - "reports a throwing commit or close listener and runs the others; the
-//!   commit stands": Rust commit and close listeners return `()` and cannot
-//!   throw.
-//! - "keeps feeding the other observers of a view when one throws": a Rust
-//!   `ViewObserver::publication` returns `()` and cannot throw.
-//! - "contains a fulfilled thenable that calls only its fulfillment handler"
-//!   and "contains a rejected promise from another realm": JS-only
-//!   (`contained` over thenables and `node:vm` realms).
-//! - "faults only the task, and ends only the watch, for a thrown value that
-//!   cannot be formatted": JS-only (a thrown non-`Error` value); Rust errors
-//!   always format.
-//! - "reports a throwing clock once, also when the report handler reads the
-//!   clock again" and "keeps working when onReport throws, and falls back to
-//!   Date.now when the clock throws": Rust host callbacks (`now`,
-//!   `on_report`) cannot throw.
-
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

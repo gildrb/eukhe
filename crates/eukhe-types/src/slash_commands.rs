@@ -1,14 +1,3 @@
-//! The builtin slash-command vocabulary. Port of `core/slash-commands.ts`:
-//! the command table every surface shares (the interactive TUI, the session
-//! engine's command admission, and CLI suggestion help), plus the parse
-//! over it. The suggestion for a mistyped name is the compiled core's
-//! (`eukhe_bend::rules::slash`).
-//!
-//! Pure data and pure functions only. This is the shared-vocabulary crate:
-//! the TUI cannot import the session engine, and one table must serve both
-//! sides, so the data lives here (the TS product keeps the same single
-//! table in core and imports it from its TUI).
-
 use std::collections::HashMap;
 
 use crate::model_roles::ModelRole;

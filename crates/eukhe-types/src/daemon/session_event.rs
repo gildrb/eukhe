@@ -1,9 +1,3 @@
-//! The session event stream: one typed [`SessionEvent`] per change of an
-//! attached session (`session_event` frames). The worker projects its durable
-//! agent events onto this vocabulary once; the TUI, the Signal gateway, and
-//! the ACP adapter all fold the same typed events, and the RPC mode writes
-//! their serde form (the pi event shapes) to stdout.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

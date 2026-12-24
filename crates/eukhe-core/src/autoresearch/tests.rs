@@ -1,9 +1,3 @@
-//! The autoresearch loop end to end on a real temporary git repository:
-//! the branch, the harness commit, a baseline, a kept improvement and its
-//! commit, a worse keep the Lab refuses, a discard that resets the tree, a
-//! crash, the iteration cap, and the replay of the log after a reopen;
-//! and a run's steps through the caller's hooks.
-
 use std::future::Future;
 use std::path::Path;
 use std::process::Command;
@@ -81,17 +75,23 @@ async fn run(lab: &Autoresearch) -> Value {
     .value
 }
 
+#[derive(Clone, Copy)]
+enum HookDecision {
+  Allow,
+  Refuse,
+}
+
 /// Hooks that answer `allow` before each step and keep what they saw.
 struct Hooks {
-  allow: bool,
+  decision: HookDecision,
   asked: Mutex<Vec<String>>,
   ran: Mutex<Vec<(String, i32)>>,
 }
 
 impl Hooks {
-  fn new(allow: bool) -> Arc<Self> {
+  fn new(decision: HookDecision) -> Arc<Self> {
     Arc::new(Self {
-      allow,
+      decision,
       asked: Mutex::default(),
       ran: Mutex::default(),
     })
@@ -106,7 +106,10 @@ impl Steps for Hooks {
     _effects: ShellEffects,
   ) -> impl Future<Output = bool> + Send {
     self.asked.lock().unwrap().push(command.to_owned());
-    std::future::ready(self.allow)
+    std::future::ready(match self.decision {
+      HookDecision::Allow => true,
+      HookDecision::Refuse => false,
+    })
   }
 
   fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send {
@@ -297,12 +300,7 @@ Follow the autoresearch skill."
   // A reopen replays the log to the very same state.
   let live = lab.snapshot().await.unwrap();
   let workspace = Workspace::of(&repo).await.unwrap();
-  let dir = Store::dir_of(
-    &home.path().join("autoresearch"),
-    &workspace.root,
-    workspace.branch.as_deref(),
-    true,
-  );
+  let dir = Store::dir_of(&home.path().join("autoresearch"), &workspace);
   let (_, mut replayed) = Store::open(dir).unwrap();
   assert_eq!(replayed.snapshot().unwrap(), live);
 }
@@ -363,7 +361,7 @@ async fn a_runs_steps_go_through_the_callers_hooks() {
     .await
     .unwrap();
 
-  let refusing = Hooks::new(false);
+  let refusing = Hooks::new(HookDecision::Refuse);
   let refused = lab
     .run(Duration::from_secs(60), Arc::clone(&refusing))
     .await
@@ -377,7 +375,7 @@ async fn a_runs_steps_go_through_the_callers_hooks() {
   assert_eq!(*refusing.asked.lock().unwrap(), ["bash autoresearch.sh"]);
   assert!(refusing.ran.lock().unwrap().is_empty());
 
-  let allowing = Hooks::new(true);
+  let allowing = Hooks::new(HookDecision::Allow);
   let ran = lab
     .run(Duration::from_secs(60), Arc::clone(&allowing))
     .await

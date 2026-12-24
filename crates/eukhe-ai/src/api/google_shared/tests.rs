@@ -1,8 +1,3 @@
-//! Ports of `google-shared-convert-tools`, `google-shared-gemini3-unsigned-tool-call`,
-//! `google-shared-image-tool-result-routing`, `google-shared-retry`,
-//! `google-shared-signed-empty-blocks`, `google-thinking-signature`, and the
-//! `resolveGoogleThinkingLevel` case of `google-thinking-level-map`.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -22,10 +17,6 @@ fn strict_capable(tools: &[Tool]) -> StrictPlan {
   };
   StrictPlan::new(tools, support, None).unwrap()
 }
-
-// ---------------------------------------------------------------------------
-// google-shared-convert-tools.test.ts
-// ---------------------------------------------------------------------------
 
 fn make_tool(parameters: JsonValue) -> Tool {
   Tool {
@@ -242,10 +233,6 @@ fn forced_tool_choices_use_any_mode_and_name_the_tool() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// google-shared-gemini3-unsigned-tool-call.test.ts
-// ---------------------------------------------------------------------------
-
 fn gemini3_model(api: &str, provider: &str, id: &str) -> Model {
   model(&json!({
       "id": id,
@@ -441,10 +428,6 @@ fn does_not_add_a_thought_signature_for_non_gemini_3_models() {
     .all(|part| part["functionResponse"].get("id").is_none()));
 }
 
-// ---------------------------------------------------------------------------
-// google-shared-image-tool-result-routing.test.ts
-// ---------------------------------------------------------------------------
-
 fn image_model(id: &str) -> Model {
   model(&json!({
       "id": id,
@@ -500,10 +483,6 @@ fn nests_image_tool_results_for_gemini_3_google_api_models() {
   assert_eq!(image_response["parts"].as_array().unwrap().len(), 1);
   assert!(image_response["parts"][0].get("inlineData").is_some());
 }
-
-// ---------------------------------------------------------------------------
-// google-shared-retry.test.ts
-// ---------------------------------------------------------------------------
 
 /// Shaped like `@google/genai`'s `ApiError`: has `status`, but no `headers`.
 fn google_api_error(status: u16) -> Thrown {
@@ -577,10 +556,6 @@ async fn does_not_retry_a_non_retryable_status() {
   assert_eq!(error.to_string(), "got status: 400");
   assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
-
-// ---------------------------------------------------------------------------
-// google-shared-signed-empty-blocks.test.ts
-// ---------------------------------------------------------------------------
 
 const VALID_SIG: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
 
@@ -680,10 +655,6 @@ fn still_drops_signed_empty_blocks_from_a_different_provider_model() {
   assert!(!turn.to_string().contains(VALID_SIG));
 }
 
-// ---------------------------------------------------------------------------
-// google-thinking-signature.test.ts
-// ---------------------------------------------------------------------------
-
 #[test]
 fn treats_part_thought_true_as_thinking() {
   assert!(is_thinking_part(Some(&json!(true)), None));
@@ -725,10 +696,6 @@ fn updates_the_signature_when_a_new_non_empty_signature_arrives() {
     Some("sig-2")
   );
 }
-
-// ---------------------------------------------------------------------------
-// google-thinking-level-map.test.ts (resolveGoogleThinkingLevel)
-// ---------------------------------------------------------------------------
 
 fn level_map_model(map: &JsonValue) -> Model {
   model(&json!({

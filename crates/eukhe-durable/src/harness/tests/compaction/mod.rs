@@ -1,7 +1,3 @@
-//! Port of `test/harness-compaction.test.ts` (range selection and
-//! serialization are unit tests of `harness::compaction`): a scripted faux
-//! model that answers agent and summarization requests from separate queues.
-
 mod automatic;
 mod continuation;
 mod deadline;

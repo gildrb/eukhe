@@ -1,36 +1,3 @@
-//! `TypeBox` 1.3.27 schema builder (TS `import { Type } from "typebox"`, which
-//! pi-ai re-exports).
-//!
-//! Every builder returns a [`TSchema`]: the JSON Schema `TypeBox` serializes
-//! (`JSON.stringify(Type.X(..))`, key order included) together with the
-//! non-enumerable markers `TypeBox` attaches to each node (`~kind`,
-//! `~optional`, `~readonly`, `~unsafe`). Tool parameters built here
-//! (`TSchema` → [`ToolSchema`]) validate exactly like the TS ones:
-//! `validate_tool_arguments` runs `Value.Convert` on them (`Type::integer()`
-//! turns `"42"` into `42`), and not on plain JSON schemas.
-//!
-//! Options are the TS option objects (`{ description, minLength, ... }`) as a
-//! [`JsonObject`]; they are merged after the builder's own keys, like
-//! `{ ...schema, ...options }`.
-//!
-//! ```
-//! use eukhe_ai::typebox::Type;
-//! use serde_json::json;
-//!
-//! let schema = Type::object([
-//!     ("path", Type::string()),
-//!     ("offset", Type::optional(Type::integer())),
-//! ]);
-//! assert_eq!(
-//!     schema.json(),
-//!     &json!({
-//!         "type": "object",
-//!         "required": ["path"],
-//!         "properties": { "path": { "type": "string" }, "offset": { "type": "integer" } }
-//!     })
-//! );
-//! ```
-
 pub(crate) mod algebra;
 #[cfg(test)]
 mod tests;

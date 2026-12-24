@@ -1,5 +1,3 @@
-//! Token usage, its cost, and stop reasons.
-
 use serde::{Deserialize, Serialize};
 
 use super::string_enum::string_enum;
@@ -91,20 +89,12 @@ string_enum! {
 
 impl From<DoneReason> for StopReason {
   fn from(reason: DoneReason) -> Self {
-    match reason {
-      DoneReason::Stop => Self::Stop,
-      DoneReason::Length => Self::Length,
-      DoneReason::ToolUse => Self::ToolUse,
-      DoneReason::Deferred => Self::Deferred,
-    }
+    Self::parse(reason.as_str()).expect("DoneReason is a StopReason wire word")
   }
 }
 
 impl From<ErrorReason> for StopReason {
   fn from(reason: ErrorReason) -> Self {
-    match reason {
-      ErrorReason::Aborted => Self::Aborted,
-      ErrorReason::Error => Self::Error,
-    }
+    Self::parse(reason.as_str()).expect("ErrorReason is a StopReason wire word")
   }
 }

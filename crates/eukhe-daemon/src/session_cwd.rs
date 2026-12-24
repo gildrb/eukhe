@@ -1,11 +1,3 @@
-//! The working directory of a session. A session runs in the directory its
-//! create names (or, for a reopen that names none, the one its saved
-//! session recorded), and that directory must exist. Nothing falls back
-//! to `/` or to the supervisor's own working directory: the tools resolve
-//! paths against the cwd, so a wrong cwd widens what they reach. The
-//! verdict is the compiled core's (`eukhe_bend::rules::fsmode::session_cwd`,
-//! `bend/fsmode.bend`, laws `cwd_opens_only_named_dir` and `fsmode_ffi_answers`).
-
 use std::path::PathBuf;
 
 use eukhe_bend::rules::fsmode::{Cwd, Stat};

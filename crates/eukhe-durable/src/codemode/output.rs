@@ -1,7 +1,3 @@
-//! Port of pi-durable `codemode/output.ts`: the code mode tool result's
-//! layout for a script's result: the header, the output items with their
-//! markers, the error, the token budget, and the saved images.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::future::Future;
@@ -333,9 +329,6 @@ async fn truncate<W: OutputFiles>(
     String::new()
   };
   let original_tokens = tokenizer.count_text(&combined);
-  // The head is a start and the tail an end of the text: the cut is the
-  // text between them (none when the line limit alone cut and they
-  // overlap).
   let removed = combined
     .get(head.len()..combined.len().saturating_sub(tail.len()))
     .map_or(0, |middle| tokenizer.count_text(middle));

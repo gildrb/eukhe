@@ -1,8 +1,3 @@
-//! The unit-test fixture builder: an in-memory legacy session (header plus
-//! an appended entry chain) and the plain full-file write that seeds the
-//! legacy JSONL files the read-only readers, scans, and import consume.
-//! Production never writes legacy session files.
-
 use super::{
   fs, read::session_header_line, Context, EntryType, HashMap, Map, PathBuf, Result, SessionEntry,
   SessionFile, SessionHeader, Value, Write,

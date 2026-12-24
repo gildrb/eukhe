@@ -1,5 +1,3 @@
-//! Retry policy shared by Bedrock runtime and credential requests.
-
 const THROTTLING_ERROR_CODES: [&str; 14] = [
   "BandwidthLimitExceeded",
   "EC2ThrottledException",

@@ -1,6 +1,3 @@
-//! JSON-over-`fetch` request and response helpers the classifier APIs share
-//! (port of `src/api/classifier-shared.ts`).
-
 use std::future::pending;
 use std::sync::{Arc, LazyLock};
 
@@ -443,10 +440,19 @@ pub(crate) fn fail(
   error: &Thrown,
   prefix: &str,
 ) {
+  fail_with_message(output, options, provider_error_display(error, Some(prefix)));
+}
+
+/// Records a caught classifier failure message and its stop reason.
+pub(crate) fn fail_with_message(
+  output: &mut ClassifierResult,
+  options: &ClassifierOptions,
+  message: String,
+) {
   output.stop_reason = if aborted(options) {
     ClassifierStopReason::Aborted
   } else {
     ClassifierStopReason::Error
   };
-  output.error_message = Some(provider_error_display(error, Some(prefix)));
+  output.error_message = Some(message);
 }

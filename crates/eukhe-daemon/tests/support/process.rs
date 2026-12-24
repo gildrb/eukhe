@@ -1,7 +1,3 @@
-//! A daemon process an e2e test spawned: stopped with its whole process
-//! tree on drop, plus the socket readiness polls. Binary-agnostic: the CLI
-//! e2e tests include it too.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::path::{Path, PathBuf};

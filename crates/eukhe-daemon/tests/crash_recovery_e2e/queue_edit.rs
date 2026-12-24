@@ -1,12 +1,3 @@
-//! Exactly-once queue edits (spec O1, O5, O7): a queue edit withdraws the
-//! queued inputs from the edited position on and admits them again in the
-//! new order. A real worker is killed (`SIGKILL`) at each point of the edit
-//! (`EUKHE_TEST_KILL_AT=message:<point>`: `intended` once the inputs to
-//! admit again are stashed durably, `started` once they are withdrawn,
-//! `finished` once the store is final); after the restart and a
-//! `resume_queue`, every queued input is delivered exactly once: none lost
-//! to the withdrawal, none doubled by the stash or a repeated admission.
-
 use super::*;
 
 /// The stored user entries whose text is `message`.

@@ -1,6 +1,3 @@
-//! Test fixtures shared by the utility tests (the TS tests build the same
-//! shapes with `fauxAssistantMessage`).
-
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, StopReason, TextContent, Usage};
 
 /// TS `fauxAssistantMessage(content, { stopReason, errorMessage })`.

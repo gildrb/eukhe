@@ -4,11 +4,9 @@ use serde_json::json;
 
 use super::{render_json, render_text, Answer};
 
-/// Sat 2026-07-25 17:20:00 UTC.
 const NOW: u64 = 1_785_000_000_000;
 const HOUR: u64 = 3_600_000;
 
-/// The test zone: UTC+2. Each instant the tests use, broken down.
 fn clock(epoch_ms: u64) -> Option<LocalTime> {
   let at = |day: u32, hour: u32, minute: u32| LocalTime {
     year: 2026,

@@ -1,5 +1,3 @@
-//! Submission records (`types.ts`, spec §2, §6).
-
 use eukhe_chord::json::JsonValue;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

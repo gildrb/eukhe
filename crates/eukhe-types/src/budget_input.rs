@@ -1,14 +1,3 @@
-//! The budget amounts a user types, read the same by every surface (the
-//! CLI's `--budget-*` flags and `eukhe budget`, `/budget set` and `/budget
-//! add`, a message's `/b` prefix).
-//!
-//! Cost in dollars (`1.50`, `$1.50`; stored in micro-dollars, rounded up),
-//! tokens (`200000`, `200k`, `1.5m`), time (`90s`, `10m`, `2h`; stored in
-//! milliseconds: the wall-clock duration of the budget from when it is
-//! set, or by how much `add` moves the deadline), tool calls and model
-//! requests (plain integers). Each is more than zero and at most
-//! [`BUDGET_AMOUNT_MAX`] in its stored unit.
-
 use crate::budget::{BudgetDimension, BudgetLimits, LimitValue, RunLimits, BUDGET_AMOUNT_MAX};
 
 /// The keys of `/budget set` and `/budget add`, as their errors list them.

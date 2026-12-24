@@ -1,6 +1,3 @@
-//! One streamed request with durable throttled partials (TS
-//! `streamResponse`).
-
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eukhe_chord::context::{with_context_value, AbortController, AbortSignal, Context};
@@ -280,9 +277,6 @@ pub(super) async fn stream_response(
     .stream_simple(model, request_context(messages), options.into());
   let mut iter = events.events();
   while let Some(event) = iter.next().await {
-    // A partial without content, such as pi-ai's opening `start` event,
-    // shows nothing; a deferred response never gets past it, so it never
-    // leaves a partial.
     let Some(partial) = event.partial() else {
       continue;
     };

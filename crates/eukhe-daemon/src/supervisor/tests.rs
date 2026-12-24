@@ -32,9 +32,6 @@ async fn a_failed_relaunch_accumulates_to_the_give_up_cap() {
   let dir = tempfile::TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).unwrap();
-  // The relaunch fails deterministically: the logs dir cannot be created
-  // (a file stands where it would go), so every spawn dies at the worker
-  // stderr log's open.
   std::fs::write(agent_dir.join("logs"), "not a directory").unwrap();
   let supervisor = Arc::new(
     Supervisor::new(SupervisorOptions {
@@ -158,10 +155,6 @@ async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
   let dir = tempfile::TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).unwrap();
-  // A hand-off the watch misses (the unfixed tree) reaches the crash
-  // arm: its relaunch must fail deterministically (the logs dir cannot
-  // be created - a file stands where it would go) instead of spawning
-  // the test binary as a worker.
   std::fs::write(agent_dir.join("logs"), "not a directory").unwrap();
   let supervisor = Arc::new(
     Supervisor::new(SupervisorOptions {
@@ -198,9 +191,6 @@ async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
     );
   }
   {
-    // A relaunch elsewhere took the resident: the pid no longer names
-    // the watched process, so the watch hands off instead of running
-    // the crash arm over the replacement.
     let mut worker = std::process::Command::new("sleep")
       .arg("600")
       .spawn()
@@ -669,9 +659,6 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
     last_error: None,
     rest: Map::default(),
   };
-  // The persist target is a directory: the stop tombstone's
-  // atomic write cannot land there (the rename onto a directory
-  // fails), so the stop never durably starts.
   let persist_target = sessions_dir.join("w.d");
   std::fs::create_dir(&persist_target).unwrap();
   let resident = ResidentWorker::new("w-live".to_string(), descriptor, persist_target);
@@ -814,12 +801,6 @@ async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
     descriptor,
     descriptor_path.clone(),
   ));
-  // The fake worker connection: the routed `shutdown` reply is the
-  // flush barrier, so it is held until the test releases the turn's
-  // settle.
-  // The bounded command-channel type (the backpressure lane's
-  // request-path bound): one slot is plenty for the single routed
-  // `shutdown`.
   let (cmd_tx, mut cmd_rx) = mpsc::channel::<WorkerRequest>(1);
   *resident.cmd_tx.lock().await = Some(cmd_tx);
   let (shutdown_routed_tx, shutdown_routed_rx) = oneshot::channel::<()>();
@@ -887,11 +868,6 @@ async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
     .await
     .expect("the drain routes the worker's shutdown")
     .expect("the routed channel stays open");
-  // While the settle is held the pass can never finish (the routed
-  // reply is the flush barrier), so assert it stays unexited across
-  // a polled window: a fire-and-forget drain that retired the
-  // worker early fails here deterministically, not on one fixed
-  // sleep.
   let hold_deadline = std::time::Instant::now() + Duration::from_millis(100);
   while std::time::Instant::now() < hold_deadline {
     assert!(
@@ -1043,10 +1019,6 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// The worker-driven idle passivation handler (TS `idleEvictionMinutes`).
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn idle_passivation_requires_the_worker_token() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1076,11 +1048,6 @@ async fn idle_passivation_requires_the_worker_token() {
 
 #[tokio::test]
 async fn idle_passivation_refuses_a_client_owned_worker() {
-  // The owner refusal (TS `canEvictWorker`'s `hasOwnerClient` arm):
-  // ownership alone carries it (TS `clientOwned: noSession`). An
-  // unowned root passes this gate; with a route in flight, its ask
-  // defers instead of stopping the worker underneath it (the e2e
-  // drives the pass side end to end).
   let dir = tempfile::TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).unwrap();
@@ -1142,10 +1109,6 @@ async fn idle_passivation_refuses_a_client_owned_worker() {
       .contains("client-owned worker"),
     "the client-owned worker's ask is refused: {response:?}"
   );
-  // The eviction fence (TS `withEvictionFence`): a request in flight
-  // when the ask arrives defers the passivation — no stop, no
-  // tombstone — and the same ask stops the worker once the route
-  // drains.
   let resident = ResidentWorker::new("w-idle".to_string(), idle, dir.path().join("w-idle.d"));
   supervisor.registry.insert(resident.clone()).await;
   let in_flight = Arc::clone(&resident.inflight).try_acquire_owned().unwrap();
@@ -1179,9 +1142,6 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
   let dir = tempfile::TempDir::new().unwrap();
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).unwrap();
-  // The child's file lives in the session-artifacts tree (the RLM
-  // child shape): the saved-session catalog never resolves it, so the
-  // wake falls to the roster row.
   let artifacts = agent_dir.join("session-artifacts").join("child-1");
   std::fs::create_dir_all(&artifacts).unwrap();
   let session_file = artifacts.join("child-1.jsonl");
@@ -1378,9 +1338,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
     .expect("the spawn edge appends");
   assert_eq!(ledger.live_edges().expect("edges").len(), 1);
 
-  // The parent's delete rides the kill route with the marker; the
-  // route finds no resident and the passivation-aware arm must answer
-  // success WITH the tombstone applied.
   let outcome = supervisor
     .tombstone_saved_rlm_child(
       "child-gone",
@@ -1413,10 +1370,6 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
     )
     .await;
   assert!(miss.is_err(), "a selector with no edge must not delete");
-  // The stopped child's delete teardown mirrors the resident delete's
-  // end state (the second bot round's leftover-partition finding): the
-  // artifact partition is swept and the session carries the archived
-  // state - in its imported durable storage, the legacy file untouched.
   assert!(
     !artifacts.exists(),
     "the deleted child's artifact partition must be swept"
@@ -1467,11 +1420,6 @@ async fn the_stopped_childs_delete_removes_its_row_and_bills_the_parent() {
       "status": "idle",
   });
   supervisor.write_roster_summary(&parent_row, None);
-  // The idle-passivated child: its transcript lives under
-  // session-artifacts (the real RLM-delete shape - the flat catalog
-  // never lists it, so the bucket is its only billing surface), one
-  // billed assistant turn ($0.30) the delete captures into the
-  // tombstone, and the passivation's lingering unowned roster row.
   let child_transcript = agent_dir
     .join("session-artifacts")
     .join("root-1")
@@ -1774,9 +1722,6 @@ async fn a_ledger_child_wake_joins_an_already_hosting_resident() {
     .insert(std::sync::Arc::clone(&resident))
     .await;
   let before = supervisor.registry.list().await.len();
-  // The wake by the child's NAME (the ledger edge's live resolution):
-  // the catalog misses (the artifacts tree), the ledger matches, and
-  // the REUSE arm joins — no second launch.
   let route = supervisor
     .wake_saved_session("kid-1", /*script*/ None)
     .await;

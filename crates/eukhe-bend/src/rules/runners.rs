@@ -1,8 +1,3 @@
-//! The runners of code (`bend/runners.bend`, entry `bend/ffi_runners.bend`;
-//! `laws/runners.bend`): the tools a session installs with their caps and
-//! gates, and main's roster. Each function encodes its facts, calls
-//! [`Entry::Runners`] and decodes the decision.
-
 use eukhe_types::shell::ShellEffects;
 
 use super::shell::read_effects;

@@ -1,6 +1,3 @@
-//! Service errors that may cross a remote boundary (port of
-//! `services/errors.ts`).
-
 use std::fmt;
 use std::sync::Arc;
 

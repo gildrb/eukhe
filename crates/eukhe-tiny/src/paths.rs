@@ -1,7 +1,3 @@
-//! Where the tiny models live: installed files under
-//! `<agent dir>/models/tiny/<id>/`, worker sockets, bind locks and logs
-//! under `<agent dir>/run/tiny/`.
-
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};

@@ -1,16 +1,3 @@
-//! Golden-fixture test: Glm5 vs reference HF tokenizers
-//! (`add_special_tokens=False`).
-//!
-//! GLM-4.x note: GLM-5 is an ID-preserving superset of GLM-4.x (~3.5k extra
-//! merges), so GLM-4.x counts are near-exact under this table — no separate
-//! 4.x fixtures needed.
-//!
-//! The fixture includes directed `ignore_merges` probes: vocab tokens (e.g.
-//! ' 参考' = 99855) that HF's greedy merge order never produces bottom-up —
-//! plain BPE emits multiple ids (' 参考' → [26767, 224, 98580]) while
-//! `ignore_merges` emits the single whole-piece id. Verified against the
-//! Python reference with the flag toggled (tools/gen-glm-fixtures.py).
-
 use crate::utok::Encoding;
 
 #[test]

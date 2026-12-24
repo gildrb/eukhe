@@ -1,7 +1,3 @@
-//! Installed applications: the bundles in the standard folders and the
-//! running apps, resolved and opened through `NSWorkspace` (port of omp
-//! `crates/natives/src/desktop/macos/applications.rs`).
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -138,10 +134,7 @@ pub(super) fn open(
   activation: Activation,
   front_window: impl Fn(i32) -> Option<Window>,
 ) -> Result<Opened, Error> {
-  let activate = match activation {
-    Activation::Background => false,
-    Activation::Activate => true,
-  };
+  let activate = activation.activates();
   let pid = appkit::open_app(&app.path, activate)
     .map_err(|failure| platform(format!("{} did not open: {failure}", app.name)))?;
   Ok(Opened {
@@ -158,10 +151,7 @@ pub(super) fn open_document(
   activation: Activation,
   front_window: impl Fn(i32) -> Option<Window>,
 ) -> Result<Opened, Error> {
-  let activate = match activation {
-    Activation::Background => false,
-    Activation::Activate => true,
-  };
+  let activate = activation.activates();
   let failed = |failure| platform(format!("{target:?} did not open: {failure}"));
   let pid = match how {
     Document::Default => appkit::open_document(target, None, activate).map_err(failed)?,

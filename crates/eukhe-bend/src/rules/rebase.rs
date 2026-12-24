@@ -1,11 +1,3 @@
-//! The three-way rebase of a stale edit (`bend/rebase.bend`, entry
-//! `bend/ffi_rebase.bend`; `laws/rebase.bend`, spec
-//! `spec/harness/rebase.bend`). Rust sends the base's and the head's lines
-//! as ids (equal ids: equal lines) and the session's edits against the
-//! base; the core answers the edits against the head, or the refusal with
-//! its exact reason. The decision is the core's; this module only spells
-//! the request and reads the reply.
-
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 

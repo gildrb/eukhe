@@ -1,12 +1,3 @@
-//! Strict schema for one MCP service entry: the compiled built-ins and the
-//! user-authored `mcp-services.json` local sources (v1), validated with the
-//! shipped TS contract (`packages/ai/src/mcp/catalog.ts`
-//! `validateMcpServiceEntry`).
-//!
-//! Fail-closed: any unknown key, wrong type, or broken invariant rejects the
-//! entry (`deny_unknown_fields`: additive schema changes require a version
-//! bump).
-
 use serde::Deserialize;
 
 /// One catalog entry = one reviewed connection (endpoint) of a service
@@ -327,6 +318,14 @@ fn require_string(
     .ok_or_else(|| CatalogEntryError::new(entry_id, CatalogEntryFault::Empty { field }))
 }
 
+fn require_optional_string(
+  entry_id: &str,
+  field: &'static str,
+  value: Option<&str>,
+) -> Result<(), CatalogEntryError> {
+  value.map_or(Ok(()), |value| require_string(entry_id, field, value))
+}
+
 fn require_https_url<'a>(
   entry_id: &str,
   field: &'static str,
@@ -414,21 +413,21 @@ impl McpServiceEntry {
     {
       return fail(CatalogEntryFault::SetupReason);
     }
-    for field in self.setup.fields.iter().flatten() {
+    self.setup.fields.iter().flatten().try_for_each(|field| {
       require_string(&at, "setup.fields[].id", &field.id)?;
       require_string(&at, "setup.fields[].label", &field.label)?;
-      if let Some(credential_set) = &field.credential_set {
-        require_string(&at, "setup.fields[].credentialSet", credential_set)?;
-      }
-    }
-    if let Some(oauth) = &self.oauth {
+      require_optional_string(
+        &at,
+        "setup.fields[].credentialSet",
+        field.credential_set.as_deref(),
+      )
+    })?;
+    self.oauth.iter().try_for_each(|oauth| {
       if self.auth.strategy != AuthStrategy::Oauth {
         return fail(CatalogEntryFault::OauthStrategy);
       }
-      if let Some(scopes) = &oauth.scopes {
-        require_string(&at, "oauth.scopes", scopes)?;
-      }
-    }
+      require_optional_string(&at, "oauth.scopes", oauth.scopes.as_deref())
+    })?;
     let server = &self.server;
     if self
       .aliases

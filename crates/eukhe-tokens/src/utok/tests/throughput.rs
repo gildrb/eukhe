@@ -1,12 +1,3 @@
-//! Throughput and first-use latency of [`Encoding::count`]. Not a
-//! correctness test: run it alone, in release, in a fresh process (the
-//! first-use timings are only meaningful before any table is decoded):
-//!
-//! ```text
-//! cargo test -p eukhe-tokens --release --lib -- --ignored --exact \
-//!     utok::tests::throughput::count_throughput --nocapture
-//! ```
-
 use std::time::Instant;
 
 use crate::utok::Encoding;

@@ -1,7 +1,3 @@
-//! Amounts between the wire vocabulary (`eukhe_types::budget`) and the
-//! compiled core's (`eukhe_bend::rules::budget`), and the dimensions a
-//! budget does not limit.
-
 use eukhe_bend::rules::budget::{Amt, Ask};
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BUDGET_AMOUNT_MAX};
 

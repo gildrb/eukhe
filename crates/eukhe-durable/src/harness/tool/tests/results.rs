@@ -1,5 +1,3 @@
-//! Port of `test/harness-tools.test.ts` `describe("tool results")`.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 

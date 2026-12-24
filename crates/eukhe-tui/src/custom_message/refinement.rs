@@ -1,11 +1,3 @@
-//! The refinement-outcome row: decode (TS `isRefinementOutcomeMessage`,
-//! `refinementHeader`, `editLabel`, `editFieldRows`) and rendering (TS
-//! `RefinementOutcomeMessageComponent` over `ExpandableEventMessage`, with
-//! the `buildRichDiffLine` -/+ change rows).
-//!
-//! Split from the module root so the dispatch stays small; the shared row
-//! types live in `super`.
-
 use super::render::{spacer, text_rows};
 use super::{EditField, LabelPart, RefinementEditRow, RefinementOutcomeRow};
 use crate::chat::{ChatEntry, Detail, StatusKind};
@@ -83,9 +75,6 @@ struct Edit<'a> {
 
 impl<'a> Edit<'a> {
   fn parse(raw: &'a Value) -> Option<Self> {
-    if !raw.is_object() {
-      return None;
-    }
     let head = EditHead::deserialize(raw).ok()?;
     Some(Self {
       action: head.action,
@@ -103,10 +92,7 @@ pub(super) fn refinement_outcome_entry(
   content: &eukhe_types::ai::UserContent,
   details: &Value,
 ) -> ChatEntry {
-  let head = details
-    .is_object()
-    .then(|| OutcomeHead::deserialize(details).ok())
-    .flatten();
+  let head = OutcomeHead::deserialize(details).ok();
   let edits = details
     .get("edits")
     .and_then(Value::as_array)
@@ -289,9 +275,6 @@ fn edit_field_rows(edit: &Edit<'_>) -> Vec<EditField> {
     return entry_field_rows(proposed, "").collect();
   }
 
-  // Both sides present always describe an update. With one entry,
-  // delete moves the value to the removed rows, create to the added
-  // rows (one branch or the other, never both).
   let (before, after) = if before.is_some() && after.is_some() {
     (before, after)
   } else {
@@ -302,9 +285,6 @@ fn edit_field_rows(edit: &Edit<'_>) -> Vec<EditField> {
       EditAction::Create => (None, Some(entry)),
     }
   };
-  // TS `updateFieldRows`: one plain row per unchanged field, -/+ for
-  // changed ones. Rows hold no newline, so row equality is the
-  // joined-text equality.
   EDIT_FIELDS
     .iter()
     .filter_map(|(key, label)| {
@@ -434,9 +414,6 @@ mod tests {
       vec!["Mission".to_string()]
     );
 
-    // TS `isRefinementOutcomeMessage` runs `edits.every(isAppliedRefinementEdit)`,
-    // which passes on an empty list: an outcome with no edits is valid
-    // and renders the `Harness unchanged` row.
     let empty = decoded(&json!({
         "role": "custom",
         "customType": "refinement_outcome",
@@ -564,11 +541,6 @@ mod tests {
       meta: String::new(),
       edits: Vec::new(),
     };
-    // Collapsed (TS `EventSummary` under `setExpanded(false)`, i.e.
-    // tool output not expanded): whitespace-collapsed and clamped to
-    // two lines at width 14 (content width 13), the second line keeps
-    // its ellipsis. `Detail::Details` expands edit diffs but not tool
-    // output, so the summary stays collapsed there too.
     let rows = render_refinement_outcome(&row, Detail::Overview, &theme(), 14);
     // TS `Text(..., 1, 0)` wraps the header at content width 12, so the
     // `* Harness refined` header spans rows[1..3] before the summary.
@@ -580,9 +552,6 @@ mod tests {
     assert!(rows
       .iter()
       .any(|r| flat(r) == " one two three four five six seven"));
-    // Expanded (`Detail::All`): the raw summary hangs on the branch
-    // grammar -- the first row carries the dim ``- ` gutter,
-    // the newline-joined source rows the matching continuation indent.
     let rows = render_refinement_outcome(&row, Detail::All, &theme(), 60);
     assert_eq!(
       flat(&rows[2]),
@@ -634,10 +603,6 @@ mod tests {
       .iter()
       .map(|r| flat(r).trim_end().to_string())
       .collect();
-    // The expanded block hangs on the branch grammar: the meta row
-    // and every edit-section row sit on the continuation indent, each
-    // edit section's label row re-branches with the ``- `
-    // gutter.
     let meta = text
       .iter()
       .position(|r| {

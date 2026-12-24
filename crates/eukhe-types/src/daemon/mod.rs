@@ -1,13 +1,3 @@
-//! Daemon wire protocol, ported from
-//! `packages/coding-agent/src/modes/daemon/daemon-protocol.ts` and
-//! `daemon-worker-protocol.ts`.
-//!
-//! This is the local JSONL transport between clients (TUI/CLI), the supervisor,
-//! and per-session worker processes. Frame and command shapes match the TS
-//! wire format exactly. Payloads owned by other subsystems (session summaries,
-//! agent-connection state objects, session events) are carried as opaque
-//! [`Value`]s and will gain typed shapes in their owning crates.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -82,10 +72,6 @@ crate::pi_ai::open_string_enum! {
         IdleShutdown => "idle_shutdown",
     }
 }
-
-// ---------------------------------------------------------------------------
-// Common frames
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

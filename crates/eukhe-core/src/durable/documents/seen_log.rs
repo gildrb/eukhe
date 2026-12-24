@@ -1,13 +1,3 @@
-//! The session's seen-line journal (`eukhe_docs::SeenJournal`):
-//! `<storage>/seen-lines.jsonl`, one record per line, appended as lines
-//! become seen (one `O_APPEND` write, no fsync: a lost record costs a
-//! re-read). The next process of the session (a headless `-c` turn, a
-//! worker restart, a resume) loads it at its first edit and restores only
-//! the records of the text each file still holds.
-//!
-//! A line that does not parse (a torn final append, or an append that
-//! landed after one) is skipped: it loses only its own lines.
-
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 

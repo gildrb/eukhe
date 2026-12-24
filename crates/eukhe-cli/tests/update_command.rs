@@ -1,7 +1,3 @@
-//! `eukhe update` against a local release stub (`EUKHE_RELEASES_URL`): an
-//! install laid out as install.sh lays it out, a fake release (tarball,
-//! SHA256SUMS, release.json), and the installs the command refuses.
-
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -304,9 +300,6 @@ fn check_prints_both_versions() {
 fn an_update_installs_the_new_payload_and_switches_the_launcher() {
   let install = Install::new();
   let stub = Stub::start(release(NEW, None, None));
-  // A listener on the daemon socket: the daemon note probes it after the
-  // update (regression: the probe ran inside the update's runtime and
-  // panicked).
   let daemon = std::os::unix::net::UnixListener::bind(install.base().join("daemon.sock")).unwrap();
   std::thread::spawn(move || {
     let mut held = Vec::new();

@@ -1,15 +1,8 @@
-//! Request plumbing: enqueue/execute state machine, signal enum, and failure
-//! description helpers.
-
 use super::{
   anyhow, lock, merge_signals, oneshot, AbortSignal, ActiveExecution, Arc, AsyncWriteExt, Duration,
   ExecBuffers, ExecuteOptions, ExecuteResult, ExecuteStatus, Instant, InternalExecuteResult,
   KernelStartOptions, Mutex, ReplKernelManager, Request, KERNEL_ABORT_GRACE_MS,
 };
-
-// ---------------------------------------------------------------------------
-// Request plumbing
-// ---------------------------------------------------------------------------
 
 pub(crate) use crate::platform::process::Signal;
 
@@ -85,9 +78,6 @@ impl ReplKernelManager {
     if !AbortSignal::is_active(opts.signal.as_ref()) {
       return Ok(InternalExecuteResult::aborted(started));
     }
-    // Re-check: a final flush may have started while this request awaited
-    // the lazy re-bootstrap; admitting it now would splice it between the
-    // flush\'s captured queue and the final snapshot, unbounding the teardown.
     if lock(&self.inner.guarded).flushing_snapshot_for_dispose && !opts.internal {
       return Err(anyhow!("Kernel is shutting down"));
     }
@@ -103,9 +93,6 @@ impl ReplKernelManager {
       },
     };
 
-    // A repair started while this request was queued:
-    // release the slot so the repair\'s own restore can run, then requeue
-    // behind it.
     if lock(&self.inner.guarded).protocol_repair.is_some() && !opts.protocol_repair {
       drop(queue_guard);
       self.wait_for_protocol_repair(opts.signal.as_ref()).await?;
@@ -184,9 +171,6 @@ impl ReplKernelManager {
     // Abort watcher: interrupts the kernel out-of-band, then kills it
     // after the grace window if the runtime did not settle the cell.
     if let Some(signal) = execution.opts.signal.clone() {
-      // Weak on both sides: a never-fired signal leaves this watcher
-      // pending forever, and a strong manager would pin the kernel
-      // past the last manager's drop (the reader-retention class).
       let inner = Arc::downgrade(&self.inner);
       let weak_exec = Arc::downgrade(&execution);
       tokio::spawn(async move {
@@ -197,11 +181,6 @@ impl ReplKernelManager {
         let Some(inner) = inner.upgrade() else {
           return;
         };
-        // A blocked request write holds the stdin mutex. Do not let an
-        // interrupt queued behind it postpone the kill forever.
-        // Dropping the interrupt at this deadline cannot tear its
-        // frame: the ~60-byte frame is one write on a non-blocking
-        // pipe, all-or-nothing below PIPE_BUF.
         let deadline = tokio::time::Instant::now() + Duration::from_millis(KERNEL_ABORT_GRACE_MS);
         tokio::select! {
             _ = inner.interrupt(Some(&execution.request_id)) => {},

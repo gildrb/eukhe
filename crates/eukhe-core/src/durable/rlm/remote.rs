@@ -1,19 +1,3 @@
-//! `@remote`: a Python function of the kernel that the
-//! host offers as a dynamic tool.
-//!
-//! The runtime's `@remote` decorator announces the function with the
-//! `remote.register` host request: its tool name, the module and qualified
-//! name the kernel calls it by, its docstring and the JSON schema of its
-//! keyword arguments. The session joins it to the tool surface as
-//! `remote/<name>`, reached only through `dyn` (S7: a dynamic tool never
-//! enters the roster). A call resolves the calling conversation's kernel
-//! and sends it a `call` request ([`ReplKernelManager::remote_call`]),
-//! bounded by the session's blocking budget (S2); the `dyn` call's result
-//! keeps S2's output limits. A function that fails, hangs or is not in that
-//! kernel answers a typed error, and the kernel keeps serving.
-//!
-//! [`ReplKernelManager::remote_call`]: crate::kernel::ReplKernelManager::remote_call
-
 use std::sync::{Arc, Weak};
 
 use eukhe_durable::harness::types::{ToolExecutionResult, ToolRegistration};

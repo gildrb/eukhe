@@ -1,6 +1,3 @@
-//! Request vocabulary shared by models and stream options: thinking levels,
-//! cache retention, transports, provider env/headers.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -52,14 +49,7 @@ string_enum! {
 
 impl From<ThinkingLevel> for ModelThinkingLevel {
   fn from(level: ThinkingLevel) -> Self {
-    match level {
-      ThinkingLevel::Minimal => Self::Minimal,
-      ThinkingLevel::Low => Self::Low,
-      ThinkingLevel::Medium => Self::Medium,
-      ThinkingLevel::High => Self::High,
-      ThinkingLevel::Xhigh => Self::Xhigh,
-      ThinkingLevel::Max => Self::Max,
-    }
+    Self::parse(level.as_str()).expect("ThinkingLevel is a ModelThinkingLevel wire word")
   }
 }
 

@@ -1,19 +1,3 @@
-//! `/undo` and `/diff`: a snapshot of the workspace at the start of every
-//! turn of a top-level session (a prompt: one run of its main
-//! conversation, all its rounds), taken in the background when the turn's
-//! first request is prepared and awaited before any tool of the turn runs.
-//! Every decision is the compiled core's (`bend/undo.bend`, laws
-//! `laws/undo.bend`, called through `eukhe_bend::rules::undo`): which
-//! snapshot `/undo` restores and `/diff` compares with, what `/undo` does
-//! to each changed path, what `/diff` says of it. Rust does the git IO
-//! ([`store`]) and writes the files ([`restore`]). Paths the workspace's
-//! `.gitignore` ignores, files over [`store::FILE_CAP_BYTES`] and nested
-//! repositories are held back: never snapshotted, never touched. Each turn
-//! records the root run it starts, so `/undo` names the irreversible
-//! effects of the undone prompt's run (the session's `eukhe.effects`
-//! ledger), which it does not take back. `/undo` is refused while a run is
-//! going ([`undo_turn`], the one entry every surface calls).
-
 mod hooks;
 mod prune;
 mod restore;

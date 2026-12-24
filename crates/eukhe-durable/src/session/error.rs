@@ -1,5 +1,3 @@
-//! Errors of the Session kernel, its transactions, and its observers.
-
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortReason;

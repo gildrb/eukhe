@@ -1,34 +1,18 @@
-//! The saved-catalog loading lifecycle, headless against a mock supervisor:
-//! a terminal `list_saved_sessions` failure settles the entry anchor's wait
-//! and reports the honest error, so an Enter after the failure opens the
-//! default row instead of re-arming "Still loading sessions" behind the
-//! error it already showed (the operator's stuck loading state). The fetch
-//! re-arms on the next query change (TS `rearmSavedSearchFetch`).
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
   clippy::cast_sign_loss,
   clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use supervisor_wire::{respond, respond_failure, write_line};
+
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -37,13 +21,10 @@ use eukhe_tui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, 
 use eukhe_tui::interactive::SessionSelection;
 use serde_json::{json, Value};
 
-/// The failure the daemon answers `list_saved_sessions` with (the honest
-/// terminal error class: the scan itself refused).
 const SAVED_SCAN_ERROR: &str = "the session scan failed: no such directory";
 
 struct MockSupervisor {
   listener: UnixListener,
-  /// Every recorded `list_saved_sessions` request.
   saved_requests: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -55,9 +36,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one agents-view connection: hello, then the command loop. The
-  /// roster answers one live session; the saved catalog answers the
-  /// terminal failure.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept view connection");
     stream
@@ -127,43 +105,6 @@ impl MockSupervisor {
   }
 }
 
-fn write_line(writer: &mut UnixStream, value: &Value) {
-  let mut line = serde_json::to_string(value).expect("serialize line");
-  line.push('\n');
-  writer.write_all(line.as_bytes()).expect("write");
-  writer.flush().expect("flush");
-}
-
-fn respond(writer: &mut UnixStream, id: &str, command: &str, data: &Value) {
-  write_line(
-    writer,
-    &json!({
-        "id": id,
-        "type": "response",
-        "command": command,
-        "success": true,
-        "data": data,
-    }),
-  );
-}
-
-fn respond_failure(writer: &mut UnixStream, id: &str, command: &str, error: &str) {
-  write_line(
-    writer,
-    &json!({
-        "id": id,
-        "type": "response",
-        "command": command,
-        "success": false,
-        "error": error,
-    }),
-  );
-}
-
-/// One line with a bounded quiet window: the view connection sits quiet
-/// between its inputs (settle waits), so timeouts keep the loop alive for a
-/// bounded span; `None` ends the serve loop on EOF or the quiet cap (a
-/// failing test's teardown never hangs the thread).
 fn read_line(reader: &mut BufReader<UnixStream>) -> Option<String> {
   const QUIET_WINDOW_MS: u32 = 60;
   let mut quiet_windows: u32 = 0;
@@ -193,8 +134,6 @@ fn read_line(reader: &mut BufReader<UnixStream>) -> Option<String> {
   }
 }
 
-/// One view options set: anchored on a session whose row can only come from
-/// the saved catalog (the roster carries a different live session).
 fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
   AgentsViewOptions {
     socket_path: socket.to_path_buf(),
@@ -218,10 +157,6 @@ fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
   }
 }
 
-/// The terminal saved-catalog failure settles the entry anchor's wait: the
-/// status line keeps the honest error, an Enter after the failure opens the
-/// default row (never the re-armed loading hint), and the anchor never
-/// wedges the view behind the error it already showed.
 #[tokio::test]
 async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -271,9 +206,6 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
     frames_text.contains(SAVED_SCAN_ERROR),
     "the error names the scan failure: {frames_text}"
   );
-  // The anchor's wait settled: the loading hint never re-armed — the
-  // last frames carry the error, not the hint, and Enter opened the
-  // default row instead of parking the open.
   assert!(
     !outcome
       .frames
@@ -292,10 +224,6 @@ async fn a_terminal_saved_catalog_failure_settles_the_anchor_wait() {
   let _ = server.join();
 }
 
-/// The failed fetch re-arms on the next query change (TS
-/// `rearmSavedSearchFetch`): a typed query after the failure sends a SECOND
-/// saved-catalog request instead of leaving the Inactive section empty
-/// behind one terminal error.
 #[tokio::test]
 async fn a_failed_fetch_rearms_on_the_next_query_change() {
   let dir = tempfile::TempDir::new().expect("temp dir");

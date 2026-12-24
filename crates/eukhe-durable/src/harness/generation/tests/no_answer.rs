@@ -1,9 +1,3 @@
-//! LAWS.bend H4.7 and the `EmptyStop` Director (laws/stop.bend): a message
-//! that ends the model's turn with no text and no tool call (only
-//! thinking, or nothing) is no answer. It fails as a noted model error: it
-//! is retried with a note under `EmptyStop`'s cap (3 empty notes in a row),
-//! whatever the retry policy, else the run fails with `model_error`.
-
 use std::sync::Arc;
 
 use eukhe_ai::providers::faux::{

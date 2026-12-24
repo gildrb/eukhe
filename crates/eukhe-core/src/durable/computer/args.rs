@@ -1,7 +1,3 @@
-//! The computer tools' arguments, parsed once into the desktop's types:
-//! the window a call names, what an observation takes, and the steps of
-//! an act with the consequential action each names.
-
 use eukhe_desktop::{FindQuery, Step, TreeOptions, WindowFilter, WindowId, WindowSelector};
 use serde::Deserialize;
 

@@ -8,12 +8,10 @@ use tokio::net::TcpListener;
 
 use super::*;
 
-/// 2026-11-14T10:00:00.000Z.
 fn now() -> SystemTime {
   UNIX_EPOCH + Duration::from_hours(498_514)
 }
 
-/// The built-in `anthropic` model the overlays below are built from.
 fn haiku() -> Model {
   ModelRegistry::built_in_catalog_models()
     .iter()
@@ -110,8 +108,6 @@ fn a_running_session_joins_the_refreshed_models() {
   );
 }
 
-/// Answers one `GET` with `body` on a local port; returns the root URL
-/// and the request line it received.
 async fn serve_once(body: Value) -> (String, tokio::task::JoinHandle<String>) {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let root = format!("http://{}", listener.local_addr().expect("address"));

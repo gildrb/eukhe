@@ -1,13 +1,3 @@
-//! Worker -> supervisor self-registration link.
-//!
-//! Each session worker registers itself with the supervisor on boot and
-//! re-registers whenever the supervisor connection returns. A supervisor
-//! restart must not lose sessions: workers keep running and serving their
-//! own clients, and the supervisor's roster is rebuilt from their
-//! re-registrations. The registration connection doubles as the worker's
-//! liveness watch on the supervisor socket - when it drops, this loop
-//! reconnects with exponential backoff and re-presents the same identity.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -178,13 +168,6 @@ impl RegistrationTask {
         Ok((reader, writer)) => {
           backoff = BASE_BACKOFF_MS;
           if let Err(error) = self.hold_connection(reader, writer).await {
-            // The in-place `SessionCreated` re-registration runs
-            // on this connection, so its refusal carries the
-            // same terminal verdict as the initial one: retire
-            // instead of retrying against a supervisor that
-            // holds no descriptor for this identity (a worker
-            // that kept retrying would hold its session lease
-            // forever while staying invisible to every roster).
             let message = format!("{error:#}");
             if self.retire_if_rejected(&message) {
               return;

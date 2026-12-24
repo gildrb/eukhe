@@ -1,16 +1,3 @@
-//! Headless e2e for the Anthropic subscription warning's once-per-session
-//! LIFECYCLE gate (operator directive 2026-09-29): the warning fired on
-//! every session open because its shown-flag lived on the TUI instance;
-//! the fix persists the shown-state with the session (the daemon's
-//! `anthropicWarningShown` served through `get_state`, marked through
-//! `mark_anthropic_warning_shown`), so a genuinely new session warns once,
-//! a reattach or a resume of a marked session never re-renders it, the
-//! `warnings.anthropicExtraUsage` toggle stays first, and a FRESH auth
-//! landing (a completed subscription login) still re-warns — each landing
-//! is its own event. The daemon half (the marker row, the hydration, the
-//! idempotent handler) is covered by the eukhe-daemon suites; these runs
-//! verify the client gate over a scripted daemon socket.
-
 mod commands;
 mod supervisor_wire;
 use std::os::unix::net::UnixListener;
@@ -112,10 +99,6 @@ impl MockSupervisor {
           write_json(&mut writer, &attach_data(id, &self.session));
         }
         "get_state" => {
-          // The summary the worker serves: the model's provider
-          // (the detection arm's provider gate) plus the
-          // lifecycle gate the fix reads. `None` models a daemon
-          // that never emits the field (the fail-open degrade).
           let mut data = json!({
               "activeSessionId": self.session.active,
               "sessionId": self.session.wire,
@@ -459,9 +442,6 @@ fn a_new_session_warns_once_and_marks_the_gate() {
   let (frames, commands) = run_plan(
     warning_settings(),
     MockSession::new("s1", Some(false)),
-    // The exit gate holds the run until the fire-and-forget mark's
-    // write resolves, so the mark count reads completed state — no
-    // timing window guards the assertion.
     vec![wait_render(DETECTION_WARNING)],
   );
   let all = frames.join("\n");
@@ -487,9 +467,6 @@ fn a_marked_session_reattach_never_rewarns() {
   let (frames, commands) = run_plan(
     warning_settings(),
     MockSession::new("s1", Some(true)),
-    // The detection arm is awaited at open, so the first dock frame
-    // proves its decision baked in — the negative reads completed
-    // state, not a timing window.
     vec![wait_render("subagents")],
   );
   let all = frames.join("\n");
@@ -545,9 +522,6 @@ fn a_fresh_login_rewarns_on_a_marked_session() {
       // The detection arm is awaited at open: the first dock frame
       // proves it read the open gate and drew nothing.
       wait_render("subagents"),
-      // The login: the selector mounts, Enter runs the panel flow,
-      // the fake settles it, the login-completed arm draws the
-      // product warning.
       HeadlessStep::Submit("/login".to_string()),
       wait_render("Anthropic"),
       enter(),

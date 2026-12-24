@@ -1,8 +1,3 @@
-//! The summarization request: the history and turn-prefix summarizer
-//! request bodies (TS core/compaction/compaction.ts prompts), their sizes
-//! counted with the summarizer model's tokenizer, and the completion
-//! budgets of the two summary calls.
-
 use eukhe_tokens::Tokenizer;
 use eukhe_types::ai::{TextContent, UserContent, UserContentBlock, UserMessage};
 use eukhe_types::session::AgentMessage;
@@ -287,9 +282,6 @@ pub fn summary_request_tokens(
 ) -> u64 {
   let system_prompt_tokens = tokenizer.count_text(SUMMARIZATION_SYSTEM_PROMPT);
   let mut required = 0u64;
-  // The history slice runs for every compaction except a split turn
-  // whose kept cut leaves no history ("No prior history." is a literal
-  // stand-in, no wire call).
   let issues_history_call = !history.is_empty() || !is_split_turn || turn_prefix.is_empty();
   if issues_history_call {
     let request = build_summarization_request(
@@ -305,9 +297,6 @@ pub fn summary_request_tokens(
         + history_summary_completion_budget(reserve_tokens),
     );
   }
-  // A split turn's prefix summary is a separate request with its own
-  // body and a smaller completion budget, so it can exceed the history
-  // slice.
   if !turn_prefix.is_empty() {
     let request = build_turn_prefix_request(turn_prefix);
     required = required.max(
@@ -539,9 +528,6 @@ mod tests {
     let full = count(&history, &turn_prefix, true, [None; 3], 10_000);
     let history_only = count(&history, &[], false, [None; 3], 10_000);
     let prefix_only = count(&[], &turn_prefix, true, [None; 3], 10_000);
-    // A split turn must fit every request it will issue: the count is
-    // the larger of the two arms' (each with the shared system prompt
-    // and its own completion budget).
     assert_eq!(full, history_only.max(prefix_only));
     assert!(full > history_only);
     // The previous summary, the recency anchor, and the custom
@@ -558,9 +544,6 @@ mod tests {
       10_000,
     );
     assert!(with_anchors > history_only);
-    // The recency anchor alone grows the count (TS follow-up
-    // 771611b14: the count mirrors the anchor block the wire request
-    // carries).
     let with_anchor = count(
       &history,
       &[],

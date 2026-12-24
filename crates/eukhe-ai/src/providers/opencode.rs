@@ -1,5 +1,3 @@
-//! The `opencode` provider. Port of `providers/opencode.ts`.
-
 use eukhe_types::pi_ai::IndexMap;
 
 use super::opencode_headers::with_opencode_session_header;

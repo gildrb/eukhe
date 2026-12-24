@@ -1,7 +1,3 @@
-//! The Anthropic Messages wire tags eukhe reads: event, content block,
-//! delta, thinking and role names, parsed with
-//! [`wire_type`](crate::utils::wire_type::wire_type).
-
 use serde::Deserialize;
 
 /// An SSE event name and its JSON `type`.

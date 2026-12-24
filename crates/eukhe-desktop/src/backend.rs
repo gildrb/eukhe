@@ -1,29 +1,3 @@
-//! The backend seam: what the core asks of the platform (port of the
-//! `Backend`/`AxBackend` traits of omp `crates/natives/src/desktop/backend.rs`,
-//! as compile-time modules instead of trait objects).
-//!
-//! `crate::platform` is `macos` or `linux` by `cfg(target_os)`. Each exposes
-//! the same items:
-//! - `Backend`: owned by the session worker thread, never shared; `open()`,
-//!   `capabilities`, `windows`, `capture`, `input_held`, `admit_takeover`,
-//!   the element steps (`press`, `set_value`, `element_input`, `text_value`,
-//!   `select_range`), the window steps (`window_input`, `pointer`), and
-//!   `menu_items`/`menu_press`; plus `impl AxRead for Backend`.
-//! - `AxHandle`: `Clone + Eq + Hash`, equal for the same live element.
-//! - free functions `list_applications`, `application_at`, `app_kind`,
-//!   `open_application`, `open_document`, `window_roster`, `process_started`.
-//! - `UserInputMonitor::start` and `EscapeMonitor::start`: monitors whose
-//!   threads feed the session until dropped.
-//! - consts `BACKEND`, `ACTION_NAMES`, `OPENS_DOCUMENTS`.
-//!
-//! Every step method follows one contract: in `DeliveryMode::Background` it
-//! never activates the target nor moves the pointer, and refuses with
-//! `BackgroundUnavailable` before sending when it cannot; it calls
-//! [`Delivery::before_press`] before each press it sends; an error says
-//! whether input went out (`Refused` nothing, `Unverified` some). Element
-//! steps report a destroyed element as `Refusal::Vanished`. A feature the
-//! backend lacks is `Refusal::Unsupported`.
-
 use serde::{Deserialize, Serialize};
 
 use crate::control::intervention::InputWatch;

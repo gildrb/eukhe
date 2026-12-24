@@ -1,7 +1,3 @@
-//! Numbers spelled as English words for the G2P, the way kokoro-js
-//! normalizes them: years in pairs (`1984` → nineteen eighty-four),
-//! cardinals, decimals digit by digit, ordinals (`21st`).
-
 /// A number as written: its digits, its decimal digits, and how it was
 /// written.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,8 +1,3 @@
-//! The dictation keys (`app.stt.pushToTalk`, `app.stt.toggle`) and the
-//! fold of a take's steps: a take records, then
-//! transcribes; its text goes into the editor draft at the cursor. The
-//! status line shows the phase; Esc cancels the take.
-
 use serde_json::Value;
 use tokio::sync::mpsc;
 

@@ -1,7 +1,3 @@
-//! JSON parsing for provider streams: `JSON.parse` with string-literal repair
-//! and a relaxed dialect, best-effort parsing of incomplete streaming JSON,
-//! and the final parse of tool-call arguments.
-
 mod js_json;
 mod partial;
 mod relaxed;

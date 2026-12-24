@@ -1,13 +1,3 @@
-//! Code mode inside a durable task: [`run_codemode_task`] runs a script as
-//! a phase of a background task instead of a tool call, so the script
-//! outlives the turn that started it (eukhe's background `workflow` runs).
-//!
-//! The script's host globals and its replay state reach the task through
-//! [`TaskApi`], a [`ToolExecutionApi`] over the task's
-//! [`TaskRuntimeBackend`]. A task has no tool call: the script gets no
-//! `tools.*` calls, and running output, details, diagnostics, and usage go
-//! nowhere.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::Models;

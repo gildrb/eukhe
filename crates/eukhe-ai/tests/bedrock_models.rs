@@ -1,7 +1,3 @@
-//! Port of `test/bedrock-models.test.ts`. The per-model live requests (TS
-//! registers them only with AWS credentials and
-//! `BEDROCK_EXTENSIVE_MODEL_TEST`) run as one ignored test over every model.
-
 mod common;
 
 use common::now;

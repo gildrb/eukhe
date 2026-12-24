@@ -1,9 +1,3 @@
-//! `eukhe tiny-models`: list the pinned local models with their install
-//! state, and download them (`download <id>` or `download all`). The
-//! download is the only traffic of the local models and runs only here;
-//! every file is checked against its pinned size and sha256 before the
-//! model is installed.
-
 use std::io::IsTerminal;
 
 use eukhe_tiny::{

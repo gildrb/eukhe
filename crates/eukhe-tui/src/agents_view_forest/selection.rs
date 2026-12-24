@@ -2,8 +2,6 @@ use serde_json::Value;
 
 use super::{is_summary_row_identity, AgentsViewRow, RowKind, SelectionKey};
 
-/// Both drill-in walks follow the first row with each identity. Bound
-/// the walk even for malformed cyclic links.
 pub(crate) fn ancestor_rows<'a>(
   rows: &'a [AgentsViewRow],
   mut parent: Option<&'a str>,

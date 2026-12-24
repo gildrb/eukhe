@@ -1,7 +1,3 @@
-//! The client-side path argument of `/export` and `/import` (TS
-//! `getPathCommandArgument`). The exported file itself is the daemon-side
-//! exporter (the `export_html`/`export_jsonl` commands).
-
 /// Parse the path argument of `/export` or `/import` (TS
 /// `getPathCommandArgument`): `None` for no argument; a quoted argument runs
 /// to its closing quote; an unquoted one ends at the first whitespace.

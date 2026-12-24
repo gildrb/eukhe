@@ -1,5 +1,3 @@
-//! Port of `test/azure-openai-tool-choice.test.ts`.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::api::azure_openai_responses::{stream, stream_simple};

@@ -1,9 +1,3 @@
-//! Conversation-facing harness types: submissions, invocation-bound
-//! conversation handles, creation options, context views, and inspection
-//! (TS `SubmissionDraft`, `Submission`, `ConversationHandle`,
-//! `ConversationCreateOptions`, `ContextView`, `CompactionResult`,
-//! `HarnessInspection`).
-
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;

@@ -1,9 +1,3 @@
-//! The `eukhe-daemon` binary is the whole engine image: besides the
-//! supervisor and its session workers it serves `tiny-worker`, the shared
-//! tiny-model worker a session spawns from its own executable
-//! (`eukhe_core::tiny::worker_exe`). A host that bundles only this binary
-//! runs every engine process.
-
 use std::process::Command;
 
 /// The exit code and stderr of `eukhe-daemon <args>`.

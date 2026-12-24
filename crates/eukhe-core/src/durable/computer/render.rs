@@ -1,6 +1,3 @@
-//! The text a computer call returns: windows one per line, an observation
-//! (its window, screenshot frame and tree), and an act's effect per step.
-
 use std::fmt::Write as _;
 
 use eukhe_desktop::{

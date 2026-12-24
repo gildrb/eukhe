@@ -1,7 +1,3 @@
-//! Port of `test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke.test.ts`.
-//! The TS suite is skipped without `XIAOMI_TOKEN_PLAN_AMS_API_KEY`; here it
-//! is `#[ignore]`d.
-
 mod anthropic_support;
 mod common;
 

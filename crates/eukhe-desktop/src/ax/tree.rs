@@ -1,7 +1,3 @@
-//! Walking a window's accessibility tree and printing it as lines with
-//! `[ref=eN]` (port of the walk, filter and format passes of omp
-//! `crates/natives/src/desktop/ax.rs`).
-
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
 

@@ -1,8 +1,3 @@
-//! Port of `test/fireworks-models.test.ts`: the catalog, thinking-level, and
-//! env cases. Request-payload assertions (`openai-completions`,
-//! `anthropic-messages`) and the local-server "Anthropic-compatible session
-//! affinity and tool compat" suite are deferred to those API modules.
-
 mod common;
 
 use std::sync::{Mutex, PoisonError};

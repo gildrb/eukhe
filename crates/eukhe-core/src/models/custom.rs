@@ -1,16 +1,3 @@
-//! models.json, the one owner of the user's model configuration: the schema,
-//! the comment-tolerant parse and validation (TS `stripJsonComments`,
-//! `validateConfig`), the composition over a built-in model (provider
-//! `baseUrl`/`compat`, TS `applyModelOverride`) and of the custom models (TS
-//! `parseModels`), and the configured request auth (`apiKey`, `headers`,
-//! `authHeader`). The registry (`ModelRegistry`) and the session collection
-//! (`durable::models`) both read models.json through here, so the two
-//! cannot disagree on it.
-//!
-//! Composition runs over the TS wire JSON of a model and lands on the
-//! pi-ai [`Model`] (the request path's type and validation); the registry
-//! takes its view of the result.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

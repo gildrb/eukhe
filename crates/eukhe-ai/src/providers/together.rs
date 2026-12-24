@@ -1,5 +1,3 @@
-//! The `together` provider. Port of `providers/together.ts`.
-
 use super::together_models::TOGETHER_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;

@@ -1,6 +1,3 @@
-//! Codex event mapping and SSE parsing. Section of the port of
-//! `api/openai-codex-responses.ts`.
-
 use bytes::Bytes;
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, JsonValue, Model};
@@ -177,10 +174,6 @@ impl CodexStream<'_> {
     processor.finish()
   }
 }
-
-// ---------------------------------------------------------------------------
-// SSE parsing
-// ---------------------------------------------------------------------------
 
 /// TS `parseSSE`: `data:` frames of the response body as JSON values.
 /// Dropping the stream cancels the body.
