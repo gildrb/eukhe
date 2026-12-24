@@ -130,6 +130,32 @@
       }
     },
     {
+      "id": "eu.anthropic.claude-fable-5-2",
+      "name": "Claude Fable 5.2 (EU)",
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "baseUrl": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8.8,
+        "output": 44,
+        "cacheRead": 0.22,
+        "cacheWrite": 11
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "global.amazon.ergo-1.0",
       "name": "Ergo 1.0 (Global)",
       "api": "bedrock-converse-stream",
@@ -3312,7 +3338,7 @@
         "cacheRead": 0.075,
         "cacheWrite": 0
       },
-      "contextWindow": 262144,
+      "contextWindow": 1048573,
       "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
@@ -4383,7 +4409,7 @@
         "cacheRead": 0.0375,
         "cacheWrite": 0
       },
-      "contextWindow": 262144,
+      "contextWindow": 1048573,
       "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
@@ -4768,7 +4794,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 32768,
+      "maxTokens": 65536,
       "thinkingLevelMap": {
         "minimal": null,
         "off": null
@@ -5590,9 +5616,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.27,
+        "input": 0.25,
         "output": 1.1,
-        "cacheRead": 0.037,
+        "cacheRead": 0.035,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5741,9 +5767,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.94,
-        "output": 4.91,
-        "cacheRead": 0.08,
+        "input": 0.92,
+        "output": 4.89,
+        "cacheRead": 0.0793,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5950,6 +5976,32 @@
         "input": 0.035,
         "output": 0.1405,
         "cacheRead": 0.0015,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "off": "none"
+      }
+    },
+    {
+      "id": "tencent/Hy4.1-flash",
+      "name": "Hy4.1 flash",
+      "api": "openai-completions",
+      "provider": "huggingface",
+      "baseUrl": "https://router.huggingface.co/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.056,
+        "output": 0.2248,
+        "cacheRead": 0.0024,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -7673,8 +7725,7 @@
       "baseUrl": "https://opencode.ai/zen/v1",
       "reasoning": true,
       "input": [
-        "text",
-        "image"
+        "text"
       ],
       "cost": {
         "input": 0,
@@ -8452,13 +8503,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
-        "cacheRead": 0.018,
+        "input": 0.012,
+        "output": 0.12,
+        "cacheRead": 0.01,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 384000,
+      "maxTokens": 262144,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -8980,7 +9031,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 262144,
+      "maxTokens": 524288,
       "thinkingLevelMap": {
         "minimal": null,
         "xhigh": "xhigh",
@@ -9104,9 +9155,9 @@
         "image"
       ],
       "cost": {
-        "input": 1.85,
-        "output": 9.5,
-        "cacheRead": 0.140045,
+        "input": 2.3,
+        "output": 12,
+        "cacheRead": 0.17411,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -10328,9 +10379,9 @@
         "image"
       ],
       "cost": {
-        "input": 1.85,
-        "output": 9.5,
-        "cacheRead": 0.140045,
+        "input": 2.3,
+        "output": 12,
+        "cacheRead": 0.17411,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
