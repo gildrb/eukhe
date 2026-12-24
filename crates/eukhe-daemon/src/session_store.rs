@@ -37,7 +37,7 @@ pub use read::{
   session_file_name, SESSION_LIST_HEADER_READ_MAX_BYTES,
 };
 pub(crate) use read::{
-  parse_session_header_line, read_first_line_bounded, read_first_line_bounded_from,
+  read_first_line_bounded, read_first_line_bounded_from, session_header_value,
 };
 
 #[cfg(test)]

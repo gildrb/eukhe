@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 
 use crate::session_store::{
-  is_durable_storage, parse_session_header_line, read_durable_session_info,
-  read_first_line_bounded_from, read_session_info_from, storage_modified, SessionInfo,
+  is_durable_storage, read_durable_session_info, read_first_line_bounded_from,
+  read_session_info_from, session_header_value, storage_modified, SessionInfo,
   SESSION_LIST_HEADER_READ_MAX_BYTES,
 };
 
@@ -39,10 +39,10 @@ fn bounded_header_gate(file: &mut fs::File) -> HeaderGate {
   if text.trim().is_empty() {
     return HeaderGate::Unjudged;
   }
-  if serde_json::from_str::<serde_json::Value>(text).is_err() {
+  let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
     return HeaderGate::Unjudged;
-  }
-  if parse_session_header_line(text).is_some() {
+  };
+  if session_header_value(value).is_some() {
     HeaderGate::Header
   } else {
     HeaderGate::NotAHeader
@@ -69,7 +69,7 @@ fn roster_session_info(path: &Path) -> Option<SessionInfo> {
 }
 
 /// One roster candidate of a sessions directory.
-enum RosterItem {
+pub(crate) enum RosterItem {
   /// `<id>.jsonl`, not imported yet: the legacy fold.
   Legacy(PathBuf),
   /// `<id>/` holding a durable storage: the storage views.
@@ -81,7 +81,7 @@ enum RosterItem {
 /// storage (hidden directories are not sessions) and every legacy file
 /// whose `<stem>/` storage does not exist (an imported file is the
 /// storage's row).
-fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
+pub(crate) fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
   let Ok(read) = fs::read_dir(session_dir) else {
     return Vec::new();
   };

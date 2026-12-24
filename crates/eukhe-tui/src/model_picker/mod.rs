@@ -144,9 +144,9 @@ pub struct ModelPicker {
   /// Resolved effort per model key, seeded for every catalog entry with a
   /// thinking surface (TS `effortLevels`).
   effort_levels: HashMap<String, ModelThinkingLevel>,
-  /// Models whose effort the user edited (Enter passes the effort only
-  /// for these; TS `editedEffortModels`).
-  edited_effort: HashSet<String>,
+  /// Models whose effort the user edited, with that edited level (Enter
+  /// passes the effort only for these; TS `editedEffortModels`).
+  edited_effort: HashMap<String, ModelThinkingLevel>,
   render_width: usize,
   /// Cached inline list layout (recomputed on render).
   visible_items: usize,
@@ -201,7 +201,7 @@ impl ModelPicker {
       selected: 0,
       navigated_into_list: false,
       effort_levels: HashMap::new(),
-      edited_effort: HashSet::new(),
+      edited_effort: HashMap::new(),
       render_width: 80,
       visible_items: 8,
       last_query: String::new(),
@@ -534,14 +534,10 @@ impl ModelPicker {
       return ModelPickerAction::None;
     };
     let key = Self::model_key_provider(&model.provider, &model.id);
-    let effort = if self.edited_effort.contains(&key) {
-      self
-        .effort_levels
-        .get(&key)
-        .map(|level| level.wire_name().to_string())
-    } else {
-      None
-    };
+    let effort = self
+      .edited_effort
+      .get(&key)
+      .map(|level| level.wire_name().to_string());
     ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
       provider: model.provider.clone(),
       model_id: model.id.to_string(),
@@ -589,7 +585,7 @@ impl ModelPicker {
       .unwrap_or(0);
     let next_level = levels[wrapped_index(index, direction, levels.len())];
     self.effort_levels.insert(key.clone(), next_level);
-    self.edited_effort.insert(key);
+    self.edited_effort.insert(key, next_level);
     true
   }
 

@@ -7,7 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use eukhe_core::settings::SessionArchivePolicy;
 
 use crate::lease::canonical_session_path;
-use crate::session_store::{is_durable_storage, session_file_name, storage_modified};
+use crate::session_store::{is_durable_storage, session_file_name};
 use eukhe_types::session::is_valid_session_id;
 
 /// Archive directory name under the agent dir.
@@ -88,7 +88,7 @@ pub fn sweep_sessions(
   if policy.max_age_days.is_none() && policy.max_sessions.is_none() {
     return Ok(Vec::new());
   }
-  let candidates = collect_candidates(sessions_dir, protected)?;
+  let candidates = collect_candidates(sessions_dir, protected);
   let doomed = plan_archive(&candidates, policy, now);
   if doomed.is_empty() {
     return Ok(Vec::new());
@@ -226,55 +226,34 @@ fn copy_dir(source: &Path, destination: &Path) -> Result<()> {
 /// layout never nests): every durable storage `<id>/` (recency: its newest
 /// file) and every legacy file with a valid first-line `session` header
 /// whose storage does not exist yet.
-fn collect_candidates(
-  sessions_dir: &Path,
-  protected: &HashSet<PathBuf>,
-) -> Result<Vec<SweepCandidate>> {
-  let Ok(read) = fs::read_dir(sessions_dir) else {
-    return Ok(Vec::new());
-  };
+fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<SweepCandidate> {
   let mut candidates = Vec::new();
-  for entry in read.flatten() {
-    let path = entry.path();
-    let Ok(file_type) = entry.file_type() else {
-      continue;
-    };
-    let candidate = if file_type.is_dir() {
-      if entry.file_name().to_string_lossy().starts_with('.') || !is_durable_storage(&path) {
-        continue;
+  for (item, modified) in crate::session_scan::roster_items(sessions_dir) {
+    let (path, session_id) = match item {
+      crate::session_scan::RosterItem::Durable(path) => {
+        let session_id = path
+          .file_name()
+          .unwrap_or_default()
+          .to_string_lossy()
+          .into_owned();
+        (path, session_id)
       }
-      let Some(modified) = storage_modified(&path) else {
-        continue;
-      };
-      SweepCandidate {
-        protected: protected.contains(&canonical_session_path(&path)),
-        session_id: entry.file_name().to_string_lossy().into_owned(),
-        path,
-        modified,
-      }
-    } else {
-      if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        || is_durable_storage(&path.with_extension(""))
-      {
-        continue;
-      }
-      let Some(modified) = fs::metadata(&path).and_then(|m| m.modified()).ok() else {
-        continue;
-      };
-      // A session file is a valid first-line `session` header with an id.
-      let Some(header) = crate::session_store::read_session_header(&path) else {
-        continue;
-      };
-      SweepCandidate {
-        protected: protected.contains(&canonical_session_path(&path)),
-        session_id: header.id.as_ref().to_owned(),
-        path,
-        modified,
+      crate::session_scan::RosterItem::Legacy(path) => {
+        // A session file is a valid first-line `session` header with an id.
+        let Some(header) = crate::session_store::read_session_header(&path) else {
+          continue;
+        };
+        (path, header.id.as_ref().to_owned())
       }
     };
-    candidates.push(candidate);
+    candidates.push(SweepCandidate {
+      protected: protected.contains(&canonical_session_path(&path)),
+      session_id,
+      path,
+      modified,
+    });
   }
-  Ok(candidates)
+  candidates
 }
 
 /// Sweep cadence (TS idle-eviction precedent: a boot sweep, then a

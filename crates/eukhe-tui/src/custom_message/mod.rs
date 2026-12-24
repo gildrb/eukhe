@@ -304,10 +304,7 @@ fn slash_row_entry(content: &UserContent, custom_type: &CustomType, details: &Va
 /// TS `isCompactionOutcomeMessage` envelope: content string + a known
 /// reason/outcome pair; anything else is the malformed notice.
 fn compaction_outcome_entry(content: &UserContent, details: &Value) -> ChatEntry {
-  let outcome = details
-    .is_object()
-    .then(|| CompactionOutcome::deserialize(details).ok())
-    .flatten();
+  let outcome = CompactionOutcome::deserialize(details).ok();
   match (content, outcome) {
     (UserContent::Text(text), Some(CompactionOutcome { outcome, .. })) => ChatEntry::Status {
       text: text.clone(),

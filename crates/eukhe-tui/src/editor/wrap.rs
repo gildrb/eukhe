@@ -75,16 +75,12 @@ fn rest_is_empty(body: &str) -> bool {
 
 fn is_image_marker(seg: &str) -> bool {
   // [image #N]
-  if !seg.starts_with("[image #") || !seg.ends_with(']') {
-    return false;
-  }
-  let body = &seg[8..seg.len() - 1];
-  !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit())
+  parse_image_marker(seg).is_some_and(|len| len == seg.len())
 }
 
 #[must_use]
 pub fn is_atomic_marker(seg: &str) -> bool {
-  seg.len() >= 10 && (is_paste_marker(seg) || is_image_marker(seg))
+  is_paste_marker(seg) || is_image_marker(seg)
 }
 
 /// Parse the well-formed paste marker heading `s` (TS
@@ -139,16 +135,14 @@ pub(crate) fn segment_with_markers(
     if bytes[i] == b'[' {
       let rest = &text[i..];
       if let Some((id, len)) = parse_paste_marker(rest) {
-        if has_paste && valid_paste_ids(id) {
+        if valid_paste_ids(id) {
           markers.push(marker_span(text, i, len));
         }
         i += len;
         continue;
       }
       if let Some(len) = parse_image_marker(rest) {
-        if has_image {
-          markers.push(marker_span(text, i, len));
-        }
+        markers.push(marker_span(text, i, len));
         i += len;
         continue;
       }
@@ -260,9 +254,7 @@ pub fn word_wrap_line(
     let g_width = str_width(grapheme);
     let char_index = seg.index;
     let byte_index = seg_bytes[i];
-    let is_ws = !is_atomic_marker(grapheme)
-      && grapheme.chars().all(is_whitespace_char)
-      && !grapheme.is_empty();
+    let is_ws = grapheme.chars().all(is_whitespace_char) && !grapheme.is_empty();
 
     if current_width + g_width > max_width {
       if wrap_opp_index >= 0 && current_width - wrap_opp_width + g_width <= max_width {
@@ -318,9 +310,7 @@ pub fn word_wrap_line(
     current_width += g_width;
 
     let next = segments.get(i + 1);
-    let next_starts_word = next.is_some_and(|n| {
-      is_atomic_marker(&n.segment) || n.segment.chars().any(|c| !is_whitespace_char(c))
-    });
+    let next_starts_word = next.is_some_and(|n| n.segment.chars().any(|c| !is_whitespace_char(c)));
     if is_ws && next_starts_word {
       if let Some(next) = next {
         wrap_opp_index = next.index as isize;

@@ -304,10 +304,12 @@ impl Editor {
   fn cursor_up(&mut self) {
     let empty = self.is_empty();
     let first = empty || self.is_on_first_visual_line();
-    if first && (empty || self.is_history_navigation_active()) {
-      self.navigate_history(-1);
-    } else if first {
-      self.move_to_line_start();
+    if first {
+      if empty || self.is_history_navigation_active() {
+        self.navigate_history(-1);
+      } else {
+        self.move_to_line_start();
+      }
     } else {
       self.move_vertical(-1);
     }
@@ -315,10 +317,12 @@ impl Editor {
 
   fn cursor_down(&mut self) {
     let last = self.is_on_last_visual_line();
-    if self.is_history_navigation_active() && last {
-      self.navigate_history(1);
-    } else if last {
-      self.move_to_line_end();
+    if last {
+      if self.is_history_navigation_active() {
+        self.navigate_history(1);
+      } else {
+        self.move_to_line_end();
+      }
     } else {
       self.move_vertical(1);
     }

@@ -276,10 +276,10 @@ pub(super) async fn handle_session_close(
       return;
     };
     hosted.cancelling = true;
-    if let Some(turn) = hosted.turn.as_mut() {
+    let admission_id = hosted.turn.as_mut().map(|turn| {
       turn.cancelled = true;
-    }
-    let admission_id = hosted.turn.as_ref().map(|turn| turn.admission_id.clone());
+      turn.admission_id.clone()
+    });
     let closing = (
       hosted.daemon_active_session_id.clone(),
       Arc::clone(&hosted.config),

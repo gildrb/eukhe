@@ -283,10 +283,12 @@ struct TranscriptFold {
 impl TranscriptFold {
   fn message(&mut self, message: &Message) {
     self.message_count += 1;
-    let first_user = matches!(message, Message::User(_)) && self.first_message.is_empty();
-    let capture_text = first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+    let mut first_user = false;
     let (timestamp, content) = match message {
-      Message::User(user) => (user.timestamp, &user.content as &dyn MessageContent),
+      Message::User(user) => {
+        first_user = self.first_message.is_empty();
+        (user.timestamp, &user.content as &dyn MessageContent)
+      }
       Message::Assistant(assistant) => {
         self.model = Some((
           assistant.provider.as_str().to_owned(),
@@ -307,6 +309,7 @@ impl TranscriptFold {
       }
       Message::System(_) | Message::ToolResult(_) => return,
     };
+    let capture_text = first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
     if timestamp > 0 {
       self.first_activity_ms = Some(
         self

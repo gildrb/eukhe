@@ -85,9 +85,6 @@ impl SessionBindingTable {
   /// The binding one active id addresses (the latest binding for its
   /// session when the id was superseded).
   pub(crate) fn binding_for(&self, active_session_id: &str) -> Option<Arc<SessionBinding>> {
-    if active_session_id.is_empty() {
-      return None;
-    }
     Self::locked(&self.by_active_id)
       .get(active_session_id)
       .cloned()

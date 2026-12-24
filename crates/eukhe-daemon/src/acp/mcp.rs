@@ -65,20 +65,23 @@ pub enum AcpMcpToolNameError {
 /// Wire shape of one `session/new` `mcpServers` entry (ACP SDK
 /// `McpServer` union: stdio by `command`, http by `type`).
 #[derive(Debug)]
-enum WireServer {
+struct WireServer {
+  name: String,
+  kind: WireKind,
+}
+
+#[derive(Debug)]
+enum WireKind {
   Stdio {
-    name: String,
     command: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
   },
   Http {
-    name: String,
     url: String,
     headers: Vec<(String, String)>,
   },
   Unsupported {
-    name: String,
     kind: &'static str,
   },
 }
@@ -188,22 +191,29 @@ fn parse_wire(server: &Value) -> Option<WireServer> {
     let url = object.get("url")?.as_str()?.to_string();
     let headers = pair_list(object, "headers")?;
     if server_type == "http" {
-      return Some(WireServer::Http { name, url, headers });
+      return Some(WireServer {
+        name,
+        kind: WireKind::Http { url, headers },
+      });
     }
-    return Some(WireServer::Unsupported { name, kind: "sse" });
+    return Some(WireServer {
+      name,
+      kind: WireKind::Unsupported { kind: "sse" },
+    });
   }
   if server_type == "acp" {
     object.get("serverId").and_then(Value::as_str)?;
-    return Some(WireServer::Unsupported { name, kind: "acp" });
+    return Some(WireServer {
+      name,
+      kind: WireKind::Unsupported { kind: "acp" },
+    });
   }
   let command = object.get("command")?.as_str()?.to_string();
   let args = string_list(object, "args")?;
   let env = pair_list(object, "env")?;
-  Some(WireServer::Stdio {
+  Some(WireServer {
     name,
-    command,
-    args,
-    env,
+    kind: WireKind::Stdio { command, args, env },
   })
 }
 
@@ -287,31 +297,20 @@ pub fn resolve_acp_mcp_servers(
   for server in servers {
     // Schema-invalid entries are dropped before validation (SDK
     // `vecSkipError`): admission never reports them.
-    let Some(parsed) = parse_wire(server) else {
+    let Some(WireServer { name, kind }) = parse_wire(server) else {
       continue;
-    };
-    let name = match &parsed {
-      WireServer::Stdio { name, .. }
-      | WireServer::Http { name, .. }
-      | WireServer::Unsupported { name, .. } => name.clone(),
     };
     if !server_name_matches_pattern(&name, SERVER_NAME_PATTERN_MAX) {
       return Err(AcpMcpConfigError::InvalidServerName);
     }
-    if names.contains(&name) {
+    if !names.insert(name.clone()) {
       return Err(AcpMcpConfigError::DuplicateServerName { name });
     }
-    names.insert(name);
-    match parsed {
-      WireServer::Unsupported { name, kind } => {
+    match kind {
+      WireKind::Unsupported { kind } => {
         return Err(AcpMcpConfigError::UnsupportedTransport { name, kind });
       }
-      WireServer::Stdio {
-        name,
-        command,
-        args,
-        env,
-      } => {
+      WireKind::Stdio { command, args, env } => {
         if command.is_empty() {
           return Err(AcpMcpConfigError::MissingCommand { name });
         }
@@ -327,7 +326,7 @@ pub fn resolve_acp_mcp_servers(
           env: env.into_iter().collect(),
         });
       }
-      WireServer::Http { name, url, headers } => {
+      WireKind::Http { url, headers } => {
         validate_http_url(&name, &url)?;
         let headers = entries(&name, EntryLabel::Header, &headers)?;
         resolved.push(AcpMcpServerConfig::Http {

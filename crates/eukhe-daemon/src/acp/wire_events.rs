@@ -170,18 +170,19 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
     .get("type")
     .and_then(Value::as_str)
     .unwrap_or_default();
+  if matches!(
+    event_type,
+    "message_start" | "message_update" | "message_end"
+  ) && !is_assistant(event)
+  {
+    return Vec::new();
+  }
   match event_type {
     "message_start" => {
-      if !is_assistant(event) {
-        return Vec::new();
-      }
       state.start_assistant_message();
       state.unpublished_chunks(&event["message"])
     }
     "message_update" => {
-      if !is_assistant(event) {
-        return Vec::new();
-      }
       let stream = event.get("assistantMessageEvent");
       let delta = stream
         .and_then(|stream| stream.get("delta"))
@@ -215,9 +216,6 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
       }
     }
     "message_end" => {
-      if !is_assistant(event) {
-        return Vec::new();
-      }
       let chunks = state.unpublished_chunks(&event["message"]);
       state.active_assistant_message_id = None;
       chunks

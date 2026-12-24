@@ -319,9 +319,8 @@ impl RpcSession {
     let mut replacement = match built {
       Ok(replacement) => replacement,
       Err(error) => {
-        if adopted_lease.is_some() {
-          handle.session_lease = adopted_lease;
-        }
+        let slot = handle.session_lease.take();
+        handle.session_lease = slot.or_else(|| adopted_lease.take());
         return Err(error);
       }
     };
@@ -337,9 +336,8 @@ impl RpcSession {
       Ok(pump) => pump,
       Err(error) => {
         close_session(&replacement.session).await;
-        if adopted_lease.is_some() {
-          handle.session_lease = adopted_lease;
-        }
+        let slot = handle.session_lease.take();
+        handle.session_lease = slot.or_else(|| adopted_lease.take());
         return Err(error.into());
       }
     };
@@ -361,9 +359,8 @@ impl RpcSession {
       previous.stop().await;
     }
     close_session(&handle.session).await;
-    if adopted_lease.is_some() {
-      replacement.session_lease = adopted_lease;
-    }
+    let replacement_lease = replacement.session_lease.take();
+    replacement.session_lease = adopted_lease.take().or(replacement_lease);
     *handle = replacement;
     Ok(())
   }

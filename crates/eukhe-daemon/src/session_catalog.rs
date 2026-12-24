@@ -23,6 +23,18 @@ fn catalog_session_match<'a>(
   }
 }
 
+fn catalog_session_in_scope<'a>(
+  sessions: &'a [SessionInfo],
+  selector: &str,
+  cwd: &str,
+) -> Result<Option<&'a SessionInfo>> {
+  let local = catalog_session_match(sessions.iter().filter(|info| info.cwd == cwd), selector)?;
+  if let Some(info) = local {
+    return Ok(Some(info));
+  }
+  catalog_session_match(sessions.iter(), selector)
+}
+
 /// Resolve one selector to a saved session (TS catalog `resolve`):
 /// cwd-scoped sessions first, the whole catalog second. The returned info
 /// carries the session's own cwd for the wake create. Misses are `None`,
@@ -40,21 +52,11 @@ pub(crate) fn resolve_saved_session(
   cwd: &str,
 ) -> Result<Option<SessionInfo>> {
   let all = list_sessions(sessions_dir);
-  let local = catalog_session_match(all.iter().filter(|info| info.cwd == cwd), selector)?;
-  if let Some(info) = local {
-    return Ok(Some(info.clone()));
-  }
-  if let Some(info) = catalog_session_match(all.iter(), selector)? {
+  if let Some(info) = catalog_session_in_scope(&all, selector, cwd)? {
     return Ok(Some(info.clone()));
   }
   let archived = list_sessions(archive_dir);
-  let archived_local =
-    catalog_session_match(archived.iter().filter(|info| info.cwd == cwd), selector)?;
-  let matched = match archived_local {
-    Some(info) => Some(info),
-    None => catalog_session_match(archived.iter(), selector)?,
-  };
-  match matched {
+  match catalog_session_in_scope(&archived, selector, cwd)? {
     Some(info) => {
       let restored = restore_session(archive_dir, sessions_dir, &info.id)
         .with_context(|| format!("restore archived session {}", info.id))?;

@@ -31,8 +31,11 @@ pub const SESSION_LIST_HEADER_READ_MAX_BYTES: usize = 512;
 /// Parse one session file line as the `session` header (the TS
 /// `readSessionHeader` body): a JSON object tagged `session` that
 /// deserializes into the typed header.
-pub(crate) fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
-  let value: Value = serde_json::from_str(line.trim()).ok()?;
+fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
+  session_header_value(serde_json::from_str(line.trim()).ok()?)
+}
+
+pub(crate) fn session_header_value(value: Value) -> Option<SessionHeader> {
   if value.get("type").and_then(Value::as_str) != Some("session") {
     return None;
   }

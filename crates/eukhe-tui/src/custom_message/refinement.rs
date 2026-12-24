@@ -75,9 +75,6 @@ struct Edit<'a> {
 
 impl<'a> Edit<'a> {
   fn parse(raw: &'a Value) -> Option<Self> {
-    if !raw.is_object() {
-      return None;
-    }
     let head = EditHead::deserialize(raw).ok()?;
     Some(Self {
       action: head.action,
@@ -95,10 +92,7 @@ pub(super) fn refinement_outcome_entry(
   content: &eukhe_types::ai::UserContent,
   details: &Value,
 ) -> ChatEntry {
-  let head = details
-    .is_object()
-    .then(|| OutcomeHead::deserialize(details).ok())
-    .flatten();
+  let head = OutcomeHead::deserialize(details).ok();
   let edits = details
     .get("edits")
     .and_then(Value::as_array)
