@@ -1,9 +1,3 @@
-//! End-to-end verifier for a worker whose durable Harness fails mid-run (a
-//! Storage error: here the session's files turn unwritable, as on a full
-//! disk). The worker must not linger as a "busy" zombie: it records the
-//! typed failure, exits, and the supervisor revives the session from
-//! Storage, where the run resumes and the steer queued before the failure
-//! is delivered and answered.
 #![allow(clippy::too_many_lines)]
 
 use std::io::{BufRead, BufReader, Write};

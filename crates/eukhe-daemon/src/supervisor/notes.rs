@@ -1,5 +1,3 @@
-//! The supervisor's operator-note surface: the session-channel notes, the
-//! rotating log line, and the spawn-ledger assembly.
 use super::subscribers::{event_line, EventLine};
 use super::{paths, util, Arc, Result, Supervisor, Value};
 

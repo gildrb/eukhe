@@ -1,5 +1,3 @@
-//! The stored entry's `type` tag, parsed once when a row is read.
-
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;

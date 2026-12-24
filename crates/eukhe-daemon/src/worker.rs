@@ -1,14 +1,3 @@
-//! Session worker runtime: one process, one session.
-//!
-//! Port of the TS daemon's worker mode (`modes/daemon/daemon-mode.ts` worker
-//! branch, `modes/session-worker/*`). The worker hosts one durable eukhe
-//! session (`durable_host`): the Harness owns persistence, the input inbox,
-//! retries, compaction, tool execution, and crash resume; the worker keeps
-//! the supervisor protocol, client connections, attach, event sequencing,
-//! the session lease, the revival evidence, and the command handlers.
-//! Supervisors connect over a private-framed Unix socket and authenticate
-//! with the bootstrap token before any command.
-
 mod config;
 pub mod durable_host;
 mod env;

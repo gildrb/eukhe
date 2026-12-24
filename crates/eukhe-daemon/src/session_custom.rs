@@ -1,11 +1,3 @@
-//! The custom-message & session-command surface (protocol breadth wave
-//! b4): the worker arms for `append_custom_message`, `restore_next_turn`,
-//! `restore_actions` and `refine` (TS daemon-mode cases). Wire
-//! contracts are TS-verbatim. Custom rows are `eukhe.custom` write
-//! submissions on the main conversation (the event bridge broadcasts their
-//! `message_start`/`message_end`); restored actions are input submissions
-//! keyed by their action id, so a repeated restore never queues twice.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::custom_entry_draft;
 use eukhe_core::durable::rlm::{refine_now, RefineRequest};
@@ -82,9 +74,6 @@ impl Worker {
       .get("actions")
       .and_then(Value::as_array)
       .ok_or_else(|| anyhow::Error::msg("restore_actions requires a snapshot actions array"))?;
-    // Validation pass first (TS validates every action before
-    // admitting any): ids must be unique within the snapshot, and a
-    // turn payload's delivery records must correlate to their action.
     let mut seen_ids = std::collections::HashSet::new();
     for action in actions {
       let id = action
@@ -107,12 +96,6 @@ impl Worker {
           ));
         }
       }
-      // The reserved child-status kinds are daemon provenance (the
-      // queue-fold anti-spoof): a restored custom row claiming one
-      // is caller-supplied on this surface — answered loudly, the
-      // whole snapshot refused before any action admits. The
-      // daemon-written recovery journal is the only legitimate
-      // source of a parked reserved-kind row.
       if let Some(row) = payload.get("customMessage") {
         if crate::child_status_notices::is_reserved_child_status_custom_type(row) {
           return Err(anyhow::anyhow!(

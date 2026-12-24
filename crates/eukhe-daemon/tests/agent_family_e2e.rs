@@ -1,28 +1,4 @@
-//! Agent-message family e2e: parent-to-child sends deliver, by every
-//! identifier form (name, RLM child id, persisted session id), and the
-//! child replies back to its parent.
-//!
-//! One real supervisor, one real parent worker session (the reply target),
-//! and one real RLM child spawned through a `SupervisorChildSessions`
-//! registry bound to the parent (the same registry `rlm.list_subagents`
-//! and the worker's own controller read). The parent-side sends go through
-//! the real kernel host handler (`agent_message.send` with
-//! `receiver_role/receiver_name`), resolving through the controller's
-//! family view and delivering over the supervisor route; the child is a
-//! real worker with a scripted engine whose kernel answers each delivered
-//! prompt with a real `agent_message.send` addressed to its parent.
-//!
-//! Linux-only e2e (`AF_UNIX` sockets), like the other eukhe-daemon verifiers.
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -99,10 +75,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
       .stderr(Stdio::from(log_err))
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -393,9 +365,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     .expect("parent session file")
     .to_string();
 
-  // The parent's child host (the same construction the worker
-  // performs), bound to the real parent identity: the child spawns
-  // through the supervisor.
   let link = Arc::new(SupervisorLink::new(socket.clone()));
   let children = SupervisorChildSessions::new(
     Arc::clone(&link),
@@ -417,9 +386,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   let child_id = child_id(1);
   let child_active_session_id = child.active_session_id.clone();
   let child_session_id = child.session_id.clone();
-  // The family view reads the parent's durable children roster (the
-  // worker wires it from the parent's `eukhe.rlm.children` document;
-  // this harness owns the host, so it serves the spawned child itself).
   let family_child = FamilyChild {
     rlm_child_id: child_id.clone(),
     active_session_id: child_active_session_id.clone(),
@@ -440,13 +406,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
       "runtimeKind": "top-level",
   });
   let children = Arc::new(children);
-  // Both the sends and the family view ride the parent's real worker
-  // token from its worker descriptor (the same wiring the worker's
-  // engine performs): the supervisor roster (`list_agent_peers`) is
-  // worker-token gated, and the supervisor-routed delivery requires
-  // worker_auth - a deliberately token-less controller can never pass
-  // it, so the token-less refusal premise belongs to the peer-transport
-  // suite, not here.
   let controller = Arc::new(LinkAgentMessageController::new(
     Arc::clone(&link),
     parent_active_session_id.clone(),
@@ -481,17 +440,11 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     "{child_member:?}"
   );
 
-  // Send by name, by RLM child id, and by persisted session id: every
-  // form resolves through the family view and delivers into the real
-  // child worker with the TS receipt shape.
   let mut expected_cards = 0;
   for selector in ["kid", &child_id, &child_session_id] {
     let receipt = send_agent_message(&handlers, selector)
       .await
       .unwrap_or_else(|error| panic!("child send by {selector} failed: {error:#}"));
-    // `delivered` when the child is idle, `queued` behind its current
-    // turn (the TS steer lane): both mean the message reached the
-    // child worker; the rendering count below proves it ran.
     let status = receipt["deliveryStatus"].as_str().expect("status");
     assert!(
       status == "delivered" || status == "queued",
@@ -503,13 +456,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     );
     assert_eq!(receipt["receiverRole"], "child", "{receipt}");
     assert!(receipt["id"].as_str().unwrap().starts_with("agentmsg_"));
-    // Send sequentially - the next selector only fires after this
-    // prompt's reply card renders AND the child's reply turn ended.
-    // The card renders mid-turn (the reply cell runs before the
-    // turn's closing answer), and a message delivered to a busy
-    // child steers into its running turn at the tool boundary (the
-    // TS steer lane): the next send would merge into this turn and
-    // its single reply.
     expected_cards += 1;
     let card_deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -533,10 +479,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     client.wait_idle("w-child-turn", &child_active_session_id);
   }
 
-  // The child rendered every delivered prompt once and answered each
-  // with a real parent-directed kernel send. Each delivery's card
-  // carries the body twice (the row content plus details.message), so
-  // three deliveries render the body six times.
   client.wait_idle("w-child", &child_active_session_id);
   let child_messages = client.messages("gm-child", &child_active_session_id);
   assert_eq!(
@@ -655,10 +597,6 @@ async fn family_edges_never_cross_families_end_to_end() {
     "parent-b",
     &json!([{ "text": "parent-b turn done" }]),
   );
-  // Kid-a's kernel turns: the cross-family name probe (must fail), the
-  // parent reply (must reach the true parent), its own broadcast (only
-  // its own children), and its own observe roster (the grandchild nests
-  // under it, never under the root).
   let kid_cells = [
     record_cell(
       r#""agent_message.send", {"message": "hello sibling", "receiver_name": "kid-b"}"#,
@@ -681,13 +619,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   // entry that closes it (a nested array is not a valid script).
   let mut kid_responses = vec![
     json!({ "text": "kid spawned" }),
-    // The parent's broadcast (target=all) delivers into this
-    // session's steering queue during the spawn turn; the loop's
-    // steering poll drains it as the spawn turn's follow-up. The
-    // filler text absorbs that delivered message's turn so the
-    // scripted cells align with the driven to-kid-N turns (without
-    // it every cell runs one turn early and the observe cell reads
-    // the roster before the grandchild spawns).
     json!({ "text": "kid absorbed the broadcast" }),
   ];
   for cell in &kid_cells {
@@ -739,9 +670,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   let (parent_a_active, parent_a_session, _parent_a_file) = &roots[0];
   let (sibling_root_active, _parent_b_session, _parent_b_file) = &roots[1];
 
-  // Each root spawns its own child; the second family's child name is
-  // one the first family might address (the historical misroute landed
-  // on exactly such name-keyed sends).
   let link = Arc::new(SupervisorLink::new(socket.clone()));
   let mut kids = Vec::new();
   for (index, (active, session, file)) in roots.iter().enumerate() {
@@ -769,15 +697,7 @@ async fn family_edges_never_cross_families_end_to_end() {
     )
     .await;
     assert_eq!(child.session_name, kid_name);
-    // The spawn can settle in the admission-to-turn-pop window (the
-    // host's stability re-check), before the child's first turn
-    // writes its session; the durable artifact is the proof, so wait
-    // for it (bounded) before reading.
     let kid_session_id = child.session_id.clone();
-    // The per-child artifact dir IS the rlm child id (it already
-    // carries the "sub-" prefix); do not prefix it again. The durable
-    // kid session is its storage directory (`<session-id>/`, holding
-    // the store's `main.jsonl`), not a `<session-id>.jsonl` file.
     let artifact_dir = agent_dir
       .join("session-artifacts")
       .join(session)
@@ -792,10 +712,6 @@ async fn family_edges_never_cross_families_end_to_end() {
       );
       std::thread::sleep(Duration::from_millis(50));
     }
-    // The kid's own session (the grandchild's durable parent edge):
-    // the spawn's per-child artifact dir holds exactly one. The
-    // semantic-edge ledger rides the same dir (TS: the child's rlm
-    // session dir owns it); only the durable session counts.
     let kid_sessions: Vec<std::path::PathBuf> = std::fs::read_dir(&artifact_dir)
       .expect("kid artifact dir")
       .flatten()
@@ -833,14 +749,6 @@ async fn family_edges_never_cross_families_end_to_end() {
     "a sibling root's message is refused: {refused}"
   );
 
-  // Parent-a's first turn runs the cell that sends the broadcast, and
-  // the kid's script accounts for that broadcast draining into its
-  // steering queue as the spawn turn's follow-up (the filler turn).
-  // The user drives that first turn (a CLI-origin send), and the
-  // receipt gate stays: once the broadcast receipt exists, the
-  // broadcast is already ahead of every drive in the FIFO steering
-  // lane, and each scripted cell lands on its driven turn no matter
-  // when the drain fires.
   client.send_command(
     "to-parent-a-cells",
     &json!({
@@ -882,11 +790,6 @@ async fn family_edges_never_cross_families_end_to_end() {
     drive_kid_turn(&mut client, id, message);
   }
 
-  // The grandchild: a second-family worker spawned through a registry
-  // bound to KID-A's durable identity (depth 1 -> the grandchild runs
-  // at depth 2, its parent edge keyed by kid-a's persisted id and
-  // session file). It joins the supervisor roster as a live resident,
-  // exactly like a grandchild kid-a itself would have spawned.
   let kid_children =
     SupervisorChildSessions::new(Arc::clone(&link), agent_dir.clone(), kid_a_active.clone());
   kid_children.set_identity(ParentIdentity {
@@ -946,10 +849,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-broadcast.error")) {
     panic!("kid kernel cell failed: {error}");
   }
-  // The broadcast ("all") reaches only kid-a's own children: never its
-  // parent, never the other family. The grandkid's presence depends on
-  // the broadcast-versus-spawn interleaving, so pin the isolation, not
-  // the exact set.
   let kid_broadcast = read_recorded(&receipts_dir, "kid-broadcast.json");
   let kid_targets: Vec<&str> = kid_broadcast["receipts"]
     .as_array()
@@ -971,9 +870,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-observe.error")) {
     panic!("kid kernel cell failed: {error}");
   }
-  // The grandchild nests under its TRUE parent: kid-a's observe roster
-  // is its family under parent-a — itself, its parent, its own child —
-  // and the other family never appears.
   let kid_roster = read_recorded(&receipts_dir, "kid-observe.json");
   let kid_roster = kid_roster
     .get("agents")
@@ -1089,9 +985,6 @@ async fn family_edges_never_cross_families_end_to_end() {
     "the parent's broadcast stays inside its family: {parent_broadcast}"
   );
 
-  // The rendered transcript labels: the child's reply rendered with the
-  // `child:` prefix on its true parent; another family's subagent
-  // (kid-b) is refused by the supervisor and never reaches it.
   client.wait_idle("w-child-transcript", kid_a_active);
   let parent_messages = client.messages("gm-parent-transcript", parent_a_active);
   assert!(
@@ -1204,9 +1097,6 @@ async fn parent_renames_a_child_end_to_end() {
   .await;
   let child_active_session_id = child.active_session_id.clone();
 
-  // The parent-directed rename through the durable host (the parent's
-  // `rlm.rename` handler normalizes the name, resolves the child, and
-  // issues exactly this call).
   children
     .rename(RlmRenameRequest {
       name: "bench-runner".to_string(),

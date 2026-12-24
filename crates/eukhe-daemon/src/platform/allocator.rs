@@ -1,12 +1,3 @@
-//! The allocator options of the daemon's processes: the supervisor the
-//! client launches and the session workers the supervisor spawns.
-//!
-//! mimalloc (the global allocator of the `eukhe` and `eukhe-daemon`
-//! images) reads its options from the environment once, at its first
-//! allocation, before `main`; an option-setting call would need `unsafe`
-//! FFI, which the workspace forbids. So each launch hands its child the
-//! options through the child's environment.
-
 /// mimalloc's purge delay in milliseconds: how long a page a free empties
 /// stays committed before mimalloc returns it to the OS. A purge runs only
 /// when a later allocation needs a fresh page past the delay, so with the

@@ -1,20 +1,4 @@
-//! End-to-end verifier for thinking-level propagation on the interactive
-//! daemon path: the `create` config's `thinking` flag (the TUI's
-//! `--thinking`) must reach the worker, clamp to the model's supported
-//! levels (`max` -> `high` for a reasoning model without xhigh/max maps),
-//! persist the effective level in the session's durable `pi.agent`, and
-//! apply it to every provider request — the hermetic reproduction of the
-//! owner's live `--thinking max` trial that previously recorded `off` and
-//! drew a provider 400 for the unsupported effort.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -105,9 +89,6 @@ fn serve(mut stream: TcpStream, bodies: &Arc<Mutex<Vec<Value>>>) -> std::io::Res
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -569,9 +550,6 @@ fn session_summaries_carry_the_thinking_level_for_both_session_kinds() {
   let done = harness.prompt("p1", "persist the level");
   assert_eq!(done["success"], true, "turn failed: {done}");
 
-  // A spawned subagent (the spawn task context carries its thinking
-  // level into the create): its summary carries it too. The parent is
-  // the durable storage the top-level session reports.
   let parent_session_id = state["data"]["sessionId"]
     .as_str()
     .expect("sessionId")
@@ -624,9 +602,6 @@ fn session_summaries_carry_the_thinking_level_for_both_session_kinds() {
     .expect("child active session id")
     .to_string();
 
-  // The subagent's live roster row carries the level; after its worker
-  // stops (a plain kill, no ledger tombstone), the ledger-seeded roster
-  // row still carries the model and the persisted level.
   harness.client.send_command(
     "ck",
     &json!({ "type": "kill", "activeSessionId": child_id }),
@@ -668,9 +643,6 @@ fn session_summaries_carry_the_thinking_level_for_both_session_kinds() {
     "the seeded subagent row hydrates the durable thinking level: {seeded}"
   );
 
-  // After the top-level worker stops too, the saved-session summary row
-  // (the `list --all` agents-view source) still carries the level the
-  // SetThinkingLevel command persisted.
   harness.client.send_command(
     "tk",
     &json!({ "type": "kill", "activeSessionId": top_level }),

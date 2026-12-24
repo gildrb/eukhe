@@ -243,3 +243,35 @@ acceptance; no agent may write it",
     .write(&ws, "notes.txt", "text", &gate, &eukhe_docs::Unwitnessed)
     .is_ok());
 }
+
+#[test]
+fn relative_path_entries_do_not_protect_the_workspace() {
+  let dir = tempfile::tempdir().unwrap();
+  let top = dir.path().canonicalize().unwrap();
+  let (agent_dir, cwd, bin) = (top.join("agent"), top.join("work"), top.join("bin"));
+  std::fs::create_dir_all(&agent_dir).unwrap();
+  std::fs::create_dir_all(&bin).unwrap();
+  let settings = EukheSettings::new(&cwd, &agent_dir);
+  let path = std::ffi::OsString::from(format!(".{}:{}", std::path::MAIN_SEPARATOR, bin.display()));
+  let policy = policy(
+    &Layout {
+      agent_dir: &agent_dir,
+      settings: &settings,
+      home: None,
+      executable: None,
+      path: Some(&path),
+      env: &|_| None,
+      protect: &[],
+    },
+    &cwd,
+  );
+  let class = |path: &Path| eukhe_shell::paths::judge_path(&policy, path).class;
+  assert_eq!(
+    (
+      class(&cwd.join("src/main.rs")),
+      class(&cwd.join("one.txt")),
+      class(&bin.join("tool")),
+    ),
+    (PathClass::Inside, PathClass::Inside, PathClass::Protected,)
+  );
+}

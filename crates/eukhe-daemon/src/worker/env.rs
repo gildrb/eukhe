@@ -1,6 +1,3 @@
-//! The worker<->supervisor process contract: the environment variables the
-//! supervisor passes at spawn.
-
 pub const WORKER_ROLE_ENV: &str = "EUKHE_INTERNAL_DAEMON_WORKER";
 pub const WORKER_TOKEN_ENV: &str = "EUKHE_INTERNAL_DAEMON_WORKER_TOKEN";
 pub const WORKER_INSTANCE_ID_ENV: &str = "EUKHE_INTERNAL_DAEMON_WORKER_INSTANCE_ID";

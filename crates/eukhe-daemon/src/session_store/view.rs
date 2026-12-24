@@ -1,7 +1,3 @@
-//! The loaded-session view (moved with its concern): the branch walks,
-//! the window/settings reads, the compacted message fold and its scalars,
-//! and the wire-shape message helpers.
-
 use crate::types::{message_role, MessageRole};
 
 use super::{json, EntryType, MessageWindowScalars, SessionEntry, SessionFile, Value};
@@ -350,10 +346,6 @@ fn branch_message(entry: &SessionEntry) -> Option<BranchMessage<'_>> {
 /// `createCompactionSummaryMessage`).
 fn compaction_summary_message(entry: &SessionEntry, retained_count: usize) -> Value {
   let timestamp = crate::util::iso_to_unix_ms(&entry.timestamp).unwrap_or(0);
-  // TS `createCompactionSummaryMessage` key order: role, summary,
-  // tokensBefore, retainedMessageCount, customInstructions?, timestamp.
-  // The JSON map preserves insertion order, so the optional key inserts
-  // before `timestamp`.
   let mut message = json!({
       "role": "compactionSummary",
       "summary": entry.fields.get("summary").cloned().unwrap_or_default(),

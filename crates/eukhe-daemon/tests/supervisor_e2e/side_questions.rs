@@ -1,11 +1,5 @@
-//! Side questions end to end: `start_side_question`/`abort_side_question`
-//! over the scripted engine, events routed back to the owner client.
-
 use super::*;
 
-// Side questions end to end: `start_side_question`/`abort_side_question` over
-// the scripted engine, events routed back to the owner client
-// (TS daemon-mode handlers + `core/side-question.ts`).
 #[test]
 fn side_questions_start_abort_and_events_scripted() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -23,14 +17,6 @@ fn side_questions_start_abort_and_events_scripted() {
   let _daemon = spawn_daemon(&socket, &agent_dir);
   let (mut client, _hello) = Client::connect(&socket);
 
-  // Create a scripted session whose side question fails once transiently
-  // (retried with the session's retry policy, fast delays from
-  // settings.json), then answers and stays in flight long enough to
-  // observe the guards and the abort. Durable faux serves one queue per
-  // worker in call order (side-question attempts included) and holds a
-  // `delayMs` before the first delta, not after the text as the old
-  // scripted engine did: the in-flight window is a paced thinking block
-  // streamed after the answer text (`tokensPerSecond`).
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,

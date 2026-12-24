@@ -1,9 +1,3 @@
-//! The RPC command surface, part three: the model, thinking-level, and
-//! queue-mode switches (TS `session.setModel`/`cycleModel`/
-//! `refreshAvailableModels`/`setThinkingLevel`/`cycleThinkingLevel`/
-//! `setSteeringMode`/`setFollowUpMode`) over the main conversation's
-//! `pi.agent` (`Conversation::configure`) and the settings defaults.
-
 use std::sync::Arc;
 
 use eukhe_ai::auth::AuthOperationOptions;
@@ -114,10 +108,6 @@ pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, R
     return Ok(ResponseData::Present(Value::Null));
   }
   let current = main_agent(session, &cx).await?.model;
-  // When the current model is absent from the catalog (an auth filter
-  // removed it), the cycle lands on the FIRST available model (TS
-  // `cycleModel` steps from the current when present, and from the
-  // head otherwise).
   let index = current
     .and_then(|current| {
       available.iter().position(|model| {

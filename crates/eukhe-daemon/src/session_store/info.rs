@@ -1,8 +1,3 @@
-//! The per-file info scan (moved with its concern): the resumable listing
-//! fold - the generation identity, the LRU-bounded scan-state cache, the
-//! resumed line fold over raw spans, the derived `SessionInfo`, and the
-//! most-recent-session lookup.
-
 use super::{
   fs, info_sidecar, list_sessions, normalize_state_status, Cow, Deserialize, EntryType, HashMap,
   Path, PathBuf, Serialize, SessionHeader, Usage, Value,
@@ -449,15 +444,9 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
           SessionScanState::fresh(generation)
         })
       }
-      // No in-process state serves (absent or invalidated): the
-      // persisted sidecar below decides, outside the lock (its
-      // load is file IO).
       _ => None,
     }
   };
-  // A previous lease holder's state has no derived row. Equal
-  // generations rebuild it, grown files verify their prefix before
-  // resuming, and anything else starts a cold scan.
   let mut state = state.unwrap_or_else(|| {
     info_sidecar::load(path)
       .filter(|cached| {
@@ -466,10 +455,6 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
       })
       .unwrap_or_else(|| SessionScanState::fresh(generation))
   });
-  // Position the shared cursor at the resume point. A fresh state rewinds
-  // to byte 0: `prefix_intact` leaves the cursor at the old consumed end
-  // (its tail-window read), and a fresh scan started there would miss the
-  // session header. TS restarts its stream at `state.offset` every scan.
   if std::io::Seek::seek(file, std::io::SeekFrom::Start(state.offset)).is_err() {
     return None;
   }
@@ -477,14 +462,6 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
     let mut reader = std::io::BufReader::with_capacity(SESSION_SCAN_READ_BUF_BYTES, &mut *file);
     state.scan_from_cursor(&mut reader, generation.len)?
   };
-  // TS's listing stat (`stats.mtime`): the durable last-resort value for
-  // `modified`, captured from the open file like TS captures it at
-  // readdir. `None` keeps unavailable (unreadable, pre-epoch) metadata
-  // distinct from a real epoch timestamp. The stat is read lazily —
-  // only when the `modified` fallback chain actually reaches it (a row
-  // with message timestamps, or a parseable header timestamp, never
-  // does) — the same metadata at the same moment the eager read paid a
-  // per-file stat for on every scan.
   let stats_mtime_ms = || {
     file.metadata().ok().and_then(|meta| {
       meta
@@ -495,10 +472,6 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
     })
   };
   let info = state.build_info(path, stats_mtime_ms, Some(&torn_tail))?;
-  // A concurrent append/replacement must never certify stale metadata.
-  // Records without message timestamps never certify either: their
-  // `modified` is a durable value now (header time, then mtime), but the
-  // fold re-reads them instead of trusting a certified copy.
   let modified_ms = state.acc.last_activity_ms.unwrap_or(0);
   if modified_ms > 0
     && file
@@ -535,9 +508,6 @@ impl SessionScanState {
       }
       let complete = line.ends_with('\n');
       if !complete && (self.offset + consumed as u64) >= size {
-        // A torn trailing line: not folded here, the cursor stays
-        // put so the completed line folds on the next scan; the
-        // caller folds it into the current snapshot only.
         return Some(line);
       }
       if complete {
@@ -576,17 +546,6 @@ impl SessionScanState {
     };
     let usage = acc.usage_scan.summary();
     let header = acc.header.as_ref()?;
-    // TS `getSessionModifiedDateFromLastActivity`: the newest
-    // user/assistant message timestamp, then the header's own creation
-    // timestamp, then the file's mtime — never scan time. The port's
-    // `now()` fallback refreshed `modified` to the moment of every
-    // re-enumeration for records without message timestamps, so
-    // long-old sessions read as minutes old in the agents view. A zero
-    // here is a real epoch timestamp (a 1970 header or mtime renders
-    // 1970-01-01, like TS `toISOString`); only the message-timestamp
-    // arm filters zero, because the append path stamps a missing
-    // entry timestamp as 0, not activity. `None` — undatable header,
-    // unavailable mtime — renders blank, never a fabricated age.
     let modified_ms = acc
       .last_activity_ms
       .filter(|ms| *ms > 0)
@@ -613,9 +572,6 @@ impl SessionScanState {
       },
       all_messages_text: acc.all_messages_text.clone(),
       usage,
-      // Ledger-derived (`withPassiveRlmDescendantInfos`), never the
-      // file scan's: the listing arm attaches it from the spawn
-      // ledger's deleted-descendant bucket.
       deleted_descendant_usage: None,
     })
   }
@@ -677,10 +633,6 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
       acc.header = Some(parsed);
     }
     EntryType::SessionInfo => {
-      // The borrowed span reads exactly what `Value::as_str` read:
-      // a present non-string parses back to `None`, the same
-      // absent-as-`None` the owned `Value` gave (the only reader of
-      // `name`, this arm, pays the span's one parse).
       acc.name = nonempty_trimmed_string(raw_string(entry.name));
     }
     EntryType::SessionState => {
@@ -695,10 +647,6 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
       }
     }
     EntryType::ModelChange => {
-      // The abort arm keeps its exact semantics: a `model_change`
-      // without a string provider or modelId (absent, or present but
-      // not a string) aborts the scan — `raw_string` returns `None`
-      // for both, the same two-step `?` the owned values paid for.
       acc.model = Some((
         raw_string(entry.provider)?.into_owned(),
         raw_string(entry.model_id)?.into_owned(),

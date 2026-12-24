@@ -1,23 +1,4 @@
-//! The stop-escalation e2e (the Codex daemon-comparison finding #5): a
-//! worker that ignores the graceful stop cannot outlive the command
-//! holding its session lease. The wire kill's stop aftermath runs on every
-//! route outcome (TS's root-kill `finally`), and the retire pass
-//! escalates — the bounded `shutdown` route, SIGTERM, the TERM grace,
-//! SIGKILL, the post-kill hard deadline — so a hung worker dies inside one
-//! bounded window, its session lease frees through the dead-owner
-//! reclaim, and a well-behaved worker keeps the clean stop.
-//!
-//! Linux-only e2e (`AF_UNIX` sockets, `/proc`, pidfd signaling): compiles
-//! to nothing elsewhere, like the other eukhe-daemon e2e verifiers.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -273,19 +254,12 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     "the live worker must hold the session lease"
   );
 
-  // Hang the worker: SIGSTOP freezes its command pump, so the routed
-  // kill and the stop's graceful `shutdown` both go unanswered (the
-  // hung-inside-its-turn shape).
   let stopped = Command::new("kill")
     .arg("-STOP")
     .arg(worker_pid.to_string())
     .status()
     .expect("SIGSTOP the worker");
   assert!(stopped.success(), "SIGSTOP must reach the worker");
-  // `kill` returns once SIGSTOP is queued, not once it took hold: the
-  // kernel stops a multi-threaded process when the thread it picked for
-  // the signal next runs, and until then the other threads keep serving
-  // the worker's socket (the routed kill below could still be answered).
   let deadline = Instant::now() + Duration::from_secs(30);
   while !std::fs::read_dir(format!("/proc/{worker_pid}/task"))
     .expect("the worker's threads")
@@ -305,9 +279,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     std::thread::sleep(Duration::from_millis(5));
   }
 
-  // THE STOP: the wire kill of the hung worker. The cooperative route
-  // misses the stop grace; the stop escalates to the process-group kill
-  // (ADR 0011) and the kill answers done, recorded as effects-unknown.
   let sent = Instant::now();
   let killed = client.request(
     "kill",
@@ -322,10 +293,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     killed["data"]["stopOutcome"], "forcedEffectsUnknown",
     "a forced stop is recorded as effects-unknown: {killed}"
   );
-  // The grace windows ran before the escalation (the kill route's and
-  // the shutdown route's, one stop grace each), and the whole stop
-  // stayed bounded by the two graces, the TERM grace, the SIGKILL
-  // verify, and a margin for the test's own scheduling.
   let graces = Duration::from_millis(2 * eukhe_daemon::timeouts::derived().stop_grace_ms);
   let escalation = Duration::from_millis(
     eukhe_daemon::timeouts::WORKER_TERM_GRACE_MS + eukhe_daemon::timeouts::WORKER_KILL_VERIFY_MS,
@@ -339,9 +306,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     "the escalation must stay bounded: {elapsed:?}"
   );
 
-  // The hung worker is provably dead (only the SIGKILL half of the
-  // escalation can end a SIGSTOPped process), and the stop's proof of
-  // death removed its descriptor.
   assert!(
     !process_alive(worker_pid),
     "the escalation must have killed the hung worker"

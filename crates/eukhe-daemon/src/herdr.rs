@@ -1,39 +1,3 @@
-//! The built-in Herdr connector: session-scoped pane state reporting.
-//!
-//! Herdr (<https://herdr.dev>) is a terminal workspace manager: it owns
-//! panes and exports the pane's identity in the environment
-//! (`HERDR_ENV=1`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` — the socket of
-//! its pane-state API) for the processes running inside them. This module
-//! reports this session's lifecycle state (`working` / `blocked` /
-//! `idle`) to that socket, so a Herdr pane shows its Eukhe session
-//! as live, done, or stuck — the in-tree counterpart of the TS
-//! `herdr-agent-state.ts` extension (`herdr integration install pi` also
-//! writes one; the built-in ships so the pane reports out of the box).
-//!
-//! Session-scoped by construction, not by boot context: the pane
-//! identity never comes from this process's ambient environment. The
-//! client that owns the pane sends the allowlisted `HERDR_*` vars on the
-//! session `create` (TS `DAEMON_CLIENT_ENV_KEYS`), the supervisor rides
-//! them on the worker's durable create command, and the worker resolves
-//! them from the create payload here. Every session is its own worker
-//! process, so its reporter owns its pane alone: a daemon (supervisor)
-//! booted outside Herdr, or in one Herdr tab, cannot bleed its boot
-//! context into sessions later created in other panes — the TS bug
-//! class this port does not reproduce.
-//!
-//! The wire contract (one JSON line per request, closed after the first
-//! response byte, an error, or 500 ms):
-//!
-//! ```json
-//! {"id":"herdr:pi:<ms>:<rand>","method":"pane.report_agent","params":{"pane_id":"<HERDR_PANE_ID>","source":"herdr:pi","agent":"eukhe","state":"working","seq":1780000000000000,"agent_session_path":"/home/me/.eukhe/sessions/<id>.jsonl"}}
-//! {"id":"herdr:pi:release:<ms>:<rand>","method":"pane.release_agent","params":{"pane_id":"…","source":"herdr:pi","agent":"eukhe","seq":1780000000000001}}
-//! ```
-//!
-//! `message` rides only blocked reports. `seq` is per-process monotonic
-//! (seeded `now_ms * 1000`; a successor reporter after a session
-//! replacement never restarts below a used value — Herdr drops
-//! lower-seq reports per source, which would stick a pane at working).
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -86,10 +50,6 @@ fn parse_duration_env(env: &BTreeMap<String, String>, key: &str, fallback_ms: u6
   env
     .get(key)
     .and_then(|raw| raw.parse::<u64>().ok())
-    // The JS bound (`setTimeout` saturates at 2^31 - 1 ms): a hostile
-    // or runaway tuning value cannot overflow the deadline additions
-    // (`Instant + Duration` panics on overflow, which would kill the
-    // reporter task before it could report or release the pane).
     .map(|ms| ms.min(TUNING_MAX_MS))
     .map_or_else(|| Duration::from_millis(fallback_ms), Duration::from_millis)
 }
@@ -176,10 +136,6 @@ fn next_report_seq() -> u64 {
   let floor = now_ms_x1000();
   let mut current = REPORT_SEQ.load(Ordering::Relaxed);
   if current == 0 {
-    // First use this process: seed at the floor. The CAS loser must
-    // ADVANCE through the same loop as everyone else — returning
-    // `seeded + 1` without storing it let the next caller mint the
-    // same value (a duplicate seq herdr may drop).
     match REPORT_SEQ.compare_exchange(0, floor, Ordering::Relaxed, Ordering::Relaxed) {
       Ok(_) => return floor,
       Err(seeded) => current = seeded,
@@ -375,11 +331,6 @@ async fn release_pane_or_ack(
     state.idle_deadline = None;
     state.retry_deadline = None;
     state.resend_deadline = None;
-    // This task serializes every write and the drain below completed
-    // before the release was admitted, so the release is the last
-    // write on the wire — exactly the TS ordering contract. The same
-    // fence gates it: a target that never accepted reports (or a
-    // check still running) releases nothing, and the ack still fires.
     let target = config.socket_path.as_str();
     if fence.check(target).await == FenceVerdict::Accepted {
       send_request(target, release_request(&config.pane_id, next_report_seq())).await;
@@ -402,16 +353,7 @@ async fn run_reporter(
   current_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
   mut rx: tokio::sync::mpsc::UnboundedReceiver<Signal>,
 ) {
-  // A stale reporter never writes: the worker bumped the generation
-  // when it installed a successor, so this task's queued or racing
-  // boundary events (and its pending slot) die here — only the
-  // current reporter's writes reach the wire.
   let is_stale = || current_generation.load(std::sync::atomic::Ordering::Relaxed) != generation;
-  // The pane-socket fence: checked per send at the task level (never
-  // inside send_request). A missing or invalid target refuses that
-  // one send (the cheap lstat re-checks next time); a check past its
-  // 500 ms bound refuses sends until it finishes, without spawning
-  // another blocking-pool thread the runtime cannot cancel.
   let mut fence = Fence::default();
   let mut state = ReporterState::new(session_ref);
   loop {
@@ -449,10 +391,6 @@ async fn run_reporter(
                     handle_signal(&mut state, signal, &config);
                 }
                 None => {
-                    // The worker dropped its handle without a quit
-                    // release (a failed replacement's teardown): stay
-                    // silent — never reclaim a pane a successor or a
-                    // released reporter owns.
                     return;
                 }
             }
@@ -477,12 +415,6 @@ async fn run_reporter(
             let _ = take_expired(&mut state.resend_deadline, now);
         }
     }
-    // Drain the single-slot queue — the TS latest-wins slot: the
-    // queued state writes first, and the signals that arrived while
-    // that write was in flight are absorbed after it, so only the
-    // NEWEST state of a flapping run writes next (the absorbed
-    // intermediates never hit the wire). Absorbing before the first
-    // write would instead swallow the run's opening `working`.
     while !state.released && !state.silenced && !is_stale() {
       let Some(report) = state.pending.take() else {
         break;
@@ -498,12 +430,6 @@ async fn run_reporter(
       let reached_wire =
         fence.check(target).await == FenceVerdict::Accepted && send_request(target, request).await;
       if !reached_wire {
-        // A failed or refused send leaves the state unpublished
-        // and queued again (unless a newer state took the slot):
-        // it is sent again after the resend interval, so the
-        // pane's last state lands without waiting for another
-        // boundary, and the dedup never drops it. The signals
-        // still in the channel are taken by the select first.
         if state.pending.is_none() {
           state.pending = Some(report);
         }
@@ -556,19 +482,11 @@ fn handle_signal(state: &mut ReporterState, signal: Signal, config: &HerdrConfig
       active,
       session_ref,
     } => {
-      // The successor starts CLEAN: the predecessor's failure
-      // block, its hold message, and both timers describe the
-      // replaced session, so `desired_state` must not carry them
-      // over (a fork after a provider error must not re-publish
-      // the old error as the new session's state).
       state.session_ref = session_ref;
       state.agent_active = active;
       clear_holds(state);
       publish_force(state);
     }
-    // A run start and a retry both (re)claim the pane working and
-    // clear every hold: identical handlers (the TS `agent_start` and
-    // the auto-retry's hold-cancel).
     Signal::RunStarted | Signal::RetryStarted => {
       clear_holds(state);
       state.agent_active = true;
@@ -582,9 +500,6 @@ fn handle_signal(state: &mut ReporterState, signal: Signal, config: &HerdrConfig
       }
       state.agent_active = false;
       if let Some(message) = error {
-        // An error end: hold working through the grace window —
-        // an immediate retry keeps the pane working; none settles
-        // to blocked with the error message.
         state.idle_deadline = None;
         state.retry_hold_active = true;
         state.failure_blocked = false;
@@ -595,9 +510,6 @@ fn handle_signal(state: &mut ReporterState, signal: Signal, config: &HerdrConfig
       }
       state.retry_deadline = None;
       if more_queued {
-        // Queued follow-up/steer messages start another run right
-        // away: debounce the idle so the pane does not flicker
-        // done -> working.
         clear_failure_hold(state);
         state
           .idle_deadline
@@ -633,14 +545,6 @@ fn desired_state(state: &ReporterState) -> (PaneState, Option<String>) {
 /// or whenever a report is already queued.
 fn publish(state: &mut ReporterState) {
   let (next_state, next_message) = desired_state(state);
-  // A queued report is older than the state desired now, so the newest
-  // state replaces it even when that state is already on the wire: a
-  // run whose start and end both arrive during one in-flight write
-  // queues `working`, then its idle end matches the wire's idle — a
-  // dedup that kept the slot would write the stale `working` last and
-  // stick the pane at working. Dedup only against a state that
-  // actually reached the wire — a never-sent state (Herdr down) must
-  // re-queue, not silently dedup against the pre-wire default.
   if state.pending.is_none() {
     if let Some(last_state) = state.last_state {
       if next_state == last_state && next_message == state.last_message {
@@ -659,10 +563,6 @@ fn publish_force(state: &mut ReporterState) {
 }
 
 fn queue_state(state: &mut ReporterState, next_state: PaneState, next_message: Option<String>) {
-  // The slot only QUEUES here: `last_state` marks what is on the
-  // wire, recorded after a successful send — a state whose send
-  // failed (Herdr down) stays UNpublished and queued, so the same
-  // state is sent again instead of being deduped away.
   state.pending = Some(PendingReport {
     state: next_state,
     message: next_message,
@@ -811,13 +711,6 @@ struct Fence {
 
 impl Fence {
   async fn check(&mut self, socket_target: &str) -> FenceVerdict {
-    // The lstat is a blocking syscall on a CLIENT-SUPPLIED path — it
-    // moves off the async runtime (spawn_blocking) under the same
-    // 500 ms bound as every other phase, so a pathological target (a
-    // hung mount) cannot stall the reporter task, and a hung check
-    // is never repeated while it runs (the pool thread cannot be
-    // cancelled). A finished stalled check's verdict is stale: the
-    // target may have changed since, so it is checked again.
     if self
       .stalled
       .as_ref()
@@ -843,12 +736,6 @@ impl Fence {
 /// target, and accept only a socket this process's own uid owns.
 fn pane_socket_acceptable_blocking(socket_target: &str) -> bool {
   let Ok(metadata) = std::fs::symlink_metadata(socket_target) else {
-    // A target that does not exist (yet) NEVER connects: passing it
-    // through to the connect would open a check-then-use window (a
-    // target created between the lstat and the connect bypasses the
-    // fence). Refusing is wire-identical (the connect on a missing
-    // path failed anyway) and the cheap NotFound lstat re-checks on
-    // every send, so reporting starts the moment the socket appears.
     return false;
   };
   // A probe that cannot resolve the uid fails CLOSED (no report) —
@@ -878,10 +765,6 @@ async fn with_send_timeout<F: Future>(future: F) -> Option<F::Output> {
 /// `sendRequest`). Failures are silent — the pane state API is
 /// best-effort, and a down daemon must never wedge a session.
 async fn send_request(socket_target: &str, request: Value) -> bool {
-  // Every phase of the one-shot request is time-bounded — connect,
-  // write, and the response's first byte — so a wedged peer (a socket
-  // that accepts but never reads) can never stall the reporter task
-  // and starve later states or the release.
   let connected = with_send_timeout(eukhe_types::platform::transport::connect_transport(
     std::path::Path::new(socket_target),
     eukhe_bend::rules::server_peer::PEER_RULES,
@@ -1107,10 +990,6 @@ mod tests {
 
   #[test]
   fn the_seq_never_restarts_below_a_used_value() {
-    // The process-global seq is monotonic and floor-clamped: within
-    // one test run the successive values strictly increase, and none
-    // is below the clock read before the first (a clock read after it
-    // may already be a millisecond, 1000 seqs, past it).
     let floor = now_ms_x1000();
     let first = next_report_seq();
     let second = next_report_seq();
@@ -1257,10 +1136,6 @@ mod tests {
     // No message on non-blocked reports.
     assert!(params.get("message").is_none());
 
-    // A run flips working, its end settles idle; unchanged states
-    // publish once. The end waits for the working write: an end
-    // absorbed with its start in one write's drain replaces the
-    // queued working (latest wins), so that chain never shows it.
     reporter.run_started();
     wait_for_requests(&requests, 2).await;
     reporter.run_ended(None, false);
@@ -1284,9 +1159,6 @@ mod tests {
     reporter.session_started(false, HerdrSessionRef::new(None, Some("s2".to_string())));
     wait_for_requests(&requests, 1).await;
 
-    // An error end holds the working state (already published, so
-    // the hold itself is silent) through the (30ms) grace, then
-    // settles blocked with the error message.
     reporter.run_started();
     reporter.run_ended(Some("unexpected provider failure".to_string()), false);
     // The grace settle is a timer: wait for the blocked report.
@@ -1310,9 +1182,6 @@ mod tests {
   async fn a_retry_within_the_grace_keeps_the_pane_working() {
     let (_dir, socket_path) = temp_socket("retry");
     let (requests, server) = fake_herdr(&socket_path);
-    // A grace no scheduling delay can outlast: the retry always lands
-    // inside it (a 30 ms grace expired before a descheduled test
-    // thread sent the retry, which settled blocked).
     let mut env = pane_env(&socket_path, "w1:p3");
     env.insert("HERDR_PI_RETRY_GRACE_MS".to_string(), "600000".to_string());
     let config = HerdrConfig::from_env(&env).unwrap();
@@ -1321,10 +1190,6 @@ mod tests {
     reporter.session_started(false, HerdrSessionRef::new(None, Some("s3".to_string())));
     wait_for_requests(&requests, 1).await;
 
-    // The error end starts the hold; the retry (the engine's
-    // auto-retry) cancels it before the grace settles the block. The
-    // end waits for the working write: a whole chain absorbed during
-    // one write leaves only its newest state (idle) to write.
     reporter.run_started();
     wait_for_requests(&requests, 2).await;
     reporter.run_ended(Some("flaky".to_string()), false);
@@ -1460,9 +1325,6 @@ mod tests {
       2,
       std::sync::Arc::clone(&generation),
     );
-    // The predecessor's late boundary event must be dropped by the
-    // gate, never sent (the wire stays at one frame until the
-    // successor speaks).
     predecessor.run_started();
     tokio::time::sleep(Duration::from_millis(80)).await;
     let frames = requests.lock().unwrap().clone();
@@ -1559,11 +1421,6 @@ mod tests {
     std::os::unix::fs::symlink(&socket_path, &link_path).unwrap();
     let link_metadata = std::fs::symlink_metadata(&link_path).unwrap();
     assert!(!pane_socket_is_ownable(&link_metadata, own_uid));
-    // The fence end of it: the real socket passes, the file and the
-    // symlink do not, and a missing target REFUSES (no connect is
-    // ever attempted on it — the check-then-use window stays
-    // closed; the cheap NotFound lstat re-checks on every send, so
-    // reporting starts the moment the socket appears).
     assert_eq!(
       Fence::default().check(socket_path.to_str().unwrap()).await,
       FenceVerdict::Accepted
@@ -1633,11 +1490,6 @@ mod tests {
   /// socket.
   #[tokio::test]
   async fn a_reporter_into_a_non_socket_target_stays_silent() {
-    // A LIVE listener exists at the real path: the impostor the
-    // reporter receives is a symlink pointing AT it. If the fence
-    // ever followed the link (or accepted the impostor), the
-    // server below would record the report — the assertion watches
-    // a real, reachable sink, never a vacuous vector.
     let (_guard, dir) = temp_socket("not-a-socket");
     let real_socket = dir.with_extension("real.sock");
     let (requests, server) = fake_herdr(&real_socket);
@@ -1682,9 +1534,6 @@ mod tests {
   async fn a_state_is_re_sent_after_the_socket_comes_up() {
     let (_dir, socket_path) = temp_socket("late-boot");
 
-    // A full turn happens with the socket MISSING: the fence
-    // refuses every send (nothing ever reached the wire, and the
-    // pending states were never marked published).
     let config = HerdrConfig::from_env(&pane_env(&socket_path, "w1:p10")).unwrap();
     let (reporter, _generation) =
       start_reporter(config, HerdrSessionRef::new(None, Some("s13".to_string())));
@@ -1695,17 +1544,6 @@ mod tests {
     // Herdr boots: the socket appears at exactly that path.
     let (requests, server) = fake_herdr(&socket_path);
 
-    // The next turn re-sends the SAME states — and then blocks: an
-    // error end produces `blocked`, a state the clean down-phase
-    // turn can never deliver, and the frame the retry grace settles
-    // is the RE-SENT `working` (the run start's working that never
-    // reached the wire while the socket was down). The old
-    // queue-time `last_state` marking deduped that working away
-    // forever, so nothing but the grace's `blocked` would land. No
-    // fixed sleep orders the phases: the reporter task is
-    // sequential, so whether the down-phase's refused sends drained
-    // before or after the listener bound, the assertion keys on the
-    // observed `blocked` and its predecessor only.
     reporter.run_started();
     reporter.run_ended(Some("late provider failure".to_string()), false);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -1766,10 +1604,6 @@ mod tests {
     reporter.session_started(false, HerdrSessionRef::new(None, Some("s5".to_string())));
     wait_for_requests(&requests, 1).await;
 
-    // A session replacement drops the old reporter: no release (the
-    // pane is the successor's), and no further reports from it. The
-    // frame guard is scoped: a live guard across the later waits
-    // would self-deadlock the single-threaded test runtime's lock.
     drop(reporter);
     tokio::time::sleep(Duration::from_millis(80)).await;
     {

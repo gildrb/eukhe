@@ -1,6 +1,3 @@
-//! The `agent_observe.*` controller (moved with its concern): message
-//! previews and full session summaries from the supervisor, the parent
-//! and children roster derivation, and the preview text helpers.
 use super::family::family_of;
 use super::{
   json, row_routing_id, row_str, AgentFamilyRelationship, AgentFamilyStatus, AgentObserveActivity,
@@ -215,21 +212,10 @@ pub(super) fn summaries_from_roster(
         .get("attachedClients")
         .and_then(Value::as_u64)
         .unwrap_or_default() as usize;
-      // TS #2493 `classifyAgentStatus`: residency is the row's LIVE
-      // `activeSessionId` — the `all: true` roster also carries
-      // passivated ledger children (the stop strips the live id and
-      // keys the durable session under `id`), which are INACTIVE
-      // family members (TS `resident: !!summary.activeSessionId`),
-      // never live quiet sessions.
       let has_live_session = session
         .get("activeSessionId")
         .and_then(Value::as_str)
         .is_some();
-      // A resident session's family status is the busy verdict
-      // (`activity === "working" || isSessionActive`) split into
-      // `running`/`idle`; `inactive` names only rows with no
-      // resident session. A session whose subagents still run
-      // reports `activity: "working"`, so it counts as running.
       let status = if !has_live_session {
         AgentFamilyStatus::Inactive
       } else if session.get("activity").and_then(Value::as_str) == Some("working")
@@ -239,11 +225,6 @@ pub(super) fn summaries_from_roster(
       } else {
         AgentFamilyStatus::Idle
       };
-      // TS #2493 `createAgentObserveSummary`: the live activity is
-      // its own axis (streaming tool work, streaming model work,
-      // compaction, queued/accepted work, an attached human, or
-      // quiet). The row's `isSessionActive` covers the session's own
-      // work; delegated child work is not a roster-row field.
       let activity = if is_streaming && is_running_tools {
         AgentObserveActivity::Tool
       } else if is_streaming {

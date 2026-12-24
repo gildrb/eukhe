@@ -1,19 +1,3 @@
-//! The supervisor's session input-pause lease bookkeeping (protocol
-//! breadth wave b8): the supervisor arms for `acquire_session_input_pause`
-//! and `release_session_input_pause` (TS daemon-supervisor `case
-//! "acquire_session_input_pause"` / `case "release_session_input_pause"`),
-//! the per-connection state those leases live against (the TS
-//! `sessionInputPauseEpochs` / `detachingInputPauseSessions` maps), and
-//! the detach/reattach/disconnect bookkeeping around them.
-//!
-//! The supervisor owns the lease table; the worker owns the pause itself
-//! (the admission gate in [`crate::session_input_pause`]). The supervisor
-//! rewrite makes the worker's lease key connection-unique -
-//! `JSON.stringify([connectionId, ownerClientId, leaseKey])` - so two
-//! connections of the same protocol client id never share a pause, and it
-//! records the lease so a `detach`, a `reattach`, or a disconnect releases
-//! the worker-side pause with the client.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -232,10 +216,6 @@ impl Supervisor {
       },
     );
     if invalidated {
-      // The lease is recorded so the disconnect cleanup releases
-      // it, but the client sees the TS invalidation error (the
-      // supervisor re-keyed its connection bookkeeping under the
-      // acquiring round trip).
       return Self::pause_failure(
         command_id,
         type_name,
@@ -388,9 +368,6 @@ impl Supervisor {
           continue;
         }
       }
-      // The worker is gone or refused: the lease cannot be released
-      // remotely, so drop the record (TS deletes the entry when the
-      // worker left).
       self.input_pauses.leases.lock().await.remove(&pause_id);
     }
   }

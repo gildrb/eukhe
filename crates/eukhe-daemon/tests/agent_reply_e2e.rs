@@ -1,17 +1,3 @@
-//! A family agent's answers end to end, against a real supervisor and
-//! real scripted session workers.
-//!
-//! 1. A user's `@name` message (a prompt carrying `replyTo`) returns the
-//!    agent's final answer to the user's session as ONE durable
-//!    `agent_reply` row: the user's session never runs a turn for it, and
-//!    a redelivered reply (a restarted agent re-sending) lands nowhere.
-//! 2. A child that reported to its parent through an agent message exits
-//!    passively: its settle queues no no-reply notice, so the parent runs
-//!    no extra turn restating the report.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -235,9 +221,6 @@ fn a_child_that_reported_exits_without_waking_its_parent() {
   let _daemon = spawn_supervisor(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
-  // The spare's cancel notice answers in the turn after the spawn turn;
-  // the report waits out both, so it answers in a turn of its own; a
-  // no-reply notice turn for the kid would consume "notice seen".
   let parent = create_session(
     &mut client,
     dir.path(),

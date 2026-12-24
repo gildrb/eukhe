@@ -1,11 +1,3 @@
-//! `get_session_stats` over the worker session store: port of
-//! `AgentSession.getSessionStats` / `getContextUsage` (TS
-//! `core/agent-session.ts`, shapes from `core/session-stats.ts`) and the
-//! `estimateContextTokens` / `estimateTokens` walk from `core/compaction`,
-//! so the same code serves scripted and real engine sessions. The rows are
-//! wire JSON, counted with the session model's tokenizer
-//! ([`ContextMeter`]).
-
 use std::borrow::Borrow;
 use std::path::Path;
 
@@ -43,15 +35,6 @@ use crate::state_getters::ContextMeter;
 pub fn session_stats(store: &SessionFile, meter: Option<&ContextMeter>) -> Value {
   let (durable_messages, boundary) = kept_region_messages(store);
   let mut counts = count_messages(durable_messages);
-  // A windowed store never loads the discarded prefix, but without a
-  // compaction boundary the kept region covers the whole chain: TS
-  // `getSessionStats` sums `state.messages`, which still holds those
-  // rows — the window is a load optimization, not a session state, so
-  // the active totals must equal the full store's walk. The window
-  // walk's older-path stats carry exactly the discarded prefix's
-  // on-chain spend (attribution-folded). With a boundary, the retained
-  // region IS the kept region: the discarded prefix is pre-cut
-  // ancestry TS drops, and nothing is added.
   if let (None, Some(window)) = (boundary, &store.window) {
     let older = &window.older_path_stats;
     counts.user_messages = counts.user_messages.saturating_add(older.user_messages);
@@ -148,12 +131,6 @@ pub(crate) fn count_messages(
 fn kept_region_messages(store: &SessionFile) -> (impl Iterator<Item = &Value> + '_, Option<usize>) {
   let entries = store.entries();
   let chain = store.branch_bridged_positions();
-  // The latest compaction ON THE CHAIN bounds the kept region (TS
-  // `buildSessionContext` records the last compaction along its path);
-  // its `firstKeptEntryId` names the first row the post-compaction
-  // reload keeps. A torn write that lost the boundary row falls back to
-  // the compaction entry itself: the rows after it are the
-  // post-compaction transcript.
   let boundary = chain
     .iter()
     .rev()
@@ -193,9 +170,6 @@ pub(crate) fn store_context_usage(
     .iter()
     .rposition(|entry| entry.type_ == EntryType::Compaction);
   if let Some(compaction_index) = compaction_index {
-    // Only usage from an assistant that responded after the compaction
-    // boundary is trustworthy: earlier usage reflects the pre-compaction
-    // context size.
     let post_compaction_usage = branch
       .iter()
       .rev()

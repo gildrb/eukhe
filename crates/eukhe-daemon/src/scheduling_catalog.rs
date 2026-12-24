@@ -1,14 +1,3 @@
-//! Supervisor arms for the scheduling catalog (protocol breadth wave b10):
-//! the TS daemon-supervisor cases `cron_list`, `heartbeats_list`,
-//! `heartbeat_manage`, `cron_add`, `cron_cancel`, and `heartbeat_set`
-//! (the pure forwards `heartbeat_get` / `heartbeat_update` stay on the
-//! generic route). The TS arms merge the live workers' catalogs with the
-//! passive jobs stored in the session-artifacts tree (TS
-//! `collectPassiveScheduledJobs`), manage passive jobs against their
-//! durable store (no worker wake just to flip a status), search for a
-//! job's owning worker when a cancel carries no selector, and promote an
-//! owned session when a `cron_add`/`heartbeat_set` asks for it.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -201,9 +190,6 @@ impl Supervisor {
     if dormant.is_empty() {
       return;
     }
-    // One log line per dormant job keeps the daemon log greppable for
-    // the field shape (the job id + the session file), without ever
-    // creating a worker for it.
     for job in &dormant {
       self.log_line(&format!(
                 "scheduled job {} on {} is due but stays dormant: no session auto-boots on daemon start (resume the session to arm its schedule; the heartbeat catalog surfaces it)",
@@ -296,18 +282,10 @@ impl Supervisor {
     self: &Arc<Self>,
     include_inactive: bool,
   ) -> Vec<PassiveJob> {
-    // The snapshot decision and the serve-side filter read under ONE
-    // lock: an invalidation that lands between them cannot turn a
-    // cached hit into an empty catalog (the cold scan below is the
-    // only way to a `None` read).
     {
       let snapshot = self.passive_catalog.lock().unwrap();
       if let Some(snapshot) = snapshot.as_ref() {
         if !snapshot.is_fresh() && !self.shutting_down.load(Ordering::SeqCst) {
-          // Stale-while-revalidate (TS #2487): serve the
-          // bounded-stale rows now, refresh in the background
-          // without dropping them; a failure only logs, the
-          // next read retries.
           self.spawn_shared_passive_scan();
         }
         return Self::filter_passive_rows_with(include_inactive, &snapshot.rows);
@@ -353,14 +331,6 @@ impl Supervisor {
     }
     let epoch = self.passive_catalog_epoch.fetch_add(1, Ordering::SeqCst) + 1;
     let rows = self.collect_passive_scheduled_jobs(true).await;
-    // Compare-and-swap publish (TS `storePassiveScheduledJobs`): a
-    // newer epoch means an invalidation raced the scan; the caller
-    // keeps its rows for this response, but the snapshot does not
-    // republish them. The epoch check runs UNDER the snapshot lock:
-    // the TS site is single-threaded, so its check-and-store is
-    // atomic — an invalidation that claims a newer epoch between the
-    // check and the store would otherwise let this scan republish
-    // its pre-mutation rows over the invalidation's cleared snapshot.
     {
       let mut snapshot = self.passive_catalog.lock().unwrap();
       if self.passive_catalog_epoch.load(Ordering::SeqCst) == epoch {
@@ -498,31 +468,13 @@ impl Supervisor {
         jobs.push(job);
       }
     };
-    // The slice stores the worker's UNFILTERED answer (the passive
-    // snapshot's pattern: one row set serves every caller's filter), so
-    // the listing forward opens the inactive cut — exactly like the
-    // `cron_cancel` owner search — and the serve-side filter below
-    // applies the request's `include_inactive` (the worker's own
-    // default cut is the same Active|Paused rule, so a served slice is
-    // byte-identical to a fresh default forward).
     let listing_command = unfiltered_cron_list();
     for resident in self.live_workers_in_creation_order().await {
-      // TS #2487: the supervisor serves each worker's own catalog
-      // slice while it is current, so a `cron_list` consults a worker
-      // at most once per generation (the worker's `cron_changed`,
-      // sent on every job write, bumps the generation and forces the
-      // next consult).
       let generation = resident.cron_snapshot_generation.load(Ordering::Relaxed);
       let served_slice = {
         let snapshot = resident.cron_snapshot.lock().await;
         snapshot
           .as_ref()
-          // The freshness test re-reads the generation while the
-          // snapshot lock is held: an invalidation that landed
-          // between the capture above and this lock cannot be
-          // served as current (the stored generation was
-          // captured before the forward, so the STORE keeps the
-          // generation-discipline against mid-read mutations).
           .filter(|snapshot| {
             snapshot.generation == resident.cron_snapshot_generation.load(Ordering::Relaxed)
           })
@@ -584,21 +536,9 @@ impl Supervisor {
     let mut seen: HashSet<String> = HashSet::new();
     let mut failed: Option<DaemonResponse> = None;
     for resident in self.live_workers_in_creation_order().await {
-      // The generation this read captures (TS queues one more refresh
-      // pass when `heartbeats_changed` lands mid-read; Rust instead
-      // never lets an in-flight read publish over a newer
-      // invalidation): a stored snapshot is only fresh while its
-      // generation is still current.
       let generation = resident
         .heartbeat_snapshot_generation
         .load(Ordering::Relaxed);
-      // TS #2487: the supervisor serves the worker's own catalog
-      // slice while its generation is current, so a `heartbeats_list`
-      // consults a worker at most once per generation (the worker's
-      // `heartbeats_changed` bumps the generation and forces the
-      // next consult). A stale or missing slice forwards once —
-      // under the generation-discipline store below — and the
-      // busy-worker fallback keeps serving the last-good rows.
       let list = if let Some(rows) = current_heartbeats(&resident).await {
         rows
       } else {
@@ -621,14 +561,6 @@ impl Supervisor {
           rows
         }
       };
-      // The stored snapshot carries the generation captured before
-      // the forward: an invalidation that landed during the read bumps
-      // the current generation past it, so the store lands already
-      // stale instead of clearing the newer invalidation. The store
-      // itself is generation-monotonic: an older in-flight read
-      // returning after a newer read already stored never replaces
-      // the stored snapshot, so a late read cannot retag it as stale
-      // and busy-worker fallbacks keep serving the last-good rows.
       resident
         .store_heartbeat_snapshot(list.clone(), generation)
         .await;
@@ -646,16 +578,10 @@ impl Supervisor {
         }
       }
     }
-    // A worker with no usable snapshot fails the response (TS
-    // `failed`): the client keeps its last catalog instead of reading a
-    // partial merge as an emptied one.
     if let Some(mut response) = failed {
       response.id = Some(command_id.to_string());
       return local_reply(&response);
     }
-    // Passivated sessions keep their armed heartbeats; no worker can
-    // list them (the snapshot-served passive rows, TS #2487: the scan
-    // runs once per generation, not per request).
     for passive in self.passive_catalog_rows(false).await {
       if !is_heartbeat_cron_job(&passive.job) || !seen.insert(passive.job.id.clone()) {
         continue;
@@ -1184,10 +1110,6 @@ mod tests {
       tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 
-    // The first read must serve the stored snapshot, not a fresh
-    // scan: the fixture's artifact vanishes behind the daemon's back
-    // (no mutation was issued, so no invalidation owes a re-scan),
-    // and the read still answers the warm row.
     std::fs::remove_file(artifacts.join("scheduled-jobs.json")).expect("delete fixture");
     let rows = supervisor.passive_catalog_rows(false).await;
     assert_eq!(
@@ -1222,12 +1144,6 @@ mod tests {
 
     let (adoption_tx, adoption_rx) = tokio::sync::watch::channel(false);
 
-    // The negative pin is on the WAITER itself, not on the scan's
-    // downstream effect: with the signal unfired the helper must stay
-    // pending for the whole window (a helper that returned early
-    // would finish in microseconds — the window catches it
-    // deterministically; a correct helper can only return on the
-    // signal or the sender's death, neither of which happens here).
     let mut waiter = {
       let supervisor = Arc::clone(&supervisor);
       let mut adoption_rx = adoption_rx;
@@ -1243,9 +1159,6 @@ mod tests {
       "the warmup helper returned before the adopt pass signaled"
     );
 
-    // The adopt pass settles: the waiter completes and the scan
-    // lands (the positive pin is a poll with a real deadline — a
-    // failure names the missing snapshot).
     adoption_tx.send(true).expect("signal adoption");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while supervisor.passive_catalog.lock().unwrap().is_none() {

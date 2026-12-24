@@ -1,15 +1,3 @@
-//! The list metadata of a durable session storage (`<sessions_dir>/<id>/`):
-//! the [`SessionInfo`] the legacy fold derives from a `.jsonl` file, read
-//! from the storage's main conversation and its `eukhe.daemon.session`
-//! document through read-only views (the session may be live in another
-//! process). Every commit appends a marker to the storage's `main.jsonl`,
-//! so a row is cached per storage on that file's generation.
-//!
-//! The storage readers are async; the sync catalog surface
-//! ([`super::read_session_info`], the roster scan) runs them on a reader
-//! thread with its own current-thread runtime, which is legal from any
-//! caller (plain threads, blocking-pool threads, and async tasks alike).
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};

@@ -1,16 +1,3 @@
-//! The model/setting switches (protocol breadth wave b3): the worker arms
-//! for the daemon commands that flip live session settings — `cycle_model`,
-//! `set_scoped_models`, `cycle_thinking_level`, `set_service_tier`,
-//! `set_transport`, `set_steering_mode`, `set_follow_up_mode`,
-//! `set_auto_compaction`, `set_auto_retry`, `abort_retry` (TS daemon-mode
-//! cases) — and the cvar commands (`cvar`, `cvar_save`). The wire contracts are TS-verbatim. Model and thinking switches
-//! configure the main conversation (`model_switch`); every other switch is
-//! a set of a Local cvar in this session's own layer (the same path as
-//! `cvar`, committed with the main conversation), never a settings.json
-//! write: another session over the same agent dir keeps its values. The
-//! Harness and the connection state read the session's settings
-//! (`EukheSettings`).
-
 use std::sync::Arc;
 
 use eukhe_ai::auth::AuthOperationOptions;
@@ -352,9 +339,6 @@ impl Worker {
       (preference_changed, effective_changed, supported, effective)
     };
     if preference_changed && supported {
-      // TS persists the default only when the model supports the
-      // tier (#2144: `supportsServiceTier(this.model, serviceTier)`);
-      // here the default is this session's own set.
       let saved = self
         .write_cvar(
           &table::DEFAULT_SERVICE_TIER,

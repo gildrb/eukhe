@@ -1,24 +1,3 @@
-//! Whole-file own-usage scan: the single source of truth for a session's
-//! own token/cost summary.
-//!
-//! Port of the TS session-listing fold (`foldSessionScanLine`'s usage arms +
-//! `snapshotSessionInfo`, `core/session-manager.ts`): assistant usage
-//! keyed by entry id, a `child_usage_attributed` entry replacing the raw
-//! block with its latest aggregate while every child block accumulates,
-//! summarization (`compaction` / `branch_summary`) usage added, and all
-//! attributed child usage subtracted. The child's own row carries the
-//! child spend, so recursive rollups never double count. TS's live
-//! `getOwnUsageSummary` documents the same contract: "Whole-file own
-//! spend, identical to the catalog scan so rows never shift at
-//! passivation" (`agent-session.ts`).
-//!
-//! Consumers: the saved-session listing scan (`session_store` feeds one
-//! [`UsageScan`] while parsing each line) and, through it, the worker's
-//! live summary row — [`crate::session_store::read_session_info`] serves
-//! the same fold for a session's file and
-//! [`own_usage_summary_of`] serves it over a pathless store's in-memory
-//! entries, so the live row and the saved row publish one number.
-
 use std::borrow::Cow;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -546,10 +525,6 @@ mod tests {
         cost: 0.4
       })
     );
-    // After the assistant entry the same attribution DOES fold: the
-    // aggregate replaces the raw block and the child spend subtracts
-    // back — the same own tokens, at the aggregate/child arithmetic's
-    // float residue (the file-order authority is TS's).
     assert_eq!(
       after,
       Some(SessionUsageSummary {
@@ -586,9 +561,6 @@ mod tests {
                      "cost": { "input": 0.0, "output": 0.1, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.1 } }
       }),
     ]);
-    // 100 + 200 + 5 + 50 input tokens; 10 + 20 + 5 output. The cost
-    // sums in the fold's order: the summarization blocks accumulate
-    // first ($0.3 + $0.1), then fold into the assistant total.
     assert_eq!(
       summary,
       Some(SessionUsageSummary {

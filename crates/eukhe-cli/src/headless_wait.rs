@@ -213,7 +213,6 @@ pub(crate) async fn wait_quiescent(
     events.as_mut().enable();
     let mut wakes = pin!(opened.wakes.changed());
     wakes.as_mut().enable();
-    conversation.wait_for_idle(cx).await?;
     let (work, unknown) = pending_work(deps, harness, conversation.id(), cx)
       .await
       .map_or_else(
@@ -225,6 +224,17 @@ pub(crate) async fn wait_quiescent(
         },
         |work| (work, false),
       );
+    let timed_out = tokio::select! {
+        biased;
+        idle = conversation.wait_for_idle(cx) => {
+            idle?;
+            false
+        }
+        () = tokio::time::sleep_until(deadline) => true,
+    };
+    if timed_out {
+      return Ok(Settled::GaveUp { work, limit: ends });
+    }
     let in_flight = opened.wakes.in_flight();
     let idle_result = conversation.wait_for_idle(cx).now_or_never();
     let busy = idle_result.is_none();

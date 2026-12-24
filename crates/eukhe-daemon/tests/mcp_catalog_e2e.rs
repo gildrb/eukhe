@@ -1,19 +1,4 @@
-//! MCP catalog e2e: the `/mcp` view's daemon surface serves the RESOLVED
-//! service catalog (the discovery rows the interactive view renders), the
-//! paste flow installs a token service end-to-end through the real daemon,
-//! and the disconnect removes it. The compiled linear/notion built-ins and
-//! the user's local source (`<agent-dir>/mcp-services.json`) feed the
-//! catalog; a record whose service left every source keeps a pinned row.
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -220,9 +205,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
     "github is pasteable (alias pair)"
   );
 
-  // The paste flow installs end-to-end: the credential is stored bound to
-  // the service endpoint and a record is persisted; verification against
-  // the unreachable endpoint fails closed with the network category.
   client.send_command(
     "p1",
     &json!({

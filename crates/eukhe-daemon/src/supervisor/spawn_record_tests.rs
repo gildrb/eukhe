@@ -1,10 +1,3 @@
-//! The spawn-record durability oracles: the descriptor writes around a
-//! worker's create and relaunch — the fresh create's unsynced spawn
-//! record, the relaunch's synced one, and the known-resident
-//! registration's in-memory refresh — witnessed on the REAL launch
-//! paths through the atomic-write probe (the durability class is not
-//! observable in the persisted bytes).
-
 use super::*;
 
 /// The witness supervisor for the launch oracles: a per-test uuid
@@ -103,9 +96,6 @@ async fn a_known_resident_registration_writes_nothing_to_disk() {
     "the registration must not write the descriptor"
   );
 
-  // MEMORY: the resident's live identity still refreshes (the routing
-  // surfaces read it) — the registration is not a no-op, only its
-  // durable write is gone.
   let descriptor = resident.descriptor.lock().await;
   assert_eq!(descriptor.lifecycle, DaemonWorkerLifecycle::Ready);
   assert_eq!(

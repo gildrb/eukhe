@@ -1,37 +1,4 @@
-//! RLM child admission vs worker replacement: concurrent spawns stay
-//! admitted and every child's task prompt lands exactly once even when a
-//! child's worker process is killed between its admission and the prompt.
-//!
-//! The regression (the lane's forensics: 69/172 spawned children never
-//! received their prompt): the admission path re-read the child's session
-//! file from a second racy `get_state`, so a worker replacement racing the
-//! admission tore down healthy children; and the detached task prompt fired
-//! into a worker mid-replacement (crash backoff, relaunch, create replay)
-//! where the route hit a dead socket - the prompt was lost and the
-//! relaunched child was killed by the prompt task's error path.
-//!
-//! The fixed invariants this verifier pins:
-//!
-//! 1. Concurrent spawns all admit: every `rlm.spawn` returns a handle even
-//!    while another worker is being replaced (admission reads the create
-//!    response, never a second `get_state`).
-//! 2. A child whose worker is replaced between admission and its task
-//!    prompt still receives the prompt EXACTLY ONCE: the replacement-aware
-//!    route waits out the replacement (the create replay restores the same
-//!    session file), so the prompt neither bounces off the dead socket nor
-//!    duplicates onto the relaunched worker.
-//! 3. No admission teardown of a healthy child: the replaced child is
-//!    relaunched with the same worker id, its session file is not archived,
-//!    and it settles with its answer.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -80,18 +47,10 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
         std::fs::File::create(agent_dir.join("supervisor.stderr")).expect("stderr file"),
       ))
       .env("EUKHE_DAEMON_DEBUG", "1")
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
       )
-      // The worker-connect budget (probe + connect + auth) must survive
-      // parallel-load e2e runs: this test launches four workers while
-      // the whole workspace runs around them. The override stays under
-      // the spawn admission's 120s link budget.
       .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000"),
     socket,
     Duration::from_mins(1),
@@ -307,9 +266,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
     );
   }
 
-  // The replacement: kill kid-a's worker between its admission and its
-  // task prompt (admitted below). The supervisor restarts the worker
-  // (backoff + relaunch + create replay) while the prompt is in flight.
   let kid_a_worker_id = {
     let row = wait_until(Duration::from_mins(1), "kid-a roster row", || {
       roster_summaries(&mut client, "l1")
@@ -329,10 +285,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
     .expect("kill kid-a worker");
   assert!(killed.success(), "kill -9 {kid_a_pid}");
 
-  // Admit the task prompts now: all four fire concurrently - kid-a's
-  // into a worker mid-replacement. A failed prompt reruns with the same
-  // key, exactly as the parent's durable child task does; the key keeps
-  // the rerun from admitting twice.
   let prompts = child_ids
     .iter()
     .zip(names.iter())
@@ -367,15 +319,6 @@ async fn concurrent_spawns_prompt_exactly_once_across_a_worker_replacement() {
     });
   futures::future::join_all(prompts).await;
 
-  // Exactly-once: each child's transcript carries its task kickoff row
-  // exactly once. kid-a's prompt must survive the replacement (the
-  // budget covers the replacement window end to end). The kickoff row
-  // carries the marker twice (its content plus `details.message`), so
-  // its `spawn:<child id>` row id is the exactly-once oracle. The
-  // durable child persists the prompt in its storage directory twice
-  // over (the inbox submission and the transcript entry), so the
-  // transcript read is the exactly-once oracle; the storage is the
-  // archive oracle.
   for (child_id, name) in child_ids.iter().zip(names.iter()) {
     let marker = format!("marker-replacement-e2e-{}", name.trim_start_matches("kid-"));
     let kickoff = format!("\"id\":\"spawn:{child_id}\"");

@@ -1,10 +1,3 @@
-//! The in-process RPC connection: one live durable session slot, the
-//! connection outputs (the prompt-response buffer in front of the ordered
-//! writer), the event pump over the session's main conversation, and the
-//! whole-session replacement `new_session` / `switch_session` / `fork`
-//! drive (TS `InProcessAgentConnection` + the runtime host's session
-//! replacement flows).
-
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -287,12 +280,6 @@ impl RpcSession {
     }
     let cx = rpc_context();
     let mut request = request;
-    // Settle the running turn BEFORE the factory opens anything: the
-    // turn's final entries land in the storage a same-session reopen
-    // or a fork reads, and its terminal frames still stream (the old
-    // pump stays attached until the swap). The settle runs WITHOUT
-    // the write guard, so an RPC `abort` arriving mid-settle reaches
-    // the session instead of queueing behind the replacement.
     {
       let main = self.session().await.main();
       let settled = tokio::select! {
@@ -309,10 +296,6 @@ impl RpcSession {
             return Err(RpcSessionError::SignalExitInProgress);
         }
     };
-    // Reopening the currently-owned session: ADOPT the current lease
-    // (TS `acquireReplacementLease` reuses the current lease for the
-    // same path) — it never leaves this process, so a failed build
-    // never leaves the live session unleased.
     let mut adopted_lease = None;
     if let RpcEngineRequest::Open {
       session_path,
@@ -342,9 +325,6 @@ impl RpcSession {
         return Err(error);
       }
     };
-    // Attach the replacement's pump BEFORE publishing the handle: a
-    // prompt dispatched the instant the handle lands finds the pump
-    // attached, so the turn's first frames never drop.
     let pump = match EventPump::attach(
       &replacement.session,
       &self.outputs,
@@ -363,14 +343,6 @@ impl RpcSession {
         return Err(error.into());
       }
     };
-    // The teardown aborts only now that the replacement exists (TS
-    // teardownForReplacement runs after the open): a turn admitted
-    // after the settle (it raced the write guard) is aborted, its
-    // terminal frames still stream, and the old session closes idle.
-    // An unreadable live state aborts too (the close must not wait a
-    // turn out). Closing begins before the abort, so the inputs it
-    // withdraws (a child's report) stay owed to a reopen instead of
-    // starting a run on the closing session.
     handle.session.deps().begin_close().await;
     let old_main = handle.session.main();
     if !matches!(
@@ -389,9 +361,6 @@ impl RpcSession {
       previous.stop().await;
     }
     close_session(&handle.session).await;
-    // The adopted same-path lease rides the replacement (TS reuses
-    // the current lease); a fresh open carries the lease the
-    // factory's open guard acquired.
     if adopted_lease.is_some() {
       replacement.session_lease = adopted_lease;
     }

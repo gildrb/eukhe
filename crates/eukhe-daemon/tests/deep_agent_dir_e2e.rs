@@ -1,12 +1,3 @@
-//! A daemon under an agent dir too deep for an endpoint name (107 bytes on
-//! Linux, 103 on macOS): its socket, its workers' sockets and the chat lock
-//! bind at short endpoints their paths link to, and a parent spawns a help
-//! leaf and splits into two children that all start and settle.
-//!
-//! One real supervisor whose socket is the default `<agent dir>/run/
-//! daemon.sock`, a real parent worker whose faux model drives the kernel
-//! `rlm.*` surface, and real scripted child workers.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};

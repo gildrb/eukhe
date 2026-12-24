@@ -1,29 +1,3 @@
-//! Session archiving: the disk-side retirement mechanism for the sessions
-//! directory (roadmap: the directory must not grow forever).
-//!
-//! Sessions the sweep retires MOVE (never delete) to
-//! `<agent-dir>/sessions-archive`, mirroring the sessions-dir layout: a
-//! durable storage `<id>/` (with the legacy `<id>.jsonl` it was imported
-//! from, when still beside it) or a legacy `<id>.jsonl` never imported.
-//! Two independent rules (settings `sessionArchive*`, defaults 30 days /
-//! 200 sessions; each can be off):
-//!
-//! - age: a session untouched for `maxAgeDays` days (file mtime; a
-//!   storage's newest file) archives;
-//! - count: beyond `maxSessions` sessions, the oldest by mtime archive.
-//!
-//! Protected sessions (resident workers, sessions with active scheduled
-//! jobs) are never archived; the count rule counts them toward the cap but
-//! spares them. Restore is the resume path: an archived session resolves
-//! through the saved-session catalog and moves back into the sessions
-//! directory before its worker spawns, so it is addressable again by every
-//! existing selector (TS parity: an archived session stays reachable via
-//! `--resume <selector>`).
-//!
-//! Paths resolve through `eukhe_types::platform::home_dir` via the agent
-//! dir; moves fall back to copy+delete when rename cannot cross
-//! filesystems.
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -125,9 +99,6 @@ pub fn sweep_sessions(
   for candidate in doomed {
     let moves = session_moves(&candidate.path, &candidate.session_id, archive_dir);
     if moves.iter().any(|(_, destination)| destination.exists()) {
-      // A same-id session already archived: leave the live one alone
-      // rather than clobber history; the id is not a duplicate in
-      // practice, so this only guards a corrupted archive.
       continue;
     }
     match move_all(&moves) {
@@ -306,10 +277,6 @@ fn collect_candidates(
   Ok(candidates)
 }
 
-// ---------------------------------------------------------------------------
-// Supervisor sweep seam
-// ---------------------------------------------------------------------------
-
 /// Sweep cadence (TS idle-eviction precedent: a boot sweep, then a
 /// periodic re-sweep at the TS max sweep interval).
 const SWEEP_INTERVAL: Duration = Duration::from_mins(5);
@@ -470,9 +437,6 @@ mod tests {
   #[test]
   fn count_rule_keeps_the_newest_cap_and_spares_protected() {
     let now = SystemTime::now();
-    // Cap 2 keeps the two newest ("a", "b"); the rest archive, except
-    // the protected file which is counted toward the cap (it ranks)
-    // but never archives.
     let candidates = [
       candidate("a", 1, false, now),
       candidate("b", 2, false, now),
@@ -637,9 +601,6 @@ mod tests {
     let archive = agent.join("archive");
     fs::create_dir_all(&sessions).expect("sessions dir");
     fs::create_dir_all(&archive).expect("archive dir");
-    // Imported legacy files whose header ids are not one file name
-    // (one climbs out of the archive dir, one carries a NUL): the
-    // sweep takes neither as a candidate, so neither moves.
     let mut crafted = Vec::new();
     for (file, id) in [("climb.jsonl", "../escaped"), ("nul.jsonl", "a\0b")] {
       let path = sessions.join(file);
@@ -665,9 +626,6 @@ mod tests {
     assert!(crafted.iter().all(|path| path.is_file()), "nothing moved");
     assert!(!agent.join("escaped.jsonl").exists());
 
-    // Restore refuses the same kind of id instead of reaching outside
-    // the archive dir (`archive/../outside.jsonl` would move to
-    // `sessions/../outside.jsonl`).
     let outside = agent.join("outside.jsonl");
     fs::copy(&crafted[0], &outside).expect("outside file");
     let error = restore_session(&archive, &sessions, "../outside").expect_err("refused");

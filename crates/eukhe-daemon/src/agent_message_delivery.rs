@@ -1,12 +1,3 @@
-//! One agent message delivered into a session's main conversation, the
-//! one path both recipients run: a daemon worker's
-//! `worker_deliver_message` arm and a headless parent's
-//! `headless_parent_delivery` frame ([`crate::headless_parent`]). The
-//! `[agent-message from ...]` prompt is admitted as an input on the
-//! requested lane with the `agent_message` card as the entry it is placed
-//! as; the answer is the delivery receipt: `queued` while a run is busy,
-//! else `delivered`.
-
 use std::path::Path;
 
 use eukhe_core::agent_messaging::{
@@ -115,11 +106,6 @@ impl AgentMessageDelivery {
       .find_map(|key| sender.get(*key).and_then(Value::as_str))
       .unwrap_or("unknown")
       .to_string();
-    // The supervisor admits an agent's message only along a parent
-    // edge (`eukhe_bend::rules::kin`): an agent sender whose recorded
-    // parent is this recipient is its child, any other agent sender
-    // is its parent, and a sender without a session is a user. An
-    // explicit peer audience marks a session outside the family tree.
     let audience = payload
       .get("audience")
       .and_then(Value::as_str)

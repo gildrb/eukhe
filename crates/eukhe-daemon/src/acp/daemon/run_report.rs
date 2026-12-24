@@ -1,8 +1,3 @@
-//! `_eukhe/run_report`: what one prompt turn left (its answer, the checks
-//! and their label, the irreversible effects that ran, the steps a restart
-//! treated as not run, the work left), sent before the turn's
-//! `session/prompt` response, for every turn.
-
 use std::collections::HashSet;
 
 use eukhe_types::acceptance::{AcceptanceCheck, AcceptanceState};

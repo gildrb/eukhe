@@ -1,5 +1,3 @@
-//! Small shared helpers.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 12-char hex display id (port of `formatSessionDisplayId`): the last 12

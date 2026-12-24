@@ -1,16 +1,3 @@
-//! Supervisor `send_message` arm: agent-to-agent message routing.
-//!
-//! Port of the `send_message` block in `modes/daemon/daemon-supervisor.ts`:
-//! resolve the source and target workers, refuse self-targeting, then route
-//! `worker_deliver_message` to the target with sender info from the source
-//! session (agent origin) or the sending client (CLI origin). An agent
-//! reaches only its parent and its own children: the kin check
-//! ([`crate::kin_gate`]) runs before any delivery and before a wake. A
-//! target that is not resident is woken from the saved-session catalog:
-//! the selector resolves to a session file (`session_catalog.rs`), a
-//! resident worker hosting the file is reused, and otherwise a new worker
-//! spawns over it (the headless resume machinery).
-
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -77,10 +64,6 @@ impl Supervisor {
     let detailed = |error: anyhow::Error| format!("{error:#}");
     let unknown = || format!("Unknown active session: {target_active_session_id}");
     let self_target = "Agent messaging cannot target the sending session";
-    // Source first, like the TS supervisor: an unknown source answers
-    // with the same unknown-session error as an unknown target. A
-    // registered headless parent sends as itself (its children reach
-    // it the same way).
     let source = match from_active_session_id {
       Some(id) => Some(match self.registry.resolve(id).await {
         Ok(resident) => Route::Worker(resident),
@@ -93,9 +76,6 @@ impl Supervisor {
       }),
       None => None,
     };
-    // Peer delivery bypasses the kin gate, so it authenticates the
-    // sender's worker token against the resolved source resident. A
-    // headless source has no worker token and cannot use peer delivery.
     let kin = match audience {
       AgentMessageAudience::Peer => {
         let denied = "Worker authentication failed";
@@ -124,10 +104,6 @@ impl Supervisor {
     // The source summary, once read (the wake reads it for its scope;
     // the sender endpoint reuses it).
     let mut source_summary: Option<Value> = None;
-    // A registered headless parent first: it runs in its client, and
-    // a wake must never launch a worker over its leased storage. Peer
-    // delivery is worker-to-worker, so a headless target is not
-    // addressable as a peer.
     let target: Route<HeadlessTarget> = if let Some(parent) =
       self.headless_parents.target(target_active_session_id)
     {
@@ -197,9 +173,6 @@ impl Supervisor {
     };
     let sender = match &source {
       Some(Route::Worker(source)) => {
-        // The wake already read the summary for its scope; every
-        // other path reads it here (the TS sender endpoint comes
-        // from the roster summary).
         let summary = match source_summary {
           Some(summary) => summary,
           None => self.source_worker_summary(source).await.map_err(detailed)?,
@@ -306,9 +279,6 @@ impl Supervisor {
     if !rendered.starts_with("Unknown active session:") {
       return WakeOutcome::Failed(rendered);
     }
-    // The catalog scope: the source session's cwd and session dir when
-    // the send is agent-origin, the supervisor's defaults otherwise
-    // (TS `source?.summary.cwd ?? defaultSessionConfig.cwd`).
     let cwd = source
       .and_then(|(_, summary)| summary.get("cwd"))
       .and_then(Value::as_str)
@@ -342,11 +312,6 @@ impl Supervisor {
       &cwd,
     ) {
       Ok(Some(info)) => info,
-      // The saved-session catalog misses RLM children: they
-      // persist in the parent's session-artifacts tree, not the
-      // sessions dir. The spawn ledger still tracks them, so a
-      // child selector falls back to its live edges (child id,
-      // session id, or name) and wakes the child's own file.
       Ok(None) => {
         return match self.wake_ledger_child(selector, kin).await {
           Some(outcome) => outcome,
@@ -371,12 +336,6 @@ impl Supervisor {
     if let Some(resident) = self.registry.find_by_session_file(&session_path).await {
       return WakeOutcome::Woken(resident);
     }
-    // The wake create: one worker over the saved file (the headless
-    // resume path), carrying the session's own cwd. The persisted
-    // header depth rides `config.rlmDepth` - the key launch_worker
-    // copies into the DURABLE create command's rest, where the
-    // supervisor's parent-owned passivation fence reads it (a root's
-    // header depth of 0 restates its rootness).
     let mut config = json!({ "cwd": info.cwd, "rlmDepth": info.rlm_depth });
     if let Some(script) = script {
       config["script"] = json!(script);
@@ -529,13 +488,6 @@ impl Supervisor {
       continue_recent: Some(false),
       no_session: None,
       name: None,
-      // The child identity rides the fields the launch path reads:
-      // `config.rlmDepth` + `runtime_metadata.rlmChildId` are the
-      // keys launch_worker copies into the DURABLE create command's
-      // rest (the supervisor's parent-owned passivation fence reads
-      // `create_command.rest.rlmDepth`); a bare create `rest` is
-      // never read there. Without the identity the revived child's
-      // fence sees a root and never re-passivates.
       config: Some(json!({ "rlmDepth": depth })),
       runtime_metadata: Some(json!({ "kind": "subagent", "rlmChildId": child_id })),
       lifecycle: None,
@@ -582,9 +534,6 @@ fn sender_endpoint_from_summary(summary: &Value, client_id: &str) -> Value {
   {
     sender["sessionName"] = json!(name);
   }
-  // The durable parent edge rides the supervisor-routed endpoint too (the
-  // peer transport's sender block already carries it), so the receiving
-  // session can label the delivery by its TRUE relationship.
   for field in [
     "parentActiveSessionId",
     "parentSessionId",

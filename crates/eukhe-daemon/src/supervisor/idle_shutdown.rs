@@ -1,20 +1,3 @@
-//! The idle shutdown (`shutdown` with `ifIdle`; the model is
-//! bend/launcher.bend). The supervisor decides it atomically with the
-//! stop; the client never decides:
-//!
-//! 1. The replacement gate closes: no worker is launched, relaunched or
-//!    adopted while the shutdown decides (a launch already in flight
-//!    makes the daemon busy).
-//! 2. Every worker is asked to quiesce, all at the same time, inside one
-//!    [`QUIESCE_ANSWER_MS`] window. An idle worker closes its run gate; a
-//!    worker that reports work is busy. A worker that does not answer (hung,
-//!    or not connected) is busy only when the supervisor's roster records
-//!    work for it ([`summary_work`]); otherwise it holds none, and the log
-//!    says so.
-//! 3. When every worker quiesced, the normal shutdown runs (it kills a
-//!    hung worker after the stop grace). Else every worker is released,
-//!    the gate opens, and the shutdown is refused as busy.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,9 +32,6 @@ impl ReplacementGate {
       let opened = self.opened.notified();
       tokio::pin!(opened);
       opened.as_mut().enable();
-      // The count rises before the gate is read; the decision sets
-      // the gate before it reads the count. So either the launch
-      // sees the decision, or the decision sees the launch.
       self.launches.fetch_add(1, Ordering::SeqCst);
       if !self.deciding.load(Ordering::SeqCst) {
         return LaunchTicket { gate: self };

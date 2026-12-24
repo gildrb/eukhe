@@ -1,13 +1,3 @@
-//! An irreversible network call cut by a crash (spec O4, O13): a `bash`
-//! call POSTs to a host, then runs on; the worker is killed (`SIGKILL`)
-//! once the POST step ended and is in the ledger, while the script still
-//! runs. Nothing tells whether the call finished and a repeat would POST
-//! again, so the restart treats it as not run: the host sees one POST, the
-//! call's result says it was interrupted, the ledger lists it once under
-//! the run in flight with its cause, the run goes on to its answer with
-//! nobody asked, and the run's end-of-run report lists the POST as ran and
-//! the call as treated as not run (spec I6).
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -130,9 +120,6 @@ fn a_post_cut_by_a_crash_is_treated_as_not_run_and_never_sent_again() {
   );
   let report: eukhe_types::effects::RunReport =
     serde_json::from_value(report).expect("a run report");
-  // The post step ended before the crash cut the script: it is recorded
-  // at its own end, so the report lists it as ran, and the cut call as
-  // treated as not run.
   let script = script(&world.release_path());
   let charge = script.split("; ").next().unwrap_or_default();
   assert_eq!(

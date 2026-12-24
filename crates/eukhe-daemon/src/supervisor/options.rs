@@ -1,5 +1,3 @@
-//! The supervisor's spawn configuration and client-routing mode.
-
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]

@@ -1,7 +1,3 @@
-//! The `agent_message.send` controller (moved with its concern): the
-//! parent and children roster + message delivery through the supervisor,
-//! the direct peer transport with the supervisor-routed fallback, and the
-//! wire receipt mapping.
 use super::family::{family_of, row_target};
 use super::{
   json, row_routing_id, row_str, AgentFamilyMember, AgentFamilyRelationship,
@@ -140,11 +136,6 @@ impl AgentMessageController for LinkAgentMessageController {
       if id == self.active_session_id {
         continue;
       }
-      // A roster row owned by this session's children registry keeps
-      // the registry's RLM child id and persisted session id as
-      // aliases (every identifier `rlm.list_subagents` exposes); the
-      // member keys on the row's CURRENT address, never the replaced
-      // spawn-time live id (which stays an alias).
       let registry_child = children
         .iter()
         .position(|child| registry_owns(child, session))
@@ -172,12 +163,6 @@ impl AgentMessageController for LinkAgentMessageController {
         path: family_row.path,
       });
     }
-    // Children the roster does not list (a passivated or
-    // mid-registration child worker) are addressed by their DURABLE
-    // id, like TS family entries (`id: agent.sessionId`): the
-    // supervisor's send_message wake resolves it through the spawn
-    // ledger and relaunches a passivated child. The spawn-time live id
-    // stays an alias selector.
     for child in children {
       let id = crate::rlm_children::durable_child_selector(
         child.session_id.as_deref(),
@@ -213,12 +198,6 @@ impl AgentMessageController for LinkAgentMessageController {
     if input.target == self.active_session_id {
       anyhow::bail!("Agent messaging cannot target the sending session");
     }
-    // Direct peer delivery first (stage 3): a single-use `worker`
-    // grant on the target's own socket, bypassing the supervisor's
-    // route plane. Falls back to the supervisor-routed send (the TS
-    // remote path) whenever the direct link cannot be established -
-    // but never after the delivery command was sent: the grant burns
-    // on first use, so an in-flight delivery's outcome is final.
     match self.deliver_direct(&input).await {
       PeerDeliveryOutcome::NotEstablished => self.deliver_via_supervisor(input).await,
       PeerDeliveryOutcome::Lost => {
@@ -330,10 +309,6 @@ impl LinkAgentMessageController {
       if let Some(session_id) = summary.get("sessionId").filter(|value| !value.is_null()) {
         sender["sessionId"] = session_id.clone();
       }
-      // The sender's durable parent edge rides the block so the
-      // receiving session can label the delivery by its TRUE
-      // relationship (a child only when this sender's recorded
-      // parent is the recipient), never by runtime kind alone.
       for field in [
         "sessionName",
         "runtimeKind",

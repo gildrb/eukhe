@@ -1,8 +1,3 @@
-//! A `bash` command running when its worker is killed (SIGKILL) dies with the
-//! worker: the supervisor kills the command's process group once it sees
-//! the worker exit, and the run that resumes in the replacement reads the
-//! call as interrupted, never running it a second time.
-
 use super::*;
 
 /// The prompt tag the script answers with a `bash` call that records its

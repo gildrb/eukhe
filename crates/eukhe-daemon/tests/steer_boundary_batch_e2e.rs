@@ -1,28 +1,4 @@
-//! End-to-end verifier for the multi-steer tool-boundary batching (the
-//! product default, Kevin's spec): a long multi-tool-call turn parks
-//! several steering messages mid-run, and at the next tool-call boundary
-//! ALL of them co-deliver as ONE batch — every steer row in lane order,
-//! ONE assistant reply addressing the whole batch (on the durable harness
-//! the batch joins the running run at that boundary) — exactly like the
-//! abort path's armed batch (`abort_and_send_queued`, which stays
-//! untouched). The TS product's default
-//! (`steeringMode: "one-at-a-time"`) delivers one steer per boundary; the
-//! batched-at-the-boundary default is the
-//! deliberate divergence (Kevin 2026-09-23: "if we have many messages in
-//! the steer queue, then ALL of them should be sent after the next tool
-//! call"), with "one-at-a-time" still selectable through the same
-//! setting surface. The follow-up lane never merges into the batch: it
-//! drains behind it as its own turn.
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -179,10 +155,6 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
   );
   assert_eq!(follow["success"], true, "follow_up failed: {follow}");
 
-  // Drain until the wire is quiet AND the follow-up row landed (the
-  // follow-up lane delivers behind the steering lane, so its row plus a
-  // quiet wire means the queue fully drained — true under either
-  // delivery shape).
   let settled = Instant::now() + Duration::from_mins(3);
   loop {
     let before = client.events.len();
@@ -200,13 +172,6 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
   }
   client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
 
-  // Adapted to pi-durable: the tool boundary places the parked steers
-  // into the RUNNING run (its post-tools boundary; spec §6), so the
-  // long turn and the steer batch share the first run, and
-  // the follow-up (placed only at the run's final boundary) runs as its
-  // own: two agent_starts in all (not one per steer — the drip-feed),
-  // the steer rows before the first agent_end, the follow-up's row
-  // inside the second run.
   let types = event_types(&client.events);
   let agent_starts: Vec<usize> = types
     .iter()
@@ -234,9 +199,6 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
     "the batch rides the long run, the follow-up opens its own: {types:?}"
   );
 
-  // The three steers co-delivered as consecutive user rows of the one
-  // batched turn, followed by ONE assistant reply addressing the batch
-  // — then the follow-up row and its own reply.
   let texts = event_texts(&client.events);
   let steer_one = texts
     .iter()

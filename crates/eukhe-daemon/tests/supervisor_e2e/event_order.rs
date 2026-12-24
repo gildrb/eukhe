@@ -1,6 +1,3 @@
-//! The per-client writer keeps the worker's event-before-response order:
-//! a slow reader's reply never jumps the session events queued ahead of it.
-
 use super::*;
 
 /// A wire offset no kernel socket buffer reaches: a blocked writer has
@@ -37,15 +34,6 @@ fn slow_client_reads_turn_events_before_the_reply() {
   let socket = dir.path().join("daemon.sock");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // 40 blocks of 2,000 bytes: block k's end frame alone carries k * 2,000
-  // bytes, so the end frames starting past the slack are those with
-  // 1,000 * k * (k - 1) >= 1 MiB, k >= 33: at least 8 of them, then
-  // message_end, turn_end and agent_end, however the deltas between them
-  // coalesce (load slows the 50 ms flush and so shrinks the deltas'
-  // volume, never the block ends'). Still far under the session-event
-  // queue's 4096-frame capacity, so no frame is dropped. 150 KB took
-  // ~20 s in a debug build, the whole response budget, and failed under
-  // load; 80 KB stays well inside it.
   let blocks: Vec<serde_json::Value> = (0..BLOCKS)
     .map(|_| serde_json::json!({ "type": "text", "text": "y".repeat(BLOCK_BYTES) }))
     .collect();
@@ -85,10 +73,6 @@ fn slow_client_reads_turn_events_before_the_reply() {
     &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
   );
   assert_eq!(slow.read_response("a1")["success"], true, "attach failed");
-  // The probe subscribes before the turn starts, and asks for idle only
-  // after reading the turn's `agent_start`: `wait_for_idle` on an idle
-  // session answers at once, and the observed `agent_start` is what
-  // orders the probe's dispatch behind the slow client's prompt.
   let (mut probe, _hello) = Client::connect(&socket);
   probe.send_command(
     "a2",
@@ -99,9 +83,6 @@ fn slow_client_reads_turn_events_before_the_reply() {
     probe_attach["success"], true,
     "probe attach failed: {probe_attach}"
   );
-  // The turn runs while this client reads nothing: the writer writes the
-  // growing snapshots until the socket buffer fills, then blocks with
-  // the turn's remaining events queued behind the blocked write.
   slow.send_command(
     "p1",
     &serde_json::json!({
@@ -111,22 +92,12 @@ fn slow_client_reads_turn_events_before_the_reply() {
     }),
   );
   let _ = probe.take_session_event(&mut probe_lines, "agent_start");
-  // Readiness is observed, never timed: the probe's `wait_for_idle`
-  // answers once the worker settled the turn, so every frame of the
-  // turn is published and the reply is on its way through dispatch.
   probe.send_command(
     "w1",
     &serde_json::json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
   );
   let idle = probe.read_response("w1");
   assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
-  // Drain the backlog: the writer owes this client every queued event
-  // before the reply. The offset counts the wire bytes read since the
-  // backlog began: the kernel can be holding only a socket buffer's
-  // worth plus one partial line, so every counted event was still
-  // queued in the supervisor behind the blocked write when
-  // `wait_for_idle` answered; the turn's boundary frames must be among
-  // the pre-reply events.
   let mut wire_offset = 0usize;
   let mut queued_before_reply = 0usize;
   let mut saw_turn_end = false;

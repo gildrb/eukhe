@@ -1,17 +1,3 @@
-//! Supervisor-issued direct-transport tickets (TS `daemon-supervisor.ts`
-//! `get_direct_worker_transport` / `issuePeerTransport`).
-//!
-//! A client that wants to attach to a session asks the supervisor for a
-//! ticket: the worker's socket path and filesystem identity, plus a
-//! single-use grant (10s TTL). The grant is pushed into the worker's memory
-//! (`worker_register_peer_transport`) before the ticket is returned, so by
-//! the time the client presents it the worker can validate and burn it. The
-//! supervisor is then out of the streaming path: the client attaches to the
-//! session socket directly.
-//!
-//! TS refuses tickets for client-owned workers (`ownerClientId`); the Rust
-//! supervisor has not ported that refusal yet (a disclosed divergence).
-
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -168,9 +154,6 @@ impl Supervisor {
         descriptor.pid,
       )
     };
-    // The TS supervisor additionally pins the worker's process-start
-    // id; this supervisor never populated it, so the live-pid check is
-    // the process-identity guarantee here.
     if !matches!(crate::lease::is_process_alive(pid as u32), Ok(true)) {
       return Err(anyhow!(
         "Direct transport worker process identity is not current"
@@ -474,9 +457,6 @@ mod tests {
       reachable.error.as_deref(),
       Some("Session worker is recovering")
     );
-    // A connected, registered worker whose session create has not
-    // finished refuses the ticket: the grant would burn on a worker
-    // that refuses every command until its session opens.
     let starting = tokenized("ccc333", "tok-c");
     starting
       .peer_transport_capable

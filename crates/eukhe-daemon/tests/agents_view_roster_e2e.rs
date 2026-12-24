@@ -1,18 +1,4 @@
-//! End-to-end verifier for the agent-roster wire protocol: a subscriber's
-//! `roster_subscribe` snapshot, the live `roster_update` pushes a turn
-//! produces (running on the busy flip, idle at settle), and the removal
-//! push when the worker stops. The supervisor is the real binary driving a
-//! scripted worker, so the deltas exercise the full worker->supervisor
-//! roster push path.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -122,11 +108,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
   assert_eq!(entry["status"], "idle");
   let agent_id = entry["agentId"].as_str().expect("agent id").to_string();
 
-  // A turn flips the entry to running and back to idle, both as live
-  // pushes to subscribers. The pushes travel worker->supervisor->client
-  // while the prompt response rides the command channel, so their order
-  // is not fixed; collect all three observations in whatever order they
-  // arrive.
   client.send_command(
     "p1",
     &serde_json::json!({
@@ -173,13 +154,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
   client.send_command("u1", &serde_json::json!({ "type": "roster_unsubscribe" }));
   assert_eq!(client.read_response("u1")["success"], true);
 
-  // Stopping the session passivates its row (TS
-  // `flipWorkerRosterEntriesInactive`: every stopped non-ephemeral row
-  // stays visible - the operator's rows-disappear report - the push
-  // carries the passivated entry keyed by the roster agent id (TS
-  // `rosterAgentIdForSummary` = session id, not the active/worker id
-  // the commands address), with `lifecycle` still "live", the status
-  // flipped to "inactive", and the live-only fields gone.
   client.send_command(
     "k1",
     &serde_json::json!({ "type": "kill", "activeSessionId": session_id }),
@@ -270,10 +244,6 @@ async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
       .env("RUST_LOG", "eukhe_daemon=debug")
       .stdout(log)
       .stderr(Stdio::inherit())
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries: the worker's supervisor-lost exit (TS
-      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-      // instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -367,9 +337,6 @@ async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
   assert_eq!(summary["rlmDepth"], 1);
   assert_eq!(summary["sessionName"], "child-a");
 
-  // A second subscriber (the agents view pattern) sees the live delta of
-  // the child's next turn under the same key. The child's spawn turn runs
-  // before this subscribe, so wait for it to settle first.
   let child_active_id = child_entry["summary"]["activeSessionId"]
     .as_str()
     .expect("child active session id")

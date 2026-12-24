@@ -1,13 +1,3 @@
-//! `pause_workers` / `resume_workers`: pause or resume a session's worker
-//! tree. Without `ownRun` (a client on main): main's workers and their
-//! trees (`eukhe_core::durable::children::pause_workers`); main keeps
-//! talking. With `ownRun` (a parent on its child): this session's own run
-//! and every child with work in flight
-//! (`eukhe_core::durable::children::pause_own_tree`). A pause cancels
-//! nothing: running model requests and tool calls finish, and the next
-//! request, tool call or spawn waits. The reply is `{workers}`, this
-//! session's worker rows after the change.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::children::{list_workers, pause_own_tree, pause_workers, PauseAction};
 use serde_json::{json, Value};

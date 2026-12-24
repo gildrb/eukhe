@@ -1,33 +1,3 @@
-//! Session-event subscribers: the send-time routing index.
-//!
-//! TS parity (`daemon-supervisor.ts handleWorkerFrame`, l.5971): a session
-//! event's delivery set is the clients attached to its session, evaluated
-//! in the SAME synchronous pass that writes the socket (`for (const client
-//! of this.clients) { if (!client.attachedActiveSessionIds.has(...))
-//! continue; ... this.writeSerialized(client, ...) }`, l.6353). The Rust
-//! ring evaluated that predicate at RECV time in every connection's event
-//! arm — a superset in the attach/detach race window that TS cannot
-//! produce (an event published before an attach could still be delivered
-//! after it, duplicating a row the attach snapshot already carried).
-//!
-//! This registry moves the predicate to the publish site: every
-//! session-event publisher resolves the session's subscriber set under one
-//! lock and enqueues into per-connection bounded queues, so delivery is
-//! O(attached) instead of O(connections) — the wakeup floor the
-//! concurrent-io lane measured (~5.9us/session/append at N=100) — and the
-//! delivery boundary is the frame-processing instant, exactly TS's.
-//!
-//! Ordering: the per-connection queue is FIFO and every publisher takes
-//! the registry lock, so per-(session, connection) wire order equals
-//! publish order — the same total order the ring gave session events.
-//! Broadcast-class events stay on the ring (untouched semantics); the
-//! registry never reorders within a session.
-//!
-//! Loss visibility (finding 4a): a full queue drops the frame and the
-//! transition lands in the daemon log — one line per stall cycle per
-//! connection, the ring's `Lagged` cadence. Senders whose receiver is gone
-//! prune their entry, so a disconnect racing its own cleanup cannot leak.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};

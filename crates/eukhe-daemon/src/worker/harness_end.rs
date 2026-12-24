@@ -1,11 +1,3 @@
-//! The worker's end when its durable Harness fails. A failed Harness (a
-//! Storage error closes its Session) runs nothing more, so the worker
-//! cannot serve the session any longer: it records the typed failure in
-//! the recovery journal, closes the session, and exits non-zero. The
-//! supervisor's restart path then revives the session from Storage, where
-//! its run and its queued inputs survive (ADR 0004: lifecycle derives from
-//! durable state, so the reopened Harness resumes what it holds).
-
 use std::sync::Arc;
 
 use anyhow::Context;

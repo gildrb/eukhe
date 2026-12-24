@@ -1,13 +1,3 @@
-//! Daemon session-event mapping: the TS `acpUpdatesForSessionEvent` port
-//! for the wire shapes a daemon worker streams (`message_start/update/end`,
-//! `tool_execution_*`, `bash_*`, `compaction_end`, `loop_update`,
-//! `acceptance_update`, `session_info_changed`, ...): the ACP frames the
-//! daemon worker's session events produce.
-//!
-//! Events with no ACP counterpart (`turn_end`, `auto_retry_*`,
-//! `agent_begin/end`, `session_action_update`) map to nothing, exactly like
-//! the TS switch's default arm.
-
 use crate::types::{join_parts, message_role, text_blocks, BlockKind, MessageRole};
 use std::collections::HashMap;
 

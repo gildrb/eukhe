@@ -1,5 +1,3 @@
-//! Filesystem layout: agent dir, sessions dir, logs, worker descriptors.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

@@ -1,29 +1,3 @@
-//! A tool call as an exactly-once effect across `kill -9` (spec O1-O8):
-//! the worker dies by `SIGKILL` at each point of a call's lifecycle
-//! (`EUKHE_TEST_KILL_AT=<kind>:<point>`: `intended` once its intent is
-//! durable, `started` just before it runs (a docs write: once its probe
-//! is durable, before the rename), `finished` once its result is). After
-//! the restart the change is in the world at most once, and the transcript
-//! says done or interrupted as the restart's verdict says:
-//!
-//! - `write`: the docs `edit` tool appends a line. Cut before its probe,
-//!   nothing on record tells and an edit's repeat is not safe: treated as
-//!   not run, the file unchanged. Cut after its probe and before the
-//!   rename, the file still holds its old bytes and its writer is dead:
-//!   run again, the line appended once. Cut after its result: done, the
-//!   line appended once.
-//! - `tool` that repeats safely: the docs `read` tool reads that file (no
-//!   probe; a read leaves the world as it was). Cut after its intent or
-//!   before it runs, nothing tells, and its repeat is safe: run again
-//!   (spec O13 step 2); cut after its result, done. At every point its one
-//!   result is the file's text.
-//! - `tool`: `bash` appends a line (no probe, never replayed). Cut before
-//!   it ran: treated as not run, nothing appended. Cut after its result:
-//!   done, one line.
-//!
-//! A call treated as not run is listed once in the ledger, under the run
-//! in flight, with its cause.
-
 use super::*;
 
 /// The prompt tags the script answers: a docs `edit` that appends a line
@@ -139,9 +113,6 @@ fn cut_at(kind: &str, point: &str, tag: &str, tool: &str) -> (World, Said, Strin
     );
     Said::Done
   };
-  // The ledger lists exactly the call a restart treated as not run, under
-  // its kind (`write:<id>` for a probed write, `tool:<id>` otherwise), its
-  // cause, and the run in flight.
   let listed = client.request(
     &json!({ "type": "get_unknown_effects", "activeSessionId": session_id }),
     WAIT,

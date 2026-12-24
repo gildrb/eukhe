@@ -1,9 +1,3 @@
-//! The tool surface end to end: a daemon session over
-//! the real kernel (scripted faux provider) with a settings-declared stdio
-//! MCP server. Over two turns the session's requests all carry the roster it
-//! opened with, while the server's `echo` tool, never in the roster, is
-//! listed and called through `dyn`, and `report_issue` stores a row.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

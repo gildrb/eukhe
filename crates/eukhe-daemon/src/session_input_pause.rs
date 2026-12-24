@@ -1,17 +1,3 @@
-//! The session input-pause surface (protocol breadth wave b8): the
-//! worker arms for `acquire_session_input_pause` and
-//! `release_session_input_pause` (TS daemon-mode `case
-//! "acquire_session_input_pause"` / `case "release_session_input_pause"`)
-//! plus the pause itself - the input-admission gate the turn runner
-//! consults before it admits queued work (TS `acquireSessionInputPause`'s
-//! `_sessionInputAdmissionPauses` token set).
-//!
-//! While any pause is held, the session's queued input (prompts, steering,
-//! follow-ups) stays queued; releasing wakes the runner. A pause is leased
-//! to one owner identity: reacquiring the same session with the same lease
-//! key answers the existing pause id, and releasing a pause another client
-//! holds answers the TS ownership error.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 

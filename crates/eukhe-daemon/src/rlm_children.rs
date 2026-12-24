@@ -1,15 +1,3 @@
-//! Supervisor-backed RLM child sessions: the daemon's implementation of the
-//! eukhe-core durable `eukhe_core::durable::children::RlmSubagentHost`
-//! seam (`durable_host`). The parent's durable child task drives keyed
-//! primitives that create real daemon sessions through the supervisor link
-//! (one supervised worker process per child), prompt them, wait for their
-//! runs to settle, and cancel, delete, or rename them.
-//!
-//! Mechanism note: the TS daemon hosts children in-process
-//! (`createRlmSubagentRuntime`); this redesign gives every child its own
-//! supervised worker process, created through the supervisor like any other
-//! session.
-
 use serde_json::Map;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -233,9 +221,6 @@ struct SupervisorChildSessionsInner {
   link: Arc<SupervisorLink>,
   agent_dir: PathBuf,
   parent_active_session_id: String,
-  // The identity lock is only ever a data swap (never held across an
-  // await), so a std mutex keeps the setter callable from sync engine
-  // paths (the create command) without a runtime `block_on`.
   identity: std::sync::Mutex<ParentIdentity>,
   /// The delete notification hook (wired by the worker with its
   /// context-tree cache handle): a deleted child must leave the cached

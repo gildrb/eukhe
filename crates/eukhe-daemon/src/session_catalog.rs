@@ -1,10 +1,3 @@
-//! Saved-session catalog resolve (port of the catalog `resolve` command in
-//! `modes/daemon/daemon-catalog-process.ts`): the selector-to-session-file
-//! lookup the supervisor uses when a client command addresses a session
-//! that is not resident. Local (cwd-scoped) matches win over global ones;
-//! an ambiguous selector fails with the TS error so callers can tell it
-//! apart from an unknown-target miss.
-
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};

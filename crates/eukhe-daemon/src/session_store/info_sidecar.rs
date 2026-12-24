@@ -1,12 +1,3 @@
-//! The persisted scan-state sidecar: `<stem>.info-cache.json`, written
-//! beside the session file when the runtime lease is released and loaded
-//! on a process-cache miss, so a warm resume folds only the appended tail
-//! instead of rescanning the whole file. eukhe-daemon owns the sidecar:
-//! the scan state is this crate's type, and it certifies differently from
-//! eukhe-core's window snapshot (an exact generation there, a grown-file
-//! resume with a prefix check here). Only the lease holder writes (the
-//! worker at release); every reader loads.
-
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -63,15 +54,8 @@ pub(crate) fn persist_info_sidecar(path: &Path) {
   };
   let temp = path.with_extension(format!("info-cache-{}.tmp", uuid::Uuid::new_v4()));
   let result = (|| {
-    // Buffered: the serialized state is megabytes of small map
-    // entries, and an unbuffered file writer would turn every
-    // serialized fragment into its own write syscall.
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
-    // The sidecar carries message text (the search corpus, the first
-    // message): the temp is owner-only like the session files
-    // (`persist.rs`'s writer), and the rename carries the mode onto
-    // the sidecar.
     eukhe_core::platform::perms::set_private_mode(&mut options);
     let mut file = io::BufWriter::new(options.open(&temp)?);
     serde_json::to_writer(

@@ -1,9 +1,3 @@
-//! Daemon endpoint naming (TS: `daemon-supervisor.ts` `workerSocketPath`):
-//! every worker socket beside its own supervisor's socket (the default
-//! supervisor socket is `eukhe_types::platform::daemon_socket`'s). A socket
-//! dir is checked before a bind ([`prepare_socket_dir`], shared with the
-//! chat lock endpoints in `eukhe_core::platform::socket_dir`).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -53,11 +47,6 @@ pub(crate) fn worker_socket_prefix(supervisor_socket_path: &Path) -> String {
   let key = hash_key(&supervisor_socket_path.to_string_lossy(), 12);
   format!("worker-{key}-")
 }
-
-// Socket-filesystem identity is the shared platform contract
-// `eukhe_types::platform::socket_identity` (re-exported through
-// `crate::platform`): the same helper serves stale-file cleanup here and
-// direct-transport ticket validation in eukhe-tui/eukhe-cli clients.
 
 pub use eukhe_types::daemon::SocketIdentity;
 pub use eukhe_types::platform::socket_identity;

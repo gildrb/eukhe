@@ -73,11 +73,6 @@ async fn export_html_writes_the_session_data() {
   session.close(cx()).await.unwrap();
 }
 
-/// Regression (`Theme not found: dusk-apple`): the `theme` setting names a
-/// theme the terminal UI shows -- registered by the settings `themes`
-/// array, or by the requesting client (`themePaths`, its `--theme` files),
-/// in a file whose name differs from the theme's -- and the export paints
-/// that theme's colors.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn export_html_paints_a_registered_theme() {
   let fixture = Fixture::new();

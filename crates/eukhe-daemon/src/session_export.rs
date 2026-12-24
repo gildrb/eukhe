@@ -1,9 +1,3 @@
-//! Session export commands: the worker-side handlers for `export_html` and
-//! `export_jsonl` (the daemon-mode cases over `session.exportToHtml` /
-//! `exportToJsonl`) over the main conversation ([`durable`]). The HTML file
-//! is built by eukhe-core's exporter (the embedded template plus the session
-//! data); the JSONL export is the history re-chained into a linear file.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use serde_json::{json, Value};
 

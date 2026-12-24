@@ -1,15 +1,3 @@
-//! The reopen of a session whose run the supervisor interrupted
-//! (`supervisor/interrupted_runs.rs`): its worker stopped answering and was
-//! killed, or crashed past the restart budget. The open stopped the run
-//! (`StoredWork::Stop`), so the step that hung or crashed does not run
-//! again by itself; the turn then goes on without anyone watching. The
-//! compiled core decides from the automatic continues this turn already
-//! made (`eukhe_bend::rules::restart_turn::reopened`): the turn continues
-//! with a harness continuation, or, past the cap, the run ends. Either way
-//! a display row says what happened, and the continuation asks the final
-//! answer to say the worker was restarted. Effects a stopped step may have
-//! left are not settled here.
-
 use eukhe_bend::rules::restart_turn::{self, Reopened};
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{UserData, USER_ENTRY};

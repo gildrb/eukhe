@@ -1,6 +1,5 @@
 use serde_json::{json, Value};
 
-/// Above the 127,500-token threshold for this fixture.
 pub(super) fn crossing_usage() -> Value {
   json!({
       "prompt_tokens": 127_900, "completion_tokens": 10, "total_tokens": 127_910,

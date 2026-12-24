@@ -1,18 +1,4 @@
-//! Session-tree worker commands against the real `eukhe-daemon` binary:
-//! `get_session_tree`, `set_session_entry_label`,
-//! `get_user_messages_for_forking`, `navigate_tree` (plain branch move,
-//! leaf no-op, branch summary, unknown target), and `fork`. The wire shapes
-//! are the TS daemon-protocol contract; the leaf moves are asserted through
-//! the store's `get_messages` read of the moved branch.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -166,9 +152,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,
-    // The branch summary is a model request on the session's models
-    // (TS `generateBranchSummary`): the durable faux answers it from
-    // the same in-order response queue as the turns.
     serde_json::json!({
         "responses": [
             { "text": "first answer", "delayMs": 10 },
@@ -335,9 +318,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
     "the abandoned branch dropped: {texts:?}"
   );
 
-  // Navigate to the first user message WITH a branch summary: the
-  // abandoned branch is summarized (scripted), the summary entry lands
-  // on the new branch, and the user text returns to the editor.
   client.send_command(
     "n3",
     &serde_json::json!({
@@ -364,9 +344,6 @@ fn session_tree_commands_over_the_supervisor_wire() {
             "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\nexplored the second branch"
         )
     );
-  // The branch summary entry persisted to the session's commit log (the
-  // durable session is a storage directory; the entry is
-  // `eukhe.branch-summary`).
   let session_file = created["data"]["sessionFile"]
     .as_str()
     .expect("the session's storage directory");

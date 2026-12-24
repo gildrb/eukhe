@@ -1,27 +1,3 @@
-//! Durable agent events -> the typed [`SessionEvent`]s every view folds.
-//!
-//! The Harness publishes one batch of [`AgentEvent`]s per commit for the
-//! shown conversation. [`EventTranslator`] keeps a [`ConversationMirror`] of
-//! that conversation (seeded by the stream's snapshot) and turns each event
-//! into session events: `agent_start`, `message_*`, `tool_execution_*`,
-//! `auto_retry_*`, `compaction_*`, and so on. Envelope and sequence stamping
-//! stay with the caller.
-//!
-//! In [`CoalesceMode::Coalesced`] the streamed `message_update` frames park in
-//! one slot instead of going out per change: same-kind updates merge their
-//! delta text, a kind switch replaces the parked update, and block ends
-//! (`text_end`, ...) and every other frame flush it first, so wire order
-//! matches uncoalesced streaming. The parked frame is built from the current
-//! partial when it flushes ([`EventTranslator::flush`], the worker's 50 ms
-//! timer).
-//!
-//! A `message_update` carries the partial's output tokens counted with its
-//! model's tokenizer (`outputTokens`) when the worker recounted: at a block
-//! end, a whole-message change, a message's last update and its first
-//! update with output, and otherwise at most every
-//! [`OUTPUT_COUNT_INTERVAL`]. The tokenizer caches its fragment counts, so
-//! a recount pays only for the block still growing.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -621,9 +597,6 @@ impl EventTranslator {
         self.placed_entries.retain(|id| *id != entry.id);
         self.mirror.entries.push(Arc::clone(entry));
       }
-      // A nested call (a `codemode` script's `read`, ...) is part of the
-      // call that made it, which reports it in its own output and
-      // result: the wire's tool frames are the model's calls only.
       AgentEvent::ToolExecutionStart { call, .. }
       | AgentEvent::ToolExecutionUpdate { call, .. }
       | AgentEvent::ToolExecutionEnd { call, .. }
@@ -696,9 +669,6 @@ impl EventTranslator {
       }
       AgentEvent::Submission { record } => {
         self.summary_write(record, out);
-        // The submission places its entry: its `MessageEnd` goes
-        // out ahead of the run start (TS order,
-        // [`Self::run_start_first`]), wherever the entry is appended.
         if let Some(entry) = record.state.entry() {
           self.placed_entries.push(entry);
         }
@@ -773,10 +743,6 @@ impl EventTranslator {
       error: error_message.to_owned(),
     });
     self.record_retry(error_message);
-    // The wait (TS `delayMs`): pi-durable draws it once per retry (full
-    // jitter under the policy's ladder step, never shorter than the
-    // server's Retry-After) and commits its end as `at`, so the wire
-    // carries what is left of it from now.
     out.push(SessionEvent::AutoRetryStart {
       attempt,
       max_attempts,
@@ -948,9 +914,6 @@ impl EventTranslator {
     self.failures.generation = None;
     self.summaries.clear();
     self.placed_entries.clear();
-    // A snapshot replaces the conversation's state: an episode it
-    // interrupted closes with no frame (the snapshot's own retry state
-    // stands for it).
     self.retry_episode = None;
     // An end held for an outcome row may never see it (the row may be
     // in the events the snapshot replaces): it ends now, with no row.
@@ -1012,14 +975,8 @@ impl EventTranslator {
       partial.usage = usage;
     }
     for change in changes {
-      // A block end or a whole replacement is a boundary: it closes
-      // the parked update against the old content and always recounts
-      // the new content.
       let whole = matches!(change, MessageChange::Message { .. });
       let boundary = matches!(change, MessageChange::Block { .. }) || whole;
-      // A block end flushes only against live content; a whole
-      // replacement flushes even with no partial (its update
-      // establishes one).
       if boundary && (whole || self.mirror.partial.is_some()) {
         self.flush_into(out);
         self.counted = None;
@@ -1167,11 +1124,6 @@ impl EventTranslator {
   fn message_end(&mut self, entry: &Arc<EntryRecord>, out: &mut Vec<SessionEvent>) {
     let kind = entry.kind.as_str();
     if self.placed_entries.contains(&entry.id) {
-      // A submission's placed entry opens the wire's next run
-      // (TS order, [`Self::run_start_first`]): its frames go out
-      // ahead of the run start even though the run end streamed
-      // this message's entry first. The entry is then recorded
-      // without the message_end frames.
       self.shown_message(entry, out);
     } else if kind == ASSISTANT_ENTRY.kind() {
       let message = entry_message(entry).and_then(Message::as_assistant);
@@ -1289,10 +1241,6 @@ impl EventTranslator {
     self.flush_into(out);
     let call_id = call.tool_call_id.as_str();
     self.mirror.tools.retain(|tool| tool.call_id != call_id);
-    // The entry's tool result, else its task's failure message (a
-    // faulted or orphaned tool: commit order; a nested call's task
-    // failure is never its parent's), else the bare fact. The result
-    // carries its own `is_error`; a failure is an error.
     let result_entry = entry
       .and_then(entry_message)
       .and_then(|message| match message {
@@ -1310,9 +1258,6 @@ impl EventTranslator {
         result.is_error,
       )
     } else {
-      // A faulted or orphaned tool: its tool task's failure (commit
-      // order; a nested call's task failure is never its parent's),
-      // else the bare fact.
       let message = Failures::take(&mut self.failures.tools, call.task_id);
       (
         ToolOutput {
@@ -1421,10 +1366,6 @@ impl EventTranslator {
       return;
     }
     if summary.is_none() && reason != CompactionReason::Manual {
-      // An automatic compaction that skipped, failed, or was aborted:
-      // the observer's outcome row reports it (`outcome_end`),
-      // its text the end's error message. One whose summary queued
-      // behind a live run ends with that write (`summary_write`).
       self.held_ends.push((task_id, reason));
       return;
     }

@@ -1,6 +1,3 @@
-//! The roster-delta push family: the supervisor
-//! fixture, the sequence-drop, the flip/push batching, and the
-//! push benchmark.
 use super::*;
 
 /// A supervisor with one registered resident worker, carrying the
@@ -164,10 +161,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
       .map(|entry| entry.summary["thinkingLevel"].clone())
       .expect("the roster entry")
   };
-  // A fresh worker's create/registration pull stamps the ZERO
-  // counter (the worker has pushed nothing yet): it starts the
-  // slot and applies — the create path's first authoritative
-  // write.
   let resident = supervisor
     .registry
     .get("seq-worker")
@@ -204,12 +197,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
   let applied = delta(&supervisor, "seq-token", "low", Some(3), "i1").await;
   assert!(applied.success, "sequence 3 applies: {applied:?}");
   assert_eq!(entry_level(), serde_json::json!("low"));
-  // The authoritative pull gates in the same lock section that
-  // writes: the summary's embedded counter (the get_state snapshot
-  // read the worker's counter, stamped with the answering
-  // instance) applies and raises the watermark, so a delta still in
-  // flight when the pull answered is dropped instead of
-  // overwriting the pull's fresher state.
   let mut pulled = summary("off");
   pulled["rosterDeltaSequence"] = serde_json::json!(4);
   pulled["workerInstanceId"] = serde_json::json!("i1");
@@ -231,9 +218,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     serde_json::json!("off"),
     "a delta older than the pull never overwrites the pull"
   );
-  // A pull whose counter is below the applied watermark is stale:
-  // a delta stamped after the pull's snapshot already applied, so
-  // the older in-flight refresh never overwrites it.
   let mut stale_pull = summary("medium");
   stale_pull["rosterDeltaSequence"] = serde_json::json!(3);
   stale_pull["workerInstanceId"] = serde_json::json!("i1");
@@ -245,10 +229,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "an older in-flight refresh drops"
   );
   assert_eq!(entry_level(), serde_json::json!("off"));
-  // A delayed ZERO-counter pull is sequenced like any other: its
-  // snapshot was taken before the first push, so once a newer
-  // delta applied it is the stale one and drops instead of
-  // overwriting the newer state with pre-change data.
   let mut zero_pull = summary("high");
   zero_pull["rosterDeltaSequence"] = serde_json::json!(0);
   zero_pull["workerInstanceId"] = serde_json::json!("i1");
@@ -260,9 +240,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "a delayed pre-push pull never overwrites a newer delta"
   );
   assert_eq!(entry_level(), serde_json::json!("off"));
-  // The push snapshot advances the worker counter to 5. A pull at
-  // that same counter is captured afterward under the same core lock,
-  // so its content is newer even if the push arrived first.
   let applied = delta(&supervisor, "seq-token", "high", Some(5), "i1").await;
   assert!(applied.success, "sequence 5 applies: {applied:?}");
   assert_eq!(entry_level(), serde_json::json!("high"));
@@ -285,9 +262,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "stale equal delta answers: {stale_equal:?}"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // A replacement process registers (the registration notes the
-  // new generation) and its counter-restarted sequences apply —
-  // never compared against the predecessor's watermark.
   supervisor
     .roster
     .lock()
@@ -299,18 +273,12 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "the replacement applies: {replacement:?}"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // The predecessor's delayed frames drop on the generation
-  // mismatch whatever their sequence: the replacement's
-  // registration made them stale by construction.
   let predecessor = delta(&supervisor, "seq-token", "high", Some(9_000_000), "i1").await;
   assert!(
     predecessor.success,
     "a superseded frame still answers success: {predecessor:?}"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // A delayed pull answered by the replaced process drops the same
-  // way — its high counter never pins the replacement's restarted
-  // counter out of the roster.
   let mut predecessor_pull = summary("low");
   predecessor_pull["rosterDeltaSequence"] = serde_json::json!(9_000_000);
   predecessor_pull["workerInstanceId"] = serde_json::json!("i1");
@@ -322,9 +290,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "a superseded pull drops"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // The predecessor's DELAYED zero-counter pull drops the same
-  // way on the generation mismatch: the stamped zero orders
-  // against the slot, it is not the unsequenced legacy value.
   let mut predecessor_zero_pull = summary("low");
   predecessor_zero_pull["rosterDeltaSequence"] = serde_json::json!(0);
   predecessor_zero_pull["workerInstanceId"] = serde_json::json!("i1");

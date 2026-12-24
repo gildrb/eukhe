@@ -1,18 +1,3 @@
-//! The owned-session and worker-recovery surface (protocol breadth wave
-//! b9): the supervisor arms for `complete_owned_session`,
-//! `promote_owned_session`, and `retry_worker` (TS daemon-supervisor
-//! `case "complete_owned_session"` / `case "promote_owned_session"` /
-//! `case "retry_worker"` + `promoteOwnedWorker` / `retryWorkerRecovery`).
-//!
-//! A worker is client-owned while its descriptor carries `ownerClientId`
-//! (the creating client's id, stamped by `handle_create`). `complete`/`
-//! promote` move that ownership: completing stops the owned worker (the
-//! TS `stopWorker` cleanup), promoting clears the owner so the session
-//! outlives its creating client. `retry_worker` is the supervisor's
-//! manual recovery trigger (the audit's fix: the Rust supervisor
-//! previously routed it to the worker, which answered the unknown-worker
-//! error instead of recovering).
-
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -87,12 +72,6 @@ impl Supervisor {
     if !matches_owner {
       anyhow::bail!("Session is not owned by this client");
     }
-    // TS `stopWorker`: the owned stop tears the worker down; the
-    // ephemeral schedule cancel (`cancelEphemeralWorkerScheduledJobs`)
-    // rides `stop_worker` itself, keyed on the descriptor's owner. The
-    // stop's durable intent persists before the worker is told, and a
-    // persist failure fails the owned stop (TS throws) instead of
-    // stopping an untombstoned worker.
     self
       .stop_worker(&resident)
       .await
@@ -146,11 +125,6 @@ impl Supervisor {
     if self.is_stopping(&resident) {
       anyhow::bail!("Session worker is stopping; retry after it finishes");
     }
-    // The recovery reset (TS `retryWorkerRecovery`): the persisted stop
-    // flags go first, and the intentional-stop marker and restart budget
-    // clear only once that write lands. A failed persist leaves the
-    // in-memory descriptor as it was, so a retry or shutdown still sees
-    // the durable stop state instead of a half-reset worker.
     let last_error = {
       let mut descriptor = resident.descriptor.lock().await;
       let old_stop_requested_at = descriptor.stop_requested_at.take();
@@ -176,11 +150,6 @@ impl Supervisor {
     resident.restart_budget.lock().await.clear();
     let connected = resident.route_state().connected;
     if connected {
-      // A live worker's recovery is the marker reset itself: the
-      // connection answers the lifecycle (TS `effectiveWorkerState`
-      // reports a ready, connected worker as ready). A failed Ready
-      // persist rolls the in-memory lifecycle back to Recovering and
-      // surfaces the error so the next retry rewrites it.
       let mut descriptor = resident.descriptor.lock().await;
       descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
       if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
@@ -336,9 +305,6 @@ mod tests {
       .await;
     assert!(response.success, "the delta applied: {response:?}");
 
-    // The scan serves again — the address resolves, and the OLD
-    // durable id stays unresolvable (the identity moved; the stale
-    // persisted id must never reach the worker again).
     let resolved = supervisor
       .resolve_retry_target("w-a")
       .await

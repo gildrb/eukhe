@@ -1,7 +1,3 @@
-//! The live-settings switch battery over an in-process worker: scripted
-//! (faux) sessions for the settings switches, and models.json sessions (no
-//! script) for the model cycler's candidate lists.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;

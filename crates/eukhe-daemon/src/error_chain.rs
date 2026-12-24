@@ -1,7 +1,3 @@
-//! The wire text of an error with its causes: the error, then each source
-//! in turn, joined by `": "` (the text `anyhow`'s `{:#}` renders). Typed
-//! errors keep their sources; a response renders the chain once.
-
 use std::fmt;
 
 /// Display of `error` followed by every source of it, `": "`-joined.

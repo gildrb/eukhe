@@ -1,13 +1,3 @@
-//! The durable child host against a recording fake supervisor: keyed calls
-//! run once, a spawn creates under the requested id and finds a resident
-//! child again after a parent restart, a settled child reports its answer,
-//! reply flag, and usage, a restarted parent's resumed watch fails a child
-//! whose run was interrupted (without waking one no worker hosts), the
-//! task prompt lands as the parent's spawn kickoff row (waiting out a
-//! supervisor restart), `rlm.rename` routes self and child renames, and an
-//! isolated child works on a copy of the parent's workspace handed back by
-//! its scope.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

@@ -1,6 +1,3 @@
-//! The scheduled-jobs unit battery: the fire/defer decision, the durable
-//! delivery (request ids, the heartbeat queue-key replacement), the target
-//! verification, and the mutation hook.
 use eukhe_core::cron::JobSource;
 use std::sync::Arc;
 

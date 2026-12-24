@@ -1,36 +1,3 @@
-//! Bind-time socket-identity guard e2e (the bind-choreography parity
-//! audit's D1 fix): the three exit cleanups used to pass a cleanup-time
-//! `socket_identity(path)` read as their own "expected" guard, comparing a
-//! fresh read with itself - the guard never discriminated, so any file
-//! REPLACED at the path after the bind was unlinked by the dying owner's
-//! exit. TS captures the identity at LISTEN time (daemon-supervisor.ts:879,
-//! daemon-mode.ts:718) and compares THAT at exit (daemon-mode.ts:1078-1080),
-//! so a replaced file survives the old owner's exit. The fix carries the
-//! bind-time capture to the three call sites; these oracles pin the
-//! replaced-file direction at each of them:
-//!
-//! * `supervisor_lost.rs` `exit_orphaned` - the reachable failure: a
-//!   force-stopped worker survives its stop verdict, the supervisor
-//!   relaunches its replacement on the SAME deterministic path
-//!   (supervision.rs reuses `descriptor.socket_path`), and the survivor's
-//!   late orphan exit must not unlink the replacement's live socket.
-//! * `worker.rs` `finish_close` - the same class through the routed
-//!   `shutdown` arm.
-//! * `supervisor.rs` `run`'s exit cleanup - the external-sweep edge: the
-//!   socket file is removed under a serving supervisor, a successor binds
-//!   the path, and the original's graceful exit must not unlink the
-//!   successor's live socket.
-//!
-//! The still-ours direction (the unlink DOES run on the same exit paths
-//! when the file is the binder's own) is pinned by the in-tree controls
-//! `worker_orphan_exit_e2e::orphaned_worker_exits_when_the_supervisor_socket_never_answers`
-//! and
-//! `supervisor_e2e::shutdown::a_sigterm_exits_the_supervisor_through_the_graceful_drain`,
-//! plus the routed-shutdown control below. Each replacement is bound with
-//! the original file renamed aside first: a freed inode can be handed
-//! straight back to a fresh bind, which the dev+ino gate cannot see, so
-//! keeping the original inode allocated guarantees the identities differ
-//! and the oracle is never vacuous on inode reuse.
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
@@ -264,9 +231,6 @@ fn orphan_exit_never_unlinks_a_replacement_bound_on_the_worker_path() {
 /// that signal and leak it.
 /// The still-ours directions of the other two call sites are pinned by the
 /// in-tree controls named in the module doc.
-// Linux-only: only Linux proves a closed listener by a refused connect (a
-// full backlog also refuses elsewhere), so off Linux the exit keeps the
-// file for the next bind's stale-socket prepare.
 #[cfg(target_os = "linux")]
 #[test]
 fn routed_shutdown_removes_the_workers_own_socket_file() {
@@ -299,9 +263,6 @@ fn routed_shutdown_never_unlinks_a_replacement_bound_on_the_worker_path() {
   let socket = dir.path().join("worker.sock");
   let mut worker = spawn_worker(dir.path(), &socket, "shutdown-guard-token", Some("15000"));
   wait_socket_file(&socket, Duration::from_secs(15));
-  // Authenticate first: the supervisor role both arms the routed
-  // `shutdown` arm and disarms the orphan monitor (claims > 0), so the
-  // exit below is `finish_close` alone.
   let mut client = WorkerClient::connect(&socket, "shutdown-guard-token");
   let original = socket_identity(&socket);
   let (_replacement, replacement_identity) = bind_replacement_at(&socket, original);

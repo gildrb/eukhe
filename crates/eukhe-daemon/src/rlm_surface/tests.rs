@@ -27,8 +27,6 @@ async fn created_worker() -> (tempfile::TempDir, Arc<Worker>) {
   (dir, worker)
 }
 
-/// `get_rlm_children` on a session without children: an empty roster and
-/// the event sequence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn get_rlm_children_answers_an_empty_roster() {
   let (_dir, worker) = created_worker().await;
@@ -44,8 +42,6 @@ async fn get_rlm_children_answers_an_empty_roster() {
   assert!(data["eventSequence"].is_u64());
 }
 
-/// Wire shape: `cancel_rlm_child` answers `{ cancelled }` - false for an
-/// unknown child (TS `cancelRlmChildRun` on an unmatched id).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_rlm_child_answers_the_ts_cancelled_shape() {
   let (_dir, worker) = created_worker().await;
@@ -59,8 +55,6 @@ async fn cancel_rlm_child_answers_the_ts_cancelled_shape() {
   assert_eq!(response.data, Some(json!({ "cancelled": false })));
 }
 
-/// Wire shape: `delete_rlm_subagent` answers `{ deleted: false }` for an
-/// unknown child (TS `deleteInactiveRlmSubagent` -> "`not_found`").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delete_rlm_subagent_answers_the_ts_not_found_shape() {
   let (_dir, worker) = created_worker().await;
@@ -74,9 +68,6 @@ async fn delete_rlm_subagent_answers_the_ts_not_found_shape() {
   assert_eq!(response.data, Some(json!({ "deleted": false })));
 }
 
-/// `set_rlm_max_depth` answers the TS `SetRlmMaxDepthResult`, the status
-/// reads it back as the chat bound, and a global request writes the
-/// settings default.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn set_rlm_max_depth_persists_the_chat_bound() {
   let (dir, worker) = created_worker().await;
@@ -128,8 +119,6 @@ async fn set_rlm_max_depth_persists_the_chat_bound() {
   );
 }
 
-/// Wire shape: a missing `childId`/`maxDepth` fails the command (the TS
-/// parse of the required wire field).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_required_fields_fail() {
   let (_dir, worker) = created_worker().await;

@@ -1,9 +1,3 @@
-//! The stop sequences of the daemon-attached ACP session (TS
-//! `stopSessionWork` and its callers): `session/cancel`, `session/close`,
-//! and the EOF teardown. Each stop holds a session input pause while it
-//! aborts the worker's work, and a failed stop fences the session (TS
-//! `entry.stopFailure`).
-
 use std::sync::Arc;
 
 use eukhe_types::daemon::DaemonCommand;

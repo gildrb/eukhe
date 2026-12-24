@@ -1,18 +1,3 @@
-//! A `bash` call that is one `git commit` or one `git push` across
-//! `kill -9` (spec O9). The session's cwd is a git repository with a bare
-//! remote (`origin`, a path) and a staged file. The worker dies by
-//! `SIGKILL` at a point of the call (`EUKHE_TEST_KILL_AT=tool:<point>`:
-//! `probed` once the refs it moves are durable, before git runs; `ran`
-//! once git ran, before the result is durable). After the restart:
-//!
-//! - cut before git ran: the ref shows nothing, and a repeat is not safe:
-//!   treated as not run, listed once in the ledger with its cause; the
-//!   commit or the push never happened.
-//! - cut after git ran: the ref holds the commit it made or pushed:
-//!   adopted, never run again, nothing in the ledger.
-//!
-//! Either way the run goes on to its answer with nobody asked.
-
 use super::*;
 
 /// The prompt tags the script answers with the `bash` call of one git

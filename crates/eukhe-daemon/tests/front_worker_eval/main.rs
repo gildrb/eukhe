@@ -1,38 +1,3 @@
-//! The main+worker eval (docs/usage.md, main and worker; the design's
-//! "measured before default"): the golden tasks of [`tasks`] run in both
-//! session shapes (`single`, `main-worker`) on the same model, each run
-//! at least twice, through the real supervisor. While each task's first,
-//! long tool call runs, the user sends three context messages, a redirect,
-//! a status question and an unrelated request. Each run records:
-//!
-//! - success (the rubric: the file the work leaves holds every required
-//!   substring, and an answer in the user's session holds the unrelated
-//!   request's answer);
-//! - wall time from the work order to the last answer;
-//! - tokens and cost (`get_session_stats` of every session of the run);
-//! - interrupted tool calls (a result that says it was aborted or
-//!   interrupted, or a call with no result): must be 0 in `main-worker`;
-//! - per message: how the user's session handled it (main's tool, or the
-//!   single session's steer), how many of the working session's messages
-//!   carry it (the worker gets the user's words once), and how long the
-//!   first answer after it took.
-//!
-//! It prints one row per run, a summary per shape and the tasks that
-//! flipped (a different verdict across shapes or runs); with
-//! `EUKHE_EVAL_OUT` set it also writes every run as JSON there.
-//!
-//! Engines: by default the scripted faux model (the deterministic
-//! mechanics: placement, verbatim delivery, no interrupted call, latency).
-//! With `EUKHE_EVAL_MODEL=<provider>/<model>` and `EUKHE_EVAL_AGENT_DIR`
-//! (an agent dir holding that provider's `auth.json`; copied into each
-//! run's own agent dir) every run uses that model for main, worker and
-//! single alike (the quality numbers). `EUKHE_EVAL_RUNS` (default 2) and
-//! `EUKHE_EVAL_TASKS` (comma-separated ids) narrow it.
-//!
-//! ```text
-//! cargo test -p eukhe-daemon --test front_worker_eval -- --ignored --nocapture
-//! ```
-
 #[path = "../support/daemon.rs"]
 mod daemon;
 #[path = "../support/process.rs"]
@@ -224,10 +189,6 @@ fn tool_calls(message: &Value) -> Vec<&Value> {
     .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Faux scripts
-// ---------------------------------------------------------------------------
-
 fn call(name: &str, arguments: &Value) -> Value {
   json!({ "content": [{ "type": "toolCall", "name": name, "arguments": arguments }] })
 }
@@ -297,10 +258,6 @@ fn main_script(task: &Task) -> Value {
   responses.push(json!({ "text": format!("The worker reports: {} is written.", task.file) }));
   json!({ "repeatLastResponse": true, "responses": responses })
 }
-
-// ---------------------------------------------------------------------------
-// One run
-// ---------------------------------------------------------------------------
 
 struct Session<'a> {
   client: &'a mut WireClient,
@@ -561,20 +518,15 @@ fn run_into(
   wire.data(&json!({ "type": "prompt", "activeSessionId": main, "message": prompt }))?;
   let working = match shape {
     Shape::Single => main.clone(),
-    Shape::MainWorker => {
-      // A watch attach, as the TUI's worker pane: it reads the
-      // worker without taking its approvals or holding its kernel.
-      // The row can name the worker before its session routes.
-      poll(RUN, "main's worker, attached", || {
-        let Some((worker, _)) = wire.workers(&main)?.into_iter().next() else {
-          return Ok(None);
-        };
-        let attach = json!({
-            "type": "attach", "activeSessionId": worker, "clientKind": "watch",
-        });
-        Ok(wire.data(&attach).is_ok().then_some(worker))
-      })?
-    }
+    Shape::MainWorker => poll(RUN, "main's worker, attached", || {
+      let Some((worker, _)) = wire.workers(&main)?.into_iter().next() else {
+        return Ok(None);
+      };
+      let attach = json!({
+          "type": "attach", "activeSessionId": worker, "clientKind": "watch",
+      });
+      Ok(wire.data(&attach).is_ok().then_some(worker))
+    })?,
   };
   poll(RUN, "the work's first tool call", || {
     answers.observe(&wire.messages(&main)?);
@@ -705,10 +657,6 @@ fn run_into(
   }
   Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Report
-// ---------------------------------------------------------------------------
 
 fn seconds(ms: u64) -> String {
   format!("{}.{}", ms / 1000, (ms % 1000) / 100)

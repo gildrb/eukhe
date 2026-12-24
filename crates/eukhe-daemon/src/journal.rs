@@ -1,7 +1,3 @@
-//! Append-only recovery journals (port of worker-recovery-journal.ts): the
-//! worker journal records the latest busy/operation state per session so a
-//! replacement can mark interrupted work instead of guessing.
-
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -349,13 +345,6 @@ impl WorkerRecoveryJournal {
     }
     append_record(&self.path, &serde_json::to_value(&record)?)?;
     self.latest.insert(record.active_session_id.clone(), record);
-    // TS parity: the all-idle check includes the just-landed record
-    // (TS `record` runs `[...this.latest.values()].every(!busy)`
-    // AFTER `set`). Checking before the insert let the session's own
-    // busy admission record block its settle's compaction, so a
-    // single-session journal never compacted and grew append-only
-    // for the session's lifetime; the compaction now fires at every
-    // changed-idle record like TS, keeping the file bounded.
     if self.latest.values().all(|entry| !entry.busy) {
       self.compact()?;
     }
@@ -437,11 +426,6 @@ mod tests {
   fn worker_journal_settle_compacts_single_session() {
     let path = temp_path("settle-compacts.recovery.jsonl");
     let mut journal = WorkerRecoveryJournal::open(&path).unwrap();
-    // Two busy/idle cycles through the plain `record` path: the first
-    // settle compacts to one line, so the second admission starts from
-    // a one-line file (two lines mid-flight, one after the settle) —
-    // without the settle compaction the file would grow 2 lines per
-    // cycle.
     journal
       .record("s1", "sess1", Some("/a.jsonl"), true, "prompt_accepted")
       .unwrap();

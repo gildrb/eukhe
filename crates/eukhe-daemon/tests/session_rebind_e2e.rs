@@ -1,20 +1,4 @@
-//! End-to-end coverage of the stale active-session rebind: a worker
-//! replacement supersedes the active id an attached client holds, and the
-//! supervisor resolves the superseded id through the session-binding table
-//! instead of failing with `Unknown active session`. Covers the
-//! `session_binding` supersede event, the prompt route (admission seam
-//! included), the attach route (the pane-restart path), the exactly-once
-//! delivery of the rebound prompt, and the unchanged raw error for a
-//! selector that never matched anything.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -103,9 +87,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
     .expect("session file in stats")
     .to_string();
 
-  // Forced replacement: kill the worker (registry entry and descriptor
-  // gone - the give-up shape), then re-open the same session file. The
-  // new worker mints a new active id over the same durable session.
   let mut driver = Client::connect_checked(&socket);
   driver.send_command(
     "k1",
@@ -130,10 +111,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
     .to_string();
   assert_ne!(new_id, old_id, "the replacement must mint a new active id");
 
-  // The supersede notice reaches the client still attached to the old id.
-  // The advertised id is the replacement worker's own active id (the
-  // create response echoes the supervisor-side id, which may differ);
-  // its routability is proven by the reattach below.
   let binding = attached_client.read_line_of_type("session_binding");
   assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
   let new_active = binding["activeSessionId"]
@@ -150,9 +127,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
     Some(std::fs::canonicalize(&session_file).expect("canonical session file"))
   );
 
-  // A prompt through the SUPERSEDED id (with an admission id: the
-  // admission route's rebind seam) succeeds and streams its turn back to
-  // this client - the rebind retargeted the connection's event routing.
   let first = attached_client.prompt_and_final_text(
     "p1",
     &serde_json::json!({
@@ -164,9 +138,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
   );
   assert_eq!(first, "first scripted");
 
-  // Exactly-once: the rebound prompt consumed exactly one scripted
-  // response, so a follow-up prompt through the CURRENT id gets the next
-  // one (a double delivery would have consumed both).
   let second = attached_client.prompt_and_final_text(
     "p2",
     &serde_json::json!({

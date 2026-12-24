@@ -1,35 +1,3 @@
-//! The root-identity follow (the fork-isolation seam, operator bug #5): a
-//! whole-session replacement (`new_session`/`switch_session`/`import_jsonl`/
-//! `fork`) moves the worker onto a NEW durable session under its UNCHANGED
-//! active session id, and the supervisor-side identity follows the roster
-//! when it does (the port of TS `syncRootDescriptorFromRosterEntry` onto
-//! the Rust roster writes).
-//!
-//! The follow is what detaches a forked session. Without it every
-//! supervisor-side selector keeps addressing the superseded session file
-//! even though the worker serves the moved-to one: the create-reuse seam
-//! answers a re-open of the ORIGINAL file with the fork's worker (so a
-//! message sent in the original lands in the fork), a prompt by the
-//! original's durable id resolves the fork worker, and a crash of the
-//! fork worker rebinds its stale address onto whatever worker later takes
-//! the original file. The follow re-binds the resident descriptor (the
-//! durable id, the session file, and the durable create command the
-//! respawn paths replay), the persisted worker record, and the
-//! stale-active-id binding table onto the session the worker actually
-//! serves — exactly when the roster first sees it.
-//!
-//! The transition is ONE per-worker critical section: the roster write,
-//! the descriptor move, the durable persist, and the binding record all
-//! run under the resident's descriptor lock — the same lock every
-//! identity reader takes (the registry's labels and file matches, the
-//! create-reuse classification, the wake, the stale-id rebind). Two
-//! properties follow: a routing reader can never observe a half-applied
-//! swap (the move, its persist, and its binding land together or the
-//! reader waits), and an older follow can never overwrite a newer one
-//! (each accepted roster row carries its own follow inside the same
-//! guard, so the persists apply in accept order — the last accepted
-//! row's identity is always the one that stays).
-
 use std::sync::Arc;
 
 use eukhe_types::daemon::DaemonWorkerDescriptor;
@@ -74,14 +42,6 @@ impl Supervisor {
       return;
     };
     let mut descriptor = resident.descriptor.lock().await;
-    // The freshness gate: the side record only wins while the record is
-    // STRICTLY OLDER than the move — a later swap whose persist
-    // succeeded (and whose side-record removal failed) must never be
-    // rolled back onto this older pending, including the same-
-    // millisecond case (a repair persist that lands at the exact
-    // moment of the move's stamp carries the moved identity, so the
-    // pending is obsolete at equality). An obsolete record is
-    // cleared, not applied.
     if descriptor.updated_at.as_str() >= moved_at.as_str() {
       drop(descriptor);
       if let Err(error) = crate::descriptor::clear_identity_pending(&resident.descriptor_path) {
@@ -140,9 +100,6 @@ impl Supervisor {
           .shutting_down
           .load(std::sync::atomic::Ordering::SeqCst)
         {
-          // The shutdown exit (the background loops' join
-          // discipline): a stopping daemon never leaves the
-          // retry spinning behind.
           return;
         }
         if !resident.identity_quarantined() {
@@ -211,17 +168,6 @@ impl Supervisor {
     // The owned snapshot survives releasing the roster lock. The resident
     // descriptor guard remains held across persistence and binding.
     set_session_identity(descriptor, &session_id, &session_file);
-    // The durable record is the restart edge: a failed persist leaves
-    // the LIVE routing correct (the descriptor above already moved)
-    // while the persisted identity lags — retry once here, then keep
-    // the transition marked pending so the next roster write (any
-    // delta or refresh pull) repairs it from the live state. A
-    // restart in that window re-runs the reconciliation itself: the
-    // boot paths pull the live state BEFORE the routing opens, so the
-    // adoption/registration re-binds and re-persists the moved-to
-    // identity before a single client route can resolve it.
-    // One in-transition retry: a transient write failure (a scan, an
-    // fs flush) heals without waiting for the next roster write.
     let persisted = crate::descriptor::persist_worker(&resident.descriptor_path, descriptor)
       .or_else(|first| {
         crate::descriptor::persist_worker(&resident.descriptor_path, descriptor).map_err(|_| first)
@@ -229,10 +175,6 @@ impl Supervisor {
     match persisted {
       Ok(()) => {
         resident.clear_identity_persist_pending();
-        // The repair landed: the descriptor itself carries the
-        // moved-to identity, and the side record's job is done. A
-        // failed removal leaves a stale record a later boot could
-        // roll back onto — surface it (the next repair retries).
         if let Err(clear_error) =
           crate::descriptor::clear_identity_pending(&resident.descriptor_path)
         {
@@ -244,22 +186,12 @@ impl Supervisor {
       }
       Err(error) => {
         resident.mark_identity_persist_pending();
-        // The durable pending (the descriptor store's own
-        // fallback): record the moved-to identity beside the
-        // descriptor so a restart applies it before any routing
-        // or relaunch — the in-memory marker alone dies with the
-        // process, and the stale record would serve the
-        // superseded session.
         if let Err(pending_error) = crate::descriptor::write_identity_pending(
           &resident.descriptor_path,
           &session_id,
           &session_file,
           &crate::util::now_iso(),
         ) {
-          // The last resort: the side record could not land
-          // either. The boot's live reconciliation (a worker
-          // still alive) or the death verdict (a lazy re-open)
-          // remain the safety nets — surface both failures.
           self.log_line(&format!(
                         "session identity move for {} persisted neither record nor pending side record: {pending_error:#}",
                         resident.worker_id
@@ -271,20 +203,11 @@ impl Supervisor {
                 ));
       }
     }
-    // The binding table learns the moved-to identity here: the
-    // worker's address now carries the fork's durable session, and
-    // the address's crash-window rebind resolves the fork's file —
-    // never the original another worker may have re-opened. Recorded
-    // under the same guard as the move: a stale-id rebind never
-    // resolves a binding that outlived its descriptor.
     self.record_session_binding(
       &resident.worker_id,
       Some(session_id.as_str()),
       Some(session_file.as_str()),
     );
-    // The durable ids never ride the log (the logging discipline);
-    // the worker's address — the established log id — identifies the
-    // move, and the roster surfaces the identity.
     self.log_line(&format!(
             "session identity moved: worker {} now serves its current session (the root-identity follow ran)",
             resident.worker_id
@@ -466,11 +389,6 @@ mod tests {
       "the return swap landed on the final row"
     );
 
-    // A CONCURRENT burst of three swaps (F1, F2, F1 again): whatever
-    // arrival order the accept gate admits, the live descriptor, the
-    // persisted record, and the binding must name the identity of the
-    // roster's final accepted row — the permanent-overwrite class
-    // leaves a triple that disagrees with the roster.
     let burst = tokio::join!(
       drive_delta(&supervisor, swap_summary(&dir, "sF1", "f1.jsonl"), 4),
       drive_delta(&supervisor, swap_summary(&dir, "sF2", "f2.jsonl"), 5),
@@ -543,9 +461,6 @@ mod tests {
       "the double-failed persist durably recorded the moved-to identity beside the record"
     );
 
-    // The repair: the next write re-runs the transition's persist from
-    // the live state — even a NO-CHANGE row (the identity already
-    // moved in memory; the pending marker is what forces the retry).
     std::fs::remove_dir_all(&resident.descriptor_path).unwrap();
     drive_delta(&supervisor, swap_summary(&dir, "sA", "a.jsonl"), 2).await;
     assert!(
@@ -596,11 +511,6 @@ mod tests {
       "the side record landed"
     );
 
-    // THE RESTART: the stale record back on disk (the boot's only word
-    // on the worker), the side record still carrying the moved-to
-    // identity. The boot's application moves the resident onto the
-    // moved-to identity — never the superseded one — and its own
-    // persist retry repairs the record.
     std::fs::remove_dir_all(&resident.descriptor_path).unwrap();
     let stale_record = std::fs::read_to_string(dir.join("stale.json"))
       .ok()
@@ -656,10 +566,6 @@ mod tests {
       serde_json::from_str(&std::fs::read_to_string(&resident.descriptor_path).unwrap()).unwrap();
     assert_eq!(record.root_session_id.as_deref(), Some("sA"));
 
-    // THE FRESHNESS GATE (the stale-rollback class): an OLDER side
-    // record left behind by a failed removal must never roll a newer
-    // persisted identity back onto its move — the boot ignores it
-    // and clears it.
     let mut newer = record.clone();
     newer.updated_at = crate::util::now_iso();
     std::fs::write(
@@ -696,10 +602,6 @@ mod tests {
       "the obsolete pending is cleared, not applied"
     );
 
-    // THE EQUAL-TIMESTAMP EDGE: a repair persist that lands at the
-    // exact moment of a stale pending's stamp carries the moved
-    // identity — the pending is obsolete at equality too, never
-    // applied (the rollback the equal comparison allowed).
     let equal_stamped = newer.updated_at.clone();
     {
       let mut descriptor = resident.descriptor.lock().await;
@@ -740,9 +642,6 @@ mod tests {
     resident.mark_identity_quarantined();
     assert!(resident.identity_quarantined());
 
-    // The worker's roster link delivers a CHILD summary under the
-    // root's token (the adopted family's first push): the row keys
-    // under the child's address, and the root's quarantine holds.
     let child_summary = json!({
         "id": "child-1",
         "lifecycle": "live",
@@ -874,9 +773,6 @@ mod tests {
     resident.mark_identity_quarantined();
     assert!(resident.identity_quarantined());
 
-    // THE FENCES: the address, the stale file stem, and the by-file
-    // reuse all refuse — the failure reads as the unknown session,
-    // never the stale identity.
     assert!(
       supervisor.registry.resolve("w-a").await.is_err(),
       "the quarantined address never resolves"

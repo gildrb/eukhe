@@ -1,5 +1,3 @@
-//! ACP stdio mode served over a daemon session; see `daemon.rs`.
-
 mod auth;
 mod config_options;
 pub mod daemon;

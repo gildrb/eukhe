@@ -1,6 +1,3 @@
-//! `undo_turn` and `get_turn_diff`: the session's workspace snapshots
-//! (`eukhe_core::undo`). An undo is refused while a run is going.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::undo::{turn_diff, undo_turn, UndoError};
 use eukhe_types::daemon::DaemonErrorInfo;

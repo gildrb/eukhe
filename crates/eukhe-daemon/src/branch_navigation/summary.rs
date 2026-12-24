@@ -1,13 +1,3 @@
-//! The abandoned-branch summary of a tree move (TS `generateBranchSummary`
-//! over `collectEntriesForBranchSummary`): the summarizer call runs on the
-//! session's models with the auxiliary role's model (`auxiliaryModel`,
-//! else `modelRoles.all`; TS #2411), falling back to the main
-//! conversation's model (a set selector that is not used yields a notice
-//! for the session), and the summary lands in the moved-to conversation
-//! as an `eukhe.branch-summary` entry written through a write submission,
-//! with the call's spend added to that conversation's `pi.usage` under
-//! the serving model.
-
 use eukhe_ai::auth::AuthOperationOptions;
 use eukhe_ai::models::ModelsSimpleStreamOptions;
 use eukhe_ai::types::{ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
@@ -127,10 +117,6 @@ pub(crate) async fn generate(
   };
   let settings = deps.settings.manager();
   let reserve = settings.get_branch_summary_reserve_tokens();
-  // TS #2411's `_resolveAuxiliaryModel` over the session's model
-  // collection, with the decision the compaction summary uses: a set
-  // selector that is not used falls back to the session model with a
-  // notice. The list of available models is read only for another model.
   let role = role_model(settings.cvars(), ModelRole::Auxiliary);
   let selector = AuxiliarySelector::of(
     role.selector.as_deref(),
@@ -149,10 +135,6 @@ pub(crate) async fn generate(
   let route = decide_auxiliary_route(
     &selector,
     settings.get_allowed_models().as_deref(),
-    // The fit check counts, with the auxiliary model's tokenizer, the
-    // request the SESSION model would issue (its window sizes the
-    // slice); the routed model re-slices with its own window, exactly
-    // like TS.
     |model: &eukhe_types::pi_ai::Model| {
       Some(branch_summary_request_tokens(
         &model_tokenizer(model),

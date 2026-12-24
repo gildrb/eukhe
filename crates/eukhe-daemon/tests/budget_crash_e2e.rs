@@ -1,14 +1,3 @@
-//! A budgeted session's worker killed mid-request (spec/README.md B5, B9),
-//! through the real supervisor: the session's model request is in flight
-//! (a faux provider that holds it until the test lets go) when its worker
-//! is `SIGKILLed`. The supervisor respawns the worker, the session opens
-//! again and resumes, and its ledger
-//! (`<agent dir>/budgets/<session>.jsonl`) shows the reservation that was
-//! in flight charged in full exactly once, no hold left open, the next
-//! request reserved and settled normally (no double spend), and an audit
-//! that replays exactly. Limits set while the session is idle (B15) are
-//! acknowledged only once on disk: a worker killed right after keeps them
-//! for the next task.
 #![allow(clippy::too_many_lines)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -233,9 +222,6 @@ fn a_worker_killed_mid_request_is_charged_its_reservation_once() {
     }
   });
 
-  // The supervisor respawns the worker and the session resumes; a prompt
-  // sent before the respawn is served is answered with a failure, so it
-  // is sent again until the new worker serves it.
   let deadline = Instant::now() + WAIT;
   loop {
     let done = client.request(

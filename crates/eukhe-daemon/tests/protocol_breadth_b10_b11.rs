@@ -1,17 +1,4 @@
-//! Supervisor wire-shape tests for the protocol-breadth waves b6-b9
-//! (roadmap item 7): every new command
-//! rides the real supervisor + worker over the socket and answers the
-//! exact TS wire shape (success and error paths), the same harness the
-//! supervisor e2e suite uses.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -774,9 +761,6 @@ fn wave_b10_catalog_slices_served_without_reforwarding() {
     "{prompts:?}"
   );
 
-  // Both slices serve without re-consulting: both workers frozen, the
-  // second list still answers fast (each frozen worker would hold the
-  // 5s catalog-forward timeout on a fresh forward).
   let pid_a = worker_pid(&agent_dir);
   let pid_b = second_worker_pid(&agent_dir, pid_a);
   stop(pid_a);
@@ -793,10 +777,6 @@ fn wave_b10_catalog_slices_served_without_reforwarding() {
     "a re-forward to a frozen worker would hold the 5s timeout: {served:?}"
   );
 
-  // A worker-side mutation bumps that worker's generation: its slice is
-  // stale, so the next list consults it again — the frozen mutated
-  // worker fails the response (TS `failed`), not the stale pre-mutation
-  // rows.
   cont(pid_a);
   cont(pid_b);
   client_b.send_command(

@@ -1,40 +1,3 @@
-//! Poisoned-capture exit oracles (the #3291 residual, the registered
-//! follow-up this lane closes): the bind-time identity capture sits AFTER
-//! the bind it guards - a replacement landing in the MICROSECOND
-//! bind->capture window poisons the capture (it stores the successor's
-//! file identity as the owner's own), and the poisoned identity gate
-//! later unlinks the SUCCESSOR'S live socket at the owner's exit. The
-//! replacement-window direction (a replacement landing after the
-//! capture) is pinned by `socket_identity_guard_e2e`; these oracles pin
-//! the poisoned direction at the two process shapes whose exit paths
-//! run the gate:
-//!
-//! * the worker's routed `shutdown` (`worker.rs` `exit_after_close`), and
-//! * the supervisor's SIGTERM graceful drain (`supervisor.rs` `run`'s
-//!   tail; the worker's orphan exit shares the same cleanup choreography).
-//!
-//! The fix's shape is the TS graceful-shutdown precedent: TS awaits
-//! `server.close()` FIRST and cleans the socket path after
-//! (daemon-mode.ts:8011-8018, and the supervisor's
-//! daemon-supervisor.ts:7436-7491 awaits its "daemon server" close step
-//! before its "daemon socket" cleanup step). The Rust port ran all three
-//! exit cleanups with the owner's listener still live, which is why a
-//! cleanup-side liveness probe was ruled out there (it would refuse the
-//! still-ours unlink too); once the listener closes first, a LIVE
-//! listener at the path can only be a successor's, so the probe-then-gate
-//! cleanup never removes a live socket even under a poisoned capture.
-//!
-//! The poisoning is made deterministic with the bind-capture gap seam
-//! (`EUKHE_DAEMON_BIND_CAPTURE_GAP_MS`, the `EUKHE_DAEMON_EVENT_LOG` seam
-//! family): the oracle parks the owner between its bind and its capture
-//! with the successor bound at the path, so the capture provably stores
-//! the successor's identity (the same file the race would poison, no
-//! timing luck involved). The owner is then driven through its REAL exit
-//! path - the routed `shutdown` reply, the SIGTERM graceful drain - and
-//! the successor's live socket must survive.
-//!
-//! On a tree WITHOUT the close-then-cleanup fix these oracles fail:
-//! the poisoned gate matches the successor's live file and unlinks it.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -278,9 +241,6 @@ impl WorkerClient {
     let mut client = WorkerClient { stream };
     let (header, _payload) = client.read_frame();
     assert_eq!(header["outboundType"], "daemon_hello", "worker hello");
-    // The supervisor role both arms the routed `shutdown` arm and
-    // disarms the orphan monitor (claims > 0), so the exit below is
-    // `exit_after_close` alone.
     let auth = client.request(
       "worker_auth",
       &json!({
@@ -336,17 +296,9 @@ fn a_poisoned_workers_shutdown_exit_spares_the_successors_live_socket() {
     &dir.path().join("absent-supervisor.sock"),
     "poisoned-shutdown-token",
   );
-  // The socket file exists: the bind succeeded and the worker is
-  // parked in the bind-capture gap. Poison the capture with the
-  // successor bound at the original path, then drive the worker
-  // through its aside path (the bound listener keeps serving the
-  // renamed inode).
   wait_socket_file(&socket, Duration::from_secs(15));
   let aside = rename_bound_socket_aside(&socket);
   let (_successor, successor_identity) = bind_poisoning_successor(&socket);
-  // The served hello through the aside path proves the capture has
-  // completed on the poisoned file (the accept loop starts after it):
-  // the poisoned state is armed, not assumed.
   let mut client = WorkerClient::connect(&aside, "poisoned-shutdown-token");
   let shutdown = client.request("shutdown", &json!({}));
   assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");
@@ -409,9 +361,6 @@ fn a_refused_registrations_exit_leaves_no_endpoint_of_the_worker() {
     "refused-registration-token",
   );
   wait_socket_file(&socket, Duration::from_secs(15));
-  // The rejection retires the worker while it is parked in the gap;
-  // the exit parks on the close confirmation until the serve task
-  // resumes, then closes the worker's endpoint.
   wait_clean_exit(&mut worker.child, Duration::from_secs(10));
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&socket),

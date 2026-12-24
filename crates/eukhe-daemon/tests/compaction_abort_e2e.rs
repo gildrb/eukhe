@@ -1,19 +1,4 @@
-//! End-to-end verifier for the compaction abort (TS `abortCompaction` ->
-//! `_runAutoCompaction`'s `aborted` arm): a threshold compaction aborted
-//! while its summarizer request is in flight records the durable
-//! `cancelled` outcome row (the #207 seam's `cancelled` arm), broadcasts
-//! its `message_start`/`message_end` pair before the aborted
-//! `compaction_end` event, and never commits a compaction entry; the turn
-//! still settles and the session keeps working.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -142,9 +127,6 @@ fn serve(
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -164,14 +146,8 @@ fn serve(
   let index = requests.lock().expect("mock lock").len();
   requests.lock().expect("mock lock").push(body.clone());
   if is_summarizer_request(&body) && hold_summarizer.load(Ordering::SeqCst) {
-    // Held in flight: the abort drops the request from the client side
-    // long before this sleep ends; the write then fails on the closed
-    // connection and the thread exits.
     std::thread::sleep(Duration::from_secs(30));
   }
-  // Turn 2 (the crossing turn) reports the over-threshold usage; every
-  // other request reports the small usage so the session does not
-  // re-cross.
   let usage = if index == 1 {
     crossing_usage()
   } else {
@@ -215,10 +191,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
       )
-      // The session create launches a worker inside this same connect
-      // budget; a parallel-load e2e run can starve a fresh worker's
-      // boot past the 30s default, so the e2e uses the load-aware
-      // override (under the create's own link budget).
       .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000"),
     socket,
     Duration::from_mins(1),
@@ -263,10 +235,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     .to_string(),
   )
   .expect("write models.json");
-  // A tiny reserve: pi-durable's blocking threshold sits at 127_500 on
-  // the 128k window, so the 127_910 crossing fires before the next
-  // request. A tiny keep-recent budget keeps the seeded turns
-  // summarizable.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
@@ -328,10 +296,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     "crossing prompt failed: {crossed}"
   );
 
-  // pi-durable checks the threshold before each request, not at the
-  // settled crossing turn: the next prompt's preparation fires the
-  // blocking compaction whose summarizer request the mock holds in
-  // flight.
   mock.hold_summarizer.store(true, Ordering::SeqCst);
   client.wire.send_command(
         "p3",
@@ -350,9 +314,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     &mock.requests.lock().expect("mock lock")[summarizer_index]
   ));
 
-  // Abort the in-flight compaction from a second attached client (TS
-  // `abortCompaction` on the wire; the TUI interrupt key sends the same
-  // command while the compaction loader is up).
   let mut second = Client::connect(&socket);
   second.wire.send_command(
     "a2",
@@ -368,10 +329,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
   assert_eq!(aborted["success"], true, "abort failed: {aborted}");
   assert_eq!(aborted["command"], "abort_compaction");
 
-  // The cancelled compaction fails the turn (pi-durable 1.2): the context
-  // it judged too large is never sent, the run settles `model_error`, and
-  // the waited prompt answers its text (TS: the aborted arm records the
-  // outcome and returns without stalling the loop).
   let compacting = client.request("p3");
   assert_eq!(
     (&compacting["success"], &compacting["error"]),
@@ -384,11 +341,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
       .all(is_summarizer_request),
     "the aborted compaction's run sent no turn request"
   );
-  // The run's trailing frames can land well after the response (the
-  // supervisor's event forwarding lags under parallel load), so wait
-  // for the run's LAST expected event instead of a fixed short drain —
-  // the aborted `compaction_end` lands after the disclosure pair, and
-  // its arrival implies the whole sequence.
   client.wait_for_event(
     Duration::from_mins(1),
     "the aborted threshold compaction_end",
@@ -654,10 +606,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   let attached = client.request("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Seed turn, the crossing turn, then the next prompt whose
-  // pre-request threshold compaction (pi-durable checks the threshold
-  // before each request, not at the settled crossing turn) runs the
-  // summarizer the mock holds.
   client.wire.send_command(
     "p1",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
@@ -688,21 +636,12 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     "the compaction summarizer request never arrived"
   );
 
-  // The forwarded `compaction_start` must reach an attached client
-  // before the freeze: the client's loader is up exactly because that
-  // frame flowed through the supervisor — which is also what arms the
-  // supervisor's token. The generous budget rides out event-forwarding
-  // lag under parallel load.
   client.wait_for_event(
     Duration::from_mins(1),
     "the compaction_start broadcast",
     |event| event["type"] == "compaction_start",
   );
 
-  // The second client attaches while the worker still answers (the
-  // loader-holding TUI in the real flow), then the worker freezes: a
-  // SIGSTOP is the wedge — the connection stays open, the command plane
-  // stops answering.
   let mut second = Client::connect(&socket);
   second.wire.send_command(
     "a2",
@@ -712,11 +651,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   assert_eq!(attached2["success"], true, "second attach: {attached2}");
   let pid = worker_pid(&agent_dir);
   signal(pid, "-STOP");
-  // `kill` returns once SIGSTOP is queued, not once it took hold: the
-  // kernel stops a multi-threaded process when the thread it picked for
-  // the signal next runs, and until then the other threads keep serving
-  // the worker's socket (the routed abort could still be answered). Once
-  // `ps` reports the stop, every thread has it pending.
   let deadline = Instant::now() + Duration::from_secs(30);
   while !String::from_utf8_lossy(
     &Command::new("ps")
@@ -735,9 +669,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     std::thread::sleep(Duration::from_millis(5));
   }
 
-  // The abort acknowledges immediately from the supervisor plane (TS
-  // daemon-mode's in-process `abortCompaction` always replies instantly;
-  // the wedged worker must not turn it into the 30s route timeout).
   let sent_at = Instant::now();
   second.wire.send_command(
     "ab1",
@@ -746,18 +677,11 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   let aborted = second.request("ab1");
   let ack_elapsed = sent_at.elapsed();
   assert_eq!(aborted["success"], true, "abort failed: {aborted}");
-  // The bound proves the ack never waited on the wedged worker's route
-  // (30s), while staying generous for scheduling lag on the
-  // supervisor's own (immediate, worker-free) answer.
   assert!(
     ack_elapsed < Duration::from_secs(25),
     "the acknowledgment waited on the wedged worker: {ack_elapsed:?}"
   );
 
-  // The supervisor declares the run terminal after the grace window: the
-  // synthetic aborted `compaction_end` reaches the attached client (the
-  // TUI clears its loader on it). An auto run's aborted end carries no
-  // error message or severity, like the worker's own cancelled arm.
   let deadline = Instant::now() + Duration::from_mins(1);
   let end_event = loop {
     second.drain_for(Duration::from_millis(200));
@@ -788,12 +712,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   assert_eq!(record["activeSessionId"], session_id.as_str());
   assert_eq!(record["reason"], "threshold");
 
-  // Kill the frozen worker: the supervisor relaunches it, and the create
-  // replay discloses the aborted run — the same durable
-  // `compaction_outcome` row the worker's own auto-abort arms persist.
-  // On the durable path the compaction task resumes with the reopened
-  // session; the replay lands the journaled abort on it, so the row is
-  // the observer's `cancelled` row.
   signal(pid, "-KILL");
   let deadline = Instant::now() + Duration::from_secs(90);
   // Readiness: the storage's raw log carries the row; then read it

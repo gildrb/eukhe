@@ -1,7 +1,3 @@
-//! The model/thinking switch battery over an in-process worker: a scripted
-//! (faux) session for the allowlist and thinking flows, and a models.json
-//! session (no script) for the sign-in refusal classes.
-
 use std::path::Path;
 use std::sync::Arc;
 

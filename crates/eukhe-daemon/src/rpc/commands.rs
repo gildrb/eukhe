@@ -1,10 +1,3 @@
-//! The RPC command surface, part one: the dispatch table plus the state,
-//! abort, new-session, compaction, refinement, and settings-toggle
-//! handlers (TS `rpc-mode.ts`'s `handleCommand` cases). Prompting lives in
-//! [`super::prompt_commands`], model/thinking/queue switches in
-//! [`super::model_commands`], session-level and scheduling commands in
-//! [`super::session_commands`].
-
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -102,9 +95,6 @@ pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand
     "audit_budget" => budget_commands::audit_budget(state).await,
     "undo_turn" => undo_commands::undo_turn(state).await,
     "get_turn_diff" => undo_commands::get_turn_diff(state, &payload).await,
-    // TS `abortRetry` always answers success (it aborts only an
-    // in-flight retry; the durable retry backoff ends with the abort
-    // of its run).
     "abort_retry" => Ok(ResponseData::Absent),
     other => session_commands::handle(state, other, &payload).await,
   };
@@ -119,9 +109,6 @@ pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand
 /// compatibility but has no durable record to land in (durable storage
 /// carries no session header with a parent link).
 async fn new_session(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-  // Serialize the cwd sample with the replacement it seeds: a
-  // `switch_session` landing between them would build the session over
-  // the retired session's project.
   let lease = state.session.replacement_lease().await;
   let cwd = state.session.session().await.deps().cwd.clone();
   let outcome = state
@@ -266,9 +253,6 @@ async fn compact(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData,
     &cx,
   )
   .await;
-  // The compaction settled, whatever it did: a held loop takes its work
-  // up again, its cut turn sent again ahead of the inputs queued behind
-  // it. The loop's own queued iteration is that turn, never resubmitted.
   resume_loop(session, &main, &cx).await;
   // The queued inputs drive the resume; without them the auto-continue
   // prompt does, unless the held loop's turn resumes it.

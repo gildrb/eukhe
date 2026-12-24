@@ -1,14 +1,3 @@
-//! The event bridge of the shown conversation: `watch_events` batches are
-//! translated to wire events under the session-core lock (so the event
-//! sequence and the attach snapshot's mirror advance together), coalesced
-//! `message_update`s flush every 50 ms, inbox changes become
-//! `session_action_update` (with the queued inputs' previews read from the
-//! `pi.inbox` document), loop document changes become `loop_update`,
-//! changes of the `eukhe.effects` ledger become `unknown_effects_update`
-//! and `ran_effects_update`, and main's
-//! workers and the session's run pause land on the view (summary
-//! `workers`, `isPaused`).
-
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

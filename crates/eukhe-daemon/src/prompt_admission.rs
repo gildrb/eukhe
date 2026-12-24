@@ -1,23 +1,3 @@
-//! The prompt-admission surface (protocol breadth wave b9): the
-//! supervisor's cancellation registry for `prompt` / `prompt_and_wait`
-//! (TS `SupervisorPromptAdmission` + the `cancel_prompt_admission`
-//! supervisor arm) and the worker-side admission bookkeeping the
-//! forwarded cancellations read (TS daemon-mode `promptAdmissions`).
-//!
-//! The lifecycle: a prompt carrying `admissionId` registers at dispatch
-//! (the TS parse-time registration; duplicates and empty ids answer the
-//! TS parse errors), the route rewrites the admission id to a
-//! supervisor-scoped one (`supervisor-admission:<uuid>`) and records the
-//! worker. The reservation clears on every route exit. `cancel_prompt_admission`
-//! answers the TS status ladder - `unknown` for an unregistered id,
-//! `cancelled` for a waiting admission (aborting the in-flight prompt
-//! with the TS `Prompt admission was cancelled.` failure), `owned` for a
-//! committed one, and the worker's status for a cancellation racing a
-//! live route. A `cancelOwned` cancel answers only what it did (see
-//! [`Worker::handle_cancel_prompt_admission`]): it never answers `owned`
-//! unless it withdrew the prompt or aborted its run, and it never waits
-//! behind a closed run gate.
-
 use std::collections::{
   hash_map::{Entry, OccupiedEntry},
   HashMap,
@@ -152,12 +132,6 @@ impl PromptAdmissionTable {
     if admission_id.is_empty() {
       return Err(AdmissionRegisterError::EmptyAdmissionId);
     }
-    // The registry key joins its halves with NUL, so a NUL in either
-    // half makes the separator ambiguous: an admission id carrying NUL
-    // forges the stale-id cancel's NUL-prefixed suffix match, and a
-    // session id carrying NUL forges a different half-split of the
-    // same exact key. Registered halves stay NUL-free, so every key
-    // carries exactly one NUL and both lookups are unambiguous.
     if admission_id.contains('\0') {
       return Err(AdmissionRegisterError::NulInAdmissionId);
     }
@@ -301,19 +275,10 @@ impl Supervisor {
     let resident = match self.registry.resolve(active_session_id).await {
       Ok(resident) => resident,
       Err(_) => {
-        // The stale-active-id rebind (the generic route's
-        // seam): the admission id stays the client's
-        // idempotency key across the rebind - the prompt
-        // failed before it reached any worker, so routing it
-        // once to the session's current resident delivers
-        // it exactly once.
         if let Some(resident) = self.binding_target(active_session_id).await {
           let current = self
             .rebind_connection(active_session_id, &resident, attached)
             .await;
-          // The admission follows the rebind: a
-          // cancellation by the advertised current id
-          // must find the in-flight admission.
           let rekeyed = prompt_admission_key(&current, route.admission_id);
           if table.rekey(&route.key, &rekeyed) {
             route.key = rekeyed;
@@ -349,14 +314,6 @@ impl Supervisor {
     if let Some(current) = &rebound_to {
       payload["activeSessionId"] = json!(current);
     }
-    // The replacement-aware route: a prompt aimed at a worker being
-    // replaced waits out the replay inside its own budget instead of
-    // bouncing off the worker's require-created gate, and a send that
-    // provably never left the supervisor retries on the next
-    // connection - the admission id stays the idempotency key, so the
-    // prompt still lands exactly once (the generic client route's
-    // contract). A `prompt_and_wait` is a watch: no in-flight permit,
-    // and it ends with its requester.
     let routed =
       self.route_command_ready_typed(&resident, command_type, payload, timeout, admission);
     let Some(response) = attached.unless_requester_gone(routed, admission).await else {
@@ -446,10 +403,6 @@ impl Supervisor {
     ))
   }
 }
-
-// ---------------------------------------------------------------------------
-// Worker side
-// ---------------------------------------------------------------------------
 
 /// One prompt admission on the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -808,9 +761,6 @@ mod tests {
     table.register("current-id", "adm-1").expect("register");
     let from = prompt_admission_key("stale-id", "adm-1");
     let to = prompt_admission_key("current-id", "adm-1");
-    // The refusal is reported: the caller keeps addressing the
-    // admission under `from` (the route's cancel/remove stay keyed
-    // there instead of hitting the concurrent prompt's record).
     assert!(!table.rekey(&from, &to));
     assert!(table.with(&from, |_| ()).is_some());
     assert!(table.with(&to, |_| ()).is_some());
@@ -834,18 +784,12 @@ mod tests {
   #[test]
   fn a_nul_in_either_key_half_is_refused_at_registration() {
     let table = PromptAdmissionTable::default();
-    // A NUL in the admission id forges the stale-id cancel's
-    // NUL-prefixed suffix match ("prefix<NUL>target" ends with
-    // "<NUL>target").
     assert_eq!(
       table
         .register("sess-a", "prefix\0target")
         .map_err(|error| error.to_string()),
       Err("admissionId must not contain NUL".to_string())
     );
-    // A NUL in the session id forges a different half-split of the
-    // same exact key (session "s<NUL>t" + admission "u" builds the
-    // key that session "s" + admission "t<NUL>u" addresses).
     assert_eq!(
       table
         .register("s\0t", "u")

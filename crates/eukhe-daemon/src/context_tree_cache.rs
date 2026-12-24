@@ -1,33 +1,3 @@
-//! The `get_context_tree` children cache: the background refresh behind
-//! `/context`'s children rows.
-//!
-//! The children of the context tree are store-dependent disk data: each
-//! persisted child dir's newest session file is read and parsed, usage
-//! recomputed, and grandchildren walked recursively
-//! (`context_tree_children`). On a grown session store that walk is a
-//! multi-second read, so it runs here as a single-flight background
-//! refresh and `get_context_tree` serves the cached snapshot instantly:
-//!
-//! - the root node (usage totals, context usage, label, model) is
-//!   computed from the shown conversation's event mirror and active
-//!   context on every request (`state_getters::handle_get_context_tree`);
-//! - the live roster stays fresh per read: the hosted session's child
-//!   roster is read per request and its identity/status overlaid on the
-//!   cached bodies
-//!   (a child that settled between refreshes keeps its last cached row
-//!   until the next refresh files it under the persisted children);
-//! - the cached bodies (usage, model, grandchildren) are as fresh as the
-//!   last completed refresh — a display tree's point-in-time snapshot,
-//!   the same staleness the walk always accepted implicitly by racing
-//!   child turns;
-//! - the refresh re-arms on every read older than [`REFRESH_TTL`] (and
-//!   immediately when the session changed — fork/switch), is warmed at
-//!   create/attach, and is replaced-session-guarded: a snapshot from
-//!   another session never serves.
-//!
-//! A cold cache serves the root plus live rows alone; the full tree
-//! fills on the next read after the walk lands.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -309,10 +279,6 @@ fn walk_children(
     &registry,
     &tombstones,
   );
-  // Live children (TS: `run.session?.getContextTree() ??
-  // loadContextTreeChildFromDisk(...)`): the node carries the child's
-  // real usage and its recursive grandchildren; the registry supplies
-  // the fresher identity.
   let mut live_nodes = HashMap::with_capacity(snapshots.len());
   for child in snapshots {
     let body = child
@@ -515,9 +481,6 @@ mod tests {
   /// identity — not the empty fallback.
   #[test]
   fn a_newly_live_child_rides_its_cached_persisted_usage() {
-    // The persisted row carries REAL usage (the seeded tree's spend) —
-    // the live snapshot only supplies identity, so a served
-    // totalUsage matching it proves the persisted body rode the row.
     let cache = Arc::new(ContextTreeCache::new());
     cache.state().publish(CachedWalk {
             computed_at: Instant::now(),

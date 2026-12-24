@@ -1,6 +1,3 @@
-//! In-process worker battery on the durable host: a faux-scripted session
-//! driven through `dispatch`, observed on the worker's event pump.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -502,9 +499,6 @@ async fn abort_suspends_the_queue_and_resume_sends_it() {
   .await;
   let response = worker.dispatch("prompt", &json!({ "message": "go" })).await;
   assert!(response.success, "prompt: {response:?}");
-  // The abort must land on the held `never` request: one landing before
-  // the generation asked the model would leave `never` queued for the
-  // resume.
   wait_requests(&worker, 1).await;
   let queued = worker
     .dispatch("follow_up", &json!({ "message": "later" }))
@@ -713,9 +707,6 @@ async fn a_crashed_run_resumes_on_the_next_create() {
   crash(&first).await;
   drop(first);
 
-  // The resumed run's request holds at the provider until the create
-  // record is read: the run is provably live then, however fast or slow
-  // the box, and dropping the held connection lets it finish.
   let gate = dir.path().join("hold.sock");
   let gate_listener = tokio::net::UnixListener::bind(&gate).expect("bind the hold gate");
   let second = worker(

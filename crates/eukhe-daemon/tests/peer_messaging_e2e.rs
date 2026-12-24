@@ -1,31 +1,3 @@
-//! Peer messaging e2e (thin-supervisor stage 3).
-//!
-//! Four verifiers over real spawned worker processes and real supervisor
-//! processes. Family sends follow parent/child edges; an explicit peer send
-//! targets another live session. The worker-to-worker pair is a root session B
-//! and its RLM child A, spawned through a `SupervisorChildSessions`
-//! registry bound to B (the spawn ledger records the edge the kin check reads):
-//!
-//! 1. A kernel `agent_message.send` in worker A to its parent passes the
-//!    kin check, mints a single-use `worker` ticket, burns it on worker
-//!    B's own socket, and delivers the message with the TS sender identity
-//!    block; B runs the rendered prompt exactly once.
-//! 2. An explicit peer send exercises the `peer` audience through the ticket
-//!    and delivery path; the recipient renders the peer-labeled sender identity.
-//! 3. The previously-hanging client-to-client shape (two attached clients,
-//!    a message from A's kernel into session B) completes: the receipt is
-//!    observed, the prompt renders once in B, and the supervisor's route
-//!    plane never starves (both clients stay served afterwards).
-//! 4. A supervisor `kill -9` mid-conversation does not stop messaging: the
-//!    workers re-register with the restarted supervisor and the next kernel
-//!    send still delivers.
-//!
-//! The sessions run the real agent engine over the scripted faux provider
-//! (`engine: "faux"`), so the kernel host request, the supervisor link, the
-//! kin check, the peer ticket, and the direct socket delivery are all
-//! exercised for real.
-//!
-//! Exercises `AF_UNIX` sockets and process-group kills.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -422,11 +394,6 @@ fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
     beta_messages.contains("beta reply"),
     "B answered the delivered prompt: {beta_messages}"
   );
-  // The delivery renders as the agent_message custom row (TS
-  // `createAgentSessionMessage`): the rendered prompt is the row content
-  // and the raw body rides `details.message`, so the body shows up in
-  // both. The delivered prompt is still the only extra prompt B ever
-  // saw.
   assert_eq!(
     beta_messages.matches("hello from alpha").count(),
     2,
@@ -694,9 +661,6 @@ fn supervisor_death_mid_conversation_still_delivers_after_re_registration() {
     2,
     "both delivered prompts rendered in B: {beta_messages}"
   );
-  // Each delivery's card carries the body twice (content plus
-  // details.message), so two sends render the body four times while the
-  // bracketed prompt stays once per send.
   assert_eq!(
     beta_messages.matches("hello from alpha").count(),
     4,

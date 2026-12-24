@@ -1,35 +1,4 @@
-//! End-to-end verifier for the imported-session compaction view (the
-//! `import_jsonl` compact gap found by the perf wave, PR #272): a session
-//! grown through `import_jsonl` must compact on the next `compact` — TS is
-//! one-store, so the imported rows land in the same session manager the
-//! compaction walks.
-//!
-//! Root cause (verified against the TS binary with the perf-wave fixture
-//! shape): the Rust session-file parse degraded whole message rows to
-//! `Unknown` on fields the TS loader tolerates — an assistant row with the
-//! raw provider `stopReason: "tool_calls"`, a tool result without
-//! `toolName` — so the imported transcript silently lost two of every
-//! three rows. The provider request still carried the surviving rows (the
-//! perf wave's "rows reach the provider context"), but the compaction walk
-//! under-counted: no cut point with history before the default 20k-token
-//! keep window, so `compact` answered "Session is too short to compact"
-//! while the TS daemon compacted the same import. The eukhe-types wire parse
-//! keeps those rows (the `tool_calls` stop-reason alias, the defaulted
-//! `toolName`); this test locks the whole flow: the rows persist, the walk
-//! finds the cut inside the imported transcript, the compact runs, and the
-//! durable compaction row records the same cut (one-store id parity).
-//!
-//! Regression scope: the #259 import wire e2es (`protocol_breadth_b6_b9`
-//! wave b9) stay green in the same suites.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -79,10 +48,6 @@ fn setup(name: &str) -> Harness {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // Default compaction settings (keepRecentTokens 40000), like the perf
-  // wave's repro: the fixture must be big enough that the walk finds a
-  // cut with history to summarize — the default keep window is part of
-  // what the gap hid behind.
   let responses: Vec<Value> = (0..8)
     .map(|index| json!({ "text": format!("scripted reply {index}") }))
     .collect();
@@ -249,11 +214,6 @@ fn imported_session_compacts() {
   assert_eq!(imported["success"], true, "import failed: {imported}");
   assert_eq!(imported["data"], json!({ "cancelled": false }));
 
-  // The imported transcript is the session the compact walks: every
-  // row the TS loader keeps must persist, the assistant and tool-result
-  // rows included (a lossy parse drops two of every three rows here).
-  // The durable import lands them as `pi.user` / `pi.assistant` /
-  // `pi.tool-result` entries of the storage the session runs on.
   let transcript = imported_transcript(&harness);
   for kind in ["pi.user", "pi.assistant", "pi.tool-result"] {
     assert_eq!(
@@ -301,14 +261,6 @@ fn imported_session_compacts() {
     compact["data"]["summary"].is_string(),
     "the compact answers the TS result shape: {compact}"
   );
-  // The cut must sit INSIDE the imported transcript (a walk that lost the
-  // imported rows has no history to summarize and refuses as too short).
-  // The cut may split a turn (an assistant row is a valid cut point when
-  // its trailing tool result stays kept). The durable import renumbers
-  // the legacy rows (pi-durable entry ids are storage-assigned numbers,
-  // so `firstKeptEntryId` is a durable id, not the fixture's `u<N>`):
-  // the kept entry must be an imported row past the first turn and
-  // before the post-import prompt.
   let first_kept = compact["data"]["firstKeptEntryId"]
     .as_str()
     .unwrap_or_default()

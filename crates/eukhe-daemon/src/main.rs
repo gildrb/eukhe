@@ -1,26 +1,12 @@
-//! `eukhe-daemon`: the whole engine image. It serves the supervisor, the
-//! session workers it spawns (`worker`), and the shared tiny-model workers
-//! those sessions spawn (`tiny-worker`, the same entry `eukhe tiny-worker`
-//! runs), so a host that bundles only this binary runs every process of
-//! the engine.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, Context as _, Result};
 
-// Same allocator as the eukhe binary: mimalloc returns freed pages to the
-// OS, so large transient phases (session loads, attach snapshots) do not
-// stay resident (it replaces the glibc mallopt/malloc_trim tuning, which
-// had no safe binding).
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> Result<ExitCode> {
-  // A launcher that asked for a detached session (eukhe-client's
-  // `ProcessLauncher`) gets it before anything else runs, while the
-  // process is still single-threaded; the same holds for its startup
-  // stderr pipe.
   eukhe_core::platform::process::enter_requested_session().context("start a new session")?;
   eukhe_core::platform::process::claim_startup_stderr();
   eukhe_daemon::platform::take_allocator_options();

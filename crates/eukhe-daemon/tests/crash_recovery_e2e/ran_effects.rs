@@ -1,12 +1,3 @@
-//! Irreversible effects that ran, across a worker crash (spec I2, I4, I6,
-//! I8): a `bash` step that talks to a host runs unasked and is recorded
-//! once (`e1`, run 1), and the call's result names it. The worker dies
-//! while the model answers after the step; the replacement takes the run
-//! up again: nothing new is recorded, the ledger holds `e1` as it was,
-//! and the run's end reports exactly `e1`, after its `agent_end`. A later
-//! run with no irreversible effect reports nothing; the next one reports
-//! only its own.
-
 use std::net::TcpListener;
 
 use super::*;

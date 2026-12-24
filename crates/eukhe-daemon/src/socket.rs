@@ -1,8 +1,3 @@
-//! Daemon socket lifecycle (port of daemon-socket.ts).
-//!
-//! Endpoint naming and identity live in [`crate::platform`]; the bind/connect
-//! calls go through the shared transport traits in `eukhe_types::platform`.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -85,17 +80,11 @@ pub async fn prepare_socket_path(path: &Path) -> Result<()> {
   {
     return Err(anyhow!("Daemon socket already in use: {}", path.display()));
   }
-  // lstat, not `Path::exists()`: a dangling symlink still blocks `bind`
-  // while `exists()` - which follows links - denies it, and it must reach
-  // the probe to fail with the non-socket diagnostic.
   match std::fs::symlink_metadata(path) {
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
     Err(error) => return Err(anyhow!("Daemon socket path stat failed: {error}")),
     Ok(_) => {}
   }
-  // Quick refusal before taking the cross-process lock (TS
-  // `prepareDaemonSocketPath` checks a live listener first, so a second
-  // daemon fails fast instead of queueing behind the first).
   if can_connect(path, Duration::from_millis(250)).await {
     return Err(anyhow!("Daemon socket already in use: {}", path.display()));
   }
@@ -417,11 +406,6 @@ mod tests {
     let listener_fd = listener.as_raw_fd();
     let accepted_fd = accepted.as_raw_fd();
     assert!(fd_exists(listener_fd));
-    // The leak check compares the fd's /proc TARGET (the socket's
-    // anon inode), never the bare fd number: parallel tests recycle
-    // fd numbers the moment a close lands, so a bare-number probe
-    // misreads another test's fresh fd as a leak. The exact socket
-    // object is what a leak would still reference.
     let listener_target = std::fs::read_link(format!("/proc/self/fd/{listener_fd}"))
       .expect("the bound listener's fd target before the drop");
     drop(listener);
@@ -463,10 +447,6 @@ mod tests {
     // close it before their cleanup.
     let owner = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     drop(owner);
-    // The poisoned capture: the successor binds the path after the
-    // owner's file is renamed aside, and the "captured" identity is
-    // the successor's own file (a replacement landing in the
-    // bind->capture window stores exactly this).
     let aside = dir.path().join("owner.sock");
     std::fs::rename(&socket, &aside).unwrap();
     let successor = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -658,11 +638,6 @@ mod tests {
     let socket = dir.path().join("daemon.sock");
     bind_stale_socket(&socket);
     let stale = socket_identity(&socket).unwrap();
-    // Move the probed file aside instead of unlinking it: its inode
-    // stays allocated, so the replacement bound at the path is
-    // guaranteed a different inode. A descriptor cannot pin a socket
-    // (open() fails with ENXIO) and a freed inode can be handed
-    // straight back to the replacement, which the gate cannot see.
     let aside = dir.path().join("probed.sock");
     std::fs::rename(&socket, &aside).unwrap();
     bind_stale_socket(&socket);
@@ -687,9 +662,6 @@ mod tests {
     let dir = tempfile::TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     bind_stale_socket(&socket);
-    // A rival startup worker owns the cleanup lock: a fresh empty
-    // `{path}.lock` directory, exactly what LockDir::acquire sees as a
-    // live proper-lockfile lock.
     let rival_lock = dir.path().join("daemon.sock.lock");
     std::fs::create_dir(&rival_lock).unwrap();
     let socket_arg = socket.clone();

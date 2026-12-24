@@ -1,28 +1,3 @@
-//! The no-auto-resume contract e2e (the takeover field fixes): a daemon
-//! boot never creates a worker for a session the user did not ask for.
-//!
-//! THE FIELD BUG: the operator's friend installed the Rust port over a
-//! machine the TypeScript product had owned, and on the first Rust daemon
-//! boot a random old session he had not had running came up. The old
-//! spec §6 step-3 "scheduled-work re-arm" ran at EVERY boot (normal boots
-//! included), scanned the shared store's `session-artifacts` for due
-//! active jobs with no live worker, and CREATED a worker for each — so a
-//! TS-era session file with a stale heartbeat row (`status: "active"`,
-//! `nextRunAt` long past) booted itself. The TS product's own wake scan
-//! gates jobs behind the session's durable state and the family walk;
-//! the ungated re-arm did not.
-//!
-//! THE NEW CONTRACT: a session that was not running when the daemon
-//! stopped stays down after the daemon restarts; a schedule fires only
-//! while its session is live (the worker's in-process scheduler, armed
-//! at bind time when the user actually starts the session); due
-//! heartbeats on not-running sessions stay DORMANT and stay surfaced by
-//! the heartbeat catalog (`heartbeats_list`'s passive rows) instead of
-//! auto-firing. The boot only logs how many are dormant.
-//!
-//! The provider is a local always-200 OpenAI-completions mock, so a
-//! wrongly-booted session would run its turn and fail these asserts
-//! loudly (the resume-positive half needs it anyway).
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -81,9 +56,6 @@ fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
 fn serve(mut stream: TcpStream, answer: &str) -> std::io::Result<()> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut content_length = 0usize;
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404.
   let mut request_line = String::new();
   if reader.read_line(&mut request_line)? == 0 {
     return Ok(());
@@ -130,14 +102,8 @@ fn serve(mut stream: TcpStream, answer: &str) -> std::io::Result<()> {
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_command(socket, agent_dir)
-      // A resumed worker has no create-config model: it falls back to
-      // the process pair, exactly like the TS daemon's default session
-      // config.
       .env("EUKHE_MODEL_PROVIDER", "local-inference")
       .env("EUKHE_MODEL", "mock-1")
-      // A supervisor killed at teardown must not leak its session
-      // workers into later test binaries: the worker's supervisor-lost
-      // exit runs on this short window instead of the 5-minute default.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -400,9 +366,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
     );
   }
 
-  // DORMANT, SURFACED: the heartbeat catalog still lists the passive
-  // heartbeat row (the agents-view surface — "a scheduled heartbeat
-  // exists"), and the cron catalog the cron row.
   client.send_command("hb1", &json!({ "type": "heartbeats_list" }));
   let heartbeats = client.read_response("hb1");
   assert_eq!(heartbeats["success"], true, "{heartbeats}");
@@ -423,9 +386,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
     "the dormant cron row must stay surfaced in the catalog: {cron_rows:?}"
   );
 
-  // THE POSITIVE HALF: the user resumes the session — the schedule
-  // arms for a session the user actually starts, and the due heartbeat
-  // fires through the live worker's own scheduler.
   client.send_command(
     "c1",
     &json!({ "type": "create", "sessionPath": session_file.to_string_lossy() }),

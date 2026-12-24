@@ -1,7 +1,3 @@
-//! The usage math (moved with its concern): the model registry resolution
-//! the create path shares, the TS `Usage` wire shape (`empty_usage`), the
-//! add/subtract folds, and the own/total + by-model attribution computations;
-//! the unit battery rides inline.
 use std::collections::HashMap;
 
 use super::{json, IndexMap, ModelRegistry, Value};
@@ -404,9 +400,6 @@ mod usage_tests {
   /// `model_change` rows) keeps omitting the breakdown.
   #[test]
   fn window_seed_resolves_rows_before_the_first_model_change() {
-    // The retained branch starts at the compaction boundary: the
-    // summarizer's usage row carries no model of its own (an
-    // unattributed row) and no `model_change` row precedes it on the walk.
     let entries = vec![
       entry(
         json!({"type": "branch_summary", "summary": "cut", "usage": usage(30, 3)}),

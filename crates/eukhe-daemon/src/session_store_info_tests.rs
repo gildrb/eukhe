@@ -1,4 +1,3 @@
-//! Compare the streaming listing fold against the previous whole-file fold.
 use super::*;
 use crate::session_store::EntryType;
 use crate::types::MessageRole;
@@ -117,11 +116,6 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
               first_message = text;
             }
           }
-          // TS `allMessagesText`: user and assistant text
-          // content feeds the full-transcript search. The legacy
-          // reference inlines the append (the product's helper
-          // takes the fold's running char counter now), so the
-          // oracle stays independent of the perf reshape.
           if matches!(role, Some(MessageRole::User | MessageRole::Assistant)) {
             let text = message_text(message);
             if !text.is_empty() {
@@ -146,10 +140,6 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
     }
   }
   let header = header?;
-  // Mirrors `build_info`: newest message timestamp, then the header's
-  // creation timestamp, then the file's mtime - never scan time. Zero is
-  // a real epoch timestamp; only the message arm filters it (a missing
-  // entry timestamp stamps 0, not activity). `None` renders blank.
   let modified_ms = last_activity_ms
     .filter(|ms| *ms > 0)
     .or_else(|| crate::util::iso_to_unix_ms(&header.timestamp))
@@ -354,10 +344,6 @@ fn a_torn_trailing_line_folds_once_completed() {
     &path,
     &[json!({"type":"session","id":"t","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
   );
-  // A torn trailing message - invalid JSON (the write is mid-line), no
-  // newline: the scan leaves it unconsumed and the row cannot fold it
-  // (TS snapshotSessionInfo's tornTail is lenient: a parse failure is
-  // skipped).
   let torn_head = r#"{"type":"message","id":"torn","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"user","content":"torn"#;
   {
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -455,11 +441,6 @@ fn a_failed_prefix_check_rescans_from_byte_zero() {
   );
   let first = read_session_info(&path).unwrap();
   assert_eq!(first.name.as_deref(), Some("before"));
-  // An in-place rewrite of the consumed prefix's final line changes the
-  // resume tail window, so the grown-file path fails `prefix_intact` and
-  // must rescan from byte zero. A fresh scan that kept the shared cursor
-  // where `prefix_intact` left it would start mid-file, miss the session
-  // header, and return None (the bots' prefix-rewrite-then-append case).
   let line =
     json!({"type":"session_info","id":"n","timestamp":"2026-09-23T00:00:00.000Z","name":"after!"})
       .to_string();
@@ -535,9 +516,6 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
     ],
   );
   assert_fold_matches(&path);
-  // The lease-release write persists the certified state beside the
-  // file; the in-process copy is gone, so the next read can only be
-  // served by the sidecar.
   super::persist_info_sidecar(&path);
   assert!(
     path.with_extension("info-cache.json").is_file(),
@@ -635,9 +613,6 @@ fn a_valid_unterminated_final_line_folds_into_the_snapshot() {
     &path,
     &[json!({"type":"session","id":"u","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"})],
   );
-  // The final line is complete JSON with NO terminal newline: the row
-  // must fold it (TS snapshotSessionInfo's tornTail - the legacy
-  // str::lines oracle yields it too), without consuming it.
   let tail = json!({"type":"session_info","id":"n","timestamp":"2026-09-23T00:00:00.000Z","name":"tail-name"}).to_string();
   {
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -659,9 +634,6 @@ fn a_valid_unterminated_final_line_folds_into_the_snapshot() {
 #[test]
 fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
   let dir = test_dir();
-  // Zero-usage sessions: a timestamped user message each (no assistant
-  // usage block, so accounted entries stay 0 - only the count cap can
-  // evict; the message also passes the modified_ms > 0 store guard).
   for index in 0..(SESSION_SCAN_MAX_CACHED_STATES + 8) {
     let path = dir.join(format!("zero-{index}.jsonl"));
     append_rows(
@@ -881,9 +853,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   let messages = vec![
     // plain string content, user role
     (row("m0", json!({"role":"user","content":"hello"})), "hello"),
-    // escaped string content: newlines, quotes, backslash, and unicode
-    // escapes at the JSON byte level (built from raw JSON so the
-    // escapes ride the bytes both extraction paths walk)
     (
       row(
         "m1",
@@ -974,9 +943,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
     assert_eq!(borrowed, reference, "differential: {line}");
   }
 
-  // Fold-level differential: the same rows through the production fold
-  // and the legacy full-parse reference, with cap-cut appends around
-  // the matrix (multibyte boundary cut, then past the cap).
   let dir = test_dir();
   let path = dir.join("session.jsonl");
   append_rows(&path, std::slice::from_ref(&header));
@@ -996,10 +962,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   );
   assert_fold_matches(&path);
 
-  // First-message pick: the first NON-EMPTY user text wins (m0), the
-  // empty-string user rows never claim it, and later users cannot
-  // replace it; the corpus holds every user/assistant text under the
-  // cap in fold order.
   let info = read_session_info(&path).unwrap();
   assert_eq!(info.first_message, "hello");
   assert!(info.all_messages_text.starts_with("hello line1"));
@@ -1099,11 +1061,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     r#"{"type":"message","id":"u0","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"assistant","content":"u","usage":{"inputTokens":1,"cost":{"input":0.5}}}}"#,
   ];
 
-  // Row-level differential: every borrowed span read equals the
-  // full-parse `Value` read for every row the typed parse accepts. The
-  // envelope scalars (`type`, `id`, `timestamp`, `parentId`) read from
-  // `SessionEntry`'s typed fields (serde `flatten` keeps them out of
-  // `fields`), the rest from the flattened map.
   for row in &rows {
     let typed: Option<SessionInfoEntry> = serde_json::from_str(row).ok();
     let full: Option<SessionEntry> = serde_json::from_str(row).ok();
@@ -1193,11 +1150,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
       }
       // Both envelopes reject a non-string envelope scalar.
       (None, None) => {}
-      // The borrowed struct rejects a non-object message or a
-      // non-string targetId exactly as the owned struct did (the
-      // row-level census over 177k real fixture lines pinned the
-      // two acceptance sets identical); the lenient envelope sees
-      // the shape the fold's arm would read as absent.
       (None, Some(full)) => {
         let rejected = ["targetId"].iter().any(|field| {
           matches!(
@@ -1221,12 +1173,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
   let dir = test_dir();
   let path = dir.join("session.jsonl");
   append_rows(&path, std::slice::from_ref(&header));
-  // The abort rows (15-17) would end the whole file's fold on both
-  // paths (they get their own files below); the non-object message row
-  // (32) is rejected by the typed parse on BOTH the owned and the
-  // borrowed struct while the lenient reference counts it — a
-  // pre-existing reference divergence outside this change's surface,
-  // so it stays row-level only.
   for (index, row) in rows.iter().enumerate() {
     if matches!(index, 15..=17 | 32) {
       continue;
@@ -1245,9 +1191,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     info.model.as_ref(),
     Some(&("p".to_string(), "m".to_string()))
   );
-  // every accepted message row counts, including the null-message and
-  // the missing-message rows; both paths count exactly the typed-parse
-  // accepted rows.
   assert_eq!(info.message_count, 12);
   assert_eq!(info.first_message, "ts float");
   assert!(info.all_messages_text.contains("escaped role matches"));

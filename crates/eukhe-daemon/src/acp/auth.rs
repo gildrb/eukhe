@@ -1,8 +1,3 @@
-//! Login for ACP clients: the methods `initialize` advertises and the
-//! `-32000` answer a session start (or `authenticate`) gets while no model
-//! provider is logged in. The login itself runs in a terminal:
-//! `eukhe login <provider>`, or `/login` in eukhe's own terminal UI.
-
 use serde_json::{json, Value};
 
 use super::jsonrpc;

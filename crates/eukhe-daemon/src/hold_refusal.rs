@@ -1,19 +1,3 @@
-//! The session-hold refusal: what a create or open answers when a live
-//! process this daemon does not host holds the session file's runtime lease.
-//!
-//! The holder of a refused file is another Eukhe daemon or window sharing
-//! the session store (`~/.eukhe`, the sessions dir and its
-//! `session-leases` table), or a process the classifier cannot name. The
-//! refusal resolves the holder's pid to its process image and classifies
-//! the executable - best-effort by design, the same contract as the
-//! liveness probes: an unresolvable holder stays anonymous rather than a
-//! wrong claim - and it is actionable (operator-directed): the paths out
-//! carry copy-pasteable commands, never a bare description - continue on
-//! the holder's daemon (the exact `--resume` command for it), or take the
-//! session over on this daemon (`kill` the holder, then retry). The daemon
-//! logs every refused create (the supervisor's rotating log), so a
-//! silent-looking failure still leaves a clear record.
-
 use crate::lease::SessionAlreadyActiveError;
 use crate::protocol::CommandFailure;
 use std::path::Path;
@@ -101,9 +85,6 @@ fn classify_from(exe: Option<&Path>, own_exe: Option<&Path>) -> HolderFlavor {
     .components()
     .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
     .collect();
-  // Linux `/proc/<pid>/exe` appends " (deleted)" for an unlinked image
-  // (a daemon still running from a replaced binary); the suffix is a
-  // procfs artifact, not part of the file name.
   let name = components
     .last()
     .map_or_default(|last| last.trim_end_matches(" (deleted)"));
@@ -114,9 +95,6 @@ fn classify_from(exe: Option<&Path>, own_exe: Option<&Path>) -> HolderFlavor {
     .iter()
     .position(|component| component == "target")
   {
-    // A cargo build tree answers its profile directory
-    // (`<repo>/target/<profile>/...`); anything else named `target`
-    // is not evidence about this product.
     let profile = components.get(index + 1).map_or_default(String::as_str);
     if matches!(profile, "debug" | "release" | "bench" | "test") {
       return HolderFlavor::ThisBuild;
@@ -228,20 +206,9 @@ fn shell_quote(value: &str) -> String {
 fn take_over_lines(hold: &HoldIdentity, holder_exe: Option<&Path>) -> Vec<String> {
   let mut lines = vec!["* Take over on this daemon:".to_string()];
   if let Some(pid) = hold.pid {
-    // The kill line names what would be killed when the resolved
-    // image is known: a stale pid could belong to a reused pid by
-    // the time the user runs it, and the annotation lets a human
-    // sanity-check before the signal (the retry path needs no
-    // kill at all once the holder exits - the lease unlocks).
-    // The annotation rides behind a `#`, so pasting the WHOLE
-    // line still runs exactly `kill <pid>` - the shell stops at
-    // the comment instead of parsing the image name as arguments.
     let kill = match holder_exe
       .and_then(|exe| exe.file_name())
       .map(|name| name.to_string_lossy().to_string())
-      // An image with control characters cannot ride in the
-      // comment at all (a newline would make the next line a
-      // new pasted command): those names stay anonymous.
       .filter(|image| image.chars().all(|c| !c.is_control()))
     {
       Some(image) => format!("  kill {pid} # the holder is {image}"),

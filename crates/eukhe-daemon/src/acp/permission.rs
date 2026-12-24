@@ -1,13 +1,3 @@
-//! The editor's say on irreversible effects (spec I12): the ACP connection
-//! attaches with the `editor_permission` capability, and each
-//! `editor_permission` frame the daemon sends becomes one ACP
-//! `session/request_permission` request to the editor. The editor's answer
-//! goes back as `answer_editor_permission`: allow runs the effect; reject,
-//! a cancelled turn, or any other answer refuses it. An editor that does
-//! not serve the method (-32601) is answered `unsupported` and never asked
-//! again in that ACP session; an editor that leaves unanswered gets no
-//! answer at all (the daemon then runs the effect).
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

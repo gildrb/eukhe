@@ -1,22 +1,3 @@
-//! The fork-isolation verifier (operator bug #5): a session forked with
-//! `/fork` must be a FULLY detached session. The worker replaces its live
-//! session file in place (a new durable id and file under the same worker
-//! address), and every supervisor-side route must follow that move: a
-//! message targeted at the ORIGINAL session file reaches the original
-//! (its own worker), never the fork; the fork's own sends flow to the
-//! fork; and the roster keeps both sessions visible, each owned by the
-//! worker that serves it.
-//!
-//! The pin battery: (a) the isolation pin — a create over the original
-//! file after the fork opens the ORIGINAL (a fresh worker over the
-//! file), and its prompt never lands in the fork's transcript; (b) the
-//! reverse pin — the fork's own prompt never lands in the original's
-//! transcript; (c) the independence pin — the fork's client keeps
-//! serving its own turns; (d) the visibility pin — the roster carries
-//! both sessions, and the fork's swap retires the stale row that still
-//! presented the original as the fork worker's live root; plus the
-//! stale-binding pin — after the fork's worker dies, the fork's old
-//! address does not rebind into the original's worker.
 // Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR
 // for the full rationale).
 #![allow(clippy::large_futures)]
@@ -131,9 +112,6 @@ fn the_fork_is_a_fully_detached_session() {
   let script_a = dir.path().join("script-a.json");
   std::fs::write(
     &script_a,
-    // The durable faux consumes one scripted response per model
-    // request, in order across the worker's sessions (no repeat of the
-    // last answer): the original's turn, then the fork's.
     serde_json::json!({ "responses": [
             { "text": "original turn one", "delayMs": 10 },
             { "text": "fork turn answer", "delayMs": 10 },
@@ -150,9 +128,6 @@ fn the_fork_is_a_fully_detached_session() {
     .to_string(),
   )
   .expect("write script");
-  // Client A owns the ORIGINAL session, drives the fork, and stays
-  // attached to the fork (the client that ran /fork keeps its worker
-  // address and sees the forked session).
   let mut client_a = Client::connect_checked(&socket);
   client_a.send_command(
     "c1",
@@ -271,12 +246,6 @@ fn the_fork_is_a_fully_detached_session() {
     .expect("the fork row names its worker");
   assert_eq!(fork_worker, original_active.as_str());
 
-  // THE SWAP PIN: the row the fork worker previously owned for the same
-  // address described the ORIGINAL session — it is dead now (the fork
-  // worker serves the fork, and the original file's open must not find a
-  // stale "live" row). A stale row here is what re-presents the
-  // original as the fork worker's live root and what later wakes by
-  // address would resolve to the wrong file.
   observer.send_command("r2", &serde_json::json!({ "type": "roster_subscribe" }));
   let snapshot = observer.read_response("r2");
   assert_eq!(snapshot["success"], true, "re-subscribe failed");
@@ -289,9 +258,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the fork's swap must retire the stale row for the original: {stale:?}"
   );
 
-  // THE ISOLATION PIN: a create over the ORIGINAL file opens the
-  // ORIGINAL — a worker of its own, not the fork worker reused for the
-  // path it no longer serves.
   let mut client_b = Client::connect_checked(&socket);
   client_b.send_command(
     "c2",
@@ -327,9 +293,6 @@ fn the_fork_is_a_fully_detached_session() {
   // The message the operator sent in the ORIGINAL session.
   client_b.scripted_turn("p2", &reopened_id, "message for the original");
 
-  // The leak evidence: the fork's transcript and both files' durable
-  // content, gathered before the pins so every failure names the full
-  // matrix.
   let fork_texts = message_texts(&mut client_a, "m1", &original_active);
   let texts = session_dir_text(&session_dir);
 
@@ -394,9 +357,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the fork's turn must answer on the fork's transcript: {fork_texts:?}"
   );
 
-  // THE VISIBILITY PIN: the roster carries BOTH sessions, each owned by
-  // the worker that serves it (the family edges are not the bug; the
-  // routing was).
   observer.send_command("r3", &serde_json::json!({ "type": "roster_subscribe" }));
   let snapshot = observer.read_response("r3");
   assert_eq!(snapshot["success"], true, "final subscribe failed");
@@ -420,11 +380,6 @@ fn the_fork_is_a_fully_detached_session() {
     "the fork's row names the fork worker: {fork_row:?}"
   );
 
-  // THE STALE-BINDING PIN: the fork worker dies, and its old address
-  // must NOT rebind into the original's worker — the address's binding
-  // follows the fork (the fork's file), so the stale id answers the
-  // unknown-session failure instead of landing the fork's client in
-  // the original.
   client_a.send_command(
     "k1",
     &serde_json::json!({ "type": "kill", "activeSessionId": original_active }),
@@ -495,10 +450,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   // Supervisor A: the original session, the fork, the failed persist.
   let mut supervisor_a = spawn_daemon(&socket, &agent_dir);
   let mut client_a = Client::connect_checked(&socket);
-  // The roster observer: the fork's supervisor-side convergence signal
-  // (the worker's roster push carries the identity follow; the pins
-  // assert the settled state, so the test waits for the row like every
-  // other roster-observing surface).
   let mut observer = Client::connect_checked(&socket);
   observer.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
   assert_eq!(
@@ -531,9 +482,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
     .to_string();
   client_a.scripted_turn("p1", &address, "fork point message");
 
-  // The persisted record this boot owns: save the pre-fork record (the
-  // stale identity the restart must NOT serve), then break the record
-  // path so the fork's identity persist fails.
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket);
   let descriptor_path = descriptor_dir.join(format!("{address}.json"));
   let stale_record = std::fs::read_to_string(&descriptor_path)
@@ -541,9 +489,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   std::fs::remove_file(&descriptor_path).expect("remove the record file");
   std::fs::create_dir_all(&descriptor_path).expect("the record path takes a directory");
 
-  // The fork: the worker moves onto the forked file; the identity
-  // persist fails against the directory (the in-memory identity moved,
-  // the marker armed).
   client_a.send_command(
     "g1",
     &serde_json::json!({
@@ -585,10 +530,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
     .expect("the fork's durable id")
     .to_string();
   assert_ne!(fork_file, original_file, "the fork moved the worker");
-  // The supervisor-side convergence wait: the fork's roster push carries
-  // the identity follow (the worker's response does NOT wait for its
-  // landing — the TS-parity async flush — so the pins assert the
-  // settled identity, never the in-flight window).
   let _ = observer.next_roster_update(|line| {
     line["changed"].as_array().is_some_and(|entries| {
       entries.iter().any(|entry| {
@@ -625,9 +566,6 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
   );
   assert_eq!(prober.read_response("k2")["success"], true, "kill failed");
 
-  // THE RESTART: the stale record back on disk (the boot's only word on
-  // the worker is the pre-fork identity), the supervisor killed, the
-  // WORKER left alive, a fresh supervisor over the same agent dir.
   std::fs::remove_dir_all(&descriptor_path).expect("clear the record path");
   std::fs::write(&descriptor_path, &stale_record).expect("restore the stale record");
   supervisor_a.child.kill().expect("kill supervisor A");

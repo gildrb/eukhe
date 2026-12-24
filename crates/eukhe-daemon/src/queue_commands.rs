@@ -1,14 +1,3 @@
-//! The queue command surface: `mutate_queued_message` and `resume_queue`
-//! (TS daemon-mode `case "mutate_queued_message"` / `case "resume_queue"`).
-//!
-//! The queue is the visible projection: the main conversation's queued
-//! inbox inputs (durable submissions) followed by the inputs an `abort`
-//! suspended. A mutation addresses one preview by `lane` + `index` +
-//! `expectedText`; the status vocabulary is TS-verbatim (`applied`,
-//! `rejected`). A queued submission cannot be edited in place: a delete
-//! withdraws it, a replace or move withdraws the affected submissions and
-//! admits them again in the new order.
-
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::harness::types::InputSubmissionDraft;
 use eukhe_durable::harness::AbortSubmissionResult;
@@ -234,9 +223,6 @@ impl Worker {
       .take_while(|((_, before), (_, after))| before == after)
       .count();
     let main = hosted.main()?;
-    // The run gate is passed before any inbox input is withdrawn: an
-    // input taken out while a quiesce holds the gate would be lost to
-    // the stop that follows it.
     let _admission = crate::worker::RunAdmission::enter(&self.core).await;
     let stash: Vec<WithdrawnInput> = next[unchanged..]
       .iter()
@@ -263,9 +249,6 @@ impl Worker {
         AbortSubmissionResult::Aborted => {
           taken.insert(input.id);
         }
-        // A run already placed it: the queue moved under the edit.
-        // The inputs withdrawn so far stay stashed (suspended, for
-        // a resume); the rest leave the stash.
         AbortSubmissionResult::AlreadyPlaced
         | AbortSubmissionResult::Settled
         | AbortSubmissionResult::NotFound => {
@@ -299,9 +282,6 @@ impl Worker {
           list.push(WithdrawnInput::from(&input));
         }
         Origin::Inbox if index >= unchanged => {
-          // Under the withdrawn submission's request id: an edit
-          // a client repeats after a lost answer, or a replay of
-          // this admission, delivers the input once.
           main
             .submit(
               InputSubmissionDraft {

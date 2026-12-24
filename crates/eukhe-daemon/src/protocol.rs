@@ -1,10 +1,3 @@
-//! Daemon wire protocol: thin adapter over `eukhe_types::daemon`.
-//!
-//! The shared wire contract lives in `eukhe-types` (ported from the TS daemon
-//! protocol). This module re-exports it and adds the daemon-side mechanics:
-//! command-envelope parsing with the TS error strings, capability sets, event
-//! meta / replay helpers, and response constructors.
-
 pub use eukhe_types::daemon::{
   DaemonClosingReason, DaemonCommand, DaemonCommandEnvelope as WireCommandEnvelope,
   DaemonCommandFrameType, DaemonErrorInfo, DaemonEventCursor, DaemonEventId, DaemonEventMeta,

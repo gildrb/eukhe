@@ -1,7 +1,3 @@
-//! The core scripted end-to-end scenario: the supervisor hello handshake,
-//! session create, a turn streamed to an attached client, and session stop
-//! through the real `eukhe-daemon` supervisor.
-
 use std::path::Path;
 
 use super::*;
@@ -18,9 +14,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   let daemon = spawn_daemon(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
-  // Differential goldens captured from the TS supervisor
-  // (`eukhe --mode daemon`, protocol 7, schema 29 — the deployed
-  // TS-main bundle reports the same schema id at the hello).
   assert_eq!(
     hello["protocol"],
     serde_json::json!({
@@ -96,10 +89,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   assert_eq!(list["success"], true, "list failed: {list}");
   assert_eq!(list["data"]["sessions"], serde_json::json!([]));
 
-  // Create a scripted session. pi-durable commits the in-flight partial
-  // at most every 100 ms (TS `streamResponse`'s throttle), so a paced,
-  // multi-chunk stream (`tokensPerSecond`) is what makes
-  // `message_update` publish.
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,
@@ -136,9 +125,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   );
   let attached = client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
-  // Attach wire shape (differential goldens from the TS supervisor): slim
-  // attach carries summary/messages only inside the snapshot, no
-  // `session_attached` convenience event precedes the response.
   let data = &attached["data"];
   let keys: Vec<&str> = data
     .as_object()
@@ -146,9 +132,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     .keys()
     .map(String::as_str)
     .collect();
-  // TS `createAttachResult` key order (protocol, activeSessionId,
-  // snapshot, replay, lastEventSequence, lastEventCursor, client): the
-  // JSON map preserves insertion order, so this is the wire byte order.
   assert_eq!(
     keys,
     vec![
@@ -183,9 +166,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     ]
   );
   assert_eq!(snapshot["children"], serde_json::json!([]));
-  // The attach result echoes the client's own capability set (live TS
-  // golden: a client that sent none gets the default pair, not the
-  // supervisor's worker-facing set).
   assert_eq!(
     data["client"]["capabilities"],
     serde_json::json!(["attach_snapshot", "event_sequence"])
@@ -199,9 +179,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   let (prompt_ack, mut turn_lines) = client.read_response_and_lines("p1");
   assert_eq!(prompt_ack["success"], true, "prompt failed: {prompt_ack}");
 
-  // Streamed session events: message_start, updates, message_end, turn_end.
-  // Any of them may precede the prompt reply (TS order), so the lines
-  // buffered during the ack are drained first.
   let mut saw_start = false;
   let mut updates = 0usize;
   let mut final_text = String::new();
@@ -211,10 +188,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
     match event["type"].as_str() {
       Some("message_start") => saw_start = true,
       Some("message_update") => updates += 1,
-      // The reply is the turn's assistant message: a boot notice of the
-      // session's kernel (a write placed at the next boundary) lands in
-      // the reply's own commit when the boot finishes during the turn,
-      // and streams after the reply inside the same turn.
       Some("message_end") if event["message"]["role"] == "assistant" => {
         // pi-ai assistant content is a block array (the old scripted
         // engine emitted a plain string).
@@ -325,11 +298,6 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
   assert_eq!(sessions.len(), items);
   assert_eq!(rows[0], sessions[0]);
 
-  // Agent-to-agent messaging: an unknown target is rejected with the TS
-  // supervisor's unknown-session error. The full client-to-client shape
-  // (including the previously-hanging supervisor route) is verified in
-  // tests/peer_messaging_e2e.rs; the worker-side delivery itself is
-  // unit-tested in `worker::agent_message_tests`.
   client.send_command(
     "m1",
     &serde_json::json!({

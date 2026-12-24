@@ -4,11 +4,9 @@ use eukhe_types::quota::QuotaWindow;
 
 use super::{limits_on_line, plan_usage_line};
 
-/// Sat 2026-07-25 17:20:00 UTC.
 const NOW: u64 = 1_785_000_000_000;
 const HOUR: u64 = 3_600_000;
 
-/// The test zone: UTC+2. Each instant the tests use, broken down.
 fn clock(epoch_ms: u64) -> Option<LocalTime> {
   let at = |day: u32, hour: u32, minute: u32| LocalTime {
     year: 2026,
@@ -29,8 +27,6 @@ fn clock(epoch_ms: u64) -> Option<LocalTime> {
   }
 }
 
-/// The limits profile as `eukhe_bend::rules::limits::profile` ships it,
-/// for a provider with a price.
 fn shipped(kind: RunKind) -> RunLimits {
   let (hours, calls, requests) = match kind {
     RunKind::Interactive | RunKind::Headless | RunKind::Sdk => (4, 4_000, 3_200),
@@ -46,9 +42,6 @@ fn shipped(kind: RunKind) -> RunLimits {
   }
 }
 
-/// `/budget on` names the numbers of the active profile, with the plan
-/// clause only for a plan login; a profile of the principal's own shows
-/// its numbers, a local model's leaves tool calls out.
 #[test]
 fn the_on_line_names_the_numbers_the_profile_enforces() {
   let own = |kind: RunKind| RunLimits {
@@ -86,8 +79,6 @@ fn window(label: &str, minutes: Option<u64>, resets: Option<u64>) -> QuotaWindow
   }
 }
 
-/// The plan notice names the window by its length and its reset in local
-/// time, with the day when it is not today.
 #[test]
 fn the_plan_notice_names_the_window_and_its_local_reset() {
   let notice = |window: &QuotaWindow| plan_usage_line(window, 20, NOW, &clock);

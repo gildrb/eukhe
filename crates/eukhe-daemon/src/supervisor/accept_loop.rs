@@ -1,21 +1,3 @@
-//! The supervisor's client accept loop: transient accept errors warn
-//! and retry instead of killing the process.
-//!
-//! An accept error must not exit the process: the exit would orphan
-//! every hosted session's worker into the five-minute supervisor-lost
-//! window. The error policy mirrors Codex's control-socket acceptor
-//! (`run_control_socket_acceptor` in
-//! `app-server-transport/src/transport/unix_socket.rs`): recoverable
-//! transport noise warns and retries immediately, and every other error
-//! logs and retries after a backoff. Two deliberate divergences from
-//! Codex bound the loop: a streak of recoverable errors takes the same
-//! backoff (an immediately-ready error source cannot spin the loop
-//! hot), and the retries are bounded by [`GIVE_UP_AFTER`] consecutive
-//! failures, because this supervisor owns the socket-path singleton:
-//! a listener that failed every accept for a solid minute is
-//! permanently broken, and exiting with the error releases the bind
-//! for a fresh supervisor instead of spinning deaf forever.
-
 use std::io::ErrorKind;
 use std::time::Duration;
 
@@ -171,9 +153,6 @@ mod tests {
   impl TransportListener for ScriptedAccepts {
     fn accept(&self) -> AcceptFuture<'_> {
       Box::pin(async move {
-        // The guard must drop before the drained arm's await: a
-        // match scrutinee's temporary lives for the whole match,
-        // and the parked arm would hold it across the await.
         let next = self.results.lock().unwrap().pop_front();
         if let Some(result) = next {
           result
@@ -449,9 +428,6 @@ mod tests {
       )),
       supervisor: Arc::clone(&supervisor),
     };
-    // The terminal wake fires mid-backoff: after a 100ms pause the
-    // accept-loop exit flag and its notify arrive, exactly like
-    // `begin_shutdown` finishing its stop pass.
     let shutting_down = Arc::clone(&supervisor);
     tokio::spawn(async move {
       tokio::time::sleep(Duration::from_millis(100)).await;

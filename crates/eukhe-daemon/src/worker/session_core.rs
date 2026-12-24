@@ -1,9 +1,3 @@
-//! The live session's state block: the event sequence, the shown
-//! conversation's view (the durable event mirror the attach snapshot and
-//! the summaries read), and the worker-side session identity. Every access
-//! is through the core mutex; the event bridge emits under it, so the
-//! sequence and the view always advance together.
-
 use serde_json::Value;
 
 use super::durable_host::bridge::QueuedInput;

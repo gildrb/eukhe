@@ -1,28 +1,4 @@
-//! Re-adoption wake e2e: the wake paths of a session whose worker is
-//! re-adopted across a supervisor kill -9 + relaunch.
-//!
-//! The bash-completion notify path (the kernel's `bash.completed` host
-//! request, TS agent-session.ts's async-bash-completion handler): a
-//! session starts a detached background `bash()` command, goes idle, the
-//! supervisor dies and relaunches (the still-live worker is re-adopted),
-//! and when the command finishes the session must WAKE — the
-//! `[bash-done pid:N exit:M]` row injects as the next turn (the frozen-
-//! watcher incident: the notification never woke the re-adopted
-//! session). The scheduled-jobs wake (an `every 5s` heartbeat) keeps
-//! firing across the same restart.
-//!
-//! Test A runs a live kernel (the rlm `bash`) on this checkout's
-//! runtime. Test B is the scripted engine (no kernel).
-
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -64,10 +40,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_command(socket, agent_dir)
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // A supervisor killed at teardown must not leak its session
-      // workers into later test binaries: the worker's supervisor-lost
-      // exit runs on this short window instead of the 5-minute
-      // default. The window is far wider than the restart gap below.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "20000",
@@ -111,9 +83,6 @@ fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
 fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut content_length = 0usize;
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never takes a scripted answer.
   let mut request_line = String::new();
   if reader.read_line(&mut request_line)? == 0 {
     return Ok(());
@@ -139,10 +108,6 @@ fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
   if content_length > 0 {
     reader.read_exact(&mut body)?;
   }
-  // The scripted sequence: request 1 answers with the python tool
-  // call that starts the detached watcher, request 2 ends the turn,
-  // and every later request (the wake turn) answers with the woken
-  // reply.
   let request = next.fetch_add(1, Ordering::SeqCst);
   let mut payload = String::new();
   let data = match request {
@@ -304,9 +269,6 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     "the first supervisor died mid-test"
   );
 
-  // The supervisor dies hard (kill -9: the worker process survives,
-  // orphaned) and relaunches over the same socket — the adoption scan
-  // re-adopts the live worker.
   drop(client);
   supervisor.kill_supervisor();
   std::fs::remove_file(&socket).ok();
@@ -320,9 +282,6 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
       .then_some(())
   });
 
-  // THE ASSERT: the detached command finishes after the re-adoption and
-  // its completion notice WAKES the idle session — the bash-done row
-  // lands and the woken turn runs to its reply.
   let messages = wait_until(Duration::from_mins(1), || {
     let messages = client.messages(&active_id);
     (messages.contains("bash-done") && messages.contains("woken by the bash-done notice"))
@@ -446,9 +405,6 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
       .then_some(())
   });
 
-  // THE ASSERT: the heartbeat keeps firing after the re-adoption — the
-  // row count grows past the pre-restart snapshot (a fire delivered by
-  // the re-adopted worker).
   let grew = wait_until(Duration::from_secs(30), || {
     let rows = session_rows_containing(&session_file, "heartbeat_prompt");
     (rows > rows_before_restart).then_some(rows)
@@ -558,9 +514,6 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
     (rows > 0).then_some(rows)
   });
 
-  // The supervisor dies hard and relaunches: the wake lane's worker is
-  // adopted alive (its due fire must continue), the killed lane's stop
-  // finishes at the boot scan instead of resurrecting.
   drop(client);
   supervisor.kill_supervisor();
   std::fs::remove_file(&socket).ok();

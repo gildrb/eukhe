@@ -1,15 +1,3 @@
-//! The image a session worker launch runs: the supervisor's own build.
-//!
-//! A worker speaks the supervisor's wire build, so it must run the exact
-//! binary the supervisor runs. When the file the supervisor started from is
-//! replaced or removed while it lives (a rebuilt `target/debug/eukhe`, an
-//! in-place upgrade), Linux reports the supervisor's executable path with a
-//! ` (deleted)` suffix: spawning that path fails (`ENOENT`), and spawning
-//! the bare path would run a different build. The kernel keeps the running
-//! image reachable through `/proc/self/exe` (in the forked child, `self` is
-//! still the supervisor's image until the exec), so the launch runs it from
-//! there, with argv[0] naming the original path.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -50,9 +38,6 @@ pub(crate) fn worker_image() -> Result<WorkerImage> {
 fn worker_image_for(current: &Path) -> WorkerImage {
   #[cfg(target_os = "linux")]
   {
-    // procfs marks an unlinked image by appending the suffix to the
-    // link target; the file at the original path (if any) is no longer
-    // this build.
     const DELETED_SUFFIX: &str = " (deleted)";
     if let Some(original) = current
       .to_str()

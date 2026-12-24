@@ -1,21 +1,3 @@
-//! The responsiveness probe. A worker that stops running (stopped by a
-//! signal, its runtime wedged) keeps a live process, so its exit watch and
-//! `get_worker_liveness` see nothing wrong, and an abort sent to it (through
-//! the supervisor or a client's direct link) never lands: its session shows
-//! a running turn forever. Every connected worker answers `worker_ping` on
-//! its connection loop (`worker/connection.rs`), ahead of the commands it
-//! runs. One that leaves a ping unanswered for [`WORKER_UNRESPONSIVE_MS`],
-//! and a fresh ping after it, is killed through the stop escalation
-//! (`boot_reap::stop_process`: SIGTERM, then its process group's SIGKILL);
-//! its exit takes the crash path (the watch loop counts it against the
-//! restart budget and relaunches it), and the relaunch stops the run it
-//! hung in ([`super::interrupted_runs`]).
-//!
-//! The waits run on tokio's monotonic clock, which stands still while the
-//! machine sleeps: a suspended laptop never reads as a hung worker. The
-//! fresh ping covers a supervisor that was itself stopped past the window:
-//! the worker's late answer is already in its socket.
-
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 

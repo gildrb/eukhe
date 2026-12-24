@@ -1,13 +1,7 @@
-//! Session-read commands over the persisted branch against differential
-//! goldens captured from the live TS daemon.
-
 use std::path::Path;
 
 use super::*;
 
-// Session-read commands over the persisted branch: differential goldens
-// captured from the live TS daemon (protocol 7, schema 28, read-only
-// `get_session_header` / `get_session_stats` against a live session).
 #[test]
 fn session_stats_and_header_match_live_daemon_goldens() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -99,9 +93,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
     vec!["type", "version", "id", "timestamp", "cwd", "rlmDepth"]
   );
 
-  // get_session_stats: the TS stats shape over the scripted turn. The
-  // durable faux session has a model with a context window, so
-  // `contextUsage` rides last, like a TS session with a model.
   client.send_command(
     "st1",
     &serde_json::json!({ "type": "get_session_stats", "activeSessionId": session_id }),
@@ -110,9 +101,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
   assert_eq!(stats["success"], true, "get_session_stats failed: {stats}");
   let data = &stats["data"];
   assert_eq!(data["sessionId"], session_uuid.as_str());
-  // Durable sessions are directories (`<sessionDir>/<id>/` holding the
-  // `main.jsonl` commit log), not `<id>.jsonl` files: `sessionFile` names
-  // that directory.
   let session_file = Path::new(data["sessionFile"].as_str().expect("sessionFile"));
   assert!(
     session_file.is_dir(),
@@ -140,9 +128,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
     .keys()
     .map(String::as_str)
     .collect();
-  // TS `SessionStats` key order (sessionFile, sessionId, userMessages,
-  // assistantMessages, toolCalls, toolResults, totalMessages, tokens,
-  // cost, contextUsage): the JSON map preserves insertion order.
   assert_eq!(
     stats_keys,
     vec![

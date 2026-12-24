@@ -1,6 +1,3 @@
-//! Session lifecycle on the worker: the graceful shutdown, the scheduled
-//! jobs binding, and the wait-for-idle arms.
-
 use super::session_core::RuntimeKind;
 use anyhow::Context as _;
 use eukhe_bend::rules::headless::{settle, Settle, SettleFacts};
@@ -165,15 +162,6 @@ impl Worker {
       if !background_jobs {
         break;
       }
-      // The read order that never misses a wake: the running work,
-      // then the notices in flight, then the conversation's
-      // idleness. A job reads ended only after its notice entered
-      // the in-flight count, and an admitted notice holds the
-      // conversation busy. The compiled core's quiescence rule (the
-      // one every frontend holds by) decides; this barrier states no
-      // wait limit. A result held for a watching wait needs no hold
-      // of its own: the wait runs inside a turn, and a wait that ends
-      // without taking it hands it to a notice.
       let pending = pending_work(hosted.deps(), hosted.harness(), main.id(), cx).await?;
       let changed = notices.changed();
       tokio::pin!(changed);
@@ -197,9 +185,6 @@ impl Worker {
         Settle::Done | Settle::GiveUp => break,
         Settle::Wait => {}
       }
-      // Wait for the first pending work to move, then check again;
-      // a busy conversation, a child or a workflow run is waited on
-      // at the loop's top.
       if let Some(first) = pending.jobs.first() {
         if let Some(job) = hosted.deps().jobs.get(first.id.as_str()) {
           job.ended().await;

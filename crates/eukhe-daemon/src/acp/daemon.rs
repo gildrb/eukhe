@@ -1,32 +1,3 @@
-//! The daemon-attached ACP transport: the ACP JSON-RPC surface served over
-//! daemon sessions (TS `runAcpModeWithConnection(DaemonAgentConnection)`).
-//!
-//! `session/new`, `session/load` and `session/resume` open and attach a
-//! daemon session (`sessions.rs`), admit its MCP servers through the
-//! `replace_acp_mcp_servers` wire command, and every prompt runs
-//! `prompt_and_wait` while the streamed session events fan out as ACP
-//! updates. The turn settlement (response boundary, completion envelope
-//! with the live outstanding-subagent count, terminal frame after the RLM
-//! family settles, stop reason) mirrors the TS captures, and the stop
-//! sequence cancels the outstanding children (TS #1612). Each turn ends
-//! with `_eukhe/run_report` (`run_report.rs`) before its response; the
-//! `_eukhe/` requests run in `extensions.rs`.
-//! The daemon worker's `loop_update` session events
-//! surface through the wire mapping (`wire_events.rs`), and the autonomous
-//! accounting rides the
-//! `wait_for_headless_completion` response into the completion envelope
-//! and the stop reason (TS `waitForHeadlessCompletion` + `acpStopReason`).
-//!
-//! The model and effort pickers (TS #2455) ride the worker's own wire
-//! commands: `get_connection_state` for the live model/level,
-//! `get_available_models` for discovery, `set_model` /
-//! `set_thinking_level` for the applied selection.
-//!
-//! The attach advertises `editor_permission`: before an irreversible
-//! effect runs the daemon sends an `editor_permission` frame, which
-//! `permission.rs` turns into the editor's `session/request_permission`
-//! (spec I12).
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,10 +106,6 @@ impl DaemonLink {
       }
       let _ = writer.shutdown().await;
     });
-    // The reader only classifies frames; the consumer loop below owns
-    // the ordering: every session event observed before a response on
-    // the wire is published before that response resolves its caller,
-    // so a turn's chunks always precede its boundary frames.
     tokio::spawn(async move {
       let mut reader = BufReader::new(reader_half);
       let mut line = String::new();
@@ -258,14 +225,7 @@ impl DaemonLink {
     let line = serde_json::to_string(&envelope).map_err(DaemonLinkError::Encode)?;
     let (tx, rx) = oneshot::channel::<DaemonResponse>();
     self.pending.lock().unwrap().insert(id.clone(), tx);
-    // A request that races the close loses either way: the flag
-    // fails it here, or the pending clear already dropped its
-    // sender. The flag is stored before the clear, so no request
-    // parks unnoticed.
     if self.closed.load(Ordering::SeqCst) || self.writer.send(line).is_err() {
-      // A closed writer leaves the pending slot behind otherwise; a
-      // link that never answers again would grow one entry per
-      // request.
       self.pending.lock().unwrap().remove(&id);
       return Err(DaemonLinkError::Closed);
     }
@@ -483,10 +443,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
   }));
   let editor_requests = Arc::new(EditorRequests::default());
 
-  // Session events and responses share one socket, so one consumer owns
-  // the ordering: events publish at the active turn before the response
-  // resolves the waiting request (a turn's chunks can never trail its
-  // boundary frames).
   {
     let link = Arc::clone(&link);
     let state = Arc::clone(&state);
@@ -505,10 +461,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
               let _ = tx.send(response);
             }
           }
-          // Heartbeats are connection-scoped, not session events,
-          // so the consumer maps the broadcast directly instead of
-          // `wire_updates`: TS publishes the change at origin turn 0
-          // even while a prompt runs.
           LinkFrame::HeartbeatsChanged => {
             let guard = state.lock().await;
             if let Some(current) = guard.session.as_ref() {
@@ -556,11 +508,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
           }
         }
       }
-      // The reader hit the socket close and every frame it read
-      // has been delivered: fail the still-pending requests
-      // (dropping a sender answers with the mid-request error)
-      // and fail every later request fast. The flag goes up
-      // before the clear; `request` covers the race.
       link.closed.store(true, std::sync::atomic::Ordering::SeqCst);
       link.pending.lock().unwrap().clear();
     });
@@ -570,11 +517,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
     mcp_owner_id: uuid::Uuid::new_v4().to_string(),
   });
 
-  // Only the prompt handlers stay owned: EOF aborts them (TS aborts the
-  // controller and exits), so the process never waits on a prompt still
-  // settling its subagents. The other handlers spawn detached: a close
-  // in flight at EOF finishes — its `tx` clone holds `writer.await` — so
-  // its session still stops and releases its servers.
   let mut handlers = tokio::task::JoinSet::new();
   let mut stdin = BufReader::new(tokio::io::stdin());
   let mut input_line = String::new();
@@ -598,13 +540,6 @@ pub async fn run_daemon_attached_acp_mode(options: DaemonAcpOptions) -> anyhow::
         continue;
       }
     };
-    // Handlers run concurrently (like the TS acp agent's request
-    // handling): a prompt turn may span minutes, and `session/cancel`
-    // must reach the daemon while it is in flight. The state machine
-    // (one hosted session, one in-flight close) keeps the concurrency
-    // bounded. Prompt admission and cancel marking run here, in frame
-    // order (TS runs a request's synchronous prefix before the next
-    // frame's handler).
     match frame_order_prefix(incoming, &state).await {
       FrameOrder::Ignore => {}
       FrameOrder::Request { id, method, params } => {
@@ -699,10 +634,6 @@ async fn on_session_event(
   state: &Arc<Mutex<DaemonAcpState>>,
 ) {
   let event = frame.get("event").unwrap_or(&Value::Null);
-  // The picker refresh triggers (TS refreshes on `agent_end`,
-  // `auto_retry_start`, and `auto_retry_end` — the runs that can restore
-  // a failover model or clamp a level): captured under the guard,
-  // spawned once it is released.
   let (config, producer, daemon_session_id) = {
     let mut guard = state.lock().await;
     let Some(current) = guard.session.as_mut().filter(|hosted| {
@@ -738,9 +669,6 @@ async fn on_session_event(
   };
   let link = Arc::clone(link);
   tokio::spawn(async move {
-    // Serialized like every config operation (TS `enqueueConfig`);
-    // the background trigger drops refresh failures (TS's
-    // `.catch(() => undefined)`).
     let _guard = config.queue.lock().await;
     let _ = refresh_wire_config(&link, &daemon_session_id, &config, &producer).await;
   });
@@ -1143,9 +1071,6 @@ async fn prompt_turn(
     message: admitted.text,
     input: eukhe_types::daemon::PromptInput {
       content: None,
-      // The image blocks ride the wire form `parse_prompt_images`
-      // reads (`{type, data, mimeType}`); TS forwards `images`
-      // only when the prompt carries any.
       images: (!admitted.images.is_empty()).then(|| {
         json!(admitted
           .images
@@ -1153,10 +1078,6 @@ async fn prompt_turn(
           .map(|image| json!({ "type": "image", "data": image.data, "mimeType": image.mime_type }))
           .collect::<Vec<_>>())
       }),
-      // TS sends `followUp` + `queueIfBusy: true` on every ACP
-      // prompt (acp-mode.ts): a prompt carrying a streaming
-      // behavior is the worker's resume site for the post-abort
-      // queued-input suspension, so a prompt after a Stop runs.
       streaming_behavior: Some(eukhe_types::daemon::StreamingBehavior::FollowUp),
       queue_if_busy: Some(true),
       expand_prompt_templates: None,
@@ -1175,11 +1096,6 @@ async fn prompt_turn(
     Ok(response) => response,
     Err(error) => return failed_turn(&id, &producer, turn_id, &error).await,
   };
-  // TS `abort.signal.aborted` after `promptAndWait`: every turn frame
-  // is published by now - the worker flushes its session events before
-  // the response leaves its socket, and the supervisor's per-client
-  // writer writes a queued event ahead of a queued response - so the
-  // settle reads the stream directly, with no marker wait.
   if turn_cancelled(&*state.lock().await, admission_id) {
     return cancelled_reply(&id, &producer, turn_id).await;
   }
@@ -1198,23 +1114,14 @@ async fn prompt_turn(
     let failure = response
       .error
       .unwrap_or_else(|| "unknown error".to_string());
-    // The failure text rides the internal_error reply, where a test
-    // asserting only the stop reason loses it: echo it to stderr so
-    // every harness's child-stderr dump shows WHY the turn failed.
     eprintln!("eukhe-daemon: acp turn failed: {failure}");
     publish_error_boundary(&producer, turn_id).await;
     producer.finish_prompt(turn_id).await;
-    // A prompt whose run never began (its `/b` prefix did not read)
-    // sent nothing: its refusal is the answer, never the stop reason
-    // the run before left on the session.
     let stop_reason = if prefix_refused {
       None
     } else if truncated {
       Some(types::AcpStopReason::MaxTokens)
     } else {
-      // A turn the session's budget stopped (its request did not fit)
-      // ended at that limit: its stop reason (the budget short in tokens:
-      // `max_tokens`; else `max_turn_requests`).
       fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)
         .await
         .ok()
@@ -1225,11 +1132,6 @@ async fn prompt_turn(
       None => super::internal_error(&id, &format!("eukhe turn failed: {failure}")),
     };
   }
-  // The autonomous accounting for the completion envelope: the daemon's
-  // headless-completion status (TS `waitForHeadlessCompletion`), fetched
-  // after the turn settled (the response is the run's end). A failed
-  // fetch degrades to no autonomous meta (the envelope still settles
-  // without a run).
   let autonomous_status =
     fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)
       .await
@@ -1268,9 +1170,6 @@ async fn prompt_turn(
       Some(EukheOutcome::Result),
     )
     .await;
-  // The completion envelope: the turn's own observation, with the
-  // live outstanding-subagent count and the work still running, which
-  // the settle loop then waits down to nothing.
   let quiescence = types::AcpSessionUpdate::SessionInfoUpdate {
     meta: meta::eukhe_meta(&EukheSessionMeta {
       autonomous: autonomous_meta,
@@ -1281,14 +1180,6 @@ async fn prompt_turn(
   let _ = producer
     .publish(&quiescence, turn_id, EukheEventPhase::Event, None)
     .await;
-  // The settlement loop (TS `finalizePendingTerminal`): the barrier is
-  // the event, no timer, and the roster re-read is the response-cut
-  // signal (a child can publish a terminal status before its result
-  // reaches the parent). The barrier holds past the parent's idle while
-  // a child, a workflow run or a job runs, and through the turn each
-  // one's end wakes. A cancel or a close ends the hold at once. A failed
-  // barrier or read errors the prompt; a degraded status would spin the
-  // loop.
   let turn_lost = Arc::clone(&state.lock().await.turn_lost);
   let settled_status = loop {
     let barrier =
@@ -1349,14 +1240,6 @@ async fn prompt_turn(
     }
     break status;
   };
-  // The stop reason follows the TS mapping (acp-stop-reason.ts) plus the
-  // turn's final assistant stop reason (#3363): the abort flag read after
-  // the settlement, the settlement's status (`pending.status`), not the
-  // first observation's, and the newest assistant stop reason — the link's
-  // one frame consumer applies every message_end (the autonomous
-  // continuations' included, since they run inside the waits above) before
-  // the response that ended each wait resolved, so this read after the
-  // settlement sees the run's final one.
   let (cancelled, assistant_stop_reason) = {
     let guard = state.lock().await;
     (

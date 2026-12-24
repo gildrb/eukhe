@@ -1,20 +1,3 @@
-//! Direct peer transport on the worker's own socket (TS `daemon-mode.ts`
-//! worker branch: `peer_auth`, `worker_register_peer_transport`, and the
-//! in-memory `peerGrants` map).
-//!
-//! A session client never learns the worker's bootstrap token. Instead the
-//! supervisor issues a single-use grant (TTL 10s) and pushes it to the worker
-//! over its supervisor connection; the client presents the grant on the
-//! worker socket via `peer_auth`. The grant burns on first use - before the
-//! token is even checked - so a leaked or replayed ticket is worthless.
-//!
-//! Roles on one worker-socket connection:
-//! - [`ConnectionRole::Supervisor`]: authenticated with the bootstrap token;
-//!   full worker command set, unconditional event fan-out.
-//! - [`ConnectionRole::SessionClient`]: authenticated with a burned grant;
-//!   session-plane commands for the grant's session only, and event fan-out
-//!   only while the client holds an attach on the session.
-
 use crate::worker::OutboundType;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

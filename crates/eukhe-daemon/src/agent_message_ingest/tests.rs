@@ -5,8 +5,6 @@ use crate::worker::Worker;
 
 const SESSION: &str = "ami-session";
 
-/// A worker whose first run holds the model request (so later inputs queue
-/// in the inbox), then answers.
 async fn busy_worker() -> (tempfile::TempDir, std::sync::Arc<Worker>) {
   let (dir, worker) = created_worker(
     SESSION,
@@ -62,10 +60,6 @@ async fn finish(worker: &Worker) {
   assert!(aborted.success, "{aborted:?}");
 }
 
-/// The safety status answers the TS five-field shape with the TS
-/// constants; a pause withdraws the queued agent message (its card is the
-/// entry it is placed as) but keeps client-queued prompts, a paused delivery
-/// answers the TS gate error, and resume flips the flag back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_pause_resume_and_clear_match_ts_shapes() {
   let (_dir, worker) = busy_worker().await;
@@ -128,9 +122,6 @@ async fn status_pause_resume_and_clear_match_ts_shapes() {
   finish(&worker).await;
 }
 
-/// A follow-up delivery is cleared from the follow-up lane with its prompt
-/// text (TS reports `payload.text`, the created agent-message prompt); an
-/// agent sender that is not the recipient's child is its parent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clear_reports_the_follow_up_lane() {
   let (_dir, worker) = busy_worker().await;
@@ -148,8 +139,6 @@ async fn clear_reports_the_follow_up_lane() {
   finish(&worker).await;
 }
 
-/// A delivery marked with the peer audience labels its sender as a peer,
-/// not as a family parent or child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn peer_delivery_labels_sender_as_peer() {
   let (_dir, worker) = busy_worker().await;
@@ -168,7 +157,6 @@ async fn peer_delivery_labels_sender_as_peer() {
   finish(&worker).await;
 }
 
-/// The arms answer the created-session gate before a session exists.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn arms_refuse_before_create() {
   let dir = tempfile::tempdir().expect("tempdir");

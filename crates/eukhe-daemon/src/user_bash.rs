@@ -1,22 +1,3 @@
-//! The user bash surface (protocol breadth wave b5): the worker arms for
-//! `execute_bash`, `execute_bash_and_wait`, and `abort_bash` (TS
-//! daemon-mode cases over `AgentSession.runUserBash` / `executeBash` /
-//! `abortBash`, with `bash_start`/`bash_output`/`bash_end` session events
-//! and the durable `eukhe.bash` row, rendered as `bashExecution`).
-//!
-//! The execution port follows the TS stack: the local bash operations
-//! (shell config, cwd guard, merged stdout+stderr streaming, kill on
-//! abort), the executor (ANSI/binary sanitization, then the one bound with
-//! its artifact, `eukhe_core::durable::bounded_output`), and the user-bash
-//! wrapper (the already-running guard, the
-//! identity echoed on start/end, transient rows staying unrecorded).
-//!
-//! Every run is a job of the session (`eukhe_core::durable::jobs`): its process leads its own process group, and its
-//! kill (`abort_bash`, a rewind) kills the group. `execute_bash_and_wait`
-//! blocks at most the session's blocking budget: past it the call answers
-//! detached with the output so far, the run goes on in the background, and
-//! its end records its row as a settled run does.
-
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -211,9 +192,6 @@ impl Worker {
       .get("command")
       .and_then(Value::as_str)
       .context("execute_bash requires a command")?;
-    // A user bash is work a stop interrupts: it passes the run gate (a
-    // quiesced gate refuses it) and holds the admission until the
-    // claim makes the run visible to a quiesce.
     let admission = crate::worker::RunAdmission::try_enter(&self.core)?;
     // Claim the slot synchronously (TS claims before the async dispatch
     // could slip a second command through).
@@ -360,12 +338,6 @@ impl Worker {
       let command = command.to_owned();
       let stream = Arc::clone(&stream);
       tokio::spawn(async move {
-        // The awaited run counts toward the session's
-        // `isBashRunning` (TS's `executeBash` registers an abort
-        // controller, so the flag is true for its whole duration);
-        // it owns no exclusive slot, so a streamed user bash is not
-        // blocked by it. The bracket releases the count on drop, so
-        // a dropped run cannot leave the flag stuck on.
         let _awaited = user_bash.begin_awaited();
         run_bash(RunBash {
           command: &command,
@@ -643,18 +615,11 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
     let _running = child
       .id()
       .map(eukhe_types::platform::group_journal::RunningGroup::record);
-    // A late abort that arrived before the process spawned kills it
-    // immediately (TS honors `_userBashAbortRequested` before
-    // executing); the flag still settles the run cancelled.
     if user_bash.abort_requested.load(Ordering::SeqCst) {
       cancel.cancel();
     }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    // stdout and stderr merge into one stream (TS wires both pipes to
-    // the same `onData`); order between them is arrival order. The
-    // shared accumulator keeps the merged order the interleaved reads
-    // produce.
     let pumps = futures::future::join(pump(stdout, &stream), pump(stderr, &stream));
     tokio::pin!(pumps);
     tokio::select! {
@@ -664,9 +629,6 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
             pumps.await;
         }
     }
-    // A command that closed its pipes still runs: the cancel kills its
-    // group while the wait runs too. A signal death reports no exit
-    // code.
     let waited = tokio::select! {
         biased;
         waited = child.wait() => waited,

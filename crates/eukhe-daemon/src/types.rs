@@ -1,9 +1,3 @@
-//! Text helpers over raw wire messages.
-//!
-//! Message payloads are carried as raw JSON (`serde_json::Value`) so the daemon
-//! stays forward-compatible with the agent-loop lane's message evolution while
-//! text helpers cover everything the session store and UI need.
-
 use serde_json::Value;
 
 /// Extract the text of a message content field (string or content blocks).

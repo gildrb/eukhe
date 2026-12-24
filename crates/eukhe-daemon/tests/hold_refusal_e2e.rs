@@ -1,18 +1,4 @@
-//! The session-hold refusal e2e: a create the reuse seam cannot answer —
-//! the file's holder is a live FOREIGN process (another Eukhe daemon or
-//! one of its surviving workers, on the shared session store) —
-//! rejects with the descriptive refusal and its typed wire info, and the
-//! daemon logs the detected conflict. Untyped create failures keep the
-//! supervisor's wrap (the control).
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -93,11 +79,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   let socket = dir.path().join("daemon.sock");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // The sessions dir must exist before the create: the lease stores the
-  // canonical session path, and on macOS a not-yet-existing parent
-  // canonicalizes differently than the file does once it exists (the
-  // /var -> /private/var symlink), which breaks the kill path's append
-  // ownership on this platform (a base-red the Linux CI does not see).
   std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
   let _daemon = spawn_daemon(&socket, &agent_dir);
 
@@ -113,9 +94,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
   let session_file = session_file_of(&mut client, &worker_id, "s1");
 
-  // The worker dies so no resident serves the file: the holder below is
-  // genuinely foreign to this daemon (this test process, in the role of
-  // the other product's worker).
   client.send_command(
     "k1",
     &json!({ "type": "kill", "activeSessionId": worker_id }),
@@ -123,9 +101,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   let killed = client.read_response("k1");
   assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-  // The foreign holder: THIS test process takes the runtime lease, naming
-  // a known active session — the same record another Eukhe instance's
-  // holder writes on the shared session store.
   std::env::set_var(eukhe_daemon::lease::SESSION_LEASES_ENABLED_ENV, "1");
   std::env::set_var(
     eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV,
@@ -174,9 +149,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     error.contains("Session: foreign01ab3c"),
     "the footer names the session: {error}"
   );
-  // This test process runs a build of this product (the cargo test
-  // binary under /target/), so the holder classification reads as
-  // another instance of Eukhe, never an unnamed process.
   assert!(
     error.starts_with("This session is currently open in another instance of Eukhe"),
     "the holder is classified, not guessed: {error}"

@@ -1,11 +1,3 @@
-//! Append-only session store on disk.
-//!
-//! Port of the session-file layout of `core/session-manager.ts`: one JSONL file
-//! per session under `<agent-dir>/sessions/<uuid>.jsonl`, first line is the
-//! `session` header, entries form a parent-id chain (tree). Layout compatibility
-//! with the TS product is load-bearing: TUI reattach, checkpoint/resume, and
-//! external tooling read the same files.
-
 use anyhow::{anyhow, Context, Result};
 use eukhe_types::ai::Usage;
 use serde::{Deserialize, Serialize};
@@ -38,12 +30,6 @@ mod index;
 #[cfg(test)]
 use index::fold_child_usage_attributions;
 
-// The read arm (the file-IO load surface: the streamed and windowed
-// opens, the bounded header-only readers, the file-layout helpers, and the
-// in-memory create) moved to the child module at the same tree position
-// (session_store::read); the facade re-exports keep the crate paths
-// stable (session_scan.rs, rlm_ledger.rs, session_archive.rs,
-// worker/tests.rs).
 mod read;
 
 pub use read::{
@@ -54,21 +40,11 @@ pub(crate) use read::{
   parse_session_header_line, read_first_line_bounded, read_first_line_bounded_from,
 };
 
-// The unit-test fixture builder (the in-memory append family and the
-// plain full-file write the unit battery seeds legacy JSONL files with).
-// Production never writes legacy session files: sessions persist through
-// durable storage, and the legacy files are read-only import sources.
 #[cfg(test)]
 mod write;
 
 pub use read::session_header_line;
 
-// The loaded-session view (the branch walks, the window/settings reads,
-// the compacted message fold and its scalars, and the wire-shape message
-// helpers) moved to the child module at the same tree position
-// (session_store::view); the facade bindings keep the bare-path callers in
-// scope (the read arm's windowed open, the info scan's state fold, and the
-// test children).
 mod view;
 
 use view::{message_text, normalize_state_status};
@@ -76,14 +52,6 @@ use view::{message_text, normalize_state_status};
 #[cfg(test)]
 use crate::types::message_role;
 
-// The per-file info scan (the resumable listing fold: the generation
-// identity, the LRU-bounded scan-state cache, the resumed line fold, and
-// the derived SessionInfo) moved to the child module at the same tree
-// position (session_store::info); the facade re-exports keep the crate
-// paths stable (rlm_roster.rs, session_catalog.rs, scheduling_catalog.rs,
-// saved_session_commands.rs, session_scan.rs, messaging.rs, revival_gate.rs,
-// scheduled_jobs.rs, stop_cleanup.rs, supervisor/sessions.rs), and the
-// test-scoped binding keeps the scan internals' test callers in scope.
 mod info;
 
 // The persisted scan-state sidecar.
@@ -113,9 +81,6 @@ pub use info::{
 };
 pub(crate) use info_sidecar::persist_info_sidecar;
 
-// The inline unit battery moved to the child module at the same tree
-// position (session_store::tests); its use-super glob keeps resolving
-// through the facade's bindings and the wire types.
 #[cfg(test)]
 mod tests;
 

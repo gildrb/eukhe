@@ -1,7 +1,3 @@
-//! Tree-node labels (TS `appendLabelChange` / `labelsById`): one
-//! session-scope document, `eukhe.daemon.labels`, mapping an entry id to its
-//! active label and the time it was set. Clearing a label removes its key.
-
 use std::collections::BTreeMap;
 
 use eukhe_chord::context::Context;

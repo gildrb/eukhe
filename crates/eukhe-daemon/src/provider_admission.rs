@@ -1,28 +1,3 @@
-//! Provider admission across a daemon's workers. Every session runs in its
-//! own worker process, so the supervisor owns the one
-//! [`AdmissionRegistry`] of the daemon (`providerMaxInFlight` /
-//! `providerMaxQueued`, omp2 `AdmissionController` semantics) and workers
-//! ask it over their supervisor link ([`LinkAdmission`]). The chat
-//! memory's compactor asks the same registry for background slots: in
-//! this process when the supervisor owns the chat ([`SupervisorAdmission`]
-//! is an admission authority itself), over the link when a worker does.
-//!
-//! A slot is bound to the connection that took it: the worker opens one
-//! connection per model request, the supervisor answers once the slot is
-//! taken (sending a `provider_admission_queued` frame first when the
-//! request has to wait), and the slot stays taken until that connection
-//! closes. A finished, failed, or aborted request closes it by dropping
-//! its permit; a dead worker's sockets close with its process, so the
-//! supervisor reclaims its slots (and its place in the queue) without any
-//! liveness bookkeeping. On a provider with an in-flight limit, a
-//! background slot an interactive request preempts is free at once; its
-//! connection gets a `provider_admission_preempted` frame, and the worker
-//! stops the request. An unlimited provider preempts nothing.
-//!
-//! The limits are the global settings' (`<agent-dir>/settings.json`),
-//! re-read when that file changes (one `stat` per request): a new limit
-//! applies to the next request without a restart.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1,10 +1,3 @@
-//! The daemon's enforcement of the settings `allowedModels` allowlist: the
-//! worker-side model-resolution seams (`set_model`, the RLM child-model
-//! resolution, and the worker's startup model chain) refuse a model
-//! outside the allowlist loudly (a [`ModelAllowlistRefusal`] error
-//! surfaces to the caller; the daemon never falls back to a different
-//! model).
-
 use anyhow::Result;
 use std::path::Path;
 
@@ -44,13 +37,6 @@ pub(crate) fn from_settings(settings: &eukhe_core::settings::SettingsManager) ->
   if let Some(patterns) = settings.get_allowed_models() {
     DaemonAllowlist::Allowed(patterns)
   } else {
-    // A PRESENT-but-malformed `allowedModels` (the lenient load
-    // drops wrong-typed known fields to unset) fails closed: the
-    // restriction was requested, so an unreadable shape is never an
-    // unrestricted gate. Explicit `null` stays unset (TS parity).
-    // A syntactically valid NON-OBJECT root (`[]`, `"bad"`) is a
-    // corrupted document too: the guard fails closed rather than
-    // reading a policy out of a shapeless document.
     let unreadable = settings.global_raw().and_then(|raw| {
       if !raw.is_object() {
         return Some("the global settings document is not a JSON object".to_string());

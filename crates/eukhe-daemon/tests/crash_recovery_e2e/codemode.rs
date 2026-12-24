@@ -1,13 +1,3 @@
-//! A `codemode` script survives a worker kill between its nested calls.
-//!
-//! The model calls `codemode` with [`SCRIPT`]: an `python` cell that
-//! appends a line to the `marker` file (replay-unsafe: it must never run
-//! again), then a `read` of the `held.fifo` named pipe (replay-safe), then
-//! a `read` of a plain file. The pipe holds the second call in flight until
-//! the test writes it, so the worker dies with the first call finished and
-//! the second running. The replacement worker replays the script from its
-//! journal: the cell's journaled result, the read run again.
-
 use std::fs::File;
 use std::io::Write as _;
 use std::sync::mpsc::{self, Receiver};
@@ -172,10 +162,6 @@ fn worker_killed_between_codemode_nested_calls() {
   );
   let log_before = world.mock.log().len();
 
-  // The crash. The first writer stays open, so the replay's reader is
-  // the only one a new writer's open waits for: the killed reader is
-  // gone once the supervisor reaped the worker (a zombie leader can
-  // outlive the thread that still holds the pipe).
   sigkill(pid);
   wait_dead(pid);
   wait_reaped(&world, pid);

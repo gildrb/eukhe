@@ -1,8 +1,3 @@
-//! RLM child model resolution and roster text helpers: the eukhe-daemon side of
-//! the TS `_resolveRlmSubagentModel` (reference resolution against the
-//! credential-backed catalog, with the TS unavailable-model error) and the
-//! spawn-time thinking-support check, plus the roster text caps.
-
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
@@ -365,10 +360,6 @@ mod tests {
   fn unmatched_references_carry_the_ts_error_with_close_matches() {
     let dir = tempfile::TempDir::new().unwrap();
     write_catalog(dir.path());
-    // TS parity (4649 regression suite): a prefix reference lists close
-    // matches, a reference matching nothing at all does not. The
-    // reference prefixes the test catalog's provider, so it can never
-    // resolve against real default-catalog models.
     let error = resolve_child_model(
       dir.path(),
       Some("test-provi"),

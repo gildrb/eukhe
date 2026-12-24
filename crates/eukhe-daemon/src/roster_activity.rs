@@ -1,18 +1,3 @@
-//! Worker-side roster activity feed: keeps the supervisor's roster
-//! fresh mid-turn. Every roster consumer renders from it (the TUI
-//! agents view's rows, the session
-//! view's subagents box, the daemon CLI lists), so the worker must publish
-//! its summary whenever the state those consumers render changes mid-turn: busy
-//! flips, tool calls starting and ending, compaction, user bash, and
-//! queue changes. TS observes the worker's
-//! outbound event stream (`observeRosterEvent` over
-//! `ROSTER_SESSION_EVENT_TRIGGERS` + `scheduleRosterFlush`, daemon-mode.ts);
-//! the port watches the worker's event pump — the one stream every
-//! session-event frame flows through (turns, compaction, bash, queue
-//! updates, worker-level notifications) — and feeds a coalescing push
-//! queue whose single consumer composes the summary fresh at flush time
-//! and ships one `worker_roster_delta` per burst.
-
 use std::sync::Arc;
 
 use crate::worker::{EventPump, OutboundFrame};
@@ -172,10 +157,6 @@ impl RosterPushQueue {
     tokio::spawn(async move {
       loop {
         consumer.notify.notified().await;
-        // One flush per burst (TS `setImmediate` coalescing): a
-        // request that lands mid-flush re-arms the flag and stores
-        // a notify permit, so this loop wakes for it instead of
-        // batching the whole backlog into unbounded memory.
         consumer
           .pending
           .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -200,11 +181,6 @@ pub(crate) fn spawn_roster_activity_watch(events: &Arc<EventPump>, queue: Roster
   tokio::spawn(async move {
     let mut last_push: Option<std::time::Instant> = None;
     loop {
-      // `Lagged` only means frames were skipped under a burst: the
-      // missed frames may include triggers, so one catch-up flush
-      // request keeps the feed converging on the fresh state the
-      // consumer composes anyway; only a closed pump ends the
-      // watcher (a worker serves one session for its lifetime).
       let wanted = match frames.recv().await {
         Ok(frame) => match frame_roster_trigger(&frame) {
           RosterTrigger::Edge => true,
@@ -311,9 +287,6 @@ mod tests {
       OutboundFrame::side_question_event(side_question_payload),
       RosterTrigger::Silent,
     ));
-    // The worker frames `session_closed` payloads as session events:
-    // the payload tag flushes (TS `observeRosterEvent`'s
-    // `message.type === "session_closed"` arm).
     for kind in ["session_closed", "session_replaced"] {
       let payload = serde_json::to_vec(&json!({ "type": kind, "activeSessionId": "s" })).unwrap();
       cases.push((

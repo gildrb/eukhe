@@ -1,9 +1,3 @@
-//! End-to-end: `pause_workers` / `resume_workers` through the real
-//! supervisor and a scripted worker. Without `ownRun` (a client on main)
-//! the session's own run keeps going and the reply lists its workers; with
-//! `ownRun` the session's run pauses: the reply lists its workers, its
-//! summary says `isPaused`, and a roster update pushes it to subscribers;
-//! the resume clears it with another push.
 #![allow(clippy::large_futures)]
 
 use std::io::{BufRead, BufReader, Write};

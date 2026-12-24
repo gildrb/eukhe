@@ -1,15 +1,3 @@
-//! Exactly-once background jobs (spec O1-O9): a user bash command is a
-//! job whose start is durable before its process launches, and whose exit
-//! is durable before its end retires it. A real worker is killed
-//! (`SIGKILL`) at each point of the job's life
-//! (`EUKHE_TEST_KILL_AT=job:<point>`: `intended` and `started` once its
-//! start record is durable, before the launch; `exited` once its exit is,
-//! before its end is; `finished` once its end is). After the restart the
-//! model sees exactly one notice for a job whose end was not durable: ran
-//! with its exit code when its exit was, else treated as not run (status
-//! `interrupted`, one ledger entry); none for one that finished. The
-//! command never runs again.
-
 use super::*;
 
 /// The markers of a stale job's notice in the text the model reads.

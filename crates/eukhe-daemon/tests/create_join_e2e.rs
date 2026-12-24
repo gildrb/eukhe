@@ -1,21 +1,4 @@
-//! Concurrent-create join e2e (TS `openingSessions` parity): two `create`
-//! commands racing on the worker's own socket must join the first create
-//! instead of both initializing the session — importing and opening the
-//! storage twice. The race window is the open's awaits (the legacy import
-//! of the padded session file), so the driver runs the real engine (no
-//! script) and pads the file until the import holds the first create open
-//! long enough for the second to land.
-//! The join imports the legacy session file into its durable storage
-//! exactly once, and both creates answer the created summary.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -264,12 +247,6 @@ fn concurrent_creates_join_the_first_create() {
     std::thread::sleep(Duration::from_millis(20));
   }
 
-  // The join contract: the session opened exactly once. On the durable
-  // host the legacy file imports into its `<id>/` storage on the first
-  // open and the legacy rows are never rewritten (no `session_state` or
-  // `thinking_level_change` rows are appended to the jsonl), so a raced
-  // double open shows in the imported storage: every padded message
-  // lands exactly once on the main conversation.
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()

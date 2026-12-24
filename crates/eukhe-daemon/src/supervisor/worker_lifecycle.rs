@@ -1,6 +1,3 @@
-//! Worker lifecycle: the launch/probe/connect plumbing for new workers
-//! and the stop, kill, retire, and tombstone passes for resident ones.
-
 use super::interrupted_runs::InterruptedRun;
 use super::launch_budget::{
   DEFAULT_WORKER_CONNECT_TIMEOUT_MS, WORKER_CONNECT_BACKOFF_MS, WORKER_CONNECT_PROBE_MS,
@@ -51,16 +48,7 @@ impl Supervisor {
   ) {
     let kill_stop = resident.descriptor.lock().await.archive_on_stop == Some(true);
     if alive {
-      // The worker outlived the stop (a crash between the tombstone
-      // and the forward, or a survivor of the escalation): connect
-      // to it and forward the ORIGINAL stop intent — kill for the
-      // kill stop, shutdown for the resumable per-session stop. A
-      // failed connect degrades to the dead-worker finalize below.
       resident.intentional_stop.store(true, Ordering::SeqCst);
-      // TS stopWorker(force) bounds the graceful IPC leg to one
-      // second before process escalation. Auth and stop share that
-      // budget: the ordinary route's 30s timeout begins only AFTER
-      // auth and cannot bound a silent listener in the auth phase.
       let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
       if matches!(
         self.connect_worker_for_stop(resident, deadline).await,
@@ -86,16 +74,6 @@ impl Supervisor {
     // TS `scheduleWorkerStopFinalization`: the interrupted stop's
     // cleanup re-runs instead of a relaunch, honoring the variant.
     if kill_stop {
-      // The descriptor survives an unsettled finalize (a later boot
-      // retries the archived-state belt); a settled stop still dies
-      // only with a provably-gone process. The forwarded kill
-      // releases the lease without exiting the worker, and the
-      // registration path's refused worker is not yet in the
-      // registry, so the finalize's registry-coverage checks cannot
-      // observe it — the settle is not a death certificate. The
-      // retire pass's escalation is: a survivor keeps its
-      // tombstoned descriptor for the next boot exactly like the
-      // per-session arm, and only a provable death removes it.
       let settled = self.finalize_worker_stop(resident, None).await;
       if settled {
         self.retire_worker_after_stop(resident).await;
@@ -110,16 +88,6 @@ impl Supervisor {
         ));
       }
     } else {
-      // The per-session stop's durable half is the ephemeral
-      // schedule cancel (no archived-state belt — the session stays
-      // resumable), and the descriptor dies only with a
-      // provably-gone process: the retire pass removes it once the
-      // escalation confirms death and keeps a survivor's tombstone
-      // for the next boot (never orphaning a live lease holder
-      // behind a deleted descriptor). Only an owned (ephemeral)
-      // stop cancels its tree — `stop_worker`'s own gate: a
-      // resident RLM child's preserved jobs must survive a parent's
-      // stop-driven death.
       self.finalize_stop_if_owned(resident).await;
       self.retire_worker_after_stop(resident).await;
       self.log_line(&format!(
@@ -148,40 +116,17 @@ impl Supervisor {
     else {
       return Err(anyhow!("launch_worker requires a create command"));
     };
-    // The allowlisted client env (the pane identity, e.g. Herdr's
-    // `HERDR_*`) re-filtered here (the socket peer is untrusted) and
-    // carried on the durable create command: the worker resolves its
-    // session's pane identity from the create payload — never from
-    // this supervisor process's boot environment (the TS daemon
-    // boot-context bug class, not reproduced) — and a respawned
-    // worker re-receives the same identity.
     let client_env = env
       .as_ref()
       .map(crate::herdr::filter_client_env)
       .filter(|env| !env.is_empty());
-    // A launch waits for the boot cleanup and adoption pass: a create
-    // racing a leftover predecessor worker would answer the lease
-    // refusal that pass clears, and a launch over an existing session
-    // file must see the worker adoption registered.
     Supervisor::wait_for_adoption_signal(&mut self.boot_adoption.subscribe()).await;
-    // The replacement gate: a launch waits while an idle shutdown
-    // decides, and a launch in flight makes that shutdown busy. The
-    // ticket lives until the create replay answered.
     let _launch = self.replacement_gate.enter_launch().await;
-    // The shutdown gate: a create dispatched while the supervisor is
-    // stopping must never launch a worker the stop pass would miss (a
-    // late create racing a shutdown would otherwise orphan its worker
-    // process). The command surfaces the same failure as any refused
-    // create.
     if self.shutting_down.load(Ordering::SeqCst) {
       return Err(anyhow!("Supervisor is shutting down"));
     }
     let config_value = |key: &str| config.as_ref().and_then(|config| config.get(key));
     let config_string = |key: &str| config_value(key).and_then(Value::as_str);
-    // The session's cwd: the one the create names, else (a reopen that
-    // names none, the agents-view resume) the one its saved session
-    // recorded. It must exist; there is no fallback to this
-    // supervisor's own cwd or to `/`.
     let named_cwd = config_string("cwd")
       .filter(|cwd| !cwd.is_empty())
       .map(str::to_string)
@@ -194,21 +139,12 @@ impl Supervisor {
       .to_string_lossy()
       .into_owned();
     let session_dir = config_string("sessionDir");
-    // Explicit model selection from the create config: carried into the
-    // durable create command so respawned workers resolve the same model
-    // and thinking level.
     let thinking = requested_thinking(config_value("thinking"))?;
     if *no_session == Some(true) && session_path.is_some() {
       return Err(anyhow!(
         "Session cannot be both no-session and session-pathed"
       ));
     }
-    // `continueRecent` is refused: a create must name its session
-    // (`sessionPath`) or open one through the agents view. The daemon
-    // never picks a session blindly — a shared session dir can hold any
-    // session, and reopening one revives its context and scheduled jobs
-    // (a sanctioned divergence from the TS worker's continueRecent
-    // arm, which resolves the newest saved session for the cwd).
     if *continue_recent == Some(true) {
       return Err(anyhow!(
                 "continueRecent is not supported: pass sessionPath to reopen a session, or open one through the agents view"
@@ -234,28 +170,15 @@ impl Supervisor {
         durable_rest.insert(key.to_string(), Value::String(value.to_string()));
       }
     }
-    // RLM recursion identity and the session flags ride the durable
-    // create command so a respawned worker rebuilds the same session.
-    // `thinking` is covered above: the validated wire name goes into the
-    // durable command, never the raw config value, so an invalid level
-    // cannot outlive the create check. `models` rides it too: the
-    // create-time scope replays on a respawn (TS replays the whole
-    // create config).
     for key in [
       "rlmDepth",
       "rlmMaxDepth",
       "parentSessionPath",
-      // A caller-chosen session id (a durable RLM child task derives
-      // it): the worker persists under it, so a rerun or a respawn
-      // reopens the same storage.
       "sessionId",
       "models",
       // The scripted-parent verification seam: a dropped key leaves
       // spawned children scriptless.
       "childScript",
-      // The semantic-edge spawn anchor rides the durable create so a
-      // respawned child keeps its provenance (its ledger
-      // re-registers idempotently either way).
       "spawnedByRequestId",
       "systemPrompt",
       "appendSystemPrompt",
@@ -266,19 +189,12 @@ impl Supervisor {
       // The family a subagent inherited at spawn: a respawned child
       // keeps the values it started from.
       "cvarFamily",
-      // The create's budget: the worker makes it the session's before
-      // the create answers, so no request of the session goes out
-      // without its reservation; a respawn replays it (a session that
-      // has a budget keeps its own).
       "budget",
     ] {
       if let Some(value) = config_value(key) {
         durable_rest.insert(key.to_string(), value.clone());
       }
     }
-    // The session's pane identity (the allowlisted client env) rides
-    // the durable create command so the worker's `create` payload
-    // carries it and a respawn replays it.
     if let Some(client_env) = client_env {
       durable_rest.insert("env".to_string(), serde_json::to_value(client_env)?);
     }
@@ -288,9 +204,6 @@ impl Supervisor {
       if let Some(child_id) = metadata.get("rlmChildId") {
         durable_rest.insert("rlmChildId".to_string(), child_id.clone());
       }
-      // The whole subagent runtime identity rides the durable create
-      // command too, so a respawned child keeps its roster identity
-      // (parentPath#childId) across worker restarts.
       durable_rest.insert("runtimeMetadata".to_string(), metadata.clone());
     }
     let recovery_journal_path = self.descriptor_dir.join(format!(
@@ -330,35 +243,20 @@ impl Supervisor {
     };
     let descriptor_path = self.descriptor_dir.join(format!("{worker_id}.json"));
     let resident = ResidentWorker::new(worker_id.clone(), descriptor, descriptor_path);
-    // Register the resident before spawning the process: the worker
-    // self-registers on boot, and the registration handler must find its
-    // identity in the registry (registration races the create replay).
     self.registry.insert(Arc::clone(&resident)).await;
     // An owner whose last connection closed before this insert was
     // missed by its disconnect scan; the arm checks the owner itself.
     self.schedule_owned_worker_cleanup(&resident).await;
-    // A failed launch never leaves its half-registered resident behind:
-    // a later stale-id rebind (or resolve) must not select a worker
-    // that cannot route. The spawn record rides the unsynced TS
-    // `persistWorker` shape on this fresh create (the relaunch paths
-    // keep the synced persist).
     let child = match self
       .spawn_connected_worker(&resident, TempSync::Unsynced)
       .await
     {
       Ok(child) => child,
       Err(error) => {
-        // The half-launched worker's descriptor dies with the
-        // launch: a restart must not adopt it and replay its
-        // durable create after the client was told the create
-        // failed.
         self.rollback_launch(&resident).await;
         return Err(error);
       }
     };
-    // A session whose run the supervisor interrupted (its worker
-    // crashed past the restart budget) reopens with that run stopped
-    // and its turn continued.
     let (create_payload, interrupted_run) = {
       let descriptor = resident.descriptor.lock().await;
       let mut payload = create_command_payload(&descriptor.create_command);
@@ -384,21 +282,9 @@ impl Supervisor {
     };
     if !response.success {
       self.discard_launched_worker(&resident, &mut child).await;
-      // A typed worker rejection relays verbatim - the typed text is
-      // the user-facing refusal (the session-hold rejection the
-      // lease raises against a live foreign holder) - and the daemon
-      // logs the detected conflict itself, not just the raw
-      // session-worker failure: the rotating log beside the socket
-      // is where a refused create leaves its record. The wrap stays
-      // for untyped failures, whose text is context the raw error
-      // lacks.
       return Err(match response.error_info {
         Some(error_info) => {
           let message = response.error.unwrap_or_default();
-          // The typed rejection's text is multi-line (the
-          // actionable refusal); the log keeps one record per
-          // line, so only its headline rides the log line (the
-          // full text reached the client on the wire).
           let headline = message.lines().next().unwrap_or_default();
           match &error_info {
             eukhe_types::daemon::DaemonErrorInfo::SessionAlreadyActive {
@@ -429,12 +315,6 @@ impl Supervisor {
         .interrupted_runs
         .settle(session_file, &worker_id, run, response.data.as_ref());
     }
-    // The create response is authoritative: a sessioned create must
-    // carry a non-empty session file before it can succeed (the
-    // descriptor, the spawn ledger, and respawn recovery all key on
-    // it; a create without it would admit a child the roster can
-    // never find again). `no_session` creates are in-memory by
-    // design and stay exempt.
     let create_summary = response
       .data
       .unwrap_or_else(|| json!({ "id": resident.worker_id }));
@@ -443,9 +323,6 @@ impl Supervisor {
       .and_then(Value::as_str)
       .filter(|file| !file.is_empty());
     if *no_session != Some(true) && session_file.is_none() {
-      // Never leave the spawned worker behind a degraded create:
-      // the shutdown is graceful, and the awaited kill reaps the
-      // child (the monitor that would own it is not spawned yet).
       self.rollback_created_worker(&resident, &mut child).await;
       return Err(anyhow!("session worker create returned no session file"));
     }
@@ -456,15 +333,8 @@ impl Supervisor {
           .get("sessionId")
           .and_then(Value::as_str)
           .map(str::to_string);
-        // An empty session file (an in-memory `no_session` session)
-        // must not overwrite the descriptor's session identity: the
-        // durable create stays pathless so a respawned worker
-        // replays the session as in-memory.
         if let Some(session_file) = session_file {
           descriptor.session_file = Some(session_file.to_string());
-          // The durable create command must reopen the same session
-          // file on relaunch, or a respawned worker would create a
-          // fresh session and lose history.
           descriptor.create_command.session_path = Some(session_file.to_string());
         }
         (
@@ -482,19 +352,11 @@ impl Supervisor {
         return Err(error);
       }
     };
-    // The binding table learns the durable identity only after it
-    // persisted: a create over a session file another worker owned
-    // (the session re-opened after its worker gave up or stopped)
-    // supersedes the old id, and the supersede notification tells the
-    // clients still attached to it to rebind.
     self.record_session_binding(
       &worker_id,
       root_session_id.as_deref(),
       session_file.as_deref(),
     );
-    // The create completed with a validated session identity: client
-    // commands may now be routed to this worker (the replacement-aware
-    // route gates on this, so nothing overtakes the session's create).
     resident.note_session_ready();
     self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
     Ok((resident, create_summary))
@@ -613,9 +475,6 @@ impl Supervisor {
     ledger
       .append_delete(&child_id, &session_file, reason)
       .with_context(|| format!("tombstone RLM subagent {child_id}"))?;
-    // The display tombstone keeps the child's identity for hydration
-    // retries; best-effort because the ledger tombstone is the
-    // authority.
     let display = crate::rlm_ledger::read_rlm_subagent_display(Path::new(&session_dir));
     let tombstone = match display {
       Some(mut display) => {
@@ -677,12 +536,6 @@ impl Supervisor {
                 resident.worker_id
             ));
         })?;
-    // TS `stopWorkerUntracked`'s archived-stop finalize (the plain
-    // kill's durable half): the killed session tree's scheduled jobs
-    // cancel durably and the root file carries the `archived` state,
-    // so no wake pass can revive the stopped session. A
-    // ledger-tombstoned delete also sweeps the deleted child's
-    // artifacts (TS `deleteRlmSubagentArtifacts`).
     let deleted_child = rest
       .get("rlmLedgerDelete")
       .and_then(Value::as_str)
@@ -749,18 +602,9 @@ impl Supervisor {
     else {
       return response_success(Some(command_id), type_name, None);
     };
-    // The idle claim the worker reported must match the live setting
-    // (a stale ask against a raised threshold is refused; the next
-    // park re-arms).
     if idle_minutes.is_some_and(|reported| reported != threshold) {
       return response_success(Some(command_id), type_name, None);
     }
-    // TS `withEvictionFence`: holding every in-flight route permit
-    // proves no routed request is still running on this worker (a
-    // drained `cron_add` or prompt would fail TS's fresh
-    // `canEvictWorker`), and refuses new client routes until the
-    // stop has retired the worker. A request in flight defers the
-    // passivation; the worker's next park re-asks.
     let Ok(fence) = Arc::clone(&resident.inflight).try_acquire_many_owned(
       u32::try_from(crate::backpressure::WORKER_INFLIGHT_CAPACITY)
         .expect("in-flight capacity fits u32"),
@@ -828,17 +672,6 @@ impl Supervisor {
     fence: Option<tokio::sync::OwnedSemaphorePermit>,
     route: StopRoute,
   ) -> anyhow::Result<StopOutcome> {
-    // The stop's durable intent persists BEFORE the worker is told (TS
-    // `stopWorkerUntracked(removeDescriptor)` ->
-    // `persistWorkerStopTombstone`): a supervisor that dies mid-stop, or
-    // a worker that survives the escalation below, must never be
-    // adopted as healthy by a later boot — the tombstoned descriptor
-    // routes the boot through the stop-finalization path instead. The
-    // per-session stop never archives (the plain kill's earlier
-    // tombstone keeps its archive intent); a persist failure fails the
-    // stop before the shutdown is forwarded, exactly like TS throws
-    // for non-direct-child stops, so the worker's crash-recovery
-    // contract stays intact.
     self
       .persist_stop_tombstone(resident, crate::stop_cleanup::StopIntent::PreserveArchive)
       .await?;
@@ -846,39 +679,15 @@ impl Supervisor {
     // The stop is intentional: routes waiting out a replacement must
     // fail fast instead of parking on this worker.
     resident.note_retired();
-    // The fence releases past the retire (a tombstone-persist failure
-    // fails the stop before it, and the worker stays fully
-    // routable). A client route that acquires a freed permit next
-    // sees the retire (the post-admission check in routing.rs).
     drop(fence);
-    // The per-session stop shares the terminal-stop contract: the
-    // descriptor dies only with a provably-gone process, so a worker
-    // that missed the routed shutdown stays adoptable (or is
-    // escalated away) instead of becoming an invisible lease holder.
     let outcome = match route {
       StopRoute::Shutdown => self.shut_down_within_grace(resident).await,
       StopRoute::Signal => self.escalate_stop(resident, RoutedStop::Missed).await,
     };
-    // TS `stopWorkerUntracked`: a client-owned (ephemeral) worker's
-    // scheduled jobs die with the registration
-    // (`cancelEphemeralWorkerScheduledJobs`) — every remove-descriptor
-    // stop of an owned worker, including the degraded-create cleanups.
     let ephemeral = self.finalize_stop_if_owned(resident).await;
     self.registry.remove(&resident.worker_id).await;
     self.registry.forget(&resident.worker_id).await;
-    // The residency change lands in the scheduled-jobs invalidation (TS
-    // `broadcastHeartbeatsChanged`: "every daemon-owned scheduled-job
-    // mutation and worker residency change"): the stopped session's
-    // durable jobs are passive from here on, so a snapshot that
-    // excluded them while the worker was live must not be served for
-    // the rest of the refresh window.
     self.broadcast_heartbeats_changed();
-    // TS `flipWorkerRosterEntriesInactive`: the stopped worker's rows
-    // settle in place (every owned non-ephemeral, non-queued row
-    // passivates and keeps its model/thinking/cwd, the top-level row
-    // included; a tombstoned child, a queued child, and an ephemeral
-    // worker's rows die with the stop). No ledger reseed, no
-    // transcript read.
     self
       .passivate_roster_worker(&resident.worker_id, ephemeral)
       .await;
@@ -981,11 +790,6 @@ impl Supervisor {
         descriptor.recovery_journal_path.clone(),
       )
     };
-    // An unobservable identity never receives the escalation's
-    // signals (a pid that cannot be proven ours stays untouched);
-    // `stop_process` reports that class as `Survived`, so a live
-    // process behind such a pid keeps its tombstoned descriptor for
-    // the next boot, exactly like a SIGKILL survivor.
     match crate::boot_reap::stop_process(pid, start_id.clone()).await {
       crate::boot_reap::ReapOutcome::Survived => {
         self.log_line(&format!(
@@ -997,19 +801,9 @@ impl Supervisor {
       crate::boot_reap::ReapOutcome::AlreadyGone
       | crate::boot_reap::ReapOutcome::Term
       | crate::boot_reap::ReapOutcome::Kill => {
-        // The worker is provably gone. A signaled worker never
-        // unlinked its own socket, and a no-longer-running
-        // worker's file is never connectable again: its
-        // supervisor-minted endpoint leaves with it (the boot
-        // reap's same unlink; a probe here could still see the
-        // dying process's last threads holding the listener).
         if crate::boot_reap::is_unix_socket_file(&worker_socket) {
           let _ = std::fs::remove_file(&worker_socket);
         }
-        // Metadata retirement treats failed liveness probes as
-        // gone. Journal deletion needs positive owner-death
-        // evidence: an unobservable process may still be writing
-        // durable work.
         if recovery_journal_owner_is_gone(
           crate::lease::is_process_alive(pid).ok(),
           start_id.as_deref(),
@@ -1018,12 +812,6 @@ impl Supervisor {
           let _ = std::fs::remove_file(&recovery_journal_path);
         }
         let _ = std::fs::remove_file(&resident.descriptor_path);
-        // The identity-pending side record dies with the
-        // descriptor it shadows (an orphaned pending would
-        // shadow the next identity over the same worker id). A
-        // removal failure here is as inert as the descriptor
-        // removal beside it — the retire already provably killed
-        // the worker, so no later boot applies a shadowed record.
         let _ = crate::descriptor::clear_identity_pending(&resident.descriptor_path);
         true
       }

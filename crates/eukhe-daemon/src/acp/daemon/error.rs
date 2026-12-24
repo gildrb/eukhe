@@ -1,7 +1,3 @@
-//! The daemon-attached ACP transport's typed failures. Each Display is the
-//! exact text the ACP reply (`internal_error` details) or the startup
-//! error carries.
-
 use std::sync::Arc;
 
 /// A failed exchange on the supervisor socket.

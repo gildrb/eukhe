@@ -1,19 +1,3 @@
-//! The session tree of a durable session, projected onto the wire tree the
-//! `/tree` view reads (TS `getFlatTree` / `getLeafId` /
-//! `getUserMessagesForForking`).
-//!
-//! A durable session has no entry tree: its user-facing conversations (the
-//! root and the ownerless forks that tree moves and forks create) each hold
-//! a linear history, and a fork inherits its parent's history through its
-//! fork point. Entry ids are session-global, so the tree is the union of
-//! every conversation's own entries, each parented on the previous shown
-//! entry of its conversation (the first one on the shown entry its fork
-//! inherited through). Only entries the transcript shows become nodes
-//! (messages, custom rows, bash runs, compactions, branch summaries);
-//! bookkeeping entries are skipped and their children re-parent on the
-//! nearest shown ancestor. The leaf is the main conversation's newest shown
-//! entry.
-
 use crate::types::text_blocks;
 use std::collections::HashMap;
 use std::sync::Arc;

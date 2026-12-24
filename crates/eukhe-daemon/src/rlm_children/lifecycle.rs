@@ -1,6 +1,3 @@
-//! The child-lifecycle concern: session creation, the busy/outcome reads
-//! and the settle wait, and the spawn-admission outbox type
-//! (`CreatedChild`).
 use eukhe_core::durable::children as durable;
 
 use super::{
@@ -63,9 +60,6 @@ impl SupervisorChildSessionsInner {
         // Main's worker: its own chat and the worker doctrine.
         "worker": request.worker,
     });
-    // The child's place in the agent tree (`treeRole`, `treeScope`,
-    // `treePath`, `treeAllowance`, `treeDeadline`): the child session
-    // reads it back, the roster shows it.
     if let (Some(place), Some(fields)) = (&request.tree, metadata.as_object_mut()) {
       if let Value::Object(keys) = serde_json::to_value(place)? {
         fields.extend(keys);
@@ -111,9 +105,6 @@ impl SupervisorChildSessionsInner {
     }
     if let Some(script) = &identity.child_script {
       config["script"] = json!(script);
-      // The scripted engine rides the identity down the recursion
-      // (the TS child runtime inherits the parent's sessionConfig, so
-      // a harness child spawns harness grandchildren the same way).
       config["childScript"] = json!(script);
     }
     // The child starts from the family its parent has now (its

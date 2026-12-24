@@ -1,24 +1,3 @@
-//! A headless (print/json/RPC) session as the parent of its daemon
-//! subagents. The session runs in the client process, so the supervisor
-//! hosts no worker for it: the client registers it
-//! (`register_headless_parent`) on one connection it keeps open for the
-//! session's life ([`HeadlessParentLink`]). The supervisor lists it in its
-//! roster views, so a child's family resolves it as the Parent, and routes
-//! every `send_message` to it over that connection as a
-//! `headless_parent_delivery` frame; the client admits the message into
-//! the session's main conversation through the same delivery a worker
-//! runs ([`crate::agent_message_delivery`]) and answers with
-//! `headless_parent_receipt`. A child's `relay_ran_effect` reaches it the
-//! same way: the session records the irreversible effect in its ledger
-//! and the receipt is the effect as recorded. The connection's close (any
-//! exit of the client, a crash or a kill included) ends the registration,
-//! and the supervisor closes the parent's resident children like a dead
-//! parent worker's ([`crate::supervisor_parent_death`]).
-//!
-//! The parent is never a wake target: its storage is leased by the client
-//! process, so the supervisor refuses to launch a worker over it while it
-//! is registered.
-
 mod routes;
 
 use std::path::PathBuf;

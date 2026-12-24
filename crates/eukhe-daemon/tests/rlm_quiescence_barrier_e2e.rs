@@ -1,37 +1,3 @@
-//! The worker's RLM quiescence barrier e2e (`wait_for_headless_completion`
-//! with `waitForRlmQuiescence`, the `rlm_quiescence_barrier` capability the
-//! worker advertises).
-//!
-//! TS ground truth - `packages/coding-agent/src/modes/headless-completion.ts`
-//! settles `waitForHeadlessCompletion({ waitForRlmQuiescence: true })` through
-//! `core/agent-session.ts` `waitForRlmQuiescence()`, so the barrier owns the
-//! parent's own idle FIRST, then every admitted descendant run's settlement,
-//! and it loops back through the idle wait because work may start at the
-//! child-settlement boundary (a settled child's terminal notice queues a
-//! parent turn). A barrier without the flag - and the pre-fix worker, which
-//! ignored the flag - answers at the parent's idle while a child run is
-//! still in flight.
-//!
-//! Verified end to end against a real supervisor, a real parent worker
-//! session whose kernel cell spawns the child through the product
-//! `rlm.spawn` surface, and a scripted child worker held mid-run.
-//!
-//! 1. `wait_for_headless_completion` with `waitForRlmQuiescence: true`
-//!    answers only after the held child turn settles and the terminal
-//!    notice it queues on the parent drains: the parent's
-//!    `get_rlm_children` reports the child terminal and its messages
-//!    carry the notice turn at answer time. The pre-fix worker answered
-//!    at the parent's idle (elapsed milliseconds) with the child still
-//!    running.
-//! 2. The barrier reads the run's settlement, not the roster status:
-//!    the roster flips terminal inside the watcher's settle grace,
-//!    ~250ms before the run's settle funnel, so a barrier sent once the
-//!    roster says `done` still holds for the terminal notice's parent
-//!    turn. A status-reading barrier answers inside that window.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

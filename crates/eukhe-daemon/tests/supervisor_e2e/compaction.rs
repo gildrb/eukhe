@@ -1,21 +1,11 @@
-//! Compaction on the daemon surface: `compact`/`abort_compaction`/
-//! `set_auto_compaction` over the scripted engine, against live TS goldens.
-
 use super::*;
 
-// Compaction on the daemon surface: `compact`/`abort_compaction`/
-// `set_auto_compaction` over the scripted engine, with response and event
-// shapes captured read-only from the live TS daemon
-// (`tests/goldens/compaction-live-ts.json`).
 #[test]
 fn compaction_commands_scripted_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("daemon.sock");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // A small keep window so the two short turns leave history before the
-  // kept tail: the durable manual compaction skips a session whose cut
-  // finds nothing to summarize (TS `CompactionSkippedError`).
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({
@@ -30,13 +20,6 @@ fn compaction_commands_scripted_session() {
       .expect("golden fixture");
   let (mut client, _hello) = Client::connect(&socket);
 
-  // Durable compaction summarizes through the session model: the faux
-  // queue serves the two turns, then the summaries. The abort may land
-  // before or after the first compaction's summarizer request pops the
-  // queue (the task commits `compaction_start` before its hook runs), so
-  // both summary slots answer the text the second compaction commits;
-  // `delayMs` holds whichever request pops first long enough to observe
-  // the in-flight state and abort it.
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,
@@ -83,9 +66,6 @@ fn compaction_commands_scripted_session() {
     serde_json::json!(true)
   );
 
-  // Compacting the still-empty session reports the TS nothing-to-compact
-  // skip. (Durable runs a fresh compact after a committed summary as
-  // `Already compacted`, so the too-short skip is exercised up front.)
   client.send_command(
     "cp-skip",
     &serde_json::json!({ "type": "compact", "activeSessionId": session_id }),
@@ -197,10 +177,6 @@ fn compaction_commands_scripted_session() {
   );
   assert_eq!(compact_aborted["error"], golden["compact"]["abortedError"]);
   let end_aborted = client.take_session_event(&mut cp1_lines, "compaction_end");
-  // The golden's aborted capture ran without instructions; the TS catch
-  // path (the `compact` catch in `agent-session.ts`) echoes the run's
-  // `customInstructions`, so expect the golden plus the field this run
-  // carried.
   let mut end_aborted_expected = golden["compactionEndAborted"].clone();
   end_aborted_expected["customInstructions"] = serde_json::json!("focus on the goal");
   assert_eq!(
@@ -231,9 +207,6 @@ fn compaction_commands_scripted_session() {
     .map(String::as_str)
     .collect();
   data_keys.sort_unstable();
-  // pi-durable's compaction entry carries no file-op `details`, so the
-  // key is absent (TS's `undefined` under JSON serialization); the rest
-  // of the TS key set holds.
   let mut golden_keys: Vec<&str> = golden["compact"]["successResponse"]["dataKeys"]
     .as_array()
     .expect("golden data keys")

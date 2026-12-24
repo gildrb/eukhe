@@ -1,12 +1,3 @@
-//! ACP MCP server admission: the wire-shape validation port of the TS
-//! `resolveAcpMcpServers` (modes/acp/acp-mcp.ts) plus the tool-name
-//! derivation checks from `acpMcpToolNames` (core/tools/acp-mcp.ts).
-//!
-//! Transport-level contract: validation failures are ACP `invalid params`
-//! errors with a `reason` payload; admission failures (tool-name
-//! conflicts, ownership fencing) are internal errors carrying the raw
-//! message, like the TS connection.
-
 use std::collections::HashSet;
 use std::path::Path;
 

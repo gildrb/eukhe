@@ -1,9 +1,3 @@
-//! The texts of the principal's limits toggle (`budget.limits`) that every
-//! surface prints: the line `/budget on` and `eukhe budget on` answer with
-//! the numbers the active profile enforces, the line of `/budget off`, and
-//! the plan usage notice a run with limits off gets once per plan window
-//! and reset when the window's last reading passes the reserve line.
-
 use std::time::{Duration, UNIX_EPOCH};
 
 use eukhe_core::durable::budget::active_profile;

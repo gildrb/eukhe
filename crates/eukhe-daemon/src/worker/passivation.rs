@@ -1,17 +1,3 @@
-//! The worker's park behavior (the old turn runner's park arm): the
-//! settled-child kernel release (TS #2483's `canPassivateSettledSession`)
-//! and the whole-worker idle passivation (TS `idleEvictionMinutes`,
-//! worker-driven). Every run end parks the worker — the `park_notify`
-//! wake — and each park re-checks both: a parent-owned child with no
-//! work releases its kernel (the next kernel use revives it from the
-//! flushed snapshot), and an idle unattached root session under a live
-//! threshold asks the supervisor for the graceful stop. Both read the one
-//! work set ([`super::run_gate::background_work`]): a running kernel
-//! `bash()` handle or detached cell holds the release as it holds the
-//! stop, and its settlement wakes a run whose end parks again. Both are
-//! best-effort: a rejected or failed ask leaves the worker resident and
-//! the next park re-arms.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -310,9 +296,6 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
   let IdleEviction::Minutes(minutes) = eviction else {
     return;
   };
-  // The window ran out on the fresh clock (the threshold, or the grace).
-  // A fire that finds a remainder (the wall clock behind the timer)
-  // re-arms the park: nothing else wakes an idle session's loop.
   if !remaining_idle_time(activity, crate::util::now_ms(), minutes).is_zero() {
     context.park_notify.notify_one();
     return;
@@ -322,9 +305,6 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
       "workerToken": context.worker_token,
       "idleMinutes": minutes,
   });
-  // The bounded ask: the supervisor's stop path routes the shutdown
-  // back into this worker (the graceful flush), so the timeout only
-  // bounds the ask, not the stop.
   let _ = context.link.request(command, Duration::from_secs(30)).await;
 }
 

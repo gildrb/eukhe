@@ -1,18 +1,3 @@
-//! Daemon-boot reap e2e: the operator's exact scenario — a supervisor dies
-//! leaving a worker alive whose descriptor was deleted (the pre-reap
-//! terminal-stop orphaning), a new supervisor boots on the SAME socket, and
-//! opening that session must work. Before the boot-reap lane this flow
-//! refused forever: the leftover worker held its runtime session lease,
-//! nothing on the new daemon could reach it (no descriptor to adopt, its
-//! re-registration refused), and its supervisor-lost window reset against
-//! the new daemon's socket — so every create over the session file bounced
-//! with `Session is already active in <leftover id>`.
-//!
-//! The containment rule rides along: a daemon (and its workers) on a
-//! DIFFERENT socket is never touched by the reap.
-//!
-//! Linux-only e2e (`AF_UNIX` sockets, /proc): compiles to nothing elsewhere,
-//! like the other eukhe-daemon e2e verifiers.
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -274,21 +259,12 @@ fn boot_reap_clears_the_leftover_and_the_session_reopens() {
   let (session_id, worker_pid) =
     create_session(&mut client, dir.path(), &sessions_dir, supervisor_pid, 0);
 
-  // The worker holds its session lease (the runtime ownership every
-  // file-backed create acquires), and the session's durable file sits
-  // on disk named by its UUID (the create response's `id` is the ACTIVE
-  // session id, not the file name).
   let session_file = session_file_of(&agent_dir, &socket, &session_id);
   assert!(session_file.exists(), "the session file persists");
 
   // The leftover's own socket file (the reap removes it with the process).
   let worker_socket = worker_socket_of(worker_pid).expect("the leftover's socket env");
 
-  // THE ENV-PROPAGATION GUARD: a process that merely INHERITED the
-  // worker environment (a session kernel, a bash child - the readoption
-  // regression: an env-only reap killed the session's whole process
-  // tree) must survive the new daemon's boot. It runs `sleep` with the
-  // worker env set but is NOT the worker role.
   let mut inherited_env_child = std::process::Command::new("sleep")
     .arg("300")
     .env(
@@ -324,10 +300,6 @@ fn boot_reap_clears_the_leftover_and_the_session_reopens() {
     std::thread::sleep(Duration::from_millis(100));
   }
 
-  // The operator's open: the same session file, through the new daemon.
-  // Without the reap this create refuses with `Session is already
-  // active in <leftover id>`; with it, the fresh worker's lease acquire
-  // reclaims the dead holder's stale lease and the session opens.
   let (mut client2, hello2) = Client::connect(&socket);
   assert_eq!(hello2["type"], "daemon_hello");
   client2.send_command(
@@ -456,9 +428,6 @@ fn boot_reap_never_touches_a_different_socket_daemon() {
     }
   }
 
-  // Teardown: no workers leak into later tests. Both supervisors take
-  // the protocol stop (a clean terminal stop under the fixed
-  // begin_shutdown), and both processes exit inside the window.
   client_b.send_command("bye-b", &json!({ "type": "shutdown" }));
   client_a_send_shutdown(&socket_a);
   let deadline = Instant::now() + Duration::from_secs(10);

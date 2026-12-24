@@ -1,13 +1,3 @@
-//! The worker's durable session host: one [`EukheSession`] (the durable
-//! Harness with the eukhe extensions) per worker session, its storage
-//! lease, and the event bridge that turns the shown conversation's durable
-//! events into the daemon wire.
-//!
-//! The Harness owns persistence, the input inbox, retries, compaction, tool
-//! execution, and crash resume. A worker that dies mid-run is relaunched by
-//! the supervisor; its `create` reopens the same storage and `open_session`
-//! resumes the run (no prompt replay, no queue snapshot).
-
 pub(crate) mod bridge;
 pub(crate) mod meta;
 pub(crate) mod suspended;
@@ -345,17 +335,11 @@ impl HostedSession {
     if let Some(previous) = previous {
       previous.stop().await;
     }
-    // The session's provider failover events ride along when this
-    // session owns its model collection (faux-script shared ones have
-    // no runtime).
     let provider_events = self
       .deps()
       .provider_runtime
       .get()
       .map(|runtime| runtime.subscribe());
-    // The retry starts report the live policy (`retry.*`, pi-durable's
-    // defaults when unset), resolved like the Harness resolves it and
-    // re-read per start.
     let settings = Arc::clone(&self.deps().settings);
     let retry_policy = translator::RetryPolicySource::new(move || {
       eukhe_durable::harness::agent::resolve_settings(Some(&settings.harness())).retry
@@ -391,9 +375,6 @@ impl HostedSession {
     let session = lock(&self.session).take();
     let closed = match session.map(Arc::try_unwrap) {
       Some(Ok(session)) => session.close(cx).await,
-      // A command still holds the session for its call: close the
-      // Harness under it (its extensions' services stop with the
-      // last handle).
       Some(Err(shared)) => shared.harness().close(cx).await,
       None => Ok(()),
     };

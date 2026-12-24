@@ -1,11 +1,3 @@
-//! Line-delimited JSON-RPC 2.0 framing for the ACP stdio transport.
-//!
-//! One JSON object per line. Requests carry `method` + `params` + `id`;
-//! responses carry exactly one of `result` / `error`; notifications omit
-//! `id`. Parse failures answer with the JSON-RPC error codes so a client
-//! never sees a dropped line. A response is the editor's answer to a
-//! request this agent sent it (`session/request_permission`).
-
 use serde_json::{json, Value};
 
 /// The request could not be parsed as JSON.

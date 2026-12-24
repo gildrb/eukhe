@@ -1,8 +1,3 @@
-//! A supervisor wire client whose reader runs on its own thread: every
-//! line lands in one ordered log the test waits on (responses by id,
-//! session events by predicate), so no wait ever drops a frame another
-//! wait needs, and a dead supervisor shows as a closed log, not a hang.
-
 #![allow(dead_code)] // each including test binary uses its own subset
 
 use std::io::{BufRead, BufReader, Write};

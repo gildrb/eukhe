@@ -1,9 +1,3 @@
-//! Manual compaction on the durable Harness: the `compact` command admits a
-//! `pi.compaction` task through [`Conversation::compact`] and answers the TS
-//! `CompactionResult`; `abort_compaction` aborts every live compaction task
-//! of the conversation. The `compaction_start`/`compaction_end` frames come
-//! from the event translator (the task's `pi.live` status), not from here.
-
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, JsonValue};
@@ -108,10 +102,6 @@ pub(crate) async fn run_manual_compaction(
     .compact(instructions, cx)
     .await
     .map_err(|error| ManualCompactionError::session(&error))?;
-  // The context size before the summary (TS `tokensBefore`), counted
-  // over the view read above with the session model's tokenizer:
-  // computed after the task commit, so the `compaction_start` frame
-  // never waits on it.
   let tokens_before = context_tokens(&view, &[], &tokenizer);
   let settled = harness
     .wait_for_task(task, cx)

@@ -1,31 +1,3 @@
-//! The saved-session catalog and peer-roster surface (protocol breadth
-//! wave b11): the supervisor arms for `rename_saved_session`,
-//! `delete_saved_session`, and `list_agent_peers` (TS daemon-supervisor
-//! cases), the worker arms the selector forms forward to (TS daemon-mode
-//! cases), and the shared catalog writes (TS daemon-catalog-process
-//! `rename`/`delete`).
-//!
-//! A saved session is a durable storage (`<sessions_dir>/<id>/`) or a
-//! legacy `<id>.jsonl` file not imported yet ([`SessionLocation`]). Its
-//! name lives in the storage's `eukhe.daemon.session` document; reads go
-//! through a read-only view (the session may be live in another process),
-//! and writes to an offline storage happen only while holding its session
-//! lease. Renaming a legacy file imports it first (the import is how it
-//! opens anyway, and the name has no legacy-row form the import carries).
-//! A durable storage records no RLM role (depth, parent): only a legacy
-//! header answers those, so a durable-only session is never "positively
-//! top-level" and never a known depth-0 family row.
-//!
-//! Rename walks the TS ladder: the name-reservation input (live roster row
-//! or saved session, else `Session not found`), the pending-name
-//! reservation, the family name-availability assertion, and then either
-//! the offline catalog rename (the name document, the RLM ledger rename,
-//! the roster row rewrite) or the forward to the live worker. Delete
-//! refuses the active session, tombstones the RLM ledger unless the
-//! session is positively top-level, deletes the storage and legacy file
-//! (trash first, removal fallback — plus the artifact partition), and drops
-//! the roster row.
-
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use std::sync::Arc;
@@ -526,10 +498,6 @@ pub(crate) fn capture_saved_session_delete(
   session_path: &str,
   known_runtime_kind: Option<&str>,
 ) -> SavedDeleteCapture {
-  // The caller picks the path: a non-regular file (a FIFO, a device, a
-  // directory) is never a session, and opening one for reading BLOCKS
-  // indefinitely on Linux (a FIFO waits for a writer) - the capture
-  // reads nothing there.
   let path = Path::new(session_path);
   let regular = path.is_file().then_some(path);
   // The pre-unlink canonical key: captured while the file exists, so a
@@ -710,15 +678,9 @@ impl Supervisor {
       Ok(scope) => scope,
       Err(error) => return reply.failure(&error.to_string()),
     };
-    // The reservation ladder wraps the whole arm — the offline catalog
-    // rename and the live forward alike (TS `withSessionNameReservation`
-    // holds the key across both).
     self
       .with_session_name_reservation(&scope, async {
         if active_session_id.is_none() {
-          // The offline catalog rename (TS `catalog.rename`):
-          // the name document (under the session lease), the
-          // ledger rename, and the roster row rewrite.
           if let Err(error) = rename_saved_session_storage(
             Path::new(session_path),
             &scope.name,
@@ -738,10 +700,6 @@ impl Supervisor {
             );
           }
           self.rewrite_roster_session_name(session_path, &scope.name);
-          // The renamed session file can carry passive scheduled
-          // rows: the catalog snapshot's rows key off the session
-          // file (TS #2487 invalidates the shared snapshot on the
-          // saved-session rename).
           self.invalidate_passive_catalog();
           return reply.success(None);
         }
@@ -874,10 +832,6 @@ impl Supervisor {
     {
       return reply.failure(ACTIVE_DELETE_ERROR);
     }
-    // A worker still hosting the file owns the delete (TS forwards to
-    // a connected owner or refuses while it is unreachable). A
-    // worker another client owns is invisible: the delete answers the
-    // unknown-target error (TS `assertWorkerAccessibleToClient`).
     if let Some(owner) = self.registry.find_by_session_file(session_path).await {
       let owner_id = {
         let descriptor = owner.descriptor.lock().await;
@@ -901,9 +855,6 @@ impl Supervisor {
       return reply.failure("Session worker is recovering; retry the delete once it is reachable");
     }
     let sessions_dir = self.sessions_dir_path();
-    // Phase 1 while the file is alive (the usage read needs it); the
-    // tombstone append waits for the removal to SUCCEED — a failed
-    // delete must not bill a live transcript as deleted spend.
     let capture = capture_saved_session_delete(
       session_path,
       roster_entry
@@ -914,27 +865,13 @@ impl Supervisor {
     let result =
       delete_saved_session_storage(Path::new(session_path), &self.options.agent_dir, &|_| {}).await;
     if deletion_succeeded(&result) {
-      // The deleted session file can carry passive scheduled rows: the
-      // catalog snapshot must rescan instead of serving them (TS #2487
-      // invalidates the shared snapshot on the saved-session delete).
       self.invalidate_passive_catalog();
       tombstone_saved_session_delete_captured(
         &self.options.agent_dir,
         sessions_dir.as_deref().unwrap_or(&self.options.agent_dir),
         &capture,
       );
-      // The deleted file's binding dies with it: a stale id for the
-      // session can never rebind again (no successor worker can take
-      // the file over), so the entries drop instead of leaking for
-      // the daemon's lifetime. `canonical` was resolved while the
-      // file still existed - the same key the table stores.
       self.session_bindings.forget_file(&canonical);
-      // The tombstone above changed the ledger, whether or not the
-      // deleted session had a roster row (a subagent of a stopped
-      // parent has none - its only row was the saved listing's):
-      // every successful delete refreshes the bucket, and only the
-      // row removal stays conditional. The refreshed rows and the
-      // removal ship in one push.
       let changed = self.refresh_deleted_descendant_usage().await;
       let removed_ids = match roster_entry {
         Some(entry) => {
@@ -1174,15 +1111,7 @@ impl Worker {
     }
     let sessions_dir = crate::paths::sessions_dir(&self.config.agent_dir)
       .unwrap_or_else(|_| self.config.agent_dir.join("sessions"));
-    // Phase 1 while the file is alive (the usage read needs it); the
-    // tombstone append waits for the removal to SUCCEED — a failed
-    // delete must not bill a live transcript as deleted spend.
     let capture = capture_saved_session_delete(session_path, None);
-    // TS `delete_saved_session`: the hook runs between the session's
-    // removal and the artifact partition's removal — the durable job
-    // cancel (belt: the partition removal is the load-bearing delete,
-    // a failed removal still leaves cancelled jobs that can never
-    // fire).
     let result = delete_saved_session_storage(path, &self.config.agent_dir, &|deleted| {
       self.cancel_deleted_session_jobs(deleted);
     })
@@ -1519,11 +1448,6 @@ mod tombstone_usage_tests {
         name: "w".into(),
       })
       .unwrap();
-    // The delete goes through a final-component symlink to the
-    // child, and the REAL two-phase flow runs the tombstone only
-    // AFTER the delete removed the link: the capture happens while
-    // the link exists, the unlink lands, then phase 2 must still
-    // key the edge at the target the link pointed at.
     let link = sessions_dir.join("link-to-child.jsonl");
     std::os::unix::fs::symlink(&child, &link).unwrap();
     let capture = capture_saved_session_delete(&link.to_string_lossy(), Some("subagent"));

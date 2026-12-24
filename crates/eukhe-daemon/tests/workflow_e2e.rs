@@ -1,17 +1,3 @@
-//! Dynamic workflows end to end: a real supervisor, a parent worker whose
-//! faux model calls the `workflow` tool, and real faux child workers the
-//! script's `agent()` calls spawn as silent RLM children.
-//!
-//! The `workflow` call returns at once and the run goes on in the
-//! background. The run fans out three agents with `parallel`, pipes two
-//! items through two stages with `pipeline` (the first stage asks for a
-//! schema), and returns every answer in one `[job-settled job:workflow-N]`
-//! report that starts a parent turn; the parent gets no child reports, and
-//! the `workflow_activity` lane shows the finished run. A second run of
-//! size small hits the agent budget: the calls past `max_agents` give
-//! `null`, and the report names why. Ten writing agents in one
-//! `parallel()` start in waves of at most `budget.writers`.
-
 #![allow(clippy::too_many_lines)]
 
 use std::path::{Path, PathBuf};

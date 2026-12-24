@@ -1,7 +1,3 @@
-//! Daemon-owned session metadata kept in the durable storage: the session
-//! name (`rename` / `set_session_name`) and the once-per-session Anthropic
-//! warning marker. One session-scope document, `eukhe.daemon.session`.
-
 use std::path::Path;
 use std::sync::Arc;
 

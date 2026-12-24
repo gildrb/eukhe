@@ -1,18 +1,3 @@
-//! The first-prompt gate of sibling children: children of one parent on
-//! the same model in the same working directory send the same system
-//! prompt and tool list, so their first requests share one prompt-cache
-//! prefix. The provider (Anthropic) makes a cache entry readable only once
-//! the response of the request that writes it has begun: siblings prompted
-//! at the same instant each write the whole prefix and none reads it.
-//! So the first prompt of a cohort (the leader) goes at once, and the
-//! others (its followers) wait until the leader's first response landed
-//! (its usage shows in its stats), the leader settled without one or
-//! cannot be read, or [`FOLLOWER_CAP`] passed; a cohort whose leader landed
-//! lets every later prompt through at once.
-//!
-//! The gate is in memory, per host process: a child this process did not
-//! create (a rerun after a restart) has no cohort and is prompted at once.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};

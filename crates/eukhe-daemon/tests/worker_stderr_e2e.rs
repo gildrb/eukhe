@@ -1,13 +1,3 @@
-//! Per-worker stderr capture e2e against the real supervisor and worker
-//! binaries: a worker's stderr lands in its per-worker log under the
-//! daemon's logs dir, a worker that never comes up reports the captured
-//! stderr tail in the create failure, and the spawn-time prune bounds the
-//! retained logs. The never-ready case is driven by a socket dir turned
-//! into a plain file under the serving supervisor: the worker's socket
-//! lives beside the supervisor's, so the worker dies at the socket-path
-//! preparation with the failure on its (captured) stderr, and the
-//! supervisor's probe budget runs out against a dead worker — no
-//! test-only fault hook, just the real bind path failing.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -76,9 +66,6 @@ fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
   let socket = dir.path().join("daemon.sock");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(agent_dir.join("logs")).expect("logs dir");
-  // Retention pressure: more leftover logs than the daemon keeps, each
-  // older than anything this run writes (backdated mtimes, the
-  // session-archive test convention).
   for index in 0..70 {
     let path = agent_dir
       .join("logs")
@@ -110,10 +97,6 @@ fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
     "the worker's stderr output is in its per-worker log: {contents}"
   );
 
-  // The spawn-time prune kept the newest logs only: the aged leftovers
-  // collapse to the retention cap, and this run's fresh log rides above
-  // it inside the prune-protection window (never a prune target while
-  // its launch could still be settling).
   let remaining = worker_stderr_logs(&agent_dir);
   assert!(remaining.len() <= 65, "retention is bounded: {remaining:?}");
   assert!(remaining.contains(&format!("worker-{session_id}.stderr.log")));
@@ -135,22 +118,11 @@ fn never_ready_worker_failure_carries_the_captured_stderr_tail() {
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
 
-  // The supervisor reads this override at launch time
-  // (`WORKER_CONNECT_TIMEOUT_ENV`, crate-private): a short probe budget
-  // turns the dead worker into the not-ready failure in seconds instead
-  // of the default launch window.
   let _daemon = spawn_daemon(
     &socket,
     &agent_dir,
     ("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "2000"),
   );
-  // Worker sockets live beside the supervisor's: once the supervisor is
-  // bound, its socket dir moves aside (a socket file's listener keeps
-  // serving through the moved path; a Linux abstract name stays the
-  // original path) and a plain file takes the dir's place, so the
-  // worker's socket dir is un-creatable (ENOTDIR, even for root) and
-  // the real worker dies at its socket-path preparation with the
-  // failure on stderr — the exact silent death the capture exists for.
   let served_dir = dir.path().join("served");
   std::fs::rename(&socket_dir, &served_dir).expect("move the socket dir aside");
   std::fs::write(&socket_dir, "the worker's socket dir would live here\n")

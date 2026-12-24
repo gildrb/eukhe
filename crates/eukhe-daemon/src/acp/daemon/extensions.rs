@@ -1,6 +1,3 @@
-//! The `_eukhe/` request methods: each maps to the daemon commands of the
-//! hosted session (`crates/eukhe-sdk/README.md`, `crates/eukhe-sdk/acp.schema.json`).
-
 use eukhe_types::acceptance::{AcceptanceState, CheckSpec};
 use eukhe_types::budget::{BudgetAmounts, RunLimits};
 use eukhe_types::daemon::{BudgetReply, DaemonCommand, DaemonErrorInfo};

@@ -1,27 +1,3 @@
-//! Worker session-end kernel disposal e2e (TS `closeSession` parity):
-//! TS disposes a session's kernel at every session end — `closeSession` ->
-//! `AgentSessionRuntime.dispose` -> `AgentSession.disposeAsync` ->
-//! `IpythonKernelProvisioner.dispose` (final namespace snapshot, then the
-//! `python -m rlm.repl` process exits) — and the daemon worker is the host
-//! that keeps the session's kernel pool alive past the session, so the
-//! worker must dispose the session's kernels explicitly on each end
-//! path. Every end path here ends the *worker process* too, and a process
-//! exit runs no destructors, so each assertion catches exactly the
-//! missing-dispose leak: a kernel that survives would be orphaned forever.
-//!
-//! 1. `kill` (user delete): the kernel must die with the session.
-//! 2. `shutdown` (daemon stop): the workers dispose their kernels before
-//!    the process exit.
-//! 3. Supervisor SIGKILL (the `exit_orphaned` supervisor-lost exit): the
-//!    orphaned worker disposes its kernel before its own exit - also when
-//!    its turn is wedged inside a kernel cell (the ongoing-work cap).
-//!
-//! The kernel Python is ambient product state (the auto-bootstrapped kernel
-//! venv); like the other live-kernel verifiers, these tests skip (with a
-//! note) on machines without a live install. Each test follows the kernels
-//! its own supervisor's workers started (found while the supervisor
-//! lives, so a kernel orphaned by the leak stays followed), so the kernels
-//! of other runs on the same box never interfere.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -101,9 +77,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Da
       // Hermetic agent dir: the ambient environment may export a real
       // agent dir; point every fallback at the test sandbox instead.
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // The supervisor-lost exit window its workers inherit (TS
-      // `workerSupervisorLostExitMs`; the env flows to the workers the
-      // supervisor spawns).
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         lost_window_ms,
@@ -290,9 +263,6 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
   daemon.child.kill().expect("SIGKILL supervisor");
   let _ = daemon.child.wait();
 
-  // The orphaned worker exits on the lost window and disposes its
-  // kernel on the way out. Budget: the first availability check lands
-  // 1.5s after boot and the window is 5s, so 90s covers slow boxes.
   await_kernels_gone(&kernels, Duration::from_secs(90));
 }
 
@@ -347,8 +317,5 @@ fn orphan_exit_disposes_a_wedged_cell_kernel_within_the_bound() {
   daemon.child.kill().expect("SIGKILL supervisor");
   let _ = daemon.child.wait();
 
-  // Budget: the 5s check cadence finds the socket gone and the next
-  // check past two 2s windows exits (~10s), far below the hour-long
-  // cell; 90s covers slow boxes.
   await_kernels_gone(&kernels, Duration::from_secs(90));
 }

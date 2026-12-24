@@ -1,7 +1,3 @@
-//! End-to-end verifier for the `/model` picker's catalog surface: the
-//! daemon's `get_model_catalog` command must serve the local registry
-//! snapshot (the built-in catalog plus models.json, with the providers
-//! that have configured auth).
 use std::path::Path;
 use std::time::Duration;
 
@@ -126,9 +122,6 @@ fn a_bundle_without_a_compiled_model_still_lists_it() {
   let _serial = DAEMON_E2E
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
-  // The default short prefix: a worker socket sits beside the supervisor
-  // socket, and under macOS's per-user temp dir a longer dir name pushes
-  // it past the 103-byte socket-path limit.
   let temp = tempfile::TempDir::new().expect("temp dir");
   let dir = temp.path();
   let agent_dir = dir.join("agent");

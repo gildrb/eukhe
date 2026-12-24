@@ -1,22 +1,4 @@
-//! End-to-end verifier for the queued-input delivery projection: a busy
-//! session parks steering/follow-up prompts, the busy run's end delivers
-//! them into the next run, and every pickup must reach attached clients
-//! as a `session_action_update` BEFORE the delivered run starts (TS
-//! `_pumpSessionInputs` emits the queue update at the action's
-//! `preparing` transition). A delivered message that stays in the
-//! projection for the duration of its own turn renders as a stale
-//! queue strip row (dogfood P0: the steered message sends but still
-//! shows in the queue), and a queued edit addressed against the stale
-//! row is rejected as `rejected` even though the user sees it parked.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -229,9 +211,6 @@ fn serve(
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never recorded.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -248,11 +227,6 @@ fn serve(
     reader.read_exact(&mut body_bytes)?;
   }
   let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-  // The request's new user rows: the user messages after its last
-  // assistant reply (the session's transcript goes verbatim, so the
-  // queued items a run delivers are one user row each). Each row's
-  // text, whether the provider payload carries it as a plain string or
-  // as text parts.
   let messages = body["messages"].as_array().map_or_default(Vec::as_slice);
   let new_rows = messages
     .iter()
@@ -270,9 +244,6 @@ fn serve(
       _ => None,
     })
     .collect();
-  // The gated busy turn: its answer parks until the test releases the
-  // hold (the full parked lane was observed while the turn was busy).
-  // The gate matches the prompt TEXT of the last user row.
   let marker_text = new_texts.last().cloned().unwrap_or_default();
   let gate_observed = hold.observe(&marker_text);
   let index = {
@@ -437,9 +408,6 @@ fn action_updates_with(events: &[Value], steering: &[&str], follow_ups: &[&str])
 fn queue_pickup_projection_reaches_clients_before_the_delivered_turn_starts() {
   let (_dir, mock, _supervisor, mut client, session_id) = setup("queue-pickup");
 
-  // Turn one runs (the mock HOLDS its answer until the parked lane was
-  // observed, so the busy window holds under any load), and three
-  // prompts park behind it: two steers and one follow-up.
   mock.hold_busy_turn("turn one");
   let started = client.send(
     "p1",
@@ -472,13 +440,6 @@ fn queue_pickup_projection_reaches_clients_before_the_delivered_turn_starts() {
   // answer; release it and watch the boundary drain the lane.
   mock.release_busy_turn();
 
-  // Everything drains in two model requests: turn one, then ONE run for
-  // the whole parked queue. Adapted to pi-durable: at a run's end the
-  // final boundary places the queued steers AND follow-ups into the next
-  // run together (spec §6; the old turn runner drained the steering lane
-  // as its own turn first), and the root sends its own transcript
-  // verbatim, so that one request carries each queued item as its own
-  // user row, in lane order.
   wait_for_run_ends(&mut client, 2, "turn one and the delivered queue's run");
   client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
   assert_eq!(
@@ -509,13 +470,6 @@ fn queue_pickup_projection_reaches_clients_before_the_delivered_turn_starts() {
     "the queue drains in lane order"
   );
 
-  // The pickup projection: the delivered batch leaves the queue
-  // projection BEFORE its turn starts (TS emits at the `preparing`
-  // transition). A delivered message that stays projected for the whole
-  // turn renders as a stale strip row and poisons browse-edit addresses.
-  // The steers and the follow-up are picked up together (above), so
-  // all three leave the projection in the one pickup update ahead of
-  // the one delivered run, which it shows `preparing`.
   let agent_starts: Vec<usize> = client
     .events
     .iter()
@@ -573,13 +527,6 @@ fn wait_for_run_ends(client: &mut Client, runs: usize, what: &str) {
 fn multi_item_queue_delivers_every_item_in_lane_order() {
   let (_dir, mock, _supervisor, mut client, session_id) = setup("queue-multi");
 
-  // A busy turn with a full parked lane: three steers and three
-  // follow-ups behind it (dogfood: the queue appeared to accept only
-  // one message). The mock HOLDS the busy turn's answer until the
-  // six-item lane was observed, so the parked window holds under any
-  // load (a wall-clock answer delay flakes full batteries: the turn
-  // settled mid-admissions and the runner legitimately drained the
-  // parked-at-pickup prefix before the full projection existed).
   mock.hold_busy_turn("turn zero");
   let started = client.send(
     "p1",
@@ -612,13 +559,6 @@ fn multi_item_queue_delivers_every_item_in_lane_order() {
   // answer; release it so the boundary drains deterministically.
   mock.release_busy_turn();
 
-  // Two calls run: the starter, then ONE call for the whole parked
-  // queue. Adapted to pi-durable: at a run's end the final boundary
-  // places the queued steers and follow-ups into the next run together
-  // (spec §6), where the old turn runner ran the steering lane's call
-  // ahead of a second call for the follow-up lane. The root sends its
-  // own transcript verbatim: each queued item is its own user row, the
-  // steering rows lead.
   wait_for_run_ends(&mut client, 2, "the starter and the queue's call");
   client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
   assert_eq!(
@@ -685,9 +625,6 @@ fn queue_delivery_projects_the_active_action_phases_around_the_turn() {
   wait_for_projection(&mut client, &[], &["follow C"], "parked lane");
   // Release: the busy turn settles and the follow-up's turn runs.
   mock.release_busy_turn();
-  // Readiness wait for the follow-up's turn to reach the mock (the
-  // second request): the drain window is the poll interval, so the
-  // wait observes the request rather than sleeping blind.
   let deadline = Instant::now() + Duration::from_secs(30);
   while mock.count() < 2 {
     client.drain_until_quiet(Duration::from_millis(200), Duration::from_secs(60));
@@ -704,11 +641,6 @@ fn queue_delivery_projects_the_active_action_phases_around_the_turn() {
     "turn one, then follow C's turn: {:?}",
     mock.request_log()
   );
-  // The settle's projection (empty lanes, no active action) lands right
-  // after the turn's unwind frames — an observable readiness wait, not
-  // a fixed quiet window: the runner's post-turn work can outlast any
-  // fixed drain under load, and the parked-lane projections before the
-  // delivery (non-empty lanes) never match this shape.
   let deadline = Instant::now() + Duration::from_secs(30);
   let settled_index = loop {
     client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
@@ -768,9 +700,6 @@ fn queue_delivery_projects_the_active_action_phases_around_the_turn() {
     "the pickup projection precedes the delivered turn's start (events: {:?})",
     event_types(events)
   );
-  // The turn's first row is the accepted prompt; the `committing`
-  // projection lands after it (the Starting row drops as the prompt
-  // becomes visible in the conversation).
   let user_row = events
     .iter()
     .enumerate()

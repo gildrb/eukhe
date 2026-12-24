@@ -6,9 +6,6 @@ use crate::worker::durable_host::wire_messages::entry_wire_message;
 
 const CAUSE: &str = "The session worker stopped responding for 60s";
 
-/// A turn the supervisor interrupted goes on by itself: three reopens
-/// continue it, each with its continuation and its row; the fourth ends
-/// the run with its report. A new input starts the count again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_interrupted_turn_continues_three_times_then_ends() {
   let fixture = Fixture::new();
@@ -86,8 +83,6 @@ async fn an_interrupted_turn_continues_three_times_then_ends() {
   );
 }
 
-/// A replayed declaration (the reopen's reply was lost) writes no second
-/// row and no second continuation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replayed_declaration_continues_once() {
   let fixture = Fixture::new();

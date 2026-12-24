@@ -1,7 +1,3 @@
-//! The legacy subagent topology surfaces (moved with their concern):
-//! the pre-ledger per-parent registry reader with its bounded
-//! header-line probe, and the per-child display sidecar entry with
-//! its atomic writer.
 use std::io::Write as _;
 
 use anyhow::Context as _;
@@ -116,9 +112,6 @@ pub fn write_rlm_subagent_display(entry: &RlmSubagentDisplayEntry) -> Result<boo
   let dir = Path::new(&entry.session_dir);
   fs::create_dir_all(dir)?;
   let payload = serde_json::to_string(entry)?;
-  // TS `writeFileAtomicSync` temp naming (`${path}.${pid}.${uuid}.tmp`): a
-  // unique temp per writer, so two processes writing the same display file
-  // (a raced admission and its re-adoption) never share one temp.
   let temp = dir.join(format!(
     "rlm-subagent.json.{}.{}.tmp",
     std::process::id(),
@@ -131,9 +124,6 @@ pub fn write_rlm_subagent_display(entry: &RlmSubagentDisplayEntry) -> Result<boo
   eukhe_core::platform::perms::set_private_mode(&mut options);
   let mut file = options.open(&temp)?;
   file.write_all(format!("{payload}\n").as_bytes())?;
-  // TS `writeFileAtomicSync(..., { fsync: true })`: the temp is durable
-  // before the rename, so a crash mid-write leaves a stale temp and the
-  // previous file intact - never a half-written display state.
   file.sync_all()?;
   std::fs::rename(&temp, dir.join("rlm-subagent.json"))
     .with_context(|| format!("persist rlm-subagent display at {}", dir.display()))?;

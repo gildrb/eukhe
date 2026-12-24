@@ -1,20 +1,3 @@
-//! Copy-on-write subagent workspaces (S3) e2e through the product surfaces.
-//!
-//! One real supervisor, a real parent worker whose faux model splits its
-//! work through the kernel `rlm.split`, and a real scripted child worker
-//! per half (the other half, given a scope the test never touches, is
-//! deleted at once: every child runs the one child script). The parent's
-//! workspace holds `a.txt`, `b.txt` and `c.txt`; after the split the
-//! parent edits `b.txt` and `c.txt`, the child (in its own copy, its
-//! scope `a.txt` and `c.txt`) edits `a.txt` and `c.txt`. At the child's
-//! end its changes come back into the parent's workspace: `a.txt` is
-//! taken, `b.txt` keeps the parent's edit, and `c.txt` is a conflict that
-//! keeps the parent's content while the child's version stays under the
-//! workspace's `conflicts/`.
-//!
-//! The kernel Python is this checkout's runtime
-//! (`eukhe-core/tests/support/kernel_runtime.rs`).
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -39,9 +22,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn(
     supervisor_command(socket, agent_dir)
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-      // The kernel's bundled skills: a binary built outside the
-      // checkout (`CARGO_TARGET_DIR`) finds them through the package
-      // dir.
       .env(
         "EUKHE_PACKAGE_DIR",
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),

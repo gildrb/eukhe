@@ -139,7 +139,8 @@ pub(crate) fn policy(layout: &Layout<'_>, workspace: &Path) -> PathPolicy {
       .path
       .into_iter()
       .flat_map(std::env::split_paths)
-      .map(|dir| PathRule::Dir(workspace.join(dir))),
+      .filter(|dir| dir.is_absolute())
+      .map(PathRule::Dir),
   );
 
   secret.extend(

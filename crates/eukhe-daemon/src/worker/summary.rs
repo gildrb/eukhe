@@ -1,8 +1,3 @@
-//! The worker's client-visible surface: summaries, connection state, the
-//! queue projection, the roster push, and the event emission family. Every
-//! read comes from the shown conversation's event mirror on the core, so a
-//! summary never waits on the Harness.
-
 use std::time::Duration;
 
 use super::durable_host::bridge::{QueuedMode, ShownView};
@@ -134,9 +129,6 @@ impl Worker {
       self.user_bash.is_running(),
       quota_park(&self.session),
     );
-    // The worker's roster-delta counter at snapshot time and the
-    // process instance that read it: the supervisor's pull gate orders
-    // this summary against in-flight deltas.
     summary.roster_delta_sequence = Some(
       self
         .roster_delta_sequence
@@ -168,12 +160,6 @@ impl Worker {
     let settings = self.session_settings(core);
     let catalog = shown_model(core, &self.session);
     let model = catalog.as_ref();
-    // TS `createAgentConnectionState` carries `contextUsage:
-    // session.getContextUsage()` in every attach snapshot, so the
-    // client's first frame reads the tray's context usage off the
-    // snapshot instead of blocking on a `get_session_stats`
-    // round-trip. The same mirror count `get_session_stats` serves:
-    // `None` without a model context window.
     let context_usage = mirror
       .zip(model.and_then(crate::state_getters::ContextMeter::of_model))
       .map(|(mirror, meter)| crate::state_getters::mirror_context_usage(&mirror.entries, &meter));

@@ -1,17 +1,3 @@
-//! The restart budget of one worker: the failures inside the restart
-//! window, on the monotonic clock. A failure past the budget gives the
-//! worker up; any other failure relaunches it after a pause that doubles
-//! with each failure in the window.
-//!
-//! The rule is one pure call, [`decide`], to the compiled Bend model
-//! (`bend/ffi_supervise.bend` over bend/supervise.bend `decide`): the ages
-//! of the failures in the window, in ms, newest first, relative to the
-//! last failure, and the gap in ms since it. The laws `restart_window_*`,
-//! `restart_counts_ages`, `restart_decide_verdict`, `restart_failures_recent`
-//! and `restart_gives_up` (`laws/supervise.bend`, A1-A4) pin the decision. The budget keeps
-//! the clock: it measures every failure in whole ms from its first one, so
-//! the gaps telescope and the ages carry no rounding drift.
-
 use std::time::{Duration, Instant};
 
 use crate::timeouts::{

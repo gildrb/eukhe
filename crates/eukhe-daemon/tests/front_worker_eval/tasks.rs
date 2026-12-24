@@ -1,8 +1,3 @@
-//! The golden tasks: each asks for one file, gets three context messages,
-//! a redirect, a status question and an unrelated request while its first
-//! (long) tool call runs, and is scored by the file the work leaves
-//! behind plus the unrelated request's answer.
-
 /// One golden task.
 pub struct Task {
   pub id: &'static str,

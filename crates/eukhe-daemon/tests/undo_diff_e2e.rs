@@ -1,14 +1,3 @@
-//! `/undo` and `/diff` end to end: a real supervisor and worker, the
-//! scripted faux model editing files of the workspace with `bash` over two
-//! prompts of two model rounds each (a prompt is one snapshot, whatever
-//! its rounds), each prompt also writing a file outside the workspace (an
-//! irreversible effect the ledger records). `get_turn_diff` shows the
-//! second prompt's change (and, with `all`, both); two `undo_turn` restore
-//! the workspace as it was before the first prompt, each naming the
-//! irreversible effect of the prompt it undid (printed under
-//! `Not undone (irreversible):`) and leaving the outside
-//! files; a third is refused with `nothing_to_undo`.
-
 use std::path::Path;
 use std::time::Duration;
 

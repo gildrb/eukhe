@@ -1,8 +1,3 @@
-//! Worker -> supervisor link for cross-worker requests. Each command uses
-//! an independent JSONL socket so a long-running supervisor request cannot
-//! serialize roster and message admission behind its response.
-//! Requests are retried only when a write fails before the command is sent.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

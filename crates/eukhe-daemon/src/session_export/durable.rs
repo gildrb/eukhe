@@ -1,7 +1,3 @@
-//! `export_html` / `export_jsonl` over the live main conversation: its
-//! fork-aware history mapped to session-file rows by eukhe-core's
-//! [`export_rows`] (the mapping the CLI `session export` shares).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};

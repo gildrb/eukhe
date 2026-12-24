@@ -1,19 +1,3 @@
-//! Per-worker stderr capture for spawn diagnostics: each session worker's
-//! stderr goes to a per-worker log file under the daemon's logs dir
-//! (`<agent-dir>/logs/`, the same layout as the supervisor's own rotating
-//! log), and a bounded tail of that file rides the not-ready launch errors
-//! (the Codex `app-server-daemon` behavior: `pid_start.rs` opens the file,
-//! `pid.rs` reads a 4 KiB tail into the "did not become ready" context).
-//!
-//! Retention rule: the file is truncated at every spawn of its worker, so
-//! it holds exactly the current launch's stderr (never the previous
-//! attempt's), and the spawn-time prune keeps only the newest
-//! [`RETAINED_FILES`] worker logs by modified time, deleting the older
-//! ones — but never a log younger than [`PRUNE_PROTECTION_SECS`] and
-//! never the just-opened log itself (coarse-mtime ties could sort either
-//! into the deletion window). The tail a not-ready error carries is the
-//! last [`TAIL_BYTES`] of the file.
-
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -95,9 +79,6 @@ fn prune_retained(logs_dir: &Path, keep: &Path, matches: impl Fn(&str) -> bool) 
     })
     .filter_map(|path| {
       let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-      // A future mtime (clock skew) reads as not-yet-elapsed, i.e.
-      // protected: a skewed clock must not turn a fresh launch's
-      // log into a prune target.
       let fresh = modified.elapsed().map_or(true, |age| {
         age < std::time::Duration::from_secs(PRUNE_PROTECTION_SECS)
       });
@@ -357,10 +338,6 @@ mod tests {
     // A foreign file in the logs dir is never pruned (the daemon's
     // own log lives here too).
     let daemon_log = write_log(&logs_dir, "daemon.sock.abcd1234.log", "supervisor line\n");
-    // The just-opened log is the pathological case Macroscope flagged:
-    // it sorts OLDEST (a coarse-mtime tie would do this), so the prune
-    // must spare it from the deletion window instead of unlinking it
-    // while the worker still holds its descriptor.
     let keep = logs_dir.join("worker-000.stderr.log");
     prune_retained(&logs_dir, &keep, worker_stderr_log_name);
     let mut remaining: Vec<String> = std::fs::read_dir(&logs_dir)
@@ -445,9 +422,6 @@ mod tests {
   fn prune_spares_a_fresh_burst_of_launches() {
     let dir = tempfile::tempdir().expect("temp dir");
     let logs_dir = dir.path().join("logs");
-    // A same-tick launch burst: every log carries the current
-    // modified time, so every one is inside the prune-protection
-    // window and no spawn's prune may touch another's fresh log.
     for index in 0..(RETAINED_FILES + 6) {
       write_log(
         &logs_dir,

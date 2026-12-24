@@ -1,18 +1,4 @@
-//! End-to-end verifier for interactive provider-failure handling: a daemon
-//! worker session against a failing (then healing) OpenAI-compatible mock
-//! must retry the turn per the shared retry policy, surface each retry
-//! (`auto_retry_start`), close the loop (`auto_retry_end`), render the
-//! failed assistant message, and end the turn with the error. The
-//! success-after-retry path must settle the same loop with `success: true`.
-// Pedantic-gate dispositions (fleet-uniform ruling; see this lane's PR for
-// the full rationale).
-// Stack-resident futures by design on the daemon's hot paths; boxing the
-// call sites for a lint tick is a perf regression with zero correctness gain.
 #![allow(clippy::large_futures)]
-// 64-bit-only targets; the narrowing casts sit at OS boundaries
-// (pid/fd/time/size) where the values are bounded by the kernel - the
-// dead-guard expect()s would add panic paths where silent wrap was
-// deliberate.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,
@@ -154,9 +140,6 @@ fn serve(
       break;
     }
   }
-  // Only the completion calls (POST) are the daemon's: anything else on
-  // the port (a localhost port scanner's `GET /v1/models`) is answered
-  // 404 and never counted.
   if !head.starts_with("POST ") {
     return stream
       .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -172,10 +155,6 @@ fn serve(
   if content_length > 0 {
     reader.read_exact(&mut body_bytes)?;
   }
-  // The chat-memory compactor of a world with chat memory on
-  // (`setup_world`) runs on its own provider, routed under `/memory`: it
-  // always succeeds and never counts, so the counter and the scripted
-  // failures stay the session's provider requests.
   let memory_request = head
     .lines()
     .next()
@@ -384,9 +363,6 @@ fn setup_world(
           ]
       }
   });
-  // A fast retry policy so the test asserts the loop, not the delays.
-  // No session title: its background request to the same provider
-  // would add to the request counts the tests assert.
   let mut settings = json!({
       "retry": { "enabled": true, "maxRetries": 2, "baseDelayMs": 50 },
       "titles": { "generate": false }
@@ -486,9 +462,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
   // The retry policy applied: one initial request plus two retries.
   assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
 
-  // The accepted user message is a message_start + message_end pair
-  // (TS wire), and an unchanged queue projection stays silent (TS
-  // `_emitQueueUpdate` dedup): no session_action_update frames here.
   let types = event_types(&client.events);
   assert!(
     !types.iter().any(|t| t == "session_action_update"),
@@ -530,9 +503,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     .expect("error message")
     .contains("mock provider overloaded"));
   assert_eq!(starts[1]["attempt"], 2);
-  // Each retry start's delay is a full-jitter draw under its ladder step
-  // (50ms then 100ms: [0, 50] and [0, 100]); no Retry-After here. The
-  // upper band keeps rounding headroom.
   for (start, base) in starts.iter().zip([50u64, 100u64]) {
     let delay = start["delayMs"].as_u64().expect("delayMs");
     let high = base * 7 / 5;
@@ -568,9 +538,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     .expect("error message")
     .contains("mock provider overloaded"));
 
-  // The turn ends with the TS `turn_end` shape: the terminal frame
-  // carries the failed assistant message as its payload (no separate
-  // error field on the frame — TS `turn_end` never carries one).
   let turn_end = client
     .events
     .iter()
@@ -590,10 +557,6 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     "the failed turn ran no tools"
   );
 
-  // The single-line retry UX (SANCTIONED DIVERGENCE, operator ruling
-  // 2026-09-23): the episode leaves ONE durable outcome row — the
-  // terminal line, broadcast after `auto_retry_end` as a custom-row
-  // message pair — instead of only the per-attempt error rows TS keeps.
   let outcome_pair: Vec<&Value> = client
     .events
     .iter()
@@ -878,9 +841,6 @@ fn auto_continuation_refuses_after_the_402_corpse() {
     "never reached",
     MockRejection::PaymentRequired,
   );
-  // Start the run through the session command path, like the operator's
-  // live session: `/auto <task>` turns autonomous mode on and submits the
-  // task, which drives the first turn.
   client.wire.send_command(
     "g1",
     &json!({
@@ -890,9 +850,6 @@ fn auto_continuation_refuses_after_the_402_corpse() {
     }),
   );
   let done = client.request("g1");
-  // The durable `/auto` command answers once the run is on and its task
-  // submitted: the run continues in-run (pi-durable's `on_yield`
-  // continuation), so the turn's failure is observed after the answer.
   assert_eq!(done["success"], true, "the /auto command answers: {done}");
   let is_outcome_start = |event: &Value| {
     event.get("type").and_then(Value::as_str) == Some("message_start")
@@ -1150,11 +1107,6 @@ fn provider_failure_surfaces_on_the_direct_transport_path() {
       _ => {}
     }
   }
-  // The response and the per-connection event fan-out are separate writer
-  // tasks, so under load the trailing event frames can land just after the
-  // response. Drain with a bounded wait until the retry loop settled; the
-  // events themselves still prove live streaming (the worker has no
-  // post-response replay mechanism).
   let settle = Instant::now() + Duration::from_secs(10);
   loop {
     let mut retry_starts = 0;
@@ -1256,12 +1208,6 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
     "recovered reply"
   );
 
-  // One `agent_end` per agent run, carrying the run's whole message set.
-  // pi-durable retries inside the run (its generation's attempt loop:
-  // the failed attempts stay in the run, the next attempt starts after
-  // the backoff without a run boundary), so the recovered episode is ONE
-  // run — not TS's restarted run per retry with its own
-  // `agent_start`/`turn_start` and `messages.slice(0, -1)` payloads.
   let agent_ends: Vec<&Value> = client
     .events
     .iter()

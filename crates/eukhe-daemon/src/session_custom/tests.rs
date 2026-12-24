@@ -7,7 +7,6 @@ use crate::worker::Worker;
 
 const SESSION: &str = "custom-session";
 
-/// `(customType, content)` of the main conversation's custom rows.
 async fn custom_rows(worker: &Worker) -> Vec<(String, Value)> {
   worker_rows(worker, "eukhe.custom")
     .await
@@ -38,7 +37,6 @@ fn custom_rows_serialize_with_custom_role() {
   assert_eq!(value["details"]["success"], false);
 }
 
-/// A worker whose first run holds the model request (later inputs queue).
 async fn busy_worker() -> (tempfile::TempDir, std::sync::Arc<Worker>) {
   let (dir, worker) = created_worker(
     SESSION,
@@ -93,8 +91,6 @@ fn turn(id: &str, delivery: &str, text: &str) -> Value {
   })
 }
 
-/// `append_custom_message` records the durable custom row (the TS
-/// `sendCustomMessage` default path) and rejects malformed messages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn append_custom_message_records_the_row() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -135,8 +131,6 @@ async fn append_custom_message_records_the_row() {
   assert_eq!(custom_rows(&worker).await.len(), 1);
 }
 
-/// `restore_next_turn` rows land in order before the next delivered
-/// turn's prompt (TS `prefixMessages` order).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restore_next_turn_lands_before_the_next_prompt() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -195,9 +189,6 @@ async fn restore_next_turn_lands_before_the_next_prompt() {
   );
 }
 
-/// `restore_actions` admits each action on its delivery lane and answers
-/// the restored count; the TS-verbatim validation errors fail the command
-/// without admitting anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restore_actions_restores_and_validates() {
   let (_dir, worker) = busy_worker().await;
@@ -273,8 +264,6 @@ async fn restore_actions_restores_and_validates() {
   finish(&worker).await;
 }
 
-/// A restored action's custom row is admitted with it (the entry its input
-/// is placed as), so a restored heartbeat still renders its component.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restore_actions_admits_the_custom_row() {
   let (_dir, worker) = busy_worker().await;
@@ -336,9 +325,6 @@ async fn restore_actions_admits_the_custom_row() {
   finish(&worker).await;
 }
 
-/// The queue-fold anti-spoof on the restore surface: a custom row claiming
-/// a reserved child-status kind refuses the whole snapshot before any
-/// action admits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restore_actions_refuses_the_reserved_child_status_kinds() {
   let (_dir, worker) = busy_worker().await;
@@ -367,9 +353,6 @@ async fn restore_actions_refuses_the_reserved_child_status_kinds() {
   finish(&worker).await;
 }
 
-/// `refine` runs on the main conversation: a local refinement of a
-/// session without storage answers the durable refiner's refusal, and the
-/// failure surfaces as one `refine_failed` session event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refine_surfaces_the_refinement_failure() {
   let (_dir, worker) =
@@ -400,8 +383,6 @@ async fn refine_surfaces_the_refinement_failure() {
   );
 }
 
-/// `reload` answers the TS success (the live inputs this port re-reads are
-/// already fresh).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_answers_success() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -412,10 +393,6 @@ async fn reload_answers_success() {
   assert!(response.data.is_none());
 }
 
-/// TS #2529 `applyStateSessionName`: a rename that changed an existing name
-/// leaves the displayed `session_renamed` notice (with the ` by parent`
-/// suffix when the parent directed it); a first name, or a rename that keeps
-/// the name, leaves none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rename_leaves_a_displayed_notice_only_when_a_name_changed() {
   // Created without a name: the first rename names the session.

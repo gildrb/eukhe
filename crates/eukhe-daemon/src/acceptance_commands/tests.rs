@@ -1,6 +1,3 @@
-//! The acceptance commands over an in-process worker (a scripted faux
-//! session).
-
 use std::path::Path;
 use std::sync::Arc;
 

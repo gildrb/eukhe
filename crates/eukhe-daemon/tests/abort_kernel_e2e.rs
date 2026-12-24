@@ -1,10 +1,3 @@
-//! End-to-end verifier for the interrupt on a running kernel cell (the
-//! dogfood P0 wedge): a daemon worker session whose turn executes a long
-//! kernel cell must abort at once - `abort` cancels the in-flight tool
-//! execution (kernel interrupt + force-abort), the turn unwinds, and the
-//! session returns to ready - instead of running the cell out or wedging
-//! with the loader spinning. Drives the exact worker stack (real kernel,
-//! real turn runner) over the daemon wire.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

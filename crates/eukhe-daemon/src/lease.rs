@@ -1,13 +1,3 @@
-//! Session leases (port of core/session-lease.ts).
-//!
-//! One process may host one runtime per canonical session file. A lease is a
-//! directory `<agent-dir>/session-leases/<sha256(path)>.lock` containing
-//! `owner.json`; acquisition is an atomic rename of a candidate directory, and
-//! stale owners (dead pid, a recycled pid whose start identity changed, or an
-//! owner whose start identity cannot be checked and whose `owner.json` its
-//! holder stopped refreshing) are reclaimed. A separate guard lock serializes
-//! lease updates.
-
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -262,10 +252,6 @@ fn with_lease_guard<T>(
         break;
       }
       Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-        // Every contention consumes the budget, stale or not: a
-        // reclaim that keeps failing (permissions, or a peer
-        // re-creating the guard) must burn out like any other
-        // busy guard instead of spinning past the deadline.
         attempt += 1;
         let exhausted = match deadline {
           Some(deadline) => std::time::Instant::now() >= deadline,
@@ -274,17 +260,6 @@ fn with_lease_guard<T>(
         if exhausted {
           break;
         }
-        // Stale guard: a holder that died without cleanup. The
-        // bare guard carries no holder identity (TS reclaims a
-        // foreign guard by rmdir, so it must stay empty), so the
-        // lease's owner is the stand-in: steal only when the
-        // owner is provably dead or the lease never finished
-        // acquiring. A live owner may hold the guard mid-release;
-        // the one contender a dead owner still allows - another
-        // acquirer racing this one - is tolerated by acquire's own
-        // contention retries. A successful reclaim retries
-        // immediately; anything else falls through to the cadence
-        // so it stays paced.
         if crate::paths::mtime_age(&guard).is_some_and(|age| age > STALE_GUARD_AFTER)
           && match read_owner(directory) {
             Ok(owner) => lease_reclaimable(directory, owner.as_ref()),
@@ -338,10 +313,6 @@ impl SessionLease {
       refresh_stop.take();
     }
     let _ = eukhe_core::session::window::flush_cache(&self.opened_path);
-    // The usage-scan sidecar persists beside the window snapshot, in
-    // the same lease-keyed, best-effort shape: only the lease holder
-    // writes, and a failed write costs the next open its warm resume,
-    // nothing more.
     crate::session_store::persist_info_sidecar(&self.opened_path);
     let _ = with_lease_guard(&self.directory, GuardWait::Fast, || {
       if let Ok(Some(owner)) = read_owner(&self.directory) {
@@ -437,10 +408,6 @@ pub fn acquire_runtime_session_lease(
   eukhe_core::platform::perms::create_dir_all_private(&root)?;
   let directory = lease_directory(agent_dir, &canonical);
 
-  // The open path outlasts the stale window: a guard left by a holder
-  // killed mid-mutation can never be released by its dead owner, and
-  // failing the relaunch while the stale reclaim is still seconds away
-  // would leave a kill -9'd session unrevivable for the whole window.
   with_lease_guard(&directory, GuardWait::ThroughStale, || {
     for _ in 0..3 {
       let token = uuid::Uuid::new_v4().to_string();
@@ -468,10 +435,6 @@ pub fn acquire_runtime_session_lease(
           .open(&owner_path)?
           .write_all((serde_json::to_string_pretty(&owner)? + "\n").as_bytes())?;
       }
-      // The holder touches owner.json each refresh period while the
-      // lease is still its own, so a reader that cannot verify this
-      // process's identity sees that it runs. A lost rename drops the
-      // sender, which ends the thread.
       let (refresh_stop, stopped) = std::sync::mpsc::channel::<()>();
       let refresh_directory = directory.clone();
       let refresh_token = token.clone();
@@ -721,10 +684,6 @@ mod tests {
     std::fs::create_dir(format!("{}.guard", directory.display())).unwrap();
     let started = std::time::Instant::now();
     let lease = acquire_runtime_session_lease(&path, dir.path()).unwrap();
-    // The guard was brand new: a fresh guard is never stolen early,
-    // so success proves the open waited out the stale window. The
-    // guard ages from its creation, a hair before `started`, so the
-    // bound allows that setup gap.
     let elapsed = started.elapsed();
     assert!(
       elapsed >= STALE_GUARD_AFTER.saturating_sub(Duration::from_millis(250)),
@@ -823,9 +782,6 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.jsonl");
     std::fs::write(&path, "{}\n").unwrap();
-    // A dead owner (pid 0) whose guard reads stale but can never be
-    // reclaimed: `remove_dir_all` on a plain file fails on every
-    // retry, root included, so the open must pace itself out.
     let owner = LeaseOwner {
       version: 1,
       token: "dead-holder".to_owned(),

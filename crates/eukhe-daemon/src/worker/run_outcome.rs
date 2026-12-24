@@ -1,28 +1,3 @@
-//! `get_run_outcome`: the session's run outcome, read from its durable
-//! state, as a parent's child-settle watch needs it (omp2 ADR 0004: the
-//! lifecycle derives from the durable tree, not from "idle twice").
-//!
-//! A run in flight (or an input still owed a turn) is `Running`. Otherwise
-//! the last assistant entry is the last run's terminal: a provider error
-//! is `Failed` with the provider's classified kind and an abort is
-//! `Failed` as aborted — a failed run settles now even while background
-//! jobs remain, the failure is what the parent must act on. A run that
-//! answered is `Idle` while background jobs it started (the kernel's
-//! running background bash handles, its own unsettled children and
-//! workflow runs) still
-//! run, since their settlement wakes it into another run; else `Answered`.
-//!
-//! The reply carries the session's progress token (rule H5): its distinct
-//! acts (tool calls with their results, and accepted progress notes:
-//! [`eukhe_core::durable::children::WorkLedger`]), plus its unsettled
-//! children's tokens, plus its kernel
-//! jobs' output progress. So a parent sees this child progress while it
-//! does new work, waits on a busy child of its own, or waits on a
-//! background job that writes output (a long build or test run). Events
-//! are not progress: a child that streams, retries, or repeats the same
-//! calls with the same results keeps its token, and its parent reports it
-//! stalled after `subagentStallMs`.
-
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::acceptance::acceptance_state;
@@ -81,10 +56,6 @@ impl Worker {
         items: None,
       }
     };
-    // A settled run carries the verdict of its acceptance on the final
-    // state (a parent's checks of this child), read from the durable
-    // acceptance, never from the answer, and its account of its work
-    // list (`rlm.items`), read from its document.
     if matches!(
       state.state,
       RlmChildRunState::Answered { .. } | RlmChildRunState::Failed { .. }

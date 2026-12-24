@@ -1,11 +1,3 @@
-//! The read-only state getters: the worker arms for the daemon `get_*`
-//! commands (TS daemon-mode `case "get_connection_state"` ... `case
-//! "get_tool_definition"`). Each handler answers the exact TS wire shape;
-//! the data comes from the shown conversation's event mirror on the core,
-//! the hosted session (its main conversation's agent and context, its
-//! loaded resources, chat memory, and model collection), and the
-//! context-tree cache.
-
 use std::sync::Arc;
 
 use eukhe_ai::auth::AuthOperationOptions;
@@ -518,10 +510,6 @@ async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionRe
   Ok(parts.join("\n\n"))
 }
 
-// The usage math (the model registry resolution the create path shares,
-// the TS `Usage` wire shape, the folds, the durable ledger's own spend, and
-// the legacy-file own/total + by-model computations the child walk reads)
-// lives in the child module.
 mod usage;
 
 pub(crate) use usage::{branch_usage, empty_usage, ledger_usage, worker_model_registry};

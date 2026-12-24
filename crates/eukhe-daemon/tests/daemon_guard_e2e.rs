@@ -1,10 +1,3 @@
-//! The e2e `Daemon` guard (`support/process.rs`) stops the supervisor's
-//! whole tree: the session workers run detached in their own process
-//! groups, so a guard that killed only the supervisor left every worker
-//! running over the temp dir its test then deleted. Both tests pin the
-//! worker (pidfd) before the drop and require it exited once the drop
-//! returns; the supervisor-lost exit window stays at its 5-minute default,
-//! so the worker's own orphan exit cannot explain the death.
 #![cfg(target_os = "linux")]
 
 use std::os::fd::OwnedFd;

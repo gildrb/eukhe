@@ -1,8 +1,3 @@
-//! Kernel `agent_message`/`agent_observe` controllers for daemon workers:
-//! the supervisor-link family roster, worker-to-worker direct peer delivery
-//! (thin-supervisor stage 3) with the supervisor-routed fallback, and the
-//! wire receipt mapping.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,14 +10,6 @@ use eukhe_core::agent_messaging::{
 };
 
 use crate::supervisor_link::SupervisorLink;
-
-// ---------------------------------------------------------------------------
-// Supervisor-link controllers (kernel agent_message/agent_observe bridges)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Durable family edges (the nuclear-family classification)
-// ---------------------------------------------------------------------------
 
 /// One session's durable family identity: the ids its family references it
 /// by, and its recorded parent edge in every identifier form the roster
@@ -210,13 +197,6 @@ fn row_is_parent(row: &Value, identity: &FamilyIdentity) -> bool {
     })
 }
 
-// The kernel agent_message/agent_observe bridge controllers moved to the
-// child modules at the same tree position
-// (agent_messaging::{message,observe}); the re-exports keep the facade's
-// type paths stable (the agent-family e2e verifier), the binding exposes
-// the observe family helper to the tests
-// glob. The durable family-edges concern (FamilyIdentity + the row
-// classification) stays facade-resident: both controllers drive it.
 mod family;
 mod message;
 mod observe;
@@ -262,8 +242,5 @@ impl crate::worker::Worker {
   }
 }
 
-// The controller test battery moved to the child module at the same tree
-// position (agent_messaging::controller_tests); the #[cfg(test)] decl
-// rides at the facade tail.
 #[cfg(test)]
 mod controller_tests;
