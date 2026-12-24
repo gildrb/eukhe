@@ -60,15 +60,6 @@ impl RuntimeKind {
   pub const TOP_LEVEL: Self = Self::Other(String::new());
 }
 
-impl Activity {
-  fn parse(activity: &str) -> Self {
-    match activity {
-      "working" => Self::Working,
-      _ => Self::Other,
-    }
-  }
-}
-
 /// The `lifecycle` of a wire summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -202,17 +193,13 @@ fn activity_label<'a>(summary: &'a Value, options: &'a SessionActivityOptions) -
   if active("isCompacting") {
     return "compacting";
   }
-  if active("isStreaming") {
-    return if active("isRunningTools") {
-      "running tools"
-    } else {
-      "thinking"
-    };
-  }
   // Tool/bash activity classifies the session as running; the label must
   // agree with that classification instead of claiming it needs input.
   if active("isRunningTools") {
     return "running tools";
+  }
+  if active("isStreaming") {
+    return "thinking";
   }
   if active("isBashRunning") {
     return "running bash";
@@ -257,12 +244,7 @@ pub fn summary_work(summary: &Value) -> Option<&'static str> {
 /// Classify work in an older daemon's plain-string session list.
 #[must_use]
 pub fn listed_session_work(summary: &Value) -> Option<&'static str> {
-  work_using(summary, || {
-    summary
-      .get("activity")
-      .and_then(Value::as_str)
-      .is_some_and(|activity| Activity::parse(activity) == Activity::Working)
-  })
+  summary_work(summary)
 }
 
 fn work_using(summary: &Value, working: impl FnOnce() -> bool) -> Option<&'static str> {

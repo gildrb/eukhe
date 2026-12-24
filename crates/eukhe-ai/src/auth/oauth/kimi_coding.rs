@@ -5,6 +5,7 @@ use eukhe_types::pi_ai::ProviderHeaders;
 use futures::future::BoxFuture;
 use serde_json::Value;
 
+use super::colon_suffix;
 use super::device_code::{
   poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
@@ -52,14 +53,6 @@ fn form_request(url: String, fields: &[(&str, &str)]) -> FetchRequest {
     .form(fields)
 }
 
-fn text_suffix(text: &str) -> String {
-  if text.is_empty() {
-    String::new()
-  } else {
-    format!(": {text}")
-  }
-}
-
 async fn start_device_authorization(
   oauth_host: &str,
   signal: &AbortSignal,
@@ -77,7 +70,7 @@ async fn start_device_authorization(
     return Err(js_error(format!(
       "Kimi Code device authorization failed with status {}{}",
       response.status,
-      text_suffix(&response.body)
+      colon_suffix(&response.body)
     )));
   }
 
@@ -151,7 +144,7 @@ async fn poll_once(
       message: format!(
         "Kimi Code device token request failed with status {}{}",
         response.status,
-        text_suffix(&response.body)
+        colon_suffix(&response.body)
       ),
     });
   }

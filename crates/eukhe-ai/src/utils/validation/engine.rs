@@ -364,6 +364,15 @@ pub(crate) fn hash(value: &JsValue) -> u64 {
   fnv.0
 }
 
+/// Whether `items` has no duplicate `hash` under the active `uniqueItems`.
+pub(crate) fn unique_items_pass(schema: &JsValue, items: &[JsValue]) -> bool {
+  if keywords::unique_items(schema) != Some(true) {
+    return true;
+  }
+  let mut seen = std::collections::HashSet::new();
+  items.iter().all(|item| seen.insert(hash(item)))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

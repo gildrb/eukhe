@@ -95,14 +95,9 @@ pub(crate) fn runs(lines: &BTreeSet<u32>, anchors: &[u32]) -> Vec<Run> {
   let (Some(&first), Some(&last)) = (anchors.iter().min(), anchors.iter().max()) else {
     return Vec::new();
   };
-  let mut runs = Vec::<Run>::new();
-  for &line in lines.range(first..=last) {
-    match runs.last_mut() {
-      Some(run) if run.hi.checked_add(1) == Some(line) => run.hi = line,
-      Some(_) | None => runs.push(Run { lo: line, hi: line }),
-    }
-  }
-  runs
+  crate::seen_log::consecutive_runs(lines.range(first..=last).copied())
+    .map(|(lo, hi)| Run { lo, hi })
+    .collect()
 }
 
 /// Each anchor line with the width of that line of `text` (1-based; line

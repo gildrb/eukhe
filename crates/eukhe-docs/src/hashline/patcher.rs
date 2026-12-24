@@ -63,7 +63,7 @@ fn unwrap_hashline_header_path(target: &str) -> &str {
     return target;
   };
   let path = match inner.rsplit_once('#') {
-    Some((path, tag)) if tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_hexdigit()) => path,
+    Some((path, tag)) if super::tokenizer::is_file_hash_tag(tag) => path,
     Some(_) => return target,
     None => inner,
   };

@@ -379,7 +379,7 @@ pub(crate) fn resolve_ref<'s>(
     frame.root
   };
   let reference_base = frame.reference_base();
-  let schema = resolve(Some(ref_root), reference_base, reference)?;
+  let (schema, url) = resolve_with_url(Some(ref_root), reference_base, reference)?;
   let Some(target) = schema.and_then(Resolved::schema_object) else {
     return Ok(RefResult {
       schema,
@@ -387,7 +387,6 @@ pub(crate) fn resolve_ref<'s>(
       resolved_resource: None,
     });
   };
-  let url = new_url(reference, reference_base)?;
   let canonical = canonical_href(&url);
   let is_remote = canonical != frame.resource_base;
   // RemoteRetrievedResource needs a context entry; only the legacy lookup applies.

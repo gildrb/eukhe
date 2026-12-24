@@ -31,14 +31,41 @@ pub(crate) fn runs(lines: &[u32]) -> Vec<(u32, u32)> {
   let mut sorted = lines.to_vec();
   sorted.sort_unstable();
   sorted.dedup();
-  let mut runs: Vec<(u32, u32)> = Vec::new();
-  for line in sorted {
-    match runs.last_mut() {
-      Some((_, hi)) if hi.checked_add(1) == Some(line) => *hi = line,
-      Some(_) | None => runs.push((line, line)),
+  consecutive_runs(sorted).collect()
+}
+
+/// An iterator over maximal runs of consecutive ascending line numbers.
+pub(crate) struct ConsecutiveRuns<I> {
+  lines: I,
+  pending: Option<u32>,
+}
+
+impl<I: Iterator<Item = u32>> Iterator for ConsecutiveRuns<I> {
+  type Item = (u32, u32);
+
+  fn next(&mut self) -> Option<Self::Item> {
+    let first = self.pending.take().or_else(|| self.lines.next())?;
+    let mut last = first;
+    for line in self.lines.by_ref() {
+      if last.checked_add(1) == Some(line) {
+        last = line;
+      } else {
+        self.pending = Some(line);
+        break;
+      }
     }
+    Some((first, last))
   }
-  runs
+}
+
+pub(crate) fn consecutive_runs<I>(lines: I) -> ConsecutiveRuns<I::IntoIter>
+where
+  I: IntoIterator<Item = u32>,
+{
+  ConsecutiveRuns {
+    lines: lines.into_iter(),
+    pending: None,
+  }
 }
 
 /// The records of one file a reload keeps when the file holds the text

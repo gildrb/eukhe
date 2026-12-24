@@ -90,6 +90,21 @@ pub(crate) fn parse_authorization_input(input: &str) -> AuthorizationInput {
   }
 }
 
+/// Whether a pasted `state` names another login: present, non-empty and
+/// not the login's own (an absent or empty `state` carries no identity).
+pub(crate) fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
+  state.is_some_and(|state| !state.is_empty() && state != expected)
+}
+
+/// `": detail"` when `detail` is non-empty; empty otherwise.
+pub(crate) fn colon_suffix(detail: &str) -> String {
+  if detail.is_empty() {
+    String::new()
+  } else {
+    format!(": {detail}")
+  }
+}
+
 fn callback_server_query(url: &url::Url, name: &str) -> Option<String> {
   callback_server::query_param(url, name)
 }

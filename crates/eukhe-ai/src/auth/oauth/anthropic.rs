@@ -11,7 +11,7 @@ use super::callback_server::{
 };
 use super::http::{fetch, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
-use super::{error_name, parse_authorization_input, shared};
+use super::{error_name, parse_authorization_input, shared, state_mismatch};
 use crate::auth::errors::{date_now, js_error, timeout_signal};
 use crate::auth::types::{
   AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
@@ -198,12 +198,6 @@ fn authorize_url(challenge: &str, state: &str, redirect_uri: &str) -> String {
     ("state", state),
   ]);
   format!("{AUTHORIZE_URL}?{params}")
-}
-
-/// Whether a pasted `state` names another login: present, non-empty and
-/// not the login's own (an absent or empty `state` carries no identity).
-fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
-  state.is_some_and(|state| !state.is_empty() && state != expected)
 }
 
 async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthCredential, Thrown> {

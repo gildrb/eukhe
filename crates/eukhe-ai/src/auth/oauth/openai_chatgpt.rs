@@ -13,7 +13,7 @@ use super::callback_server::{
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
 use super::shared;
-use crate::auth::errors::{date_now, js_error};
+use crate::auth::errors::{date_now, error_or_cancelled, js_error};
 use crate::auth::types::{
   AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, OAuthAuth, OAuthCredential,
   ProviderAuthInteraction,
@@ -467,13 +467,7 @@ async fn login_openai_chatgpt(
   manual_abort.abort(None);
   callback.listener.close();
   callback.shutdown.cancel();
-  result.map_err(|error| {
-    if interaction.signal.aborted() {
-      js_error("Login cancelled")
-    } else {
-      error
-    }
-  })
+  result.map_err(|error| error_or_cancelled(error, &interaction.signal))
 }
 
 struct OpenAIChatGPTOAuth;

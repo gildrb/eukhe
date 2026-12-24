@@ -14,9 +14,10 @@ use super::device_code::{
 use super::http::{fetch, form_urlencode, FetchRequest, FetchResponse};
 use super::pkce::{generate_pkce, random_bytes};
 use super::{
-  decode_jwt_payload, js_number_from_string, parse_authorization_input, shared, truthy_str,
+  colon_suffix, decode_jwt_payload, js_number_from_string, parse_authorization_input, shared,
+  state_mismatch, truthy_str,
 };
-use crate::auth::errors::{date_now, js_error};
+use crate::auth::errors::{date_now, error_or_cancelled, js_error};
 use crate::auth::types::{
   AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
   OAuthCredential, ProviderAuthInteraction,
@@ -78,22 +79,9 @@ async fn fetch_with_login_cancellation(
   request: FetchRequest,
   signal: &AbortSignal,
 ) -> Result<FetchResponse, Thrown> {
-  fetch(request, Some(signal)).await.map_err(|error| {
-    if signal.aborted() {
-      js_error("Login cancelled")
-    } else {
-      error
-    }
-  })
-}
-
-/// `": <body>"` when the body is not empty, empty otherwise.
-fn body_suffix(body: &str) -> String {
-  if body.is_empty() {
-    String::new()
-  } else {
-    format!(": {body}")
-  }
+  fetch(request, Some(signal))
+    .await
+    .map_err(|error| error_or_cancelled(error, signal))
 }
 
 fn read_token_response(
@@ -186,7 +174,7 @@ async fn start_openai_codex_device_auth(signal: &AbortSignal) -> Result<DeviceAu
                 "OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL.",
             ));
     }
-    let suffix = body_suffix(&response.body);
+    let suffix = colon_suffix(&response.body);
     return Err(js_error(format!(
       "OpenAI Codex device code request failed with status {}{suffix}",
       response.status
@@ -276,7 +264,7 @@ async fn poll_device_token_once(
       interval_seconds: None,
     }),
     _ => {
-      let suffix = body_suffix(response_body);
+      let suffix = colon_suffix(response_body);
       Ok(OAuthDeviceCodePollResult::Failed {
         message: format!(
           "OpenAI Codex device auth failed with status {}{suffix}",
@@ -422,11 +410,7 @@ async fn login_openai_codex(
       CallbackOrManual::Callback { value } => Some(value),
       CallbackOrManual::Manual { input } => {
         let parsed = parse_authorization_input(&input);
-        if parsed
-          .state
-          .as_ref()
-          .is_some_and(|state| !state.is_empty() && *state != flow.state)
-        {
+        if state_mismatch(parsed.state.as_deref(), &flow.state) {
           return Err(js_error("State mismatch"));
         }
         parsed.code

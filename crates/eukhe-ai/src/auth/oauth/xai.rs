@@ -122,11 +122,7 @@ fn request_failure(action: &str, response: &OAuthHttpResponse) -> Thrown {
     .filter(|value| !value.is_empty())
     .collect();
   let detail = parts.join(": ");
-  let suffix = if detail.is_empty() {
-    String::new()
-  } else {
-    format!(": {detail}")
-  };
+  let suffix = super::colon_suffix(&detail);
   js_error(format!(
     "xAI OAuth {action} failed (HTTP {}){suffix}",
     response.status
