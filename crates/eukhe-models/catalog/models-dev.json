@@ -11144,9 +11144,10 @@
    },
    "alibaba/qwen3.7-max": {
     "cost": {
-     "cache_read": 0.25,
-     "input": 1.25,
-     "output": 3.75
+     "cache_read": 0.5,
+     "cache_write": 3.125,
+     "input": 2.5,
+     "output": 7.5
     },
     "limit": {
      "context": 1000000,
@@ -11202,6 +11203,7 @@
    "alibaba/qwen3.8-max": {
     "cost": {
      "cache_read": 0.25,
+     "cache_write": 2.5,
      "input": 2,
      "output": 6
     },
@@ -11878,9 +11880,9 @@
    },
    "deepseek-ai/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.007,
-     "input": 0.3,
-     "output": 1.2
+     "cache_read": 0.0045,
+     "input": 0.21,
+     "output": 0.9
     },
     "limit": {
      "context": 1000000,
@@ -12585,7 +12587,7 @@
    },
    "meta/muse-spark-1.1": {
     "cost": {
-     "cache_read": 0.16,
+     "cache_read": 0.15,
      "input": 1.25,
      "output": 4.25
     },
@@ -12620,7 +12622,7 @@
    },
    "meta/muse-spark-1.2": {
     "cost": {
-     "cache_read": 0.16,
+     "cache_read": 0.15,
      "input": 1.25,
      "output": 4.25
     },
@@ -12655,7 +12657,7 @@
    },
    "meta/muse-spark-1.3": {
     "cost": {
-     "cache_read": 0.16,
+     "cache_read": 0.15,
      "input": 1.25,
      "output": 4.25
     },
@@ -12829,6 +12831,7 @@
    "moonshotai/kimi-k3": {
     "cost": {
      "cache_read": 0.3,
+     "cache_write": 3,
      "input": 3,
      "output": 15
     },
@@ -12861,6 +12864,7 @@
    "moonshotai/kimi-k3.1-pro": {
     "cost": {
      "cache_read": 0.2,
+     "cache_write": 2,
      "input": 2,
      "output": 10
     },
@@ -12892,6 +12896,7 @@
    "moonshotai/kimi-k3.1-pro-highspeed": {
     "cost": {
      "cache_read": 0.2,
+     "cache_write": 4,
      "input": 4,
      "output": 20
     },
@@ -12972,7 +12977,6 @@
    },
    "openai/gpt-4o": {
     "cost": {
-     "cache_read": 0.625,
      "input": 1.25,
      "output": 5
     },
@@ -12997,7 +13001,6 @@
    },
    "openai/gpt-4o-mini": {
     "cost": {
-     "cache_read": 0.0375,
      "input": 0.075,
      "output": 0.3
     },
@@ -13058,6 +13061,7 @@
    "openai/gpt-5.4": {
     "cost": {
      "cache_read": 0.25,
+     "cache_write": 2.5,
      "input": 2.5,
      "output": 15
     },
@@ -13167,6 +13171,8 @@
    },
    "openai/gpt-5.4-pro": {
     "cost": {
+     "cache_read": 30,
+     "cache_write": 30,
      "input": 30,
      "output": 180
     },
@@ -13202,6 +13208,7 @@
    "openai/gpt-5.5": {
     "cost": {
      "cache_read": 0.5,
+     "cache_write": 5,
      "input": 5,
      "output": 30
     },
@@ -13239,6 +13246,8 @@
    },
    "openai/gpt-5.5-pro": {
     "cost": {
+     "cache_read": 30,
+     "cache_write": 30,
      "input": 30,
      "output": 180
     },
@@ -19371,6 +19380,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "min": 1024,
       "type": "budget_tokens"
      }
@@ -19442,6 +19454,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -19481,6 +19496,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -19522,6 +19540,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -19558,6 +19579,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -19670,6 +19694,9 @@
     "reasoning": true,
     "reasoning_options": [
      {
+      "type": "toggle"
+     },
+     {
       "type": "effort",
       "values": [
        "low",
@@ -19706,6 +19733,9 @@
     },
     "reasoning": true,
     "reasoning_options": [
+     {
+      "type": "toggle"
+     },
      {
       "type": "effort",
       "values": [
@@ -21969,9 +21999,9 @@
    },
    "Qwen/Qwen3.6-35B-A3B": {
     "cost": {
-     "cache_read": 0.045,
+     "cache_read": 0.035,
      "input": 0.1,
-     "output": 0.88
+     "output": 0.89
     },
     "limit": {
      "context": 262144,
@@ -22399,7 +22429,7 @@
    },
    "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp": {
     "cost": {
-     "cache_read": 0.00686,
+     "cache_read": 0.0069,
      "input": 0.2156,
      "output": 0.6468
     },
@@ -22431,8 +22461,8 @@
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.89,
+     "output": 1.5016
     },
     "limit": {
      "context": 1048576,
@@ -22489,9 +22519,9 @@
    },
    "deepseek-ai/DeepSeek-V4.1-Flash": {
     "cost": {
-     "cache_read": 0.02,
-     "input": 0.15,
-     "output": 0.2
+     "cache_read": 0.018,
+     "input": 0.05,
+     "output": 0.24
     },
     "limit": {
      "context": 1048576,
@@ -22551,9 +22581,9 @@
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
     "cost": {
-     "cache_read": 0.034,
-     "input": 0.04,
-     "output": 0.08
+     "cache_read": 0.018,
+     "input": 0.02,
+     "output": 0.1
     },
     "limit": {
      "context": 1048576,
@@ -22902,9 +22932,9 @@
    },
    "meta-models/Muse-Glimmer-1.5-30B": {
     "cost": {
-     "cache_read": 0.04,
-     "input": 0.3,
-     "output": 1.2
+     "cache_read": 0.037,
+     "input": 0.27,
+     "output": 1.1
     },
     "limit": {
      "context": 1048576,
@@ -23198,9 +23228,9 @@
    },
    "moonshotai/Kimi-K3.1-Pro": {
     "cost": {
-     "cache_read": 0.1,
-     "input": 1,
-     "output": 5
+     "cache_read": 0.08,
+     "input": 0.94,
+     "output": 4.91
     },
     "limit": {
      "context": 1048576,
@@ -23505,9 +23535,9 @@
    },
    "tencent/Hy4-flash": {
     "cost": {
-     "cache_read": 0.001025,
-     "input": 0.0195,
-     "output": 0.07175
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
     },
     "limit": {
      "context": 1048576,
@@ -23568,7 +23598,7 @@
    },
    "thinkingmachines/Inkling-2-Mini": {
     "cost": {
-     "cache_read": 0.01,
+     "cache_read": 0.012,
      "input": 0.06,
      "output": 0.24
     },
@@ -23793,8 +23823,9 @@
    },
    "zai-org/GLM-5.3": {
     "cost": {
-     "input": 0.0698,
-     "output": 1.32
+     "cache_read": 0.03,
+     "input": 0.4,
+     "output": 0.8
     },
     "limit": {
      "context": 1048576,
@@ -23836,6 +23867,35 @@
      ]
     },
     "name": "GLM-5.3-Flash",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "zai-org/GLM-5.4": {
+    "cost": {
+     "cache_read": 0.22,
+     "input": 1.2,
+     "output": 4
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 131072
+    },
+    "modalities": {
+     "input": [
+      "text"
+     ]
+    },
+    "name": "GLM-5.4",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -30422,7 +30482,7 @@
       "image"
      ]
     },
-    "name": "Hy4 flash Free",
+    "name": "Hy4.1 flash Free",
     "provider": {
      "api": "https://opencode.ai/inference/openai/v1"
     },
@@ -32434,7 +32494,7 @@
       ]
      }
     ],
-    "status": "beta",
+    "status": "deprecated",
     "tool_call": true
    },
    "tidepool-alpha-free": {
@@ -33323,7 +33383,7 @@
       "image"
      ]
     },
-    "name": "Hy4 flash",
+    "name": "Hy4.1 flash",
     "provider": {
      "api": "https://opencode.ai/inference/go/openai/v1"
     },
@@ -34387,6 +34447,42 @@
     "status": "deprecated",
     "tool_call": true
    },
+   "subq-savant-1.4": {
+    "cost": {
+     "cache_read": 0.01,
+     "input": 0.1,
+     "output": 0.5
+    },
+    "limit": {
+     "context": 4194304,
+     "output": 4194304
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "SubQ Savant 1.4",
+    "provider": {
+     "api": "https://opencode.ai/inference/go/openai/v1",
+     "npm": "@ai-sdk/openai"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "status": "beta",
+    "tool_call": true
+   },
    "subq-savant-1.4-free": {
     "cost": {
      "cache_read": 0,
@@ -34405,6 +34501,42 @@
      ]
     },
     "name": "SubQ Savant 1.4 Free",
+    "provider": {
+     "api": "https://opencode.ai/inference/go/openai/v1",
+     "npm": "@ai-sdk/openai"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "status": "deprecated",
+    "tool_call": true
+   },
+   "subq-savant-1.5": {
+    "cost": {
+     "cache_read": 0.01,
+     "input": 0.1,
+     "output": 0.5
+    },
+    "limit": {
+     "context": 4194304,
+     "output": 4194304
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "SubQ Savant 1.5",
     "provider": {
      "api": "https://opencode.ai/inference/go/openai/v1",
      "npm": "@ai-sdk/openai"
@@ -35778,7 +35910,7 @@
    },
    "deepseek/deepseek-v4-flash-vision-exp": {
     "cost": {
-     "cache_read": 0.00686,
+     "cache_read": 0.0069,
      "input": 0.2156,
      "output": 0.6468
     },
@@ -35810,8 +35942,8 @@
    "deepseek/deepseek-v4-pro": {
     "cost": {
      "cache_read": 0.2,
-     "input": 0.888188,
-     "output": 1.5082
+     "input": 0.89,
+     "output": 1.5016
     },
     "limit": {
      "context": 1048576,
@@ -35899,7 +36031,7 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.00294,
+     "cache_read": 0.0029,
      "input": 0.098,
      "output": 0.294
     },
@@ -35930,13 +36062,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1017:tee": {
     "cost": {
-     "cache_read": 0.006,
-     "input": 0.3,
-     "output": 1.2
+     "cache_read": 0.0021,
+     "input": 0.21,
+     "output": 1.1
     },
     "limit": {
      "context": 1048576,
-     "output": 384000
+     "output": 65536
     },
     "modalities": {
      "input": [
@@ -35961,13 +36093,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1214": {
     "cost": {
-     "cache_read": 0.0006,
-     "input": 0.019,
-     "output": 0.13
+     "cache_read": 0.018,
+     "input": 0.02,
+     "output": 0.1
     },
     "limit": {
      "context": 1048576,
-     "output": 4096
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -35992,13 +36124,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1214:tee": {
     "cost": {
-     "cache_read": 0.077,
-     "input": 0.55,
-     "output": 1.4
+     "cache_read": 0.0021,
+     "input": 0.21,
+     "output": 1.1
     },
     "limit": {
      "context": 1048576,
-     "output": 393216
+     "output": 65536
     },
     "modalities": {
      "input": [
@@ -37413,8 +37545,8 @@
    },
    "juice/juice-1": {
     "cost": {
-     "input": 3.2,
-     "output": 17.6
+     "input": 4,
+     "output": 22
     },
     "limit": {
      "context": 32000,
@@ -37533,13 +37665,12 @@
    },
    "meta-llama/llama-3.1-8b-instruct": {
     "cost": {
-     "cache_read": 0.025,
-     "input": 0.05,
-     "output": 0.08
+     "input": 0.02,
+     "output": 0.04
     },
     "limit": {
      "context": 131072,
-     "output": 4096
+     "output": 16384
     },
     "modalities": {
      "input": [
@@ -37648,7 +37779,6 @@
    "meta/muse-ember": {
     "cost": {
      "cache_read": 0.004,
-     "cache_write": 0.125,
      "input": 0.1,
      "output": 0.5
     },
@@ -40716,8 +40846,9 @@
      ]
     },
     "name": "Pareto Code Router",
-    "reasoning": false,
-    "tool_call": false
+    "reasoning": true,
+    "reasoning_options": [],
+    "tool_call": true
    },
    "particle-ai/particle-1": {
     "cost": {
@@ -41468,12 +41599,12 @@
    "qwen/qwen3.5-35b-a3b": {
     "cost": {
      "cache_read": 0.05,
-     "input": 0.15,
+     "input": 0.14,
      "output": 1
     },
     "limit": {
      "context": 262144,
-     "output": 65536
+     "output": 81920
     },
     "modalities": {
      "input": [
@@ -42508,6 +42639,24 @@
     "reasoning": false,
     "tool_call": false
    },
+   "scaledown/toolcall-fast": {
+    "cost": {
+     "input": 0.04,
+     "output": 0
+    },
+    "limit": {
+     "context": 100000,
+     "output": 90000
+    },
+    "modalities": {
+     "input": [
+      "text"
+     ]
+    },
+    "name": "Toolcall Fast",
+    "reasoning": false,
+    "tool_call": true
+   },
    "scaledown/toolcall:free": {
     "cost": {
      "input": 0,
@@ -42713,9 +42862,9 @@
    },
    "tencent/hy4-flash": {
     "cost": {
-     "cache_read": 0.003,
-     "input": 0.07,
-     "output": 0.281
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
     },
     "limit": {
      "context": 1048576,
@@ -42733,6 +42882,35 @@
     "reasoning_options": [
      {
       "type": "toggle"
+     }
+    ],
+    "tool_call": true
+   },
+   "tencent/hy4.1-flash": {
+    "cost": {
+     "cache_read": 0.0015,
+     "input": 0.035,
+     "output": 0.1405
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 65536
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "Hy4.1 flash",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "high"
+      ]
      }
     ],
     "tool_call": true
@@ -42829,9 +43007,9 @@
    },
    "thinkingmachines/inkling-2-mini": {
     "cost": {
-     "cache_read": 0.012,
-     "input": 0.06,
-     "output": 0.24
+     "cache_read": 0.01176,
+     "input": 0.02475,
+     "output": 0.099
     },
     "limit": {
      "context": 1048576,
@@ -43852,7 +44030,6 @@
       ]
      }
     ],
-    "status": "deprecated",
     "tool_call": true
    },
    "z-ai/glm-5.3:tee": {
@@ -44080,13 +44257,13 @@
    },
    "~deepseek/deepseek-flash-latest": {
     "cost": {
-     "cache_read": 0.0006,
-     "input": 0.019,
-     "output": 0.13
+     "cache_read": 0.018,
+     "input": 0.02,
+     "output": 0.1
     },
     "limit": {
      "context": 1048576,
-     "output": 4096
+     "output": 943718
     },
     "modalities": {
      "input": [
@@ -44111,13 +44288,13 @@
    },
    "~deepseek/deepseek-flash-latest:tee": {
     "cost": {
-     "cache_read": 0.077,
-     "input": 0.55,
-     "output": 1.4
+     "cache_read": 0.0021,
+     "input": 0.21,
+     "output": 1.1
     },
     "limit": {
      "context": 1048576,
-     "output": 393216
+     "output": 65536
     },
     "modalities": {
      "input": [
@@ -47857,7 +48034,7 @@
     },
     "limit": {
      "context": 1048576,
-     "output": 1048576
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -47883,6 +48060,7 @@
       "type": "budget_tokens"
      }
     ],
+    "status": "beta",
     "tool_call": true
    },
    "deepseek/deepseek-v4.1-flash-fast": {
@@ -53803,6 +53981,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "quiverai/arrow-2-telos": {
@@ -53835,6 +54014,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "quiverai/arrow-2.5": {
@@ -55088,7 +55268,7 @@
      "output": 0.281
     },
     "limit": {
-     "context": 1024000,
+     "context": 262144,
      "output": 64000
     },
     "modalities": {
@@ -55104,8 +55284,14 @@
       "type": "effort",
       "values": [
        "none",
+       "low",
+       "medium",
        "high"
       ]
+     },
+     {
+      "min": 1024,
+      "type": "budget_tokens"
      }
     ],
     "tool_call": true
@@ -55126,6 +55312,35 @@
      ]
     },
     "name": "Tencent Hy4 Preview",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "high"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "tencent/hy4.1-flash": {
+    "cost": {
+     "cache_read": 0.003,
+     "input": 0.07,
+     "output": 0.281
+    },
+    "limit": {
+     "context": 1024000,
+     "output": 64000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "Tencent Hy4.1 Flash",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -55359,6 +55574,33 @@
        "high",
        "xhigh",
        "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "vercel/auto": {
+    "limit": {
+     "context": 872000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "Auto",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh"
       ]
      }
     ],
