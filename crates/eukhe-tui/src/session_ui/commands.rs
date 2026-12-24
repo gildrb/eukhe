@@ -226,29 +226,36 @@ impl SessionUi {
     view: &mut AgentView,
   ) -> Result<()> {
     let has_args = !resolved.args.is_empty();
+    // These commands take no arguments. Preserve the three distinct
+    // recovery paths: a note, the typed draft, or the normalized alias.
+    if has_args {
+      match resolved.name {
+        name @ ("tree" | "fork" | "clone") => {
+          self.note(&format!("Usage: /{name}"), view);
+          return Ok(());
+        }
+        name @ ("pause" | "session" | "system-prompt" | "logs" | "changelog") => {
+          self.usage_error(text, &format!("/{name}"), view);
+          return Ok(());
+        }
+        name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload" | "heartbeats") => {
+          self.usage_error(
+            &format!("/{} {}", resolved.original_name, resolved.args),
+            &format!("/{name}"),
+            view,
+          );
+          return Ok(());
+        }
+        // `/clear` stays the no-argument compatibility alias of `/new`
+        // (TS refuses arguments to it).
+        "new" if resolved.original_name == "clear" => {
+          self.note("Usage: /clear", view);
+          return Ok(());
+        }
+        _ => {}
+      }
+    }
     match resolved.name {
-      // These commands take no arguments. Preserve the three distinct
-      // recovery paths: a note, the typed draft, or the normalized alias.
-      name @ ("tree" | "fork" | "clone") if has_args => {
-        self.note(&format!("Usage: /{name}"), view);
-      }
-      name @ ("pause" | "session" | "system-prompt" | "logs" | "changelog") if has_args => {
-        self.usage_error(text, &format!("/{name}"), view);
-      }
-      name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload" | "heartbeats")
-        if has_args =>
-      {
-        self.usage_error(
-          &format!("/{} {}", resolved.original_name, resolved.args),
-          &format!("/{name}"),
-          view,
-        );
-      }
-      // `/clear` stays the no-argument compatibility alias of `/new`
-      // (TS refuses arguments to it).
-      "new" if resolved.original_name == "clear" && !resolved.args.is_empty() => {
-        self.note("Usage: /clear", view);
-      }
       "new" => {
         let Some(request) = parse_new_args(&resolved.args) else {
           let usage = SlashCommandRegistry::builtin()
@@ -291,26 +298,27 @@ impl SessionUi {
       }
       "model" | "models" => {
         // `/models` takes no role and no text: the hub at its roles.
-        let (selector, target) = if resolved.name == "models" {
+        let (selector, target, all_roles) = if resolved.name == "models" {
           if sub.first().map(String::as_str) == Some(MODELS_REFRESH_SUBCOMMAND) {
             self.start_models_refresh(view);
             return Ok(());
           }
-          ("", None)
+          ("", None, None)
         } else {
           let selector = resolved.args.trim();
-          let target = match sub.first().map(String::as_str) {
-            Some(MODEL_ALL_ROLES_SUBCOMMAND) => Some(HubTarget::AllRoles),
-            Some(id) => ModelRole::from_id(id).map(HubTarget::Role),
-            None => None,
+          // Only the all-roles path takes text: `provider/model`.
+          let (target, all_roles) = match sub.first().map(String::as_str) {
+            Some(MODEL_ALL_ROLES_SUBCOMMAND) => (
+              Some(HubTarget::AllRoles),
+              selector
+                .split_once('/')
+                .filter(|(provider, model_id)| !provider.is_empty() && !model_id.is_empty()),
+            ),
+            Some(id) => (ModelRole::from_id(id).map(HubTarget::Role), None),
+            None => (None, None),
           };
-          (selector, target)
+          (selector, target, all_roles)
         };
-        // Only the all-roles path takes text: `provider/model`.
-        let all_roles = target
-          .filter(|target| *target == HubTarget::AllRoles)
-          .and_then(|_| selector.split_once('/'))
-          .filter(|(provider, model_id)| !provider.is_empty() && !model_id.is_empty());
         if selector.is_empty() {
           self.open_model_hub(view, target).await;
           return Ok(());

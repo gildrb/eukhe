@@ -340,9 +340,7 @@ impl FacetLifecycle {
     };
     let mut errors = Vec::new();
     for effect in effects.into_iter().rev() {
-      if let Err(error) = settle(effect()).await {
-        errors.push(error);
-      }
+      push_failure(&mut errors, settle(effect()).await);
     }
     {
       let mut inner = lock(&self.inner);
@@ -531,10 +529,7 @@ pub struct FacetEnvironment {
 
 impl FacetEnvironment {
   fn kernel(&self) -> Result<Arc<KernelInner>, ChordError> {
-    self
-      .kernel
-      .upgrade()
-      .ok_or_else(|| ChordError::error("Facet host is disposed"))
+    some_or_error(self.kernel.upgrade(), "Facet host is disposed")
   }
 
   fn access_guard(&self) -> AccessGuard {
@@ -836,6 +831,18 @@ fn phase_error(action: &str, phase: GenerationPhase) -> ChordError {
   ))
 }
 
+/// A value an assembled host needs, or its missing-value failure.
+fn some_or_error<T>(value: Option<T>, message: &str) -> Result<T, ChordError> {
+  value.ok_or_else(|| ChordError::error(message))
+}
+
+/// Collect a failed step's error and continue.
+fn push_failure(errors: &mut Vec<ChordError>, result: Result<(), ChordError>) {
+  if let Err(error) = result {
+    errors.push(error);
+  }
+}
+
 impl FacetKernel {
   pub(crate) fn new(options: FacetOptions) -> Result<Self, ChordError> {
     validate_ids(
@@ -862,10 +869,10 @@ impl FacetKernel {
   }
 
   pub(crate) fn provider(&self) -> Result<RemoteServiceProvider, ChordError> {
-    lock(&self.inner.state)
-      .provider
-      .clone()
-      .ok_or_else(|| ChordError::error("Facet service provider is not assembled"))
+    some_or_error(
+      lock(&self.inner.state).provider.clone(),
+      "Facet service provider is not assembled",
+    )
   }
 
   fn set_phase(&self, phase: GenerationPhase) {
@@ -915,10 +922,10 @@ impl FacetKernel {
         .iter()
         .map(|(_, services)| services.ready(&BACKGROUND_CONTEXT))
         .collect();
-      let internal = state
-        .internal_services
-        .clone()
-        .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))?;
+      let internal = some_or_error(
+        state.internal_services.clone(),
+        "Facet remote services are not assembled",
+      )?;
       readiness.push(internal.ready(&BACKGROUND_CONTEXT).boxed());
       readiness
     };
@@ -1037,13 +1044,11 @@ impl FacetKernel {
       candidates.push(Arc::clone(&runtime));
       self.setup_facet(facet.as_ref(), &runtime)?;
       let previous = lock(&self.inner.state).facets.get(facet.id()).cloned();
-      if let Some(previous) = previous {
-        if !same_facet_shape(&previous, &runtime) {
-          return Err(ChordError::error(format!(
-            "Reloaded facet {} must preserve its service requirements and provisions",
-            facet.id()
-          )));
-        }
+      if previous.is_some_and(|previous| !same_facet_shape(&previous, &runtime)) {
+        return Err(ChordError::error(format!(
+          "Reloaded facet {} must preserve its service requirements and provisions",
+          facet.id()
+        )));
       }
       self.validate_replacement_provisions(&lock(&runtime.provisions))?;
     }
@@ -1355,17 +1360,17 @@ impl FacetKernel {
   }
 
   fn local_keyed_registry(&self) -> Result<LocalKeyedServiceRegistry, ChordError> {
-    lock(&self.inner.state)
-      .local_keyed_services
-      .clone()
-      .ok_or_else(|| ChordError::error("Facet keyed services are not assembled"))
+    some_or_error(
+      lock(&self.inner.state).local_keyed_services.clone(),
+      "Facet keyed services are not assembled",
+    )
   }
 
   fn internal_services(&self) -> Result<RemoteServiceBinding, ChordError> {
-    lock(&self.inner.state)
-      .internal_services
-      .clone()
-      .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))
+    some_or_error(
+      lock(&self.inner.state).internal_services.clone(),
+      "Facet remote services are not assembled",
+    )
   }
 
   async fn dispose_service_bindings(&self) -> Vec<ChordError> {
@@ -1412,9 +1417,7 @@ impl FacetKernel {
     self.inner.slots.dispose();
     let provider = lock(&self.inner.state).provider.clone();
     if let Some(provider) = provider {
-      if let Err(error) = provider.dispose() {
-        errors.push(error);
-      }
+      push_failure(&mut errors, provider.dispose());
     }
     self.set_phase(GenerationPhase::Dead);
     errors
@@ -1435,9 +1438,7 @@ impl FacetKernel {
       let Some(record) = record else {
         continue;
       };
-      if let Err(error) = record.lifecycle.dispose().await {
-        errors.push(error);
-      }
+      push_failure(&mut errors, record.lifecycle.dispose().await);
     }
     errors
   }
@@ -1447,9 +1448,7 @@ impl FacetKernel {
 async fn dispose_facet_records(records: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
   let mut errors = Vec::new();
   for record in records.iter().rev() {
-    if let Err(error) = record.lifecycle.dispose().await {
-      errors.push(error);
-    }
+    push_failure(&mut errors, record.lifecycle.dispose().await);
   }
   errors
 }

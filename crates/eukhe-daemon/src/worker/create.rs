@@ -14,7 +14,6 @@ use eukhe_core::durable::{
 use eukhe_durable::harness::types::{AgentChange, FieldChange};
 use eukhe_types::acceptance::AcceptanceSeed;
 use eukhe_types::daemon::agent_tree::TreePlace;
-use eukhe_types::daemon::DaemonServerCapability;
 use eukhe_types::daemon::SessionEvent;
 use eukhe_types::pi_ai::ModelThinkingLevel;
 use serde::Deserialize;
@@ -985,6 +984,25 @@ impl Worker {
       .get("rlmDepth")
       .and_then(Value::as_u64)
       .is_some_and(|depth| depth > 0);
+    if spawned_as_child {
+      *self
+        .herdr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        crate::herdr::HerdrReporter::default();
+      return;
+    }
+    let Some(config) = herdr_config else {
+      let mut slot = self
+        .herdr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      // A re-create without a pane identity keeps the existing binding.
+      if !slot.enabled() {
+        *slot = crate::herdr::HerdrReporter::default();
+      }
+      return;
+    };
     let (active, session_ref) = {
       let core = lock_core(&self.core);
       (core.is_busy(), Worker::herdr_session_ref(&core))
@@ -993,13 +1011,7 @@ impl Worker {
       .herdr
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let reporter = match herdr_config {
-      Some(config) if !spawned_as_child => self.start_herdr_reporter(config, active, session_ref),
-      // A re-create without a pane identity keeps the existing binding.
-      None if !spawned_as_child && slot.enabled() => return,
-      _ => crate::herdr::HerdrReporter::default(),
-    };
-    *slot = reporter;
+    *slot = self.start_herdr_reporter(config, active, session_ref);
   }
 }
 
@@ -1099,13 +1111,6 @@ pub(super) fn active_session_id_of(payload: &[u8]) -> String {
         .map(str::to_string)
     })
     .unwrap_or_default()
-}
-
-pub(super) fn worker_server_capabilities(
-  agent_dir: &std::path::Path,
-) -> Vec<DaemonServerCapability> {
-  // The factory lane advertises only while its opt-in gate reads enabled.
-  crate::factory_activity::advertised_server_capabilities(agent_dir)
 }
 
 /// RLM depth fields of a create payload: `(depth, max_depth)`. Values must

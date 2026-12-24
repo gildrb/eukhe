@@ -199,25 +199,22 @@ fn streamed_attach_lines(
   data: Value,
   active_session_id: &str,
   purpose: SnapshotPurpose,
-) -> (Vec<Value>, bool) {
+) -> Vec<Value> {
   match stream_attach(data, active_session_id, purpose) {
     Ok((streamed, events)) => {
       response.data = Some(streamed);
       let mut lines = vec![response_line(&response)];
       lines.extend(events.lines());
-      (lines, false)
+      lines
     }
     // The snapshot could not even be identified: the attach itself
     // fails, before any snapshot record exists on the wire.
-    Err(error) => (
-      vec![response_line(&response_failure(
-        response.id.as_deref(),
-        &response.command,
-        &error.to_string(),
-        None,
-      ))],
-      false,
-    ),
+    Err(error) => vec![response_line(&response_failure(
+      response.id.as_deref(),
+      &response.command,
+      &error.to_string(),
+      None,
+    ))],
   }
 }
 
@@ -359,9 +356,7 @@ impl Supervisor {
     }
     slot.parked = true;
     let reply = tokio::time::timeout_at(deadline, reply_rx).await;
-    if reply.is_ok() {
-      slot.parked = false;
-    }
+    slot.parked = reply.is_err();
     match reply {
       Ok(Ok(WorkerReply::Typed(response)))
         if response.error.as_deref() == Some(WORKER_NOT_CONNECTED) =>
@@ -562,6 +557,8 @@ impl Supervisor {
         None,
       ))
     };
+    let delete_failure =
+      |error: anyhow::Error| failure(&format!("Failed to delete RLM subagent: {error:#}"));
     let success = || local_reply(&response_success(Some(command_id), type_name, None));
     // An attach's declared capabilities, parsed once for the chunking
     // hint, the bookkeeping, and the echo.
@@ -593,15 +590,13 @@ impl Supervisor {
           resident
         } else {
           if let Some((reason, child_id)) = &rlm_ledger_delete {
-            match self
+            if let Err(error) = self
               .tombstone_saved_rlm_child(selector, *child_id, *reason)
               .await
             {
-              Ok(()) => return success(),
-              Err(error) => {
-                return failure(&format!("Failed to delete RLM subagent: {error:#}"));
-              }
+              return delete_failure(error);
             }
+            return success();
           }
           if !matches!(
             command,
@@ -659,7 +654,7 @@ impl Supervisor {
         .tombstone_rlm_child(&resident, *child_id, *reason)
         .await
       {
-        return failure(&format!("Failed to delete RLM subagent: {error:#}"));
+        return delete_failure(error);
       }
     }
     let (timeout, admission) = client_route(command);
@@ -690,10 +685,10 @@ impl Supervisor {
       _ => {
         let routed =
           self.route_command_ready(&resident, worker_command, payload, timeout, admission);
-        match attached.unless_requester_gone(routed, admission).await {
-          Some(response) => response,
-          None => return (Vec::new(), false),
-        }
+        let Some(response) = attached.unless_requester_gone(routed, admission).await else {
+          return (Vec::new(), false);
+        };
+        response
       }
     };
     let client_wants_chunked = attach
@@ -768,7 +763,10 @@ impl Supervisor {
                 client["capabilities"] = json!(attach.client_capabilities);
               }
               if client_wants_chunked {
-                return streamed_attach_lines(response, data, &active_id, attach.purpose);
+                return (
+                  streamed_attach_lines(response, data, &active_id, attach.purpose),
+                  false,
+                );
               }
               response.data = Some(data);
             }
@@ -881,7 +879,11 @@ impl Supervisor {
       let roster = self.roster.lock().unwrap();
       let row = roster.by_active_session_id(selector)?;
       (
-        row.summary.get("sessionFile")?.as_str()?.to_string(),
+        row
+          .summary
+          .get("sessionFile")
+          .and_then(Value::as_str)?
+          .to_string(),
         row
           .summary
           .get("rlmDepth")

@@ -272,15 +272,15 @@ pub(crate) fn publish(
           Staged::Refuse => return Err(PublishError::Changed),
         };
         // Only text rebases: bytes that are not UTF-8 refuse the file.
-        let text = match (
+        let (Ok(base), Ok(theirs), Ok(ours)) = (
           std::str::from_utf8(base),
           std::str::from_utf8(&head),
           std::str::from_utf8(staged),
-        ) {
-          (Ok(base), Ok(theirs), Ok(ours)) => crate::rebase::rebase_content(base, theirs, ours)
-            .map_err(|_conflict| PublishError::Changed)?,
-          (Err(_), _, _) | (_, Err(_), _) | (_, _, Err(_)) => return Err(PublishError::Changed),
+        ) else {
+          return Err(PublishError::Changed);
         };
+        let text = crate::rebase::rebase_content(base, theirs, ours)
+          .map_err(|_conflict| PublishError::Changed)?;
         witness.changing(&[Change {
           real: target,
           base: Some(head.as_slice()),
@@ -754,13 +754,13 @@ impl LockedWriter<'_> {
         lock(self.lock_dir, key).map_err(|source| io_error(display, key, source))
       })
       .collect::<Result<Vec<_>, _>>()?;
-    match paths().find(|path| real_path(path.absolute) != path.real) {
-      Some(path) => Err(EditError::Refused {
+    if let Some(path) = paths().find(|path| real_path(path.absolute) != path.real) {
+      return Err(EditError::Refused {
         display: path.display.to_owned(),
         reason: WriteRefusal::Moved,
-      }),
-      None => Ok(locks),
+      });
     }
+    Ok(locks)
   }
 
   /// Place a move's destination, without touching the source on failure.

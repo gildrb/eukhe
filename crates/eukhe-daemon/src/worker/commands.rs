@@ -375,9 +375,12 @@ impl Worker {
       let mut data = None;
       match queue {
         AbortQueue::Suspend => {}
-        AbortQueue::Send if paused => state.held = std::mem::take(&mut state.suspended),
         AbortQueue::Send => {
-          resend.clone_from(&state.suspended);
+          if paused {
+            state.held = std::mem::take(&mut state.suspended);
+          } else {
+            resend.clone_from(&state.suspended);
+          }
         }
         AbortQueue::Clear => {
           data = Some(lane_texts(
@@ -765,10 +768,16 @@ fn withdrawn_of(core: &super::SessionCore) -> SuspendedState {
   }
 }
 
-/// Install `state` into the caches (the durable write already succeeded).
-fn install_withdrawn(core: &mut super::SessionCore, state: &SuspendedState) {
+/// Install `state` into the caches (the durable write already succeeded)
+/// and announce the queue change.
+fn install_withdrawn(
+  core: &mut super::SessionCore,
+  events: &Arc<super::EventPump>,
+  state: &SuspendedState,
+) {
   core.suspended = state.suspended.iter().map(WithdrawnInput::queued).collect();
   core.held = state.held.iter().map(WithdrawnInput::queued).collect();
+  super::emit_action_update_locked(core, events);
 }
 
 /// One serialized read-modify-write of the durable withdrawn-input store
@@ -800,8 +809,7 @@ where
   write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
   {
     let mut core = lock_core(core);
-    install_withdrawn(&mut core, &next);
-    super::emit_action_update_locked(&mut core, events);
+    install_withdrawn(&mut core, events, &next);
   }
   Ok(outcome)
 }
@@ -882,8 +890,7 @@ pub(crate) async fn drain_withdrawn(
   write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
   {
     let mut core = lock_core(core);
-    install_withdrawn(&mut core, &next);
-    super::emit_action_update_locked(&mut core, events);
+    install_withdrawn(&mut core, events, &next);
   }
   Ok(true)
 }

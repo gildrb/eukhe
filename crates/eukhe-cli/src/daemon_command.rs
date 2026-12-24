@@ -376,6 +376,11 @@ fn session_rows(data: &Value) -> Result<&[Value]> {
   Ok(sessions)
 }
 
+/// Whether `id` or the row's `sessionId` satisfies `test`.
+fn row_id_matches(row: &Value, id: &str, test: impl Fn(&str) -> bool) -> bool {
+  test(id) || string_field(row, "sessionId").is_some_and(test)
+}
+
 /// `resolveLiveSessionSelector`: match a name/id/session-id selector against
 /// the live session list, with unambiguous hex-suffix fallback.
 fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) -> Result<String> {
@@ -387,18 +392,14 @@ fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) ->
   // normalized suffixes when an explicit selector had no exact match.
   let (first, second) = if let Some(selector) = selector {
     let mut exact = sessions.clone().filter(|(id, row)| {
-      *id == selector
-        || string_field(row, "sessionId") == Some(selector)
+      row_id_matches(row, id, |id| id == selector)
         || string_field(row, "sessionName") == Some(selector)
     });
     if let Some(first) = exact.next() {
       (Some(first), exact.next())
     } else {
-      let mut suffix = sessions.filter(|(id, row)| {
-        matches_session_id_suffix(id, selector)
-          || string_field(row, "sessionId")
-            .is_some_and(|id| matches_session_id_suffix(id, selector))
-      });
+      let mut suffix = sessions
+        .filter(|(id, row)| row_id_matches(row, id, |id| matches_session_id_suffix(id, selector)));
       (suffix.next(), suffix.next())
     }
   } else {
@@ -1093,13 +1094,14 @@ fn cron_datetime(value: Option<&Value>) -> String {
   else {
     return "-".to_string();
   };
-  let seconds_of_day = (ms / 1000) % 86_400;
+  let seconds = ms / 1000;
+  let seconds_of_day = seconds % 86_400;
   let hour24 = seconds_of_day / 3600;
   let minute = (seconds_of_day % 3600) / 60;
   let second = seconds_of_day % 60;
   let hour12 = (hour24 + 11) % 12 + 1;
   let meridiem = if hour24 < 12 { "AM" } else { "PM" };
-  let days = (ms / 1000) / 86_400;
+  let days = seconds / 86_400;
   let (year, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
   format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
 }

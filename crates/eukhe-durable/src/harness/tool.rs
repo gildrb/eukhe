@@ -720,18 +720,24 @@ enum ToolArgumentError {
   NotAnObject { value: PiJsonValue },
 }
 
+/// The arguments an object value holds; any other value is not an object
+/// (TS casts the repaired value; validation then rejects a non-object).
+fn into_arguments(value: PiJsonValue) -> Result<PiJsonObject, ToolArgumentError> {
+  match value {
+    PiJsonValue::Object(args) => Ok(args),
+    value => Err(ToolArgumentError::NotAnObject { value }),
+  }
+}
+
 /// The call's arguments as repaired by the tool; a failing repair makes them
 /// invalid (the error is why).
 fn prepare(tool: &ToolRegistration, args: PiJsonObject) -> Result<PiJsonObject, ToolArgumentError> {
   let Some(prepare_arguments) = &tool.prepare_arguments else {
     return Ok(args);
   };
-  match prepare_arguments(PiJsonValue::Object(args)) {
-    Ok(PiJsonValue::Object(args)) => Ok(args),
-    // TS casts the repaired value; validation then rejects a non-object.
-    Ok(value) => Err(ToolArgumentError::NotAnObject { value }),
-    Err(source) => Err(ToolArgumentError::Prepare { source }),
-  }
+  let value = prepare_arguments(PiJsonValue::Object(args))
+    .map_err(|source| ToolArgumentError::Prepare { source })?;
+  into_arguments(value)
 }
 
 /// Arguments validated and coerced against the implementation's schema.
@@ -742,11 +748,9 @@ fn validate(
 ) -> Result<PiJsonObject, ToolArgumentError> {
   let mut probe = call.clone();
   probe.arguments = args;
-  match validate_tool_arguments(&tool.tool(), &probe) {
-    Ok(PiJsonValue::Object(args)) => Ok(args),
-    Ok(value) => Err(ToolArgumentError::NotAnObject { value }),
-    Err(source) => Err(ToolArgumentError::Validation { source }),
-  }
+  let value = validate_tool_arguments(&tool.tool(), &probe)
+    .map_err(|source| ToolArgumentError::Validation { source })?;
+  into_arguments(value)
 }
 
 fn invalid(error: &ToolArgumentError) -> ToolExecutionResult {

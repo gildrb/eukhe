@@ -68,6 +68,18 @@ fn scroll_view(view: &mut AgentView, request: crate::view::ScrollRequest) {
   view.scroll_viewport(request);
 }
 
+/// Push a warning row when `notice` is present and mark the view dirty.
+fn push_warning_notice(session: &mut SessionUi, view: &mut AgentView, notice: Option<String>) {
+  let Some(notice) = notice else {
+    return;
+  };
+  view.push_entry(crate::chat::ChatEntry::Status {
+    text: format!("Warning: {notice}"),
+    kind: crate::chat::StatusKind::Warning,
+  });
+  session.dirty = true;
+}
+
 /// The run leaves for another surface in-process (the agents view, a
 /// `/resume` selection) instead of exiting: the terminal changes owner, so
 /// no final chat frame is painted and no process-exit deadline is armed.
@@ -538,26 +550,16 @@ async fn run_interactive_surface(
     });
     session.dirty = true;
   }
-  if let Some(notice) = eukhe_client::daemon_build::kept_daemon_notice(
+  let daemon_notice = eukhe_client::daemon_build::kept_daemon_notice(
     eukhe_client::daemon_build::Build::THIS,
     session.client.daemon_build(),
-  ) {
-    view.push_entry(crate::chat::ChatEntry::Status {
-      text: format!("Warning: {notice}"),
-      kind: crate::chat::StatusKind::Warning,
-    });
-    session.dirty = true;
-  }
+  );
+  push_warning_notice(&mut session, &mut view, daemon_notice);
   session.warning_rows(&resolved_theme.warnings, &mut view);
   let binds_warnings = view.editor.keybindings().warnings().to_vec();
   session.warning_rows(&binds_warnings, &mut view);
-  if let Some(notice) = check_tmux_keyboard_setup().await {
-    view.push_entry(crate::chat::ChatEntry::Status {
-      text: format!("Warning: {notice}"),
-      kind: crate::chat::StatusKind::Warning,
-    });
-    session.dirty = true;
-  }
+  let tmux_notice = check_tmux_keyboard_setup().await;
+  push_warning_notice(&mut session, &mut view, tmux_notice);
   if let Some(provider) = session.current_model_provider().await {
     session
       .maybe_warn_anthropic_subscription_auth_if_subscribed(Some(provider.as_str()), &mut view)
@@ -1073,9 +1075,8 @@ async fn run_interactive_surface(
             session.spawn_factory_refresh();
             session.spawn_workflow_refresh();
         }
-        () = when_armed(tty_wake.as_ref().map(|wake| wake.notified())) => {
-            session.dirty |= view.drain_tty();
-        }
+        // The drain below the select folds the wake's output into `dirty`.
+        () = when_armed(tty_wake.as_ref().map(|wake| wake.notified())) => {}
         () = wake_at(clock.deadline) => {
             // The coalesced frame's deadline arrived: the render gate
             // below paints the accumulated state now.

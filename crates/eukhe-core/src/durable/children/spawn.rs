@@ -424,17 +424,16 @@ pub(super) async fn admit_spawns(
     .commit(
       move |tx| async move {
         let state = tx_children(&tx, conversation_id).await?;
-        let mut batch_names: Vec<&str> = Vec::new();
+        let mut taken_names: Vec<&str> =
+          state.live().map(|row| row.session_name.as_str()).collect();
         for name in specs.iter().filter_map(|spec| spec.kwargs.name.as_deref()) {
-          let taken =
-            batch_names.contains(&name) || state.live().any(|row| row.session_name == name);
-          if taken {
+          if taken_names.contains(&name) {
             return Err(SessionError::error(spawn_name_unavailable(
               name,
               child_depth,
             )));
           }
-          batch_names.push(name);
+          taken_names.push(name);
         }
         let named = specs.first().and_then(|spec| spec.kwargs.budget);
         let previous = tree::tx_local(&tx, conversation_id).await?;
@@ -844,11 +843,10 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
   let harness = children.harness.require()?;
   let local = session_local(&children, &harness, conversation_of(&call)).await?;
   let facts = local.facts();
-  let free = match (facts.free, local.dimension) {
-    (Lim::Value(amount), Some(dimension)) => {
-      json!({ "budget": budget_kwarg(dimension, amount) })
-    }
-    (Lim::Value(_) | Lim::Unlimited, _) => Value::Null,
+  let free = if let (Lim::Value(amount), Some(dimension)) = (facts.free, local.dimension) {
+    json!({ "budget": budget_kwarg(dimension, amount) })
+  } else {
+    Value::Null
   };
   Ok(json!({
       "writeScope": facts.write_scope,

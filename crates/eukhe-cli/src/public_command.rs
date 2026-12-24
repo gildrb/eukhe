@@ -133,9 +133,15 @@ pub(crate) fn usage_failure_line(
   error: impl std::fmt::Display,
   guidance: impl std::fmt::Display,
 ) -> i32 {
-  eprintln!("Error: {error}");
-  eprintln!("{guidance}");
+  print_failure(error, Some(guidance));
   2
+}
+
+fn print_failure(message: impl std::fmt::Display, hint: Option<impl std::fmt::Display>) {
+  eprintln!("Error: {message}");
+  if let Some(hint) = hint {
+    eprintln!("{hint}");
+  }
 }
 
 /// Run a parsed command or report its argument error with the command's help path.
@@ -285,10 +291,7 @@ pub(crate) fn exit_code_for(error: &anyhow::Error) -> i32 {
 }
 
 fn failure(code: i32, message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
-  eprintln!("Error: {}", message.as_ref());
-  if let Some(hint) = hint {
-    eprintln!("{hint}");
-  }
+  print_failure(message.as_ref(), hint);
   handled_with_exit(code)
 }
 
@@ -733,12 +736,10 @@ fn has_positional_arguments(args: &[String]) -> bool {
 
 fn has_conflicting_attach_option(args: &[String]) -> bool {
   args.iter().any(|arg| {
-    arg == "--resume"
-      || arg == "-r"
-      || arg.starts_with("--resume=")
-      || arg == "--continue"
-      || arg == "-c"
-      || arg == "--fork"
+    matches!(
+      arg.as_str(),
+      "--resume" | "-r" | "--continue" | "-c" | "--fork"
+    ) || arg.starts_with("--resume=")
   })
 }
 

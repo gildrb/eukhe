@@ -2,11 +2,11 @@ use super::create::client_herdr_config;
 use super::{
   active_session_id_of, anyhow, broadcast, create_daemon_replay_info, current_protocol_info,
   default_client_capabilities, json, normalize_client_capabilities, peer_command_allowed,
-  response_failure, response_success, worker_peer_command_allowed, worker_server_capabilities,
-  write_frame, write_frame_segments, Arc, AtomicU64, ConnectionRole, Context, DaemonOutbound,
-  DaemonResponse, DaemonResumeCursor, Map, Ordering, Result, TransportStream, Value, Worker,
-  WorkerRecoveryJournal, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
-  DEFAULT_PRIVATE_FRAME_LIMITS, PEER_COMMAND_NOT_ALLOWED,
+  response_failure, response_success, worker_peer_command_allowed, write_frame,
+  write_frame_segments, Arc, AtomicU64, ConnectionRole, Context, DaemonOutbound, DaemonResponse,
+  DaemonResumeCursor, Map, Ordering, Result, TransportStream, Value, Worker, WorkerRecoveryJournal,
+  DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, DEFAULT_PRIVATE_FRAME_LIMITS,
+  PEER_COMMAND_NOT_ALLOWED,
 };
 use std::collections::HashMap;
 
@@ -93,6 +93,18 @@ fn payload_client_id(payload: &Value) -> String {
     .and_then(Value::as_str)
     .unwrap_or("anonymous")
     .to_string()
+}
+
+/// The strings a payload's array field holds; `None` when the field is
+/// absent or not an array.
+fn payload_strings(payload: &Value, key: &str) -> Option<Vec<String>> {
+  payload.get(key).and_then(Value::as_array).map(|array| {
+    array
+      .iter()
+      .filter_map(Value::as_str)
+      .map(str::to_string)
+      .collect()
+  })
 }
 
 /// Whether the attach transcript keeps its image payloads.
@@ -538,10 +550,12 @@ impl Worker {
     let sink = Arc::new(ConnectionSink::new(Arc::clone(&writer), entry_seq));
     self.events.register(&sink);
     let agent_dir = self.config.agent_dir.clone();
-    let factory_capabilities =
-      tokio::task::spawn_blocking(move || worker_server_capabilities(&agent_dir))
-        .await
-        .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
+    let factory_capabilities = tokio::task::spawn_blocking(move || {
+      // The factory lane advertises only while its opt-in gate reads enabled.
+      crate::factory_activity::advertised_server_capabilities(&agent_dir)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("the factory settings read failed: {error:#}"))?;
     let hello = DaemonOutbound::DaemonHello {
       socket_path: self.config.socket_path.to_string_lossy().to_string(),
       protocol: current_protocol_info(),
@@ -909,11 +923,12 @@ impl Worker {
     {
       return false;
     }
-    if let Some(instance) = payload.get("workerInstanceId") {
-      if !instance.is_null()
-        && instance.as_str() != Some("")
-        && instance.as_str().map(str::to_string) != Some(self.config.worker_instance_id.clone())
-      {
+    if let Some(instance) = payload
+      .get("workerInstanceId")
+      .filter(|value| !value.is_null())
+    {
+      let id = instance.as_str();
+      if id != Some("") && id != Some(self.config.worker_instance_id.as_str()) {
         return false;
       }
     }
@@ -1092,35 +1107,18 @@ impl Worker {
       .get("clientKind")
       .and_then(|kind| DaemonClientKind::deserialize(kind).ok())
       .unwrap_or_default();
-    let capabilities = payload
-      .get("capabilities")
-      .and_then(Value::as_array)
+    let capabilities = payload_strings(payload, "capabilities")
       .map_or_else(default_client_capabilities, |array| {
-        normalize_client_capabilities(
-          &array
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect::<Vec<_>>(),
-        )
+        normalize_client_capabilities(&array)
       });
-    let echoed_client_capabilities = payload
-      .get("clientCapabilities")
-      .and_then(Value::as_array)
-      .map(|array| {
-        array
-          .iter()
-          .filter_map(Value::as_str)
-          .map(str::to_string)
-          .collect::<Vec<String>>()
-      });
+    let slim = capabilities.iter().any(|cap| cap == "slim_attach");
+    let client_capabilities =
+      payload_strings(payload, "clientCapabilities").unwrap_or(capabilities);
     let resume_cursor = payload
       .get("resumeCursor")
       .cloned()
       .filter(|value| !value.is_null())
       .and_then(|value| serde_json::from_value::<DaemonResumeCursor>(value).ok());
-    let slim = capabilities.iter().any(|cap| cap == "slim_attach");
-    let client_capabilities = echoed_client_capabilities.unwrap_or(capabilities);
 
     let mut core = self.core.lock().unwrap();
     let retained = match payload.get("connectionToken").and_then(Value::as_str) {

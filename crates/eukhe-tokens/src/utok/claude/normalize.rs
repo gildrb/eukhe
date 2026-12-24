@@ -117,20 +117,12 @@ const fn ascii_needs_fold(b: u8) -> bool {
 /// exactly as the Python port does.
 pub(crate) fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
   if text.is_ascii() {
-    // ASCII is closed under every rule here except control stripping, and
-    // is always in NFC.
+    // ASCII is closed under every rule here except control stripping and
+    // NUL folding, and is always in NFC.
     if !text.bytes().any(ascii_needs_fold) {
       return Cow::Borrowed(text);
     }
-    let mut out = String::with_capacity(text.len());
-    for b in text.bytes() {
-      match b {
-        0x00 => out.push(' '),
-        b if ascii_needs_fold(b) => {}
-        b => out.push(char::from(b)),
-      }
-    }
-    return Cow::Owned(out);
+    return Cow::Owned(fold_text(text, fold_quotes));
   }
   if is_nfc(text) {
     // Quick-check: composing is a no-op, fold straight off the input.
@@ -857,7 +849,7 @@ pub(crate) fn stream_norm(
       Side::Left => body.ends_with(' '),
       // Run-kills-marker: a right-hand marker is written for the seam
       // space only, never before a run of two or more spaces.
-      Side::Right => body.starts_with(' ') && (body.len() < 2 || !body[1..].starts_with(' ')),
+      Side::Right => body.starts_with(' ') && !body[1..].starts_with(' '),
     }
   };
 

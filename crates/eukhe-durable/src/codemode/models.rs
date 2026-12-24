@@ -210,19 +210,27 @@ pub(crate) enum ModelsCallError {
   ClassifierContext { problem: ContextProblem },
   #[error("models.generateImages() {problem}. Expected context: {{ input: [{{ type: \"text\", text: <prompt> }}, ...optional {{ type: \"image\", data: <base64>, mimeType }} references] }}.")]
   ImagesContext { problem: ContextProblem },
-  /// The model argument of `name()` names no provider and id; `absent`:
-  /// it is `null` or `undefined`.
+  /// The model argument of `name()` is `null` or `undefined`.
   #[error(
-        "{name}() expects {} model as its first argument, got {got}.{} {}",
+        "{name}() expects {} model as its first argument, got {got}. models.getModelOfType() returns undefined for an unknown provider or id. {}",
         with_article(.wanted.as_str()),
-        if *.absent { " models.getModelOfType() returns undefined for an unknown provider or id." } else { "" },
         list_hint(*.wanted)
     )]
-  NotAModel {
+  NotAModelAbsent {
     name: String,
     wanted: ModelType,
     got: String,
-    absent: bool,
+  },
+  /// The model argument of `name()` names no provider and id.
+  #[error(
+        "{name}() expects {} model as its first argument, got {got}. {}",
+        with_article(.wanted.as_str()),
+        list_hint(*.wanted)
+    )]
+  NotAModelPresent {
+    name: String,
+    wanted: ModelType,
+    got: String,
   },
   /// `provider/id` is a model of another type.
   #[error(
@@ -379,6 +387,18 @@ fn is_strings<'a>(mut values: impl ExactSizeIterator<Item = &'a PiJsonValue>) ->
   values.len() > 0 && values.all(PiJsonValue::is_string)
 }
 
+/// The first block of `blocks` that `is_valid` refuses; `None` when all
+/// are valid.
+fn first_invalid_block(
+  blocks: &[PiJsonValue],
+  is_valid: impl Fn(&PiJsonValue) -> bool,
+) -> Option<(usize, &PiJsonValue)> {
+  blocks
+    .iter()
+    .enumerate()
+    .find(|(_, block)| !is_valid(block))
+}
+
 type CriteriaCheck = fn(Option<&PiJsonValue>) -> bool;
 type CriteriaProblem = fn(String) -> ContextProblem;
 
@@ -430,11 +450,7 @@ fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsC
         got: describe_value(Some(images)),
       });
     };
-    if let Some((index, image)) = images
-      .iter()
-      .enumerate()
-      .find(|(_, image)| !is_image_block(image))
-    {
+    if let Some((index, image)) = first_invalid_block(images, is_image_block) {
       return fail(ContextProblem::NotAnImageBlock {
         index,
         got: describe_value(Some(image)),
@@ -500,11 +516,7 @@ fn check_images_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallE
     block.get("type").and_then(PiJsonValue::as_str) == Some("text")
       && block.get("text").is_some_and(PiJsonValue::is_string)
   };
-  match blocks
-    .iter()
-    .enumerate()
-    .find(|(_, block)| !is_text(block) && !is_image_block(block))
-  {
+  match first_invalid_block(blocks, |block| is_text(block) || is_image_block(block)) {
     Some((index, block)) => fail(ContextProblem::NotAnInputBlock {
       index,
       got: describe_value(Some(block)),
@@ -529,11 +541,20 @@ fn resolve_model(
     ))
   });
   let Some((provider, id)) = fields else {
-    return Err(ModelsCallError::NotAModel {
-      name: name.to_owned(),
-      wanted: model_type,
-      got: describe_value(model),
-      absent: matches!(model, None | Some(PiJsonValue::Null)),
+    let name = name.to_owned();
+    let got = describe_value(model);
+    return Err(if matches!(model, None | Some(PiJsonValue::Null)) {
+      ModelsCallError::NotAModelAbsent {
+        name,
+        wanted: model_type,
+        got,
+      }
+    } else {
+      ModelsCallError::NotAModelPresent {
+        name,
+        wanted: model_type,
+        got,
+      }
     });
   };
   if let Some(resolved) = models.get_model_of_type(model_type, provider, id) {

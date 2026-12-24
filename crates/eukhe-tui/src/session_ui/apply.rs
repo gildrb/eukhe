@@ -386,21 +386,24 @@ impl SessionUi {
           if let Some(attempt) = self.retry_popped_attempt.take() {
             view.push_entry(attempt);
           }
-          let text = match reason.as_str() {
-                        "shutdown" => Some("The Eukhe daemon shut down while this window was attached. The session transcript remains saved; restart Eukhe and reopen it from Agents View.".to_string()),
-                        "replaced" => Some("The daemon replaced this agent session with another session. Reopen the current session from Agents View.".to_string()),
-                        "killed" => Some("The daemon stopped this agent session. Its transcript remains saved and can be reopened from Agents View.".to_string()),
-                        _ if working => Some(format!("The session closed ({reason}) while a turn was running. Its transcript remains saved; reopen it from Agents View to go on.")),
-                        _ => None,
-                    };
-          match text {
-            Some(text) => {
-              self.error_row(&text, view);
-              if let Some(row) = view.chat.last() {
-                self.carried_rows.push(row.clone());
-              }
-            }
-            None => self.note(&format!("session closed ({reason})"), view),
+          match reason.as_str() {
+            "shutdown" => self.push_session_closed_error(
+              "The Eukhe daemon shut down while this window was attached. The session transcript remains saved; restart Eukhe and reopen it from Agents View.",
+              view,
+            ),
+            "replaced" => self.push_session_closed_error(
+              "The daemon replaced this agent session with another session. Reopen the current session from Agents View.",
+              view,
+            ),
+            "killed" => self.push_session_closed_error(
+              "The daemon stopped this agent session. Its transcript remains saved and can be reopened from Agents View.",
+              view,
+            ),
+            _ if working => self.push_session_closed_error(
+              &format!("The session closed ({reason}) while a turn was running. Its transcript remains saved; reopen it from Agents View to go on."),
+              view,
+            ),
+            _ => self.note(&format!("session closed ({reason})"), view),
           }
         }
       }
@@ -458,6 +461,13 @@ impl SessionUi {
       self.turn_error_shown = true;
     }
     view.push_entry(entry);
+  }
+
+  fn push_session_closed_error(&mut self, text: &str, view: &mut AgentView) {
+    self.error_row(text, view);
+    if let Some(row) = view.chat.last() {
+      self.carried_rows.push(row.clone());
+    }
   }
 
   fn apply_update(&mut self, update: TurnUpdate, view: &mut AgentView) {
@@ -957,19 +967,19 @@ impl SessionUi {
       self.last_assistant_text = Some(text);
     }
     let has_tool_calls = !tool_calls.is_empty();
-    let adopted = starts_message
-      && self
+    if starts_message {
+      let adopted = self
         .adopted_index
         .take()
         .is_some_and(|index| self.streaming_index == Some(index));
-    if starts_message
-      && (adopted
+      if adopted
         || !matches!(
-            self.streaming_index.and_then(|index| view.chat.get(index)),
-            Some(ChatEntry::Assistant(open)) if open.streaming
-        ))
-    {
-      self.end_open_message(view);
+          self.streaming_index.and_then(|index| view.chat.get(index)),
+          Some(ChatEntry::Assistant(open)) if open.streaming
+        )
+      {
+        self.end_open_message(view);
+      }
     }
     match self.streaming_index {
       Some(index) => {
@@ -1029,7 +1039,10 @@ impl SessionUi {
     } else {
       None
     };
-    if abort_text.is_some() || stop_reason == eukhe_types::ai::StopReason::Error {
+    if matches!(
+      stop_reason,
+      eukhe_types::ai::StopReason::Aborted | eukhe_types::ai::StopReason::Error
+    ) {
       let settle_text = abort_text.clone().unwrap_or_else(|| {
         message
           .error_message

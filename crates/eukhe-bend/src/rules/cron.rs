@@ -234,6 +234,10 @@ fn get_next(reader: &mut Reader<'_>) -> Result<Next, WireError> {
   })
 }
 
+fn get_status_next(reader: &mut Reader<'_>) -> Result<(Status, Option<u64>), WireError> {
+  Ok((get_status(reader)?, reader.optional(Reader::nat)?))
+}
+
 fn get_become(reader: &mut Reader<'_>) -> Result<Become, WireError> {
   let status = get_status(reader)?;
   let next = get_next(reader)?;
@@ -245,24 +249,54 @@ fn get_become(reader: &mut Reader<'_>) -> Result<Become, WireError> {
   })
 }
 
+/// A reply with three constructors: tag 0 is `none`; tags 1 and 2 decode
+/// `payload` and wrap it in `first` or `second`.
+fn get_tagged<T, P>(
+  reader: &mut Reader<'_>,
+  expected: &'static str,
+  none: T,
+  first: fn(P) -> T,
+  second: fn(P) -> T,
+  payload: fn(&mut Reader<'_>) -> Result<P, WireError>,
+) -> Result<T, WireError> {
+  let wrap = match reader.tag_of(3, expected)? {
+    0 => return Ok(none),
+    // `tag_of` answers a tag below 3: this is 1 or 2.
+    1 => first,
+    _ => second,
+  };
+  Ok(wrap(payload(reader)?))
+}
+
 fn get_took(reader: &mut Reader<'_>) -> Result<Took, WireError> {
-  Ok(match reader.tag_of(3, "a claim pass")? {
-    0 => Took::Keep,
-    1 => Took::Roll(get_next(reader)?),
-    // `tag_of` answers a tag below 3: this is 2.
-    _ => Took::Claim(get_next(reader)?),
-  })
+  get_tagged(
+    reader,
+    "a claim pass",
+    Took::Keep,
+    Took::Roll,
+    Took::Claim,
+    get_next,
+  )
+}
+
+fn get_finished(reader: &mut Reader<'_>) -> Result<Finished, WireError> {
+  get_tagged(
+    reader,
+    "a finish step",
+    Finished::Untouched,
+    Finished::Ran,
+    Finished::Skipped,
+    get_become,
+  )
 }
 
 fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, WireError> {
-  Ok(match reader.tag_of(2, "a cancel")? {
-    0 => Cut::Same,
-    // `tag_of` answers a tag below 2: this is 1.
-    _ => Cut::Cut {
-      status: get_status(reader)?,
-      next: reader.optional(Reader::nat)?,
-    },
-  })
+  // `tag_of` answers a tag below 2: 0 is `same`, 1 is `cut`.
+  if reader.tag_of(2, "a cancel")? == 0 {
+    return Ok(Cut::Same);
+  }
+  let (status, next) = get_status_next(reader)?;
+  Ok(Cut::Cut { status, next })
 }
 
 /// A claim pass at `now` over a job due by `due`; `claimed`: a claim of
@@ -320,14 +354,12 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
   put_fact(&mut request, fact);
   request.optional(first.map(time), Writer::nat);
   Entry::Cron.evaluate(&mut request, |reader| {
-    Ok(match reader.tag_of(2, "an edit")? {
-      0 => Edit::Locked,
-      // `tag_of` answers a tag below 2: this is 1.
-      _ => Edit::Edited {
-        status: get_status(reader)?,
-        next: reader.optional(Reader::nat)?,
-      },
-    })
+    // `tag_of` answers a tag below 2: 0 is `locked`, 1 is `edited`.
+    if reader.tag_of(2, "an edit")? == 0 {
+      return Ok(Edit::Locked);
+    }
+    let (status, next) = get_status_next(reader)?;
+    Ok(Edit::Edited { status, next })
   })
 }
 
@@ -406,10 +438,10 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
     let jobs = reader.list(|reader| {
       Ok(match reader.tag_of(3, "a recovery")? {
         0 => Back::Kept,
-        1 => Back::Interrupted {
-          status: get_status(reader)?,
-          next: reader.optional(Reader::nat)?,
-        },
+        1 => {
+          let (status, next) = get_status_next(reader)?;
+          Back::Interrupted { status, next }
+        }
         // `tag_of` answers a tag below 3: this is 2.
         _ => Back::Refire,
       })
@@ -439,14 +471,7 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
   request.bool(ran).bool(failed).nat(time(now));
   Entry::CronFile.evaluate(&mut request, |reader| {
     let keep = reader.list(Reader::bool)?;
-    let jobs = reader.list(|reader| {
-      Ok(match reader.tag_of(3, "a finish step")? {
-        0 => Finished::Untouched,
-        1 => Finished::Ran(get_become(reader)?),
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Finished::Skipped(get_become(reader)?),
-      })
-    })?;
+    let jobs = reader.list(get_finished)?;
     Ok(Closed { keep, jobs })
   })
 }

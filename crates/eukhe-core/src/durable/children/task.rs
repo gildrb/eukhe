@@ -520,13 +520,15 @@ pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
       CHILD_TASK_KIND,
       2,
       |input: &ChildTaskInput| {
-        Ok(match (&input.owed, input.child) {
-          (Some(owed), _) => ChildCheckpoint::Report {
+        Ok(if let Some(owed) = &input.owed {
+          ChildCheckpoint::Report {
             report: owed.report.clone(),
             withdrawn: owed.withdrawn,
-          },
-          (None, Some(_)) => ChildCheckpoint::Prompt,
-          (None, None) => ChildCheckpoint::Spawn,
+          }
+        } else if input.child.is_some() {
+          ChildCheckpoint::Prompt
+        } else {
+          ChildCheckpoint::Spawn
         })
       },
       phase(services, abort),
@@ -810,7 +812,7 @@ async fn prompt(
           row.failure = Some(ChildFailure::Undelivered);
           // A silent child's end goes to its caller through its
           // row, never to the inbox.
-          row.settled = report == ReportMode::Silent;
+          row.settled = !report.is_inbox();
         })
         .await?;
         tx_settle(
@@ -821,15 +823,16 @@ async fn prompt(
           &End::Failed(Vec::new()),
         )
         .await?;
-        Ok(Some(match report {
-          ReportMode::Inbox => report_next(ChildReport::Failed {
+        Ok(Some(if report.is_inbox() {
+          report_next(ChildReport::Failed {
             session_name: row.session_name,
             failure: Some(ChildFailure::Undelivered),
             error,
             handback: None,
             acceptance: None,
-          }),
-          ReportMode::Silent => completed(row.status),
+          })
+        } else {
+          completed(row.status)
         }))
       },
       &cx,
@@ -1063,7 +1066,7 @@ async fn watch(
           (Seen::Unsettled, Some(call(Obs::Busy { progress })))
         }
         RlmChildRunState::Answered { answer_preview } => {
-          save_answer = report == ReportMode::Silent;
+          save_answer = !report.is_inbox();
           (
             Seen::Answered {
               answer_preview,
@@ -1570,9 +1573,10 @@ async fn abort(
   let end = integrated.as_ref().map_or(End::Cancelled, |handback| {
     End::Finished(handback.handback.patch.clone())
   });
-  let owed = match task.input.report {
-    ReportMode::Inbox => owed_on_abort(&task.checkpoint, task_id, &row, deleted && running)?,
-    ReportMode::Silent => None,
+  let owed = if task.input.report.is_inbox() {
+    owed_on_abort(&task.checkpoint, task_id, &row, deleted && running)?
+  } else {
+    None
   };
   let mut input = task.input;
   let reporter = if let Some(owed) = owed {

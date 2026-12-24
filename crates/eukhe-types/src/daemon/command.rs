@@ -74,11 +74,9 @@ impl AgentMessageAudience {
 
   #[must_use]
   pub fn parse(value: &str) -> Option<Self> {
-    match value {
-      "family" => Some(Self::Family),
-      "peer" => Some(Self::Peer),
-      _ => None,
-    }
+    [Self::Family, Self::Peer]
+      .into_iter()
+      .find(|&audience| audience.as_str() == value)
   }
 }
 

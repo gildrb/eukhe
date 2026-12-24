@@ -337,9 +337,12 @@ fn parse_provider_update<O: ServiceOp>(
       })
     }
     Some("reset") => {
-      assert_keys(update, &["type", "snapshot"], &[], "reset update")?;
-      let snapshot: ServiceSubscriptionSnapshot<O> =
-        parse_subscription_snapshot(field(update, "snapshot"))?;
+      let snapshot: ServiceSubscriptionSnapshot<O> = required_field(
+        update,
+        "snapshot",
+        "reset update",
+        parse_subscription_snapshot::<O>,
+      )?;
       for instance in &snapshot.instances {
         for member in &instance.members {
           if let ServiceMemberSnapshot::State { ops, .. } = member {
@@ -357,31 +360,34 @@ fn parse_provider_update<O: ServiceOp>(
       assert_keys(update, &["type"], &[], "unavailable update")?;
       Ok(ServiceProviderUpdate::Unavailable)
     }
-    Some("replaced") => {
-      assert_keys(update, &["type", "snapshot"], &[], "replacement update")?;
-      Ok(ServiceProviderUpdate::Replaced {
-        snapshot: parse_instance(field(update, "snapshot"))?,
-      })
-    }
-    Some("spawned") => {
-      assert_keys(update, &["type", "instance"], &[], "spawn update")?;
-      Ok(ServiceProviderUpdate::Spawned {
-        instance: parse_instance(field(update, "instance"))?,
-      })
-    }
-    Some("closed") => {
-      assert_keys(update, &["type", "instance"], &[], "close update")?;
-      Ok(ServiceProviderUpdate::Closed {
-        instance: parse_address(field(update, "instance"))?,
-      })
-    }
+    Some("replaced") => Ok(ServiceProviderUpdate::Replaced {
+      snapshot: required_field(
+        update,
+        "snapshot",
+        "replacement update",
+        parse_instance::<O>,
+      )?,
+    }),
+    Some("spawned") => Ok(ServiceProviderUpdate::Spawned {
+      instance: required_field(update, "instance", "spawn update", parse_instance::<O>)?,
+    }),
+    Some("closed") => Ok(ServiceProviderUpdate::Closed {
+      instance: required_field(update, "instance", "close update", parse_address)?,
+    }),
     _ => Err(ChordError::type_error("Invalid service provider update")),
   }
 }
 
-/// A property asserted present (`update.snapshot`).
-fn field<'a>(value: &'a JsonObject, key: &str) -> &'a JsonValue {
-  value.get(key).unwrap_or(&NULL)
+/// Assert the update has exactly `type` and `key`, which is present after
+/// the assertion, then decode it.
+fn required_field<'a, T>(
+  update: &'a JsonObject,
+  key: &str,
+  description: &str,
+  parse: impl FnOnce(&'a JsonValue) -> Result<T, ChordError>,
+) -> Result<T, ChordError> {
+  assert_keys(update, &["type", key], &[], description)?;
+  parse(update.get(key).unwrap_or(&NULL))
 }
 
 fn parse_instance<O: ServiceOp>(

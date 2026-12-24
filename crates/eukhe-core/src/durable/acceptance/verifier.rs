@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use eukhe_bend::rules::attack;
-use eukhe_bend::rules::strength::{self, Label as StrengthLabel, Step as StrengthStep, Strength};
+use eukhe_bend::rules::strength::{self, Step as StrengthStep, Strength};
 use eukhe_bend::rules::verify::{self, Action, Actor, AnswerFacts, Op, Verdict};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::hook;
@@ -276,12 +276,7 @@ impl Verifier {
                                     StrengthStep::End(label) => label,
                                 };
                                 let outcomes = doc.outcomes(now);
-                                let passing = matches!(
-                                    label,
-                                    StrengthLabel::Verified
-                                        | StrengthLabel::Passed
-                                        | StrengthLabel::Uncertified
-                                );
+                                let passing = all_checks_passed(label_of(label));
                                 let strengths: Vec<Strength> = if passing {
                                     gauges
                                         .iter()
@@ -642,12 +637,9 @@ fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -
 /// No check is weak or unshown on the state `now` (an attack never
 /// certifies past one, so none is made then).
 fn clear(strengths: &[Strength]) -> bool {
-  for strength in strengths {
-    if matches!(*strength, Strength::Weak | Strength::Unshown) {
-      return false;
-    }
-  }
-  true
+  !strengths
+    .iter()
+    .any(|strength| matches!(*strength, Strength::Weak | Strength::Unshown))
 }
 
 /// The attack number `number` on `doc`'s checks on the state `at` in its
@@ -889,6 +881,12 @@ pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
   }
 }
 
+/// Whether every check passed on the final state: the claim's checks all
+/// confirmed, whether or not done is certified.
+fn all_checks_passed(label: AcceptanceLabel) -> bool {
+  !matches!(label, AcceptanceLabel::Failed | AcceptanceLabel::Unverified)
+}
+
 /// The line of a claim that ended with `label` on the state `now`: the
 /// checks that did not pass, or for a claim whose checks all passed, how
 /// their strength stands.
@@ -899,11 +897,10 @@ fn end_line(
   strengths: &[Strength],
 ) -> String {
   let outcome = outcome_line(doc);
-  match label {
-    AcceptanceLabel::Failed | AcceptanceLabel::Unverified => outcome,
-    AcceptanceLabel::Verified
-    | AcceptanceLabel::ChecksPassedUnconfined
-    | AcceptanceLabel::ChecksPassedNotCertified => strength_line(doc, now, &outcome, strengths),
+  if all_checks_passed(label) {
+    strength_line(doc, now, &outcome, strengths)
+  } else {
+    outcome
   }
 }
 

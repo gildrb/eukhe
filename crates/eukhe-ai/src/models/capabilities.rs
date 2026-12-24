@@ -36,6 +36,15 @@ fn unsupported(capability: Capability, model: &Model) -> CapabilityError {
   })
 }
 
+/// The dialect `model`'s provider natively serves `capability` on, or the
+/// unsupported error.
+fn served_dialect(model: &Model, capability: Capability) -> Result<Dialect, CapabilityError> {
+  let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
+    return Err(unsupported(capability, model));
+  };
+  Ok(dialect)
+}
+
 impl Models {
   /// What `model`'s provider supports, from the quirks rulebook. Sends
   /// nothing.
@@ -66,9 +75,7 @@ impl Models {
     capability: Capability,
     options: ModelsCapabilityOptions,
   ) -> Result<(Dialect, Model, ProviderRequestOptions), CapabilityError> {
-    let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
-      return Err(unsupported(capability, model));
-    };
+    let dialect = served_dialect(model, capability)?;
     let (request_model, request_options) = self.apply_auth(model, options).await?;
     Ok((dialect, request_model, request_options.request))
   }
@@ -170,9 +177,7 @@ impl Models {
     options: ModelsCapabilityOptions,
   ) -> Result<GeneratedImages, CapabilityError> {
     let capability = Capability::GenerateImage;
-    let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
-      return Err(unsupported(capability, model));
-    };
+    let dialect = served_dialect(model, capability)?;
     match dialect {
       Dialect::OpenAi => {
         let (model, options) = self.apply_auth(model, options).await?;
@@ -363,18 +368,12 @@ impl Models {
     let capability = Capability::Compact;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
     let context = normalize_context(context);
-    match dialect {
-      Dialect::OpenAi => openai::compact(&model, &context, &options)
-        .await
-        .map_err(CapabilityError::from),
-      Dialect::Anthropic
-      | Dialect::Google
-      | Dialect::LlamaCpp
-      | Dialect::Xai
-      | Dialect::OpenRouter
-      | Dialect::DeepSeek
-      | Dialect::ChatGpt => Err(unsupported(capability, &model)),
-    }
+    let Dialect::OpenAi = dialect else {
+      return Err(unsupported(capability, &model));
+    };
+    openai::compact(&model, &context, &options)
+      .await
+      .map_err(CapabilityError::from)
   }
 }
 

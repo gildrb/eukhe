@@ -167,39 +167,40 @@ fn package_manager() -> PackageManager {
 
 /// Print the configured package list (user section, then project section).
 fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
-  if packages.is_empty() {
+  let sections: Vec<String> = [
+    ("User packages:", UserOrProject::User),
+    ("Project packages:", UserOrProject::Project),
+  ]
+  .into_iter()
+  .filter_map(|(heading, scope)| {
+    let lines: Vec<String> = packages
+      .iter()
+      .filter(|package| package.scope == scope)
+      .map(configured_package_line)
+      .collect();
+    if lines.is_empty() {
+      None
+    } else {
+      Some(format!("{heading}\n{}", lines.join("\n")))
+    }
+  })
+  .collect();
+  if sections.is_empty() {
     println!("No packages installed.");
     return;
   }
-  // A blank line precedes every section after the first printed one.
-  let mut printed = false;
-  for (heading, scope) in [
-    ("User packages:", UserOrProject::User),
-    ("Project packages:", UserOrProject::Project),
-  ] {
-    let mut section = packages
-      .iter()
-      .filter(|package| package.scope == scope)
-      .peekable();
-    if section.peek().is_none() {
-      continue;
-    }
-    if printed {
-      println!();
-    }
-    printed = true;
-    println!("{heading}");
-    for package in section {
-      print_configured_package(package);
-    }
-  }
+  println!("{}", sections.join("\n\n"));
 }
 
-fn print_configured_package(package: &eukhe_core::packages::ConfiguredPackage) {
+fn configured_package_line(package: &eukhe_core::packages::ConfiguredPackage) -> String {
   let suffix = if package.filtered { " (filtered)" } else { "" };
-  println!("  {}{suffix}", package.source);
-  if let Some(installed_path) = &package.installed_path {
-    println!("    {}", installed_path.display());
+  match &package.installed_path {
+    Some(installed_path) => format!(
+      "  {}{suffix}\n    {}",
+      package.source,
+      installed_path.display()
+    ),
+    None => format!("  {}{suffix}", package.source),
   }
 }
 

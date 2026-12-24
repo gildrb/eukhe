@@ -185,18 +185,23 @@ fn branches(fields: &str, types: Vec<JsonValue>) -> JsonObject {
   enumerable
 }
 
-/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
-pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
-  let Some(kind) = literal_kind(value) else {
-    return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
-  };
+/// The `Literal` schema of `value`, whose constant `kind` names.
+fn literal_with_kind(kind: &'static str, value: &JsonValue) -> JsonValue {
   let mut enumerable = JsonObject::new();
   enumerable.insert(
     "type".to_owned(),
     JsonValue::String(kind.to_ascii_lowercase()),
   );
   enumerable.insert("const".to_owned(), value.clone());
-  Ok(create("Literal", enumerable, &JsonObject::new()))
+  create("Literal", enumerable, &JsonObject::new())
+}
+
+/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
+pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
+  let Some(kind) = literal_kind(value) else {
+    return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
+  };
+  Ok(literal_with_kind(kind, value))
 }
 
 pub(crate) fn never() -> JsonValue {
@@ -425,9 +430,10 @@ fn distribute(
 fn distribute_operation(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, JsError> {
   let left = evaluate_type(left)?;
   let right = evaluate_type(right)?;
-  match (is_kind(&left, "Union"), is_kind(&right, "Union")) {
-    (true, _) | (_, true) => evaluate_intersect(&[left, right]),
-    (false, false) => narrow(left, right),
+  if is_kind(&left, "Union") || is_kind(&right, "Union") {
+    evaluate_intersect(&[left, right])
+  } else {
+    narrow(left, right)
   }
 }
 
@@ -616,7 +622,7 @@ fn extends_literal(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError>
   if is_kind(right, base) {
     return Ok(true);
   }
-  extends_right(&literal(constant)?, right)
+  extends_right(&literal_with_kind(base, constant), right)
 }
 
 /// `===` between literal constants.

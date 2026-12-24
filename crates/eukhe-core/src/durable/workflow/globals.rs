@@ -690,16 +690,15 @@ async fn agent(
             admit(&mut run, resumed.as_ref(), fresh).map(|(action, row)| (action, row.clone()));
           tx_put_run(&tx, conversation_id, &run_id, &mut run).await?;
           let key = admission.as_ref().ok().and_then(|(_, row)| row.batch);
-          let batch = match key {
-            Some(first) => {
-              let key = tree::lend_key(&run_id, first);
-              let batch = tx_batches(&tx, conversation_id)
-                .await?
-                .batches
-                .swap_remove(&key);
-              batch.map(|batch| (key, batch))
-            }
-            None => None,
+          let batch = if let Some(first) = key {
+            let key = tree::lend_key(&run_id, first);
+            tx_batches(&tx, conversation_id)
+              .await?
+              .batches
+              .swap_remove(&key)
+              .map(|batch| (key, batch))
+          } else {
+            None
           };
           Ok((admission, batch))
         },

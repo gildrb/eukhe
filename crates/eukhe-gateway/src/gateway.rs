@@ -289,7 +289,6 @@ impl<L: DaemonLauncher> Gateway<L> {
           Some(retry)
         }
       };
-      let connected = retry.is_none();
       tokio::select! {
           // The only shutdown update is a stop; a closed watch stops us too.
           _ = self.shutdown.changed() => break Ok(GatewayExit::Stopped),
@@ -301,7 +300,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                   break Ok(GatewayExit::Restart(target));
               }
           },
-          event = self.link.events.recv(), if connected => {
+          event = self.link.events.recv(), if retry.is_none() => {
               if let Some(event) = event {
                   self.handle_event(event).await;
               } else {
@@ -312,8 +311,8 @@ impl<L: DaemonLauncher> Gateway<L> {
               }
           }
           // The loop top handles a dead connection.
-          _ = self.link.reader_dead.changed(), if connected => {}
-          () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if !connected => {
+          _ = self.link.reader_dead.changed(), if retry.is_none() => {}
+          () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if retry.is_some() => {
               match self.link.try_reconnect().await {
                   Ok(()) => {
                       if stop_for_daemon_build(self.link.client.daemon_build()) {

@@ -100,10 +100,8 @@ impl ConversationMirror {
   /// assistant entry that made it (`{}` when neither has it).
   #[must_use]
   pub fn from_snapshot(snapshot: &SnapshotEvent) -> Self {
-    let partial = snapshot
-      .generation
-      .as_ref()
-      .and_then(|generation| generation.message.clone());
+    let generation = snapshot.generation.as_ref();
+    let partial = generation.and_then(|generation| generation.message.clone());
     let tools = snapshot
       .tools
       .iter()
@@ -130,7 +128,7 @@ impl ConversationMirror {
       inbox: snapshot.inbox.clone(),
       agent: snapshot.agent.clone(),
       usage: snapshot.usage.clone(),
-      retry: snapshot.generation.as_ref().and_then(|generation| {
+      retry: generation.and_then(|generation| {
         generation.retry.as_ref().map(|retry| MirrorRetry {
           attempt: generation.attempt,
           max_attempts: None,
@@ -225,10 +223,22 @@ struct ManualClaim {
   instructions: Option<String>,
   /// The claimed task, bound at the first manual `compaction_start`.
   task_id: Option<TaskId>,
-  /// The claimed task's `compaction_end` arrived before the command's frame.
-  ended: bool,
-  /// The command's end frame, waiting for the task's `compaction_end`.
-  end_frame: Option<SessionEvent>,
+  /// Which end of the claimed compaction arrived first.
+  settle: ClaimSettle,
+}
+
+/// The two ends of a claimed manual compaction: the task's
+/// `compaction_end` and the `compact` command's end frame. Whichever
+/// arrives first waits in the variant that carries it.
+#[derive(Debug, Default)]
+enum ClaimSettle {
+  /// Neither end has arrived.
+  #[default]
+  Open,
+  /// The command's end frame waits for the task's `compaction_end`.
+  Command(Box<SessionEvent>),
+  /// The task's `compaction_end` arrived; the command's settle emits it.
+  TaskEnded,
 }
 
 /// Where [`EventTranslator::settle_manual_compaction`] placed the `compact`
@@ -468,12 +478,12 @@ impl EventTranslator {
     let Some(claim) = self.manual_claim.as_mut() else {
       return ManualSettle::NoTask;
     };
-    if claim.ended {
+    if let ClaimSettle::TaskEnded = &claim.settle {
       self.manual_claim = None;
       return ManualSettle::Emit(Box::new(end_frame));
     }
     if claim.task_id.is_some() || task_started {
-      claim.end_frame = Some(end_frame);
+      claim.settle = ClaimSettle::Command(Box::new(end_frame));
       return ManualSettle::Deferred;
     }
     self.manual_claim = None;
@@ -1355,13 +1365,13 @@ impl EventTranslator {
       .filter(|claim| claim.task_id == Some(task_id))
     {
       // The `compact` command reports its own run's end (the result
-      // its response carries, or the abort).
-      match claim.end_frame.take() {
-        Some(frame) => {
-          out.push(frame);
-          self.manual_claim = None;
-        }
-        None => claim.ended = true,
+      // its response carries, or the abort). An end that arrived before
+      // the command waits for it; an end arriving now settles it.
+      if let ClaimSettle::Command(frame) =
+        std::mem::replace(&mut claim.settle, ClaimSettle::TaskEnded)
+      {
+        out.push(*frame);
+        self.manual_claim = None;
       }
       return;
     }
@@ -1450,8 +1460,9 @@ fn summary_end(
 ) -> SessionEvent {
   // pi-durable re-issues the request after a summarized overflow
   // compaction.
-  let will_retry = reason == CompactionReason::Overflow && summary.is_some();
-  let error_message = error_message.filter(|_| summary.is_none());
+  let has_summary = summary.is_some();
+  let will_retry = reason == CompactionReason::Overflow && has_summary;
+  let error_message = error_message.filter(|_| !has_summary);
   SessionEvent::CompactionEnd {
     reason,
     result: summary.map(|summary| CompactionResult {

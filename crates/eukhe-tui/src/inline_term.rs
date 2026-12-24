@@ -605,8 +605,7 @@ impl InlineTerminal {
     match redraw {
       Redraw::Diff if history.is_empty() => self.diff_live(&mut buf, old, encoded),
       Redraw::Diff | Redraw::Full => {
-        self.move_to(&mut buf, 0);
-        buf.push_str("\x1b[J");
+        self.erase_live(&mut buf);
         if !history.is_empty() {
           push_fresh_rows(&mut buf, history);
           buf.push_str("\r\n");
@@ -737,8 +736,7 @@ impl InlineTerminal {
   /// Propagates the write error of `out`.
   pub fn clear_live(&mut self, out: &mut impl Write) -> io::Result<()> {
     let mut buf = String::new();
-    self.move_to(&mut buf, 0);
-    buf.push_str("\x1b[J");
+    self.erase_live(&mut buf);
     self.shadow.feed(&buf);
     self.finish_live(out, &buf)
   }
@@ -840,6 +838,12 @@ impl InlineTerminal {
       self.cursor_row = row;
       *on_screen = row + 1;
     }
+  }
+
+  /// Move the cursor to the live area's first row and erase it.
+  fn erase_live(&mut self, buf: &mut String) {
+    self.move_to(buf, 0);
+    buf.push_str("\x1b[J");
   }
 
   /// Move the cursor to column 0 of live row `row`.

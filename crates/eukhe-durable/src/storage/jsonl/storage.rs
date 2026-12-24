@@ -24,6 +24,9 @@ const FORMAT_VERSION: f64 = 1.0;
 const MAIN_FILE: &str = "main.jsonl";
 const RECLAIM_SUFFIX: &str = ".reclaim";
 const JSONL_SUFFIX: &str = ".jsonl";
+/// File-name prefixes of the two sidecar kinds.
+const TASK_FILE_PREFIX: &str = "task-";
+const DOC_FILE_PREFIX: &str = "doc-";
 
 /// Best-effort removal of one sidecar or stale reclaim file.
 const REMOVE_FILE: RemoveOptions = RemoveOptions {
@@ -187,6 +190,19 @@ impl Publish<'_> {
   }
 }
 
+/// The commit a plan step acts on; a step outside a commit is an error of
+/// the compiled core's plan.
+fn require_publish<'a, 'b>(
+  commit: Option<&'a Publish<'b>>,
+  step: Act,
+) -> Result<&'a Publish<'b>, Cause> {
+  commit.ok_or_else(|| {
+    plan_cause(JsonlPlanError(format!(
+      "{step:?} acts on a commit outside one"
+    )))
+  })
+}
+
 fn error_from_file(action: impl Into<String>, error: FileError) -> JsonlFileError {
   JsonlFileError {
     action: action.into(),
@@ -254,8 +270,8 @@ fn is_reclaim_file_name(name: &str) -> bool {
 
 fn is_sidecar_stem(stem: &str) -> bool {
   let Some(digits) = stem
-    .strip_prefix("doc-")
-    .or_else(|| stem.strip_prefix("task-"))
+    .strip_prefix(DOC_FILE_PREFIX)
+    .or_else(|| stem.strip_prefix(TASK_FILE_PREFIX))
   else {
     return false;
   };
@@ -333,16 +349,16 @@ impl Sidecar {
   /// The sidecar file (`doc-<id>.jsonl` / `task-<id>.jsonl`) that holds
   /// this sidecar's records.
   fn file_name(self) -> String {
-    let (kind, id) = match self {
-      Self::Task(id) => ("task", id),
-      Self::Document(id) => ("doc", id),
+    let (prefix, id) = match self {
+      Self::Task(id) => (TASK_FILE_PREFIX, id),
+      Self::Document(id) => (DOC_FILE_PREFIX, id),
     };
-    format!("{kind}-{id}{JSONL_SUFFIX}")
+    format!("{prefix}{id}{JSONL_SUFFIX}")
   }
 
   fn from_file(file: &str) -> Option<Self> {
     let id = file_numeric_id(file)?;
-    Some(if file.starts_with("task-") {
+    Some(if file.starts_with(TASK_FILE_PREFIX) {
       Self::Task(id)
     } else {
       Self::Document(id)
@@ -802,11 +818,6 @@ impl JsonlStorage {
     commit: Option<&Publish<'_>>,
     cx: &Context,
   ) -> Result<bool, Cause> {
-    let no_commit = |step: Act| {
-      plan_cause(JsonlPlanError(format!(
-        "{step:?} acts on a commit outside one"
-      )))
-    };
     let mut acked = false;
     for &step in acts {
       match step {
@@ -819,17 +830,13 @@ impl JsonlStorage {
           }
         }
         Act::AppendSide(index) => {
-          let (file, content, path) = commit
-            .ok_or_else(|| no_commit(step))?
-            .sidecar(step, index)?;
+          let (file, content, path) = require_publish(commit, step)?.sidecar(step, index)?;
           self
             .append_file(path, content.as_bytes(), format!("append to {file}"), cx)
             .await?;
         }
         Act::FlushSide(index) => {
-          let (file, _, path) = commit
-            .ok_or_else(|| no_commit(step))?
-            .sidecar(step, index)?;
+          let (file, _, path) = require_publish(commit, step)?.sidecar(step, index)?;
           self
             .flush_file(path, format!("flush of {file}"), cx)
             .await?;
@@ -846,7 +853,7 @@ impl JsonlStorage {
           }
         }
         Act::AppendMain => {
-          let marker = &commit.ok_or_else(|| no_commit(step))?.encoded.marker;
+          let marker = &require_publish(commit, step)?.encoded.marker;
           self
             .append_file(
               &self.main_path,

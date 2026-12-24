@@ -43,13 +43,6 @@ impl ServiceMemberKind {
       Self::State => "state",
     }
   }
-
-  fn of(member: &ServiceMemberSnapshot) -> Self {
-    match member {
-      ServiceMemberSnapshot::Method { .. } => Self::Method,
-      ServiceMemberSnapshot::State { .. } => Self::State,
-    }
-  }
 }
 
 #[derive(Default)]
@@ -100,15 +93,18 @@ impl MemberSlot {
     self.state.clear();
   }
 
-  pub(crate) fn value(&self) -> Result<Option<JsonValue>, ChordError> {
+  fn ensure(&self, kind: ServiceMemberKind) -> Result<(), ChordError> {
     (self.assert_access)()?;
-    self.expect(ServiceMemberKind::State)?;
+    self.expect(kind)
+  }
+
+  pub(crate) fn value(&self) -> Result<Option<JsonValue>, ChordError> {
+    self.ensure(ServiceMemberKind::State)?;
     Ok(self.state.current())
   }
 
   pub(crate) fn subscribe(&self, listener: StateListener) -> Result<Disposer, ChordError> {
-    (self.assert_access)()?;
-    self.expect(ServiceMemberKind::State)?;
+    self.ensure(ServiceMemberKind::State)?;
     Ok(self.state.subscribe_listener(listener))
   }
 
@@ -117,8 +113,7 @@ impl MemberSlot {
     args: Vec<JsonValue>,
     context: &Context,
   ) -> Result<MethodFuture, ChordError> {
-    (self.assert_access)()?;
-    self.expect(ServiceMemberKind::Method)?;
+    self.ensure(ServiceMemberKind::Method)?;
     if !(self.is_active)() {
       return Ok(futures::future::ready(Err(self.stale_instance().into())).boxed());
     }
@@ -170,6 +165,17 @@ impl MemberSlot {
     )
     .into()
   }
+}
+
+enum PendingMember<'a> {
+  State {
+    slot: Arc<MemberSlot>,
+    sequence: u64,
+    ops: &'a [Op],
+  },
+  Method {
+    slot: Option<Arc<MemberSlot>>,
+  },
 }
 
 /// A stable consumer facade for one singleton or keyed instance.
@@ -276,17 +282,13 @@ impl ServiceFacade {
     }
     let members = snapshot.members.as_slice();
     validate_members(members)?;
-    let descriptions: HashMap<_, _> = members
-      .iter()
-      .map(|member| (member.name().to_owned(), ServiceMemberKind::of(member)))
-      .collect();
     let mut plan = Vec::with_capacity(members.len());
     {
       let mut slots = lock(&self.inner.slots);
       if let Some(unknown) = slots
         .slots
         .keys()
-        .find(|name| !descriptions.contains_key(name.as_str()))
+        .find(|name| !members.iter().any(|member| member.name() == name.as_str()))
       {
         return Err(
           RemoteServiceError::new(
@@ -299,24 +301,48 @@ impl ServiceFacade {
           .into(),
         );
       }
-      slots.descriptions = descriptions;
+      slots.descriptions.clear();
       for member in members {
-        let slot = match member {
-          ServiceMemberSnapshot::State { name, .. } => Some(self.slot_locked(&mut slots, name)),
-          ServiceMemberSnapshot::Method { name } => slots.slots.get(name).cloned(),
+        let pending = match member {
+          ServiceMemberSnapshot::State {
+            name,
+            sequence,
+            ops,
+          } => {
+            slots
+              .descriptions
+              .insert(name.clone(), ServiceMemberKind::State);
+            PendingMember::State {
+              slot: self.slot_locked(&mut slots, name),
+              sequence: *sequence,
+              ops,
+            }
+          }
+          ServiceMemberSnapshot::Method { name } => {
+            slots
+              .descriptions
+              .insert(name.clone(), ServiceMemberKind::Method);
+            PendingMember::Method {
+              slot: slots.slots.get(name).cloned(),
+            }
+          }
         };
-        plan.push((member, slot));
+        plan.push(pending);
       }
     }
-    for (member, slot) in plan {
-      match (member, slot) {
-        (ServiceMemberSnapshot::State { sequence, ops, .. }, Some(slot)) => {
-          slot.hydrate(*sequence, ops, context)?;
-        }
-        (ServiceMemberSnapshot::Method { .. }, Some(slot)) => {
+    for pending in plan {
+      match pending {
+        PendingMember::State {
+          slot,
+          sequence,
+          ops,
+        } => slot.hydrate(sequence, ops, context)?,
+        PendingMember::Method { slot } => {
+          let Some(slot) = slot else {
+            continue;
+          };
           slot.set_description(ServiceMemberKind::Method)?;
         }
-        (ServiceMemberSnapshot::State { .. } | ServiceMemberSnapshot::Method { .. }, None) => {}
       }
     }
     Ok(())

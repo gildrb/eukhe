@@ -776,7 +776,7 @@ async fn task_exit(
 
 /// The text of the run's final answer from its selected terminal entry.
 fn final_answer(result: &HeadlessTerminalResult) -> Option<Cow<'_, str>> {
-  let HeadlessPrimary::Answer(content) = result.primary.as_ref()? else {
+  let Some(HeadlessPrimary::Answer(content)) = result.primary.as_ref() else {
     return None;
   };
   let text = content.content_text("");

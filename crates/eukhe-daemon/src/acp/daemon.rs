@@ -1049,6 +1049,16 @@ async fn cancelled_reply(id: &Value, producer: &Arc<UpdateProducer>, turn_id: u6
   stop_response(id, types::AcpStopReason::Cancelled)
 }
 
+/// Why a prompt turn stopped before its stop-reason reply.
+enum TurnFailure {
+  /// The turn, or its session, was cancelled.
+  Cancelled,
+  /// The turn's run failed before its completion.
+  RunFailed(String),
+  /// A lifecycle reconciliation read failed.
+  LifecycleFailed(String),
+}
+
 /// Run one admitted prompt turn and return its reply frame.
 async fn prompt_turn(
   id: Value,
@@ -1058,12 +1068,33 @@ async fn prompt_turn(
   link: &Arc<DaemonLink>,
   state: &Arc<Mutex<DaemonAcpState>>,
 ) -> Value {
-  let producer = Arc::clone(&turn.producer);
-  let hosted_daemon_session_id = turn.daemon_session_id.clone();
   let turn_id = turn.turn_id;
+  let reply = prompt_turn_reply(&id, admitted, turn, turn_id, admission_id, link, state).await;
+  match reply {
+    Ok(reply) => reply,
+    Err(TurnFailure::Cancelled) => cancelled_reply(&id, &turn.producer, turn_id).await,
+    Err(TurnFailure::RunFailed(error)) => failed_turn(&id, &turn.producer, turn_id, &error).await,
+    Err(TurnFailure::LifecycleFailed(error)) => {
+      lifecycle_failure(&id, &turn.producer, turn_id, &error).await
+    }
+  }
+}
+
+/// The turn's work: its reply, or the failure its caller answers.
+async fn prompt_turn_reply(
+  id: &Value,
+  admitted: types::AdmittedPrompt,
+  turn: &PromptTurn,
+  turn_id: u64,
+  admission_id: &str,
+  link: &Arc<DaemonLink>,
+  state: &Arc<Mutex<DaemonAcpState>>,
+) -> Result<Value, TurnFailure> {
+  let producer = &turn.producer;
+  let hosted_daemon_session_id = turn.daemon_session_id.clone();
   // TS `abort.signal.aborted` before `promptAndWait`.
   if turn_cancelled(&*state.lock().await, admission_id) {
-    return cancelled_reply(&id, &producer, turn_id).await;
+    return Err(TurnFailure::Cancelled);
   }
   let prompt = DaemonCommand::PromptAndWait {
     id: None,
@@ -1092,12 +1123,12 @@ async fn prompt_turn(
     },
     rest: Map::default(),
   };
-  let response = match link.request_until_close(prompt).await {
-    Ok(response) => response,
-    Err(error) => return failed_turn(&id, &producer, turn_id, &error).await,
-  };
+  let response = link
+    .request_until_close(prompt)
+    .await
+    .map_err(|error| TurnFailure::RunFailed(error.to_string()))?;
   if turn_cancelled(&*state.lock().await, admission_id) {
-    return cancelled_reply(&id, &producer, turn_id).await;
+    return Err(TurnFailure::Cancelled);
   }
   // TS settle catch: one error boundary, no terminal-quiescence update.
   if !response.success {
@@ -1115,7 +1146,7 @@ async fn prompt_turn(
       .error
       .unwrap_or_else(|| "unknown error".to_string());
     eprintln!("eukhe-daemon: acp turn failed: {failure}");
-    publish_error_boundary(&producer, turn_id).await;
+    publish_error_boundary(producer, turn_id).await;
     producer.finish_prompt(turn_id).await;
     let stop_reason = if prefix_refused {
       None
@@ -1127,10 +1158,10 @@ async fn prompt_turn(
         .ok()
         .and_then(|status| meta::budget_stop_reason(status.budget.as_ref()))
     };
-    return match stop_reason {
-      Some(stop_reason) => stop_response(&id, stop_reason),
-      None => super::internal_error(&id, &format!("eukhe turn failed: {failure}")),
-    };
+    return Ok(match stop_reason {
+      Some(stop_reason) => stop_response(id, stop_reason),
+      None => super::internal_error(id, &format!("eukhe turn failed: {failure}")),
+    });
   }
   let autonomous_status =
     fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)
@@ -1139,21 +1170,20 @@ async fn prompt_turn(
   // TS `abort.signal.aborted` after `waitForHeadlessCompletion`: queued
   // continuations (autonomous, post-compaction) run inside that wait.
   if turn_cancelled(&*state.lock().await, admission_id) {
-    return cancelled_reply(&id, &producer, turn_id).await;
+    return Err(TurnFailure::Cancelled);
   }
-  let completion = match completion_snapshot(link, &hosted_daemon_session_id).await {
-    Ok(completion) => completion,
-    Err(error) => return failed_turn(&id, &producer, turn_id, &error).await,
-  };
+  let completion = completion_snapshot(link, &hosted_daemon_session_id)
+    .await
+    .map_err(|error| TurnFailure::RunFailed(error.to_string()))?;
   if turn_cancelled(&*state.lock().await, admission_id) {
-    return cancelled_reply(&id, &producer, turn_id).await;
+    return Err(TurnFailure::Cancelled);
   }
   let autonomous_meta = autonomous_status
     .as_ref()
     .filter(|status| status.enabled)
     .map(meta::autonomous_meta);
   // The context in use after the turn's answer, ahead of its boundary.
-  sessions::publish_usage(link, &hosted_daemon_session_id, &producer).await;
+  sessions::publish_usage(link, &hosted_daemon_session_id, producer).await;
   // The boundary, completion, and terminal quiescence frames match the
   // TS captures.
   let boundary = types::AcpSessionUpdate::SessionInfoUpdate {
@@ -1197,21 +1227,17 @@ async fn prompt_turn(
     };
     let status = tokio::select! {
         status = barrier => status,
-        () = lost => return cancelled_reply(&id, &producer, turn_id).await,
+        () = lost => return Err(TurnFailure::Cancelled),
     };
-    let status = match status {
-      Ok(status) => status,
-      Err(error) => return lifecycle_failure(&id, &producer, turn_id, &error).await,
-    };
+    let status = status.map_err(|error| TurnFailure::LifecycleFailed(error.to_string()))?;
     if turn_cancelled(&*state.lock().await, admission_id) {
-      return cancelled_reply(&id, &producer, turn_id).await;
+      return Err(TurnFailure::Cancelled);
     }
-    let children = match fetch_rlm_children(link, &hosted_daemon_session_id).await {
-      Ok(children) => children,
-      Err(error) => return lifecycle_failure(&id, &producer, turn_id, &error).await,
-    };
+    let children = fetch_rlm_children(link, &hosted_daemon_session_id)
+      .await
+      .map_err(|error| TurnFailure::LifecycleFailed(error.to_string()))?;
     if turn_cancelled(&*state.lock().await, admission_id) {
-      return cancelled_reply(&id, &producer, turn_id).await;
+      return Err(TurnFailure::Cancelled);
     }
     let terminal_quiescence = quiescence_meta(&children, None);
     if terminal_quiescence.outstanding_subagents != 0 {
@@ -1236,7 +1262,10 @@ async fn prompt_turn(
       )
       .await;
     if !terminal_published {
-      return super::internal_error(&id, "Failed to publish ACP completion");
+      return Ok(super::internal_error(
+        id,
+        "Failed to publish ACP completion",
+      ));
     }
     break status;
   };
@@ -1252,7 +1281,7 @@ async fn prompt_turn(
   };
   let stop_reason =
     meta::acp_stop_reason_for_status(cancelled, Some(&settled_status), assistant_stop_reason);
-  stop_response(&id, stop_reason)
+  Ok(stop_response(id, stop_reason))
 }
 
 /// Read the roster, then the session summary (`waitingOn`). A failed

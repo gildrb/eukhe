@@ -133,11 +133,13 @@ impl Executor {
             clipboard: op == AbsoluteRangeOp::Cut || register.is_some(),
           });
         }
-        if had_colon && target.is_cut() {
-          self.warn_once(CUT_COLON_IGNORED_WARNING);
-        }
-        if had_colon && register.is_some() {
-          return fail_at(line_num, Fault::ColonOnRegisterPut);
+        if had_colon {
+          if target.is_cut() {
+            self.warn_once(CUT_COLON_IGNORED_WARNING);
+          }
+          if register.is_some() {
+            return fail_at(line_num, Fault::ColonOnRegisterPut);
+          }
         }
         self.flush_pending()?;
         self.pending = Some(Pending {
@@ -507,14 +509,10 @@ fn contamination_fault(text: &str) -> Option<Fault> {
       preview: preview(trimmed),
     });
   }
-  if !trimmed.is_empty()
-    && trimmed
-      .bytes()
-      .all(|byte| byte.is_ascii_digit() || byte.is_ascii_whitespace())
-    && trimmed.split_whitespace().count() == 1
-  {
+  let digits = trimmed.trim_matches(|ch: char| ch.is_ascii_whitespace());
+  if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
     return Some(Fault::BareLineNumber {
-      line: trimmed.trim().to_owned(),
+      line: digits.to_owned(),
     });
   }
   let pieces: Vec<_> = trimmed.trim_end_matches(':').split_whitespace().collect();
@@ -531,10 +529,7 @@ fn contamination_fault(text: &str) -> Option<Fault> {
 }
 fn strip_uniform_bare_prefixes(rows: &mut [PayloadRow]) {
   let mut all_literal = true;
-  for row in rows
-    .iter()
-    .filter(|row| row.bare && !row.text.trim().is_empty())
-  {
+  for row in rows.iter().filter(|row| bare_payload_row(row)) {
     let stripped = strip_one_leading_hashline_prefix(&row.text);
     if stripped == row.text {
       return;
@@ -544,19 +539,24 @@ fn strip_uniform_bare_prefixes(rows: &mut [PayloadRow]) {
   if all_literal {
     return;
   }
-  for row in rows
-    .iter_mut()
-    .filter(|row| row.bare && !row.text.trim().is_empty())
-  {
+  for row in rows.iter_mut().filter(|row| bare_payload_row(row)) {
     row.text = strip_one_leading_hashline_prefix(&row.text);
   }
 }
+
+/// A payload row that may carry one leading hashline prefix.
+fn bare_payload_row(row: &PayloadRow) -> bool {
+  row.bare && !row.text.trim().is_empty()
+}
 fn literal_value(text: &str) -> bool {
   let value = text.trim().trim_end_matches(',').trim();
-  (value.len() >= 2
-    && ((value.starts_with('"') && value.ends_with('"'))
-      || (value.starts_with('\'') && value.ends_with('\''))))
-    || value.parse::<f64>().is_ok()
+  let bytes = value.as_bytes();
+  let quoted = bytes.len() >= 2
+    && matches!(
+      (bytes[0], bytes[bytes.len() - 1]),
+      (b'"', b'"') | (b'\'', b'\'')
+    );
+  quoted || value.parse::<f64>().is_ok()
 }
 
 /// Parse a complete hashline section body.
@@ -565,5 +565,5 @@ pub(crate) fn parse_patch(diff: &str) -> Result<Parsed, HashlineParseError> {
   for token in tokenize(diff) {
     executor.feed(token)?;
   }
-  Ok(executor.finish()?)
+  executor.finish().map_err(HashlineParseError::from)
 }

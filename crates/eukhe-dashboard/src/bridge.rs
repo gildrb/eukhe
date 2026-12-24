@@ -521,10 +521,7 @@ impl Tab {
           Verdict::Bound => {
             let reply = TextReply::of(&addressed);
             let data = self.client.request_ok(addressed).await?;
-            match reply {
-              Some(reply) => with_text(reply, kind, data).map(Answer::Data),
-              None => Ok(Answer::Data(data)),
-            }
+            with_text(reply, kind, data).map(Answer::Data)
           }
           Verdict::Catalog => {
             command.remove("activeSessionId");
@@ -1026,8 +1023,12 @@ fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
 }
 
 /// `data` with `text`: the words every surface shows for `reply`, whose
-/// command is `kind` (its wire name, for the error texts).
-fn with_text(reply: TextReply, kind: &str, data: Value) -> anyhow::Result<Value> {
+/// command is `kind` (its wire name, for the error texts); a command with
+/// no text reply returns `data` unchanged.
+fn with_text(reply: Option<TextReply>, kind: &str, data: Value) -> anyhow::Result<Value> {
+  let Some(reply) = reply else {
+    return Ok(data);
+  };
   let read = || format!("read the {kind} reply");
   let text = match reply {
     TextReply::RanEffects => {
